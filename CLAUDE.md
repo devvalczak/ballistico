@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Przeglądarkowy FPS z zaawansowaną balistyką i destrukcją. Zakres i zadania: docs/CONCEPT.md, TASKS.md; architektura: docs/ARCHITECTURE.md; plan sprawdzania w grze: docs/TEST-PLAN.md (skill `game-test`). Kierunek: **piaskownica oparta na prawdziwej mechanice** (masa, geometria, wytrzymałość, słoje, obciążenie), a nie na skryptowanych zachowaniach. FPS jest dodatkiem do symulacji materiałów.
+Przeglądarkowy FPS z zaawansowaną balistyką i destrukcją. Zakres i zadania: docs/CONCEPT.md, TASKS.md; architektura: docs/ARCHITECTURE.md; **spis zaimplementowanych funkcji: docs/FEATURES.md (aktualizuj przy każdej zmianie funkcji)**; poziomy testowe: docs/LEVELS.md, skill `level-task`, kolejka w TASKS.md; plan sprawdzania w grze: docs/TEST-PLAN.md (skill `game-test`). Kierunek: **piaskownica oparta na prawdziwej mechanice** (masa, geometria, wytrzymałość, słoje, obciążenie), a nie na skryptowanych zachowaniach. FPS jest dodatkiem do symulacji materiałów.
 
 ## Komendy
 - `npm test` – Vitest (rdzeń, świat, ciała, nośność, belki)
@@ -15,6 +15,7 @@ Przeglądarkowy FPS z zaawansowaną balistyką i destrukcją. Zakres i zadania: 
 - Jednostki SI: metry, kilogramy, sekundy, dżule. Pole przekroju w cm² tylko wewnątrz obliczeń penetracji.
 - Każda zmiana modelu fizyki = aktualizacja `docs/BALLISTICS.md` (balistyka) lub `docs/MATERIALS.md` (materiały, nośność, ciała) i testów.
 - Po zmianie kodu uruchom `npm run typecheck && npm test`.
+- Każda dodana, zmieniona lub usunięta funkcja (model fizyki, stoisko, amunicja, narzędzie, poziom testowy) = aktualizacja `docs/FEATURES.md` (wiersz: kod, testy, gdzie w grze, status) w tym samym kroku.
 
 ## Jeden wspólny model materiałów (najważniejsza zasada)
 Wszystko, co jest w polu gęstości (ściana, słup, deska, wspornik, belka, kawałek na zawiasie), sprawdza **ten sam** kod. Nie dodajemy osobnych implementacji ani progów pod konkretne przypadki (np. „deska smukła”, „szyjka węższa niż X”). Gdy coś zachowuje się inaczej niż w rzeczywistości, szukamy braku w modelu, a nie wyjątku w kodzie.

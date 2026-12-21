@@ -206,3 +206,14 @@ Otwarte, w kolejności sugerowanej:
 - [ ] 3b. Udar pocisk–ciało (dziś tylko zderzenia ciał).
 - [ ] 4b. Płyta (dach/strop) na pierścieniu ścian jako rozpiętość 2D.
 - [ ] Przejść w grze rzeczy oceniane wizualnie przez użytkownika: kolor `char`, wygląd pożaru, szyba pancerna, śrut.
+
+
+## Kolejka: poziomy testowe (docs/LEVELS.md, skill `level-task`; start po poleceniu „działaj do końca kolejki”)
+Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cienkościenne = przekrój zastępczy itd.): docs/LEVELS.md.
+- [ ] P0. Szkielet: `core/levels/types.ts`, baza `levels` w `maps.ts`, `world/levels/elements.ts`, panel `render/levelpanel.ts`, wykres `render/levelchart.ts`, skróty Enter/R/L, rejestr poziomów, test szkieletu
+- [ ] L1 Grawitacja na wspornik (wbity/przykręcony/przyspawany/zawias) + przekrój zastępczy rury
+- [ ] L2 Rozciąganie · [ ] L3 Zginanie na dwóch podporach · [ ] L4 Ściskanie i wyboczenie · [ ] L5 Plastyczność stali
+- [ ] L6 Upuszczanie i udar · [ ] L7 Połączenia · [ ] L16 Łączność i odrywanie
+- [ ] L8 Penetracja · [ ] L9 Trajektoria i rozrzut · [ ] L17 Śrut · [ ] L10 Szkło i szyby pancerne · [ ] L15 Cele
+- [ ] L11 Wybuch · [ ] L12 Fala na panele · [ ] L13 Ogień · [ ] L14 Wahadło i łańcuch
+- [ ] K. Kontrola końcowa: typecheck, testy, build, FEATURES/LEVELS/TEST-RESULTS aktualne, lista rozjazdów teoria–model w TASKS.md

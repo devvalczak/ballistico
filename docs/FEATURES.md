@@ -1,0 +1,87 @@
+# Spis zaimplementowanych funkcji
+
+**Zasada utrzymania:** każda zmiana, która dodaje, zmienia lub usuwa funkcję (model fizyki, stoisko, amunicja, narzędzie, poziom testowy), aktualizuje ten plik w tym samym kroku. Wiersz = jedna funkcja: kod, dokument opisu, testy, gdzie ją zobaczyć w grze. Status: ✅ działa, 🟡 częściowo (patrz TASKS.md), ⬜ planowane.
+
+## 1. Balistyka (docs/BALLISTICS.md)
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Lot pocisku: opór, grawitacja, sweep bez tunelowania | `core/ballistics.ts`, `core/simulate.ts` | `ballistics`, `projectile` | strzał | ✅ |
+| Penetracja, rykoszet, ściany warstwowe | `core/impact.ts` | `impact`, `walls`, `calibration` | `npm run lab`, `tools/lab.ts` | ✅ |
+| Odrzut, magazynki, rate of fire | `core/weapon.ts` | `weapon` | HUD, klawisz V | ✅ |
+| Śrut (wiele kulek) | `core/pellets.ts` | `pellets` | amunicja `12ga_00buck` | ✅ |
+| Pęd pocisku przekazywany ciałom | `core/collision.ts` (`projectileImpulse`) | `bulletmomentum` | stoisko GRUZ | ✅ |
+| Szyba pancerna wg EN 1063 / UL 752 | `data/materials.json`, `world/damage.ts` | `glass` | stoisko SZYBA PANCERNA | ✅ |
+| Cele (manekiny, strefy ciała, powalenie) | `core/targets.ts` | `targets` | stoisko CELE | 🟡 (bez AI) |
+| Dane: 5 broni, 11 rodzajów amunicji, 3 głowice | `data/weapons.json`, `ammo.json`, `warheads.json` | `warheads` | klawisze 1–7 | ✅ |
+
+## 2. Materiały i destrukcja (docs/MATERIALS.md)
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Pole gęstości, chunki, Surface Nets, scalanie płaskich ścian | `world/field.ts`, `world/surfaceNets.ts`, `render/chunks.ts` | `world`, `chunks` | cała gra | ✅ |
+| Siatkowanie w web workerach | `world/meshjob.ts`, `render/meshworker.ts` | `meshjob`, `chunkworker` | cała gra | ✅ |
+| Raycast, grubość bryły, warstwy | `world/raycast.ts` | `world` | strzał | ✅ |
+| Destrukcja wg materiału (kruszenie, słoje, wgniecenie, odprysk od tyłu) | `world/damage.ts` | `damage`, `damage-styles` | `range lab` | ✅ |
+| 25 materiałów (wood … char) | `data/materials.json` | `calibration` | edytor, stoiska | ✅ |
+| Szkło: pęknięcia promieniste i pierścieniowe, hartowane, klejone | `world/damage.ts`, `render/debris.ts` | `glass` | stoisko SZKŁO | ✅ |
+| Tynk jako osobny materiał | `world/damage.ts` | `plaster` | ściany EU | ✅ |
+| Gruz, pył, dym, sprzątanie | `render/debris.ts`, `render/dust.ts` | `cleanup` | po wybuchu | ✅ |
+
+## 3. Nośność i mechanika (jeden wspólny model)
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Naprężenia w przekroju (N/A ± M/Z, ścinanie z tarciem), słoje, strefa zniszczenia | `core/section.ts` | `section`, `support` | devtools: inspektor | ✅ |
+| Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |
+| Belka na dwóch podporach (`evalSpan`) | `world/structure.ts` | `spans` | ZGINANIE NA DWÓCH PODPORACH | ✅ |
+| Wyboczenie (Euler/Johnson) | `core/section.ts` | `buckling` | ŚCISK I WYBOCZENIE | ✅ |
+| Przegub plastyczny stali | `core/section.ts`, `world/detach.ts`, `render/fragments.ts` | `plastic` | PLASTYCZNOŚĆ STALI | ✅ |
+| Przekrój złożony (żelbet) | `core/section.ts` (`compositeTensionPa`) | `section` | BELKA ZBROJONA | ✅ |
+| Łączność, odrywanie, zawiasy, kołysanie wspornika | `world/detach.ts`, `render/fragments.ts` | `detach` | SŁUPY, WSPORNIKI | ✅ |
+| Belki: deski na podporach, ugięcie, pękanie | `render/beams.ts` | `beams` | stoisko BELKI | 🟡 (bez obciążenia rozłożonego) |
+| Połączenia elementów (nośność styku) | `core/connection.ts`, `data/connections.json` | `connection` | ROZCIĄGANIE I STYKI | ✅ |
+| Ciała sztywne, solver kontaktów, usypianie | `render/fragments.ts` | `bodies` | STOS, GRUZ | ✅ |
+| Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
+| Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
+| Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |
+| Pole uszkodzeń po wybuchu | `world/blast.ts`, `DensityField.damage` | `damage` | WYBUCHY | ✅ |
+| Stoiska nośności (5) | `world/loadstands.ts` | `loadstands` | grupa NOŚNOŚĆ I MECHANIKA | ✅ |
+
+## 4. Wybuchy i fala
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Głowica: krater, strumień kumulacyjny, wybuch przyrostowy | `core/blast.ts`, `world/blast.ts` | `blast`, `warheads` | RPG-7, `tools/blast.ts` | ✅ |
+| Fala w powietrzu: szyby, osłanianie | `world/airblast.ts` | `airblast` | stoisko OKNO | ✅ |
+| Fala na panele ścian, stropów, dachów | `world/airload.ts` | `airload` | `tools/airpanels.ts` | 🟡 |
+| Pęd od fali dla lekkich ciał | `core/blast.ts` (`blastBodyVelocity`) | `blast` | WYBUCHY | ✅ |
+
+## 5. Ogień
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Temperatura, nagrzewanie stali, zwęglanie, utrata wytrzymałości | `core/fire.ts`, `world/fire.ts` | `fire` | devtools „Ogień i temperatura”, KOMIN | ✅ |
+
+## 6. Presety złożone (10) i katalog
+OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z NADPROŻEM, STROP ŻELBETOWY, WORKI Z PIASKIEM, SAMOCHÓD, KOMIN: `world/presets.ts`, test `presets`. Katalog elementów edytora (domki, płoty, drzwi, okna, drzewa): `world/catalog.ts`, test `catalog`.
+
+## 7. Edytor, mapy, sceny
+| Funkcja | Kod | Testy | Status |
+|---|---|---|---|
+| Edytor mapy (Tab): operacje, prefaby, cofanie, zapis | `render/editor.ts`, `world/mapedit.ts` | `mapedit`, `editorui` | ✅ |
+| Bazy: poligon, płaszczyzna, ulica | `world/maps.ts`, `world/scene.ts`, `world/street.ts` | `berm`, `walls` | ✅ |
+| Podgląd półprzezroczysty | `render/ghostmesh.ts` | | ✅ |
+
+## 8. Diagnostyka i testy
+| Funkcja | Kod | Testy | Status |
+|---|---|---|---|
+| DEVTOOLS (F3): menu, liczniki, nakładki, inspektor, pauza, zrzut | `render/debug.ts` | | ✅ |
+| Log błędów, zawieszeń, wolnych etapów, wartości skrajnych | `render/crashlog.ts`, `core/extremes.ts` | `crashlog`, `extremes` | ✅ |
+| Testy e2e w grze (`window.__e2e.run`) | `e2e/scenarios.ts` | | ✅ |
+| Skrypty pomiarowe (`tools/*.ts`) | `tools/` | | ✅ |
+
+## 9. Poziomy testowe (⬜ planowane; spec: docs/LEVELS.md, kolejka: TASKS.md)
+Jeden poziom = jeden test, z formularzem parametrów, startem/restartem, informacją „co testujemy” i wykresem teoretycznym vs pomiar.
+1. Grawitacja na wspornik (mocowanie: wbity/przykręcony/przyspawany/zawias) ⬜
+2. Rozciąganie ⬜ · 3. Zginanie na dwóch podporach ⬜ · 4. Ściskanie i wyboczenie ⬜ · 5. Plastyczność stali ⬜
+6. Upuszczanie i udar ⬜ · 7. Połączenia ⬜ · 8. Penetracja ⬜ · 9. Trajektoria i rozrzut ⬜ · 10. Szkło i szyby pancerne ⬜
+11. Wybuch ⬜ · 12. Fala na panele ⬜ · 13. Ogień ⬜ · 14. Wahadło i łańcuch ⬜ · 15. Cele ⬜ · 16. Łączność i odrywanie ⬜ · 17. Śrut ⬜
+
+## 10. Znane braki (skrót, pełna lista w TASKS.md)
+Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecionego słupa, nośność gruntu w udarze, udar pocisk–ciało, dach/strop na pierścieniu ścian jako rozpiętość, brak AI przeciwników, brak dźwięku i animacji broni.
