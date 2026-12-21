@@ -51,8 +51,8 @@ describe("wybuch przyrostowy w zmieniającym się świecie", () => {
           for (let j = 40; j < 60; j++)
             for (let i = 70 + n; i < 80 + n && i < 160; i++) {
               const q = f.idx(i, j, k);
-              f.density[q] = 0; f.material[q] = 0; f.grain[q] = 0;
-              if (f.damage) f.damage[q] = 0;
+              f.density[q] = 0; f.material[q] = 0; f.grain.set(q, 0);
+              if (f.damage) f.damage.set(q, 0);
             }
       }
     }
@@ -94,5 +94,47 @@ describe("odrywanie warstwami (rozkład na klatki)", () => {
     for (let i = 0; i < 100; i += 20) sliced.push(...detachFloating(f, { ...whole, i0: i, i1: i + 19 }, mats).filter((r) => r.kind === "fragment"));
     expect(sliced.length).toBe(once.length);
     expect(mass(sliced)).toBeCloseTo(mass(once), 3);
+  });
+});
+
+describe("DamageStore: uszkodzenia w stronach", () => {
+  it("nie alokuje pamięci dla zer, a niezerowy zapis dotyka tylko jednej strony", async () => {
+    const { DamageStore } = await import("../src/world/field");
+    const d = new DamageStore();
+    d.set(5, 0);
+    d.set(3_000_000, 0);
+    expect(d.pageCount).toBe(0);
+    expect(d.get(123456789)).toBe(0);
+    d.set(3_000_000, 200);
+    d.set(3_000_001, 40);
+    expect(d.pageCount).toBe(1);
+    expect(d.get(3_000_000)).toBe(200);
+    expect(d.get(3_000_001)).toBe(40);
+    expect(d.get(3_000_002)).toBe(0);
+    d.set(3_000_000, 0);
+    expect(d.get(3_000_000)).toBe(0);
+  });
+
+  it("pole po jednym uszkodzeniu trzyma jedną stronę, nie tablicę rozmiaru pola", async () => {
+    const { DensityField } = await import("../src/world/field");
+    const f = new DensityField(200, 100, 200, 0.05);
+    f.raiseDamage(f.idx(100, 50, 100), 0.5);
+    expect(f.damage!.pageCount).toBe(1);
+    expect(f.getDamage(f.idx(100, 50, 100))).toBeCloseTo(0.5, 2);
+    expect(f.getDamage(f.idx(0, 0, 0))).toBe(0);
+  });
+});
+
+describe("ByteStore: słoje w stronach", () => {
+  it("pole bez drewna nie alokuje stron słojów, a słoje drewna odczytują się tak jak zapisane", async () => {
+    const { DensityField, GRAIN } = await import("../src/world/field");
+    const f = new DensityField(200, 100, 200, 0.05);
+    f.fillBox(0, 0, 0, 200, 4, 200, "concrete"); // beton: słoje 0, bez stron
+    expect(f.grain.pageCount).toBe(0);
+    f.fillBox(10, 10, 10, 30, 20, 20, "wood", GRAIN.z);
+    expect(f.grain.pageCount).toBeGreaterThan(0);
+    expect(f.grain.pageCount).toBeLessThan(10);
+    expect(f.grainAt(20 * 0.05, 15 * 0.05, 15 * 0.05)).toBe(GRAIN.z);
+    expect(f.grainAt(100 * 0.05, 2 * 0.05, 100 * 0.05)).toBe(0);
   });
 });

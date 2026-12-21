@@ -1,7 +1,8 @@
 import { extreme } from "./core/extremes";
 import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, setSnapshot, visibleChange } from "./render/crashlog";
 import * as THREE from "three";
-import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, type Ammo } from "./core";
+import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
+import type { Material } from "./core";
 import { ChunkManager, createGlassMaterial, createTerrainMaterial } from "./render/chunks";
 import { DebrisSystem, debrisSpec } from "./render/debris";
 import { BeamSystem, beamCube } from "./render/beams";
@@ -17,14 +18,16 @@ import { airBlastPlates } from "./world/airblast";
 import { AirPanelJob } from "./world/airload";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, damagedCompStrengthPa, damagedStrengthPa } from "./core/section";
-import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPoints, hangingComponents, inspectSolid, warmDetach } from "./world/detach";
+import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, warmDetach } from "./world/detach";
 import { ISO, materialIdFromIndex, materialIndex } from "./world/field";
 import { colorOf } from "./world/palette";
+import { FireField } from "./world/fire";
+import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
 import { MapEditor, isTyping } from "./render/editor";
 import { BASES, BASE_LIST, buildMapField } from "./world/maps";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
 import { FieldWorld } from "./world/raycast";
-import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
+import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
 
 installCrashLog(); // jak najwcześniej: błędy przy starcie modułu też trafiają do logs/
 const MOA = 0.000290888;
@@ -84,6 +87,7 @@ const flightHooks: FlightHooks = {
 };
 let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
+chunks.enableWorkers(); // siatkowanie w web workerach (bez Worker: synchronicznie); patrz render/chunks.ts, world/meshjob.ts
 scene.add(chunks.group);
 const labelsGroup = addLabels(scene, RANGE_LABELS); // podpisy ścian (tylko poligon)
 // Mapa z edytora: baza + operacje (R wraca do niej; zniszczenia z gry nie są zapisywane).
@@ -182,6 +186,7 @@ const projectiles = new ProjectileSystem(scene, inWorld, solidAt);
 const debris = new DebrisSystem(scene, solidAt);
 // Oderwane fragmenty: po uspokojeniu wtapiają się w pole jako gruz, więc chunki wokół trzeba przemeshować.
 const fragments = new FragmentSystem(scene, terrainMaterial, () => field, (b) => chunks.markBounds(b));
+fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
 projectiles.bodyGroup = (id) => fragments.groupOf(id);
 fragments.onReleaseAttached = (o) => projectiles.release(o);
@@ -189,7 +194,7 @@ const explosions = new ExplosionSystem(scene);
 const dust = new DustSystem(scene, solidAt);
 // Kawałek, który nie ma gdzie się bezpiecznie wtopić (za dużo ciał w locie), rozsypuje się w pył zamiast zawisnąć w świecie.
 fragments.onDissolve = (at, mass, mi) => {
-  const m = materials.get(materialIdFromIndex(mi));
+  const m = matByIdx(mi);
   const volume = mass / (m?.densityKgM3 ?? 2000);
   const cloud = dustCloud(volume * Math.max(0.3, powderFraction(m?.fracture)));
   if (cloud.puffs <= 0) return;
@@ -328,6 +333,7 @@ function updateRecoil(dt: number): void {
   }
 }
 let lastShot = "—";
+let lastImpacts: E2EImpact[] = [];
 let shots = 0;
 let lastRebuild = { chunks: 0, ms: 0 };
 let lastSim = 0;
@@ -355,34 +361,49 @@ function shoot(): void {
   const r = Math.sqrt(Math.random()) * spread;
   dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
 
-  const t0 = performance.now();
-  const bullet = createBullet(
-    ammo,
-    { x: camera.position.x, y: camera.position.y, z: camera.position.z },
-    { x: dir.x, y: dir.y, z: dir.z },
-    ammo.muzzleVelocityMs * weapon.velocityFactor,
-  );
-  let trace = simulateShot(world, ammo, bullet, {
-    rng: createRng((Math.random() * 2 ** 32) >>> 0),
-    materials,
-    maxTime: 0.5,
-    maxEvents: 24, // ściany warstwowe dają kilkanaście trafień na strzał
-  });
-  lastSim = performance.now() - t0;
-  // Pocisk z głowicą detonuje przy pierwszym trafieniu: tor kończy się tam (bez przebijania i rykoszetu kinetycznego).
-  if (ammo.warhead) trace = truncateAtFirstImpact(trace);
+  // Śrut: każda kulka leci własnym torem w stożku wzoru (core/pellets.ts) i ma własną penetrację; reszta amunicji to jedna kulka.
+  const dirs = ammo.pellets && ammo.patternDiameterPerMeter
+    ? pelletDirections({ x: dir.x, y: dir.y, z: dir.z }, ammo.pellets, patternHalfAngle(ammo.patternDiameterPerMeter), createRng((Math.random() * 2 ** 32) >>> 0))
+    : [{ x: dir.x, y: dir.y, z: dir.z }];
+  const impacts: E2EImpact[] = [];
+  const summaries: string[] = [];
+  let simMs = 0;
+  for (const [pi, d] of dirs.entries()) {
+    const t0 = performance.now();
+    const bullet = createBullet(
+      ammo,
+      { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      d,
+      ammo.muzzleVelocityMs * weapon.velocityFactor,
+    );
+    let trace = simulateShot(world, ammo, bullet, {
+      rng: createRng((Math.random() * 2 ** 32) >>> 0),
+      materials,
+      maxTime: 0.5,
+      maxEvents: 24, // ściany warstwowe dają kilkanaście trafień na strzał
+    });
+    simMs += performance.now() - t0;
+    // Pocisk z głowicą detonuje przy pierwszym trafieniu: tor kończy się tam (bez przebijania i rykoszetu kinetycznego).
+    if (ammo.warhead) trace = truncateAtFirstImpact(trace);
 
-  // Zniszczenia dzieją się w chwili, gdy pocisk dociera do danego trafienia (patrz pętla).
-  drawTrace(trace.path);
-  projectiles.spawn(trace, ammo, VIS_SPEEDS[visIdx]!, ammo.muzzleVelocityMs * weapon.velocityFactor);
+    // Zniszczenia dzieją się w chwili, gdy pocisk dociera do danego trafienia (patrz pętla).
+    if (pi === 0) drawTrace(trace.path);
+    projectiles.spawn(trace, ammo, VIS_SPEEDS[visIdx]!, ammo.muzzleVelocityMs * weapon.velocityFactor);
+    impacts.push(...trace.events.flatMap((e) => (e.kind === "impact" ? [{ materialId: e.hit.materialId, thicknessM: e.hit.thickness, outcome: e.result.outcome, energyBeforeJ: e.result.energyBefore, energyAfterJ: e.result.energyAfter, tunnelDepthM: e.result.tunnelDepth, point: { x: e.hit.point.x, y: e.hit.point.y, z: e.hit.point.z } }] : [])));
+    if (pi === 0) {
+      summaries.push(trace.events
+        .flatMap((e) =>
+          e.kind === "impact"
+            ? [`${e.hit.materialId} ${(e.hit.thickness * 100).toFixed(0)}cm → ${e.result.outcome} (${e.result.energyAfter.toFixed(0)} J po)`]
+            : [],
+        )
+        .join(" | ") || "chybiony");
+    }
+  }
+  lastSim = simMs;
   shots++;
-  lastShot = trace.events
-    .flatMap((e) =>
-      e.kind === "impact"
-        ? [`${e.hit.materialId} ${(e.hit.thickness * 100).toFixed(0)}cm → ${e.result.outcome} (${e.result.energyAfter.toFixed(0)} J po)`]
-        : [],
-    )
-    .join(" | ") || "chybiony";
+  lastImpacts = impacts;
+  lastShot = dirs.length > 1 ? `${dirs.length} kulek; pierwsza: ${summaries[0]}` : summaries[0]!;
 }
 
 /** Tor kończy się na pierwszym trafieniu (głowica detonuje na styku). */
@@ -440,31 +461,65 @@ function processAirPanels(): void {
           if (!all) return;
           const alive = all.filter((q) => field.density[q]! >= ISO);
           if (alive.length < 0.4 * all.length) return;
-          const res = detachPoints(field, alive, materials);
-          const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
-          spawnDetached([res], ev);
-          work.push(() => releaseFloating(res.bounds, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
-          // Okładziny (tynk, cienka warstwa na murze) przylegające do wyciętego panelu zostają same: zwykły audyt spójności je zbiera od razu.
-          work.push(() => auditRegion(res.bounds, ev.blast));
+          // Wycięcie panelu (kilkadziesiąt tysięcy punktów, ok. 40–100 ms naraz) idzie w plastrach w budżecie klatki.
+          stepGen(detachPointsGen(field, alive, materials), (res) => {
+            const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
+            spawnDetached([res], ev, true);
+            work.push(() => releaseFloating(res.bounds, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
+            // Okładziny (tynk, cienka warstwa na murze) przylegające do wyciętego panelu zostają same: zwykły audyt spójności je zbiera od razu.
+            work.push(() => auditRegion(res.bounds, ev.blast));
+          });
         });
       },
     });
   }
 }
-function queueAirBlast(c: THREE.Vector3, energyJ: number): void {
+/** Materiał o indeksie bajtu pola; indeks 0 (brak materiału: węzły z gęstością bez przypisanego materiału) daje undefined zamiast wyjątku. */
+function matByIdx(idx: number): Material | undefined { return idx > 0 ? materials.get(materialIdFromIndex(idx)) : undefined; }
+function queueAirBlast(c0: THREE.Vector3, energyJ: number): void {
+  // Szukanie szyb w zasięgu i ich analiza (do 600 punktów, osobny marsz promienia dla każdej tafli) to kilkadziesiąt ms:
+  // robimy to jako etap kolejki następstw, a czas dojścia fali liczymy od chwili detonacji.
+  const tDet = performance.now();
+  const c = c0.clone();
+  const fld = field;
+  work.unshift(() => { if (field === fld) queueAirBlastNow(c, energyJ, tDet); });
+}
+function queueAirBlastNow(c: THREE.Vector3, energyJ: number, tDet: number): void {
   const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
+  const tg = performance.now();
   const seeds = chunks.glassNear(c, AIR_BLAST_RANGE_M).slice(0, 600);
-  const hits = seeds.length > 0 ? airBlastPlates(field, materials, c, energyJ, seeds, route) : [];
+  if (performance.now() - tg > 8) note(`fala w powietrzu: szukanie szyb ${(performance.now() - tg).toFixed(0)} ms`);
+  // Analiza tafli w porcjach po kilka punktów startowych (każda tafla to osobny marsz promienia); tafla widziana z kilku porcji liczy się raz.
+  const hits: ReturnType<typeof airBlastPlates> = [];
+  const seenKeys = new Set<string>();
+  let at = 0;
+  const step = (): void => {
+    if (field !== fld0) return;
+    const t0 = performance.now();
+    while (at < seeds.length && performance.now() - t0 < GEN_SLICE_MS) {
+      for (const h of airBlastPlates(field, materials, c, energyJ, seeds.slice(at, at + 4), route)) {
+        const key = `${h.center.x.toFixed(2)},${h.center.y.toFixed(2)},${h.center.z.toFixed(2)}`;
+        if (!seenKeys.has(key)) { seenKeys.add(key); hits.push(h); }
+      }
+      at += 4;
+    }
+    if (at < seeds.length) { work.unshift(step); return; }
+    finishAirBlast(c, energyJ, tDet, seeds.length, hits);
+  };
+  const fld0 = field;
+  if (seeds.length > 0) step(); else finishAirBlast(c, energyJ, tDet, 0, hits);
+}
+function finishAirBlast(c: THREE.Vector3, energyJ: number, tDet: number, nSeeds: number, hits: ReturnType<typeof airBlastPlates>): void {
+  const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
   // Zbite szyby to otwory, którymi fala napełnia zamknięte pomieszczenia (ciśnienie wewnątrz w `AirPanelJob`).
   const openings = hits.map((h) => ({ center: h.center, areaM2: h.areaM2, pressurePa: h.pressurePa, distance: h.distance }));
-  panelJobs.push({ job: new AirPanelJob(field, materials, c, energyJ, route, { openings }), t0: performance.now(), c: c.clone(), energyJ, field });
-  if (seeds.length === 0) { note("fala w powietrzu: brak szyb w zasięgu"); return; }
-  const t0 = performance.now();
-  note(`fala w powietrzu: ${seeds.length} punktów szkła w zasięgu, pęka ${hits.length} tafli`);
+  panelJobs.push({ job: new AirPanelJob(field, materials, c, energyJ, route, { openings }), t0: tDet, c: c.clone(), energyJ, field });
+  if (nSeeds === 0) { note("fala w powietrzu: brak szyb w zasięgu"); return; }
+  note(`fala w powietrzu: ${nSeeds} punktów szkła w zasięgu, pęka ${hits.length} tafli`);
   for (const h of hits) {
-    note(`fala w powietrzu: szyba w ${h.distance.toFixed(1)} m, ${(h.pressurePa / 1000).toFixed(1)} kPa (próg ${(h.failPa / 1000).toFixed(1)} kPa)`);
+    note(`fala w powietrzu: szyba w ${h.distance.toFixed(1)} m, ${(h.pressurePa / 1000).toFixed(1)} kPa × ${h.dlf.toFixed(2)} (próg ${(h.failPa / 1000).toFixed(1)} kPa)`);
     airWaves.push({
-      at: t0 + airArrivalS(h.distance) * 1000,
+      at: tDet + airArrivalS(h.distance) * 1000,
       run: () => {
         const b = h.apply();
         if (!b) return;
@@ -508,7 +563,10 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
   });
   // Pęd ciała dostają od razu, a zniszczenia w ich polach (drogie) idą do kolejki etapów, po jednym ciele na etap.
   guard("detonacja: pęd ciał", () => {
-    for (const job of fragments.blast(c, wh.blastEnergyJ, materials, (a, b, self) => blastShield(a, b, wh.blastEnergyJ, self), true)) work.push(job);
+    for (const job of fragments.blast(c, wh.blastEnergyJ, materials, (a, b, self) => blastShield(a, b, wh.blastEnergyJ, self), true)) {
+      const sliced = (): void => { if (job() === false) work.unshift(sliced); };
+      work.push(sliced);
+    }
   });
   guard("detonacja: fala w powietrzu", () => queueAirBlast(c, wh.blastEnergyJ * (wh.airBlastFraction ?? 1)));
   // Kula ognia od razu (rozmiar z zasięgu w trafionym materiale), a krater rośnie falą w kolejnych klatkach (`blasts`).
@@ -592,7 +650,11 @@ function auditRegion(b: FieldBounds, blast?: { center: { x: number; y: number; z
   // Po wszystkich etapach bryła bez połączenia z gruntem (zwykła spójność) nie ma prawa zostać w polu: odrywanie w oknie trafienia
   // jej nie widziało (np. resztka po wycięciu kawałka albo po kruszeniu). Wycinamy ją tym samym mechanizmem co każdy oderwany
   // kawałek (duża spada jako ciało, drobna rozsypuje się w pył) i zgłaszamy, żeby widzieć, jak często następstwa coś przeoczą.
-  const hang = hangingComponents(field, b, 6);
+  // Wykrywanie idzie w plastrach (`hangingComponentsGen`), żeby jedna zalewka dużego okna nie zajmowała klatki.
+  const f0 = field;
+  stepGen(hangingComponentsGen(f0, b, 6), (hang) => { if (field === f0) afterHang(hang, b, blast); });
+}
+function afterHang(hang: ReturnType<typeof hangingComponents>, b: FieldBounds, blast?: { center: { x: number; y: number; z: number }; energyJ: number }): void {
   if (hang.length === 0) return;
   const total = hang.reduce((s, h) => s + h.points, 0);
   extreme("pole: materiał bez połączenia z gruntem po wybuchu [węzły]", total, 0, 0, () => ({
@@ -601,8 +663,15 @@ function auditRegion(b: FieldBounds, blast?: { center: { x: number; y: number; z
     bounds: b,
   }));
   visibleChange("audyt: wiszące bryły", `${hang.length} brył, ${total} węzłów`);
-  const results = hang.map((h) => detachPoints(field, h.nodes, materials));
-  spawnDetached(results, { dir: { x: 0, y: 1, z: 0 }, result: { energyDeposited: 0 }, blast }, true);
+  // Wycinanie w plastrach (każda składowa osobno w budżecie klatki); kawałki powstają, gdy wszystkie są wycięte.
+  const results: ReturnType<typeof detachFloating> = [];
+  let pending = hang.length;
+  for (const h of hang) {
+    stepGen(detachPointsGen(field, h.nodes, materials), (r) => {
+      results.push(r);
+      if (--pending === 0) spawnDetached(results, { dir: { x: 0, y: 1, z: 0 }, result: { energyDeposited: 0 }, blast }, true);
+    });
+  }
 }
 function finishBlast(run: BlastRun): void {
   impactStarted("koniec wybuchu");
@@ -616,14 +685,14 @@ function finishBlast(run: BlastRun): void {
   let top = 0, topN = 0;
   for (const [mi, cnt] of res.byMaterial) if (cnt > topN) { top = mi; topN = cnt; }
   // Wybuch, który nic nie usunął (np. stal), nie ma dominującego materiału: bez odłamków z kraterem (indeks 0 = brak materiału).
-  const m = topN > 0 ? materials.get(materialIdFromIndex(top)) : undefined;
+  const m = topN > 0 ? matByIdx(top) : undefined;
   const at = res.center ? new THREE.Vector3(res.center.x, res.center.y, res.center.z) : new THREE.Vector3(hit.x, hit.y, hit.z);
   if (topN > 0) debris.burst(at, new THREE.Vector3(n.x, n.y, n.z), debrisSpec(m?.fracture), colorOf(top), Math.min(30000, run.energy / 100));
   // Pył: objętość sproszkowanego materiału (kruchy rozkruszony w części, rozpylony falą w całości) → chmura o barwie tego materiału.
   let powderNodes = 0.7 * res.pulverized;
   const tint: [number, number, number] = [0, 0, 0];
   for (const [mi, cnt] of res.byMaterial) {
-    const part = cnt * powderFraction(materials.get(materialIdFromIndex(mi))?.fracture);
+    const part = cnt * powderFraction(matByIdx(mi)?.fracture);
     if (part <= 0) continue;
     powderNodes += part;
     const col = colorOf(mi);
@@ -680,12 +749,15 @@ function resetScene(): void {
   clearImpact();
   fragJobs.length = 0;
   scene.remove(chunks.group);
+  chunks.dispose();
   field = buildMapField(mapFile);
   world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
   chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
+  chunks.enableWorkers();
   scene.add(chunks.group);
   buildAll();
   warmDetach(field);
+  { const ts = fire.timeScale; fire = new FireField(field, materials); fire.timeScale = ts; fireAcc = 0; fireOverloadAcc = 0; } // nowe pole: nowa mapa temperatur
   clearTrace();
   projectiles.clear();
   debris.clear();
@@ -773,6 +845,7 @@ function switchScene(id: BaseId): void {
   debug.button("STOS: 40 cegieł", onRange("STOS", () => { pileLeft = PILE_BRICKS; }));
   debug.button("GRUZ: wyrzut cegieł", onRange("GRUZ: wyrzut cegieł", throwBricks));
   debug.button("SZKŁO: nowe szyby", onRange("SZKŁO: nowe szyby", () => { for (const b of rebuildGlassPanes(field)) chunks.markBounds(b); note("SZKŁO: nowe szyby"); }));
+  debug.button("E2E: uruchom testy zgodności (świeża scena)", () => { void (window as unknown as { __e2e: { run(): Promise<unknown[]> } }).__e2e.run().then((r) => console.table(r)); });
   debug.button("CELE: ustaw manekiny", onRange("CELE: ustaw manekiny", resetTargets));
   debug.button("PRESETY: ustaw ponownie", onRange("PRESETY: ustaw ponownie", () => { for (const b of buildPresets(field)) chunks.markBounds(b); note("PRESETY: ustawione ponownie"); }));
   // Stoiska nośności (`world/loadstands.ts`): sam ciężar klocków, bez trafienia; analiza startuje w oknie przy klocku, reszta konstrukcji ma pełną wytrzymałość.
@@ -795,6 +868,10 @@ function switchScene(id: BaseId): void {
   debug.select("Prędkość lotu pocisku", VIS_SPEEDS.map((v, i) => [String(i), `${v} m/s${i === 0 ? " (slow-mo)" : ""}`] as [string, string]), String(visIdx), (v) => { visIdx = Number(v); });
   debug.check("Pokazuj tor ostatniego strzału", showTrace, (v) => { showTrace = v; traceGroup.visible = v; });
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
+  debug.fold("Ogień i temperatura", false, true);
+  debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
+  debug.button("OGIEŃ: wygaś (ostygnięcie)", () => guard("ogień: gaszenie", () => { fire.extinguish(); note("OGIEŃ: wygaszono; temperatury nie spadają skokowo (stygną przez wymianę z otoczeniem)"); }));
+  debug.slider("OGIEŃ: 1 s gry = N s pożaru", 1, 300, 1, 60, (v) => { fire.timeScale = v; });
 }
 
 // Wahadło: stalowa tarcza (osobne ciało) na łańcuchu pod wysięgnikiem; wisi, dopóki trzyma zaczep i całe są ogniwa.
@@ -865,18 +942,20 @@ function registerTargetHit(e: { hit: { point: { x: number; y: number; z: number 
     if (r) { note(`CELE: cel ${i + 1}, ${targetStates[i]!.lastHit}`); return; }
   }
 }
-function targetStatusLine(): string {
+function targetReport(): Array<{ down: boolean; cause: string; energyJ: Record<string, number> }> {
   if (targetBase.length === 0) measureTargets(); // pierwszy odczyt po zbudowaniu świata (przed trafieniami)
-  const ts = TARGETS();
-  let down = 0;
-  const parts = ts.map((t, i) => {
+  return TARGETS().map((t, i) => {
     const integrity = new Map(MANNEQUIN_REGIONS.map((r) => [r.id, regionSolid(t, r) / (targetBase[i]?.get(r.id) ?? 1)]));
     const st = targetStates[i]!.status(integrity);
-    if (st.down) down++;
-    return `${i + 1}:${st.down ? "X " + st.cause : "ok"}`;
+    return { down: st.down, cause: st.cause ?? "", energyJ: Object.fromEntries(targetStates[i]!.energy) };
   });
+}
+function targetStatusLine(): string {
+  const rep = targetReport();
+  const down = rep.filter((r) => r.down).length;
+  const parts = rep.map((r, i) => `${i + 1}:${r.down ? "X " + r.cause : "ok"}`);
   const last = targetStates.map((s) => s.lastHit).filter(Boolean).pop();
-  return `cele: powalone ${down}/${ts.length}  ${parts.join("  ")}${last ? "  ostatnie: " + last : ""}`;
+  return `cele: powalone ${down}/${rep.length}  ${parts.join("  ")}${last ? "  ostatnie: " + last : ""}`;
 }
 
 // Stoisko STOS (P): 40 cegieł sypie się partiami z 2 m na jedno miejsce; ciała ponad limit są wtapiane/rozsypywane, a koszt solvera
@@ -918,7 +997,7 @@ const beams = new BeamSystem(() => field, materials, fragments, {
       chunks.markBounds(r.bounds);
       if (r.kind === "fragment") fragments.add(r.fragment);
     }
-    const m = materials.get(materialIdFromIndex(materialIdx));
+    const m = matByIdx(materialIdx);
     debris.burst(new THREE.Vector3(at.x, at.y, at.z), new THREE.Vector3(0, 1, 0), debrisSpec(m?.fracture), colorOf(materialIdx), 600);
   },
 });
@@ -982,13 +1061,13 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
       else { sb.k0 = bounds.k0 + lo; sb.k1 = bounds.k0 + hi; }
       // Słabe pozostałości (cienkie strzępy i mostki) kruszą się; kawałek, który na nich wisiał, traci podparcie.
       const crumbled = crumbleThin(field, sb, 3, undefined, (mi) => {
-        const fr = materials.get(materialIdFromIndex(mi))?.fracture;
+        const fr = matByIdx(mi)?.fracture;
         return fr === "crumble" || fr === "powder";
       });
       if (crumbled) {
         visibleChange("kruszenie cienkich resztek", `${crumbled.removed} węzłów`);
         chunks.markBounds(crumbled.bounds);
-        const m = materials.get(materialIdFromIndex(crumbled.materialIdx));
+        const m = matByIdx(crumbled.materialIdx);
         debris.burst(new THREE.Vector3(crumbled.center.x, crumbled.center.y, crumbled.center.z), new THREE.Vector3(-e.dir.x, -e.dir.y, -e.dir.z), debrisSpec(m?.fracture), colorOf(crumbled.materialIdx), Math.min(3000, crumbled.removed * 25));
         const cc = dustCloud(crumbled.removed * field.cell ** 3 * powderFraction(m?.fracture));
         if (cc.puffs > 0) {
@@ -1041,6 +1120,41 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
   };
   crumbleStage();
 }
+/** Generator wykonywany w plastrach: każdy plaster to osobna porcja w kolejce `work` (na jej początku), więc mieści się w budżecie klatki; na końcu `done(wynik)`. */
+const GEN_SLICE_MS = 4;
+// Generatory modyfikujące lub skanujące pole idą po jednym naraz (kolejka FIFO): dwa wycinania w toku mogłyby objąć te same węzły
+// (podwojona masa), a skanowanie wiszących brył w trakcie wycinania widziałoby pole w połowie zmienione.
+const genQueue: Array<() => void> = [];
+let genBusy = false;
+function stepGen<T>(gen: Generator<void, T, void>, done: (r: T) => void): void {
+  const finish = (): void => {
+    genBusy = false;
+    const next = genQueue.shift();
+    if (next) next();
+  };
+  const run = (): void => {
+    const t0 = performance.now();
+    let r = gen.next();
+    while (!r.done && performance.now() - t0 < GEN_SLICE_MS) r = gen.next();
+    if (r.done) { done(r.value); finish(); } else work.unshift(run);
+  };
+  const start = (): void => { genBusy = true; run(); };
+  if (genBusy) genQueue.push(start); else start();
+}
+/** Porcja pracy z kolejki następstw: gdy trwa dłużej niż próg, zapisujemy ją (okruszek w logu, `window.__slowItems`) razem z początkiem kodu, żeby wiedzieć, która porcja przekracza budżet. */
+const SLOW_ITEM_MS = 12;
+const slowItems: Array<{ kind: string; ms: number; src: string; left: number }> = [];
+function timedItem(kind: string, fn: () => void): void {
+  const t0 = performance.now();
+  guard(kind, fn);
+  const ms = performance.now() - t0;
+  if (ms < SLOW_ITEM_MS) return;
+  const src = fn.toString().replace(/\s+/g, " ").slice(0, 110);
+  note(`porcja „${kind}” ${ms.toFixed(0)} ms (w kolejce ${work.length}/${spawnQueue.length}): ${src}`);
+  slowItems.push({ kind, ms: +ms.toFixed(1), src, left: work.length });
+  if (slowItems.length > 60) slowItems.shift();
+}
+(window as unknown as Record<string, unknown>).__slowItems = slowItems;
 /** Etapy następstw wybuchu: jeden na klatkę (kruszenie, szukanie oderwanych), żeby nie sumowały się w jedną długą klatkę. */
 const work: Array<() => void> = [];
 /** Oderwane kawałki czekające na utworzenie (znaczenie chunków + ciało razem), w budżecie czasu na klatkę. */
@@ -1086,6 +1200,50 @@ function queueOverload(e: OverloadJob["e"] & { hit: { point: { x: number; y: num
   overloadQueue.push({ due: performance.now() + OVERLOAD_DELAY_MS, b, e });
   if (overloadQueue.length > OVERLOAD_MAX_QUEUE) overloadQueue.shift();
 }
+
+// Ogień (world/fire.ts): źródła ognia o temperaturze ISO 834, przewodzenie ciepła w polu, zwęglanie drewna; wytrzymałość spada z temperaturą w `scanSections`.
+let fire = new FireField(field, materials);
+fire.timeScale = 60; // 1 s gry = 1 min pożaru (rzeczywisty pożar trwa dla gry zbyt długo); suwak w devtools
+const FIRE_STEP_S = 2, FIRE_OVERLOAD_EVERY_S = 6; // krok ognia co 2 s gry (przy skali 60: 2 min pożaru), analiza nośności co 6 s
+let fireAcc = 0, fireOverloadAcc = 0, fireBusy = false;
+function igniteAtCrosshair(): void {
+  const o = camera.position, d = new THREE.Vector3();
+  camera.getWorldDirection(d);
+  const h = world.raycast({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, 80);
+  if (!h) { note("OGIEŃ: celownik nie trafia w nic"); return; }
+  // Źródło: kula 0,6 m przed trafioną powierzchnią (gazy pożaru obmywają ją od strony strzelającego; sięga 5 cm za nią, nie za cienką ścianę).
+  fire.ignite(h.point.x - d.x * 0.55, h.point.y - d.y * 0.55, h.point.z - d.z * 0.55, 0.6);
+  note(`OGIEŃ: zapłon w (${h.point.x.toFixed(1)}; ${h.point.y.toFixed(1)}; ${h.point.z.toFixed(1)}), źródeł ${fire.sources.length}`);
+}
+function stepFire(dt: number): void {
+  if (fire.sources.length === 0 && (field.heat?.size ?? 0) === 0) return;
+  fireAcc += dt;
+  if (fireAcc < FIRE_STEP_S || fireBusy) return;
+  const step = fireAcc; fireAcc = 0;
+  fireBusy = true;
+  const f0 = field, fire0 = fire;
+  // Krok w plastrach (generator, jak inne następstwa): setki tysięcy węzłów nie mieszczą się w jednej klatce.
+  stepGen(fire0.stepGen(step), (burned) => {
+    fireBusy = false;
+    if (field !== f0 || fire !== fire0) return;
+    const c = field.cell;
+    if (burned) chunks.markBounds(burned); // zwęglone węzły zmieniają kolor
+    fireOverloadAcc += step;
+    if (fireOverloadAcc >= FIRE_OVERLOAD_EVERY_S && field.heat && field.heat.size > 0) {
+      fireOverloadAcc = 0;
+      let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
+      for (const q of field.heat.keys()) {
+        const i = q % field.nx, j = Math.floor(q / field.nx) % field.ny, k = Math.floor(q / (field.nx * field.ny));
+        if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j; if (k < k0) k0 = k; if (k > k1) k1 = k;
+      }
+      if (i0 <= i1) {
+        const w = { i0, j0, k0, i1, j1, k1 };
+        const center = { x: ((i0 + i1) / 2) * c, y: ((j0 + j1) / 2) * c, z: ((k0 + k1) / 2) * c };
+        queueOverload({ dir: { x: 0, y: -1, z: 0 }, result: { energyDeposited: 0 }, hit: { point: center } } as OverloadJob["e"] & { hit: { point: { x: number; y: number; z: number } } }, w, 2);
+      }
+    }
+  });
+}
 /** Analiza nośności w toku: generator w plastrach (duża konstrukcja to 50–200 ms naraz), po jednym zadaniu z kolejki. */
 let activeOverload: { job: OverloadJob; gen: ReturnType<typeof detachOverloadedGen>; spentMs: number } | null = null;
 const OVERLOAD_BUDGET_MS = 3;
@@ -1118,7 +1276,7 @@ function processOverload(): void {
 
 // Kawałek wiszący na wąskim przekroju: ruchome ciało na zawiasie; zachowanie wg materiału (`joint` w data/materials.json).
 function hingeFragment(frag: Parameters<typeof fragments.add>[0], neck: NonNullable<Extract<ReturnType<typeof detachFloating>[number], { kind: "fragment" }>["neck"]>): void {
-  const mat = materials.get(materialIdFromIndex(neck.materialIdx));
+  const mat = matByIdx(neck.materialIdx);
   const joint = mat?.joint ?? { mode: "brittle" as const, omega: 50 };
   const holdMPa = mat?.holdMPa ?? 0.3;
   const pv = neck.center;
@@ -1143,7 +1301,7 @@ function hingeFragment(frag: Parameters<typeof fragments.add>[0], neck: NonNulla
   });
 }
 fragments.onJointBreak = (at, materialIdx) => {
-  const m = materials.get(materialIdFromIndex(materialIdx));
+  const m = matByIdx(materialIdx);
   debris.burst(at.clone(), new THREE.Vector3(0, 1, 0), debrisSpec(m?.fracture), colorOf(materialIdx), 200);
 };
 
@@ -1151,6 +1309,7 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
   // Najbliżej środka najpierw: kawałki pojawiają się od miejsca wybuchu (przy kolejce bez kolejki kolejność nie ma znaczenia).
   const ordered = queued ? [...results].sort((a, b) => dist2(a.bounds, results) - dist2(b.bounds, results)) : results;
   for (const r of ordered) {
+    if (r.kind === "dust" && r.points === 0) continue; // wszystko zniknęło, zanim doszło do wycięcia (wybuch lub inne wycinanie w międzyczasie)
     const task = (): void => {
       visibleChange(r.kind === "fragment" ? (r.neck ? "odrywanie: kawałek na zawiasie" : "odrywanie: swobodny kawałek") : "odrywanie: pył", r.kind === "fragment" ? `${r.fragment.mass.toFixed(1)} kg${e.blast ? " (wybuch)" : ""}` : `${r.points} węzłów`);
       chunks.markBounds(r.bounds);
@@ -1160,14 +1319,16 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
         if (e.blast) {
           // Wybuch: pęd od fali tym samym wzorem co dla ciał w jej zasięgu (zależy od masy, przekroju i odległości od ładunku).
           const c = new THREE.Vector3(e.blast.center.x, e.blast.center.y, e.blast.center.z);
+          const tA = performance.now();
           fragments.addFromBlast(r.fragment, c, e.blast.energyJ, (a, b, self) => blastShield(a, b, e.blast!.energyJ, self));
+          if (performance.now() - tA > 8) note(`kawałek z wybuchu (${r.fragment.mass.toFixed(1)} kg, pole ${r.fragment.field.nx}×${r.fragment.field.ny}×${r.fragment.field.nz}): addFromBlast ${(performance.now() - tA).toFixed(0)} ms`);
         } else {
           // Kawałek dostaje część pędu pocisku (niewiele: pocisk jest lekki), ograniczoną do kilku m/s.
           const speed = Math.min(1.5, Math.sqrt((2 * 0.08 * e.result.energyDeposited) / r.fragment.mass));
           fragments.add(r.fragment, new THREE.Vector3(e.dir.x, e.dir.y, e.dir.z).multiplyScalar(speed));
         }
       } else {
-        const m = materials.get(materialIdFromIndex(r.materialIdx));
+        const m = matByIdx(r.materialIdx);
         const at = new THREE.Vector3(r.center.x, r.center.y, r.center.z);
         debris.burst(at, new THREE.Vector3(0, 1, 0), debrisSpec(m?.fracture), colorOf(r.materialIdx), 300);
         // Szkło rozsypane na drobnicę (hartowane): kostki zostają leżeć na ziemi, a nie znikają jak pył.
@@ -1297,10 +1458,10 @@ function frame(now: number): void {
   do {
     const stage = work.shift();
     if (!stage) break;
-    guard("etap następstw", stage);
+    timedItem("etap następstw", stage);
   } while (work.length > 0 && performance.now() - tw < (work.length > WORK_BACKLOG ? WORK_BUDGET_BACKLOG_MS : WORK_BUDGET_MS));
   const ts = performance.now();
-  while (spawnQueue.length > 0 && performance.now() - ts < SPAWN_BUDGET_MS) guard("tworzenie kawałka", spawnQueue.shift()!);
+  while (spawnQueue.length > 0 && performance.now() - ts < SPAWN_BUDGET_MS) timedItem("tworzenie kawałka", spawnQueue.shift()!);
   // Pociski wbite w materiał, który zniknął, spadają. Materiał znika też później (kruszenie, odrywanie, przeciążenia), poza
   // klatką trafienia, więc oprócz klatek ze zmianą sprawdzamy podparcie okresowo (tanie: pocisków w ścianach jest niewiele).
   if (dirtyFrame || performance.now() - lastSupportCheck > SUPPORT_CHECK_MS) {
@@ -1318,6 +1479,7 @@ function frame(now: number): void {
       if (lastRebuild.chunks > 0) visibleChange("siatka chunków", `${lastRebuild.chunks} chunków w ${lastRebuild.ms.toFixed(0)} ms, czeka ${chunks.pending}`);
     });
   }
+  guard("ogień", () => stepFire(sdt));
   guard("odłamki", () => debris.update(sdt));
   guard("eksplozje", () => explosions.update(sdt));
   guard("pył i dym", () => dust.update(sdt));
@@ -1370,7 +1532,7 @@ function debugStats(): string[] {
     `FPS ${fps.toFixed(0)}  najgorsza klatka (2 s) ${dt.toFixed(1)} ms  budżet 120 Hz = 8.3 ms`,
     `render() ${renderMs.toFixed(1)} ms (CPU)  cienie co ${SHADOW_MIN_INTERVAL_MS} ms najczęściej`,
     `wywołania rysowania ${lastRender.calls}  trójkąty na ekranie ${lastRender.triangles.toLocaleString()}  w chunkach ${chunks.triangles.toLocaleString()}`,
-    `geometrie ${info.memory.geometries}  tekstury ${info.memory.textures}  chunków w budowie ${chunks.pending}`,
+    `geometrie ${info.memory.geometries}  tekstury ${info.memory.textures}  chunków w budowie ${chunks.pending}${chunks.usesWorkers ? ` (workery: ${chunks.workerJobs} siatek, śr. ${(chunks.workerMs / Math.max(1, chunks.workerJobs)).toFixed(1)} ms)` : ""}`,
     `symulacja strzału ${lastSim.toFixed(1)} ms  przebudowa ${lastRebuild.chunks} chunków / ${lastRebuild.ms.toFixed(1)} ms  pełna ${buildMs.toFixed(0)} ms`,
     `analiza nośności ${lastDetachMs.toFixed(1)} ms  kolejka ${overloadQueue.length}  pole ${field.nx}×${field.ny}×${field.nz} (${(field.nx * field.ny * field.nz / 1e6).toFixed(1)} mln komórek, komórka ${(field.cell * 100).toFixed(1)} cm)`,
     `pociski w locie ${projectiles.active}, wbite ${projectiles.restingCount} (w ciałach ${projectiles.embedded}), odłamki ${debris.count}, ciała ${fragments.count}, strzały ${shots}`,
@@ -1427,4 +1589,66 @@ setSnapshot(() => ({
 requestAnimationFrame(frame);
 
 // Do debugowania z konsoli / automatyzacji.
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const countSolid = (p: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }): number => {
+  let n = 0;
+  for (let k = p.k0; k < p.k1; k++) for (let j = p.j0; j < p.j1; j++) for (let i = p.i0; i < p.i1; i++) if (field.density[field.idx(i, j, k)]! >= ISO) n++;
+  return n;
+};
+let glassBase: number[] = [];
+const e2eApi: E2EApi = {
+  async shoot(o, y, p, ammoId) {
+    const idx = AMMO.findIndex((a) => a.id === ammoId);
+    if (idx < 0) throw new Error(`nieznana amunicja ${ammoId}`);
+    camera.position.set(o.x, o.y, o.z); yaw = y; pitch = p; ammoIdx = idx;
+    shoot();
+    const impacts = lastImpacts;
+    await sleep(1500); // pocisk leci w zwolnionym tempie; zniszczenia i trafienia w cele dzieją się przy dolocie
+    return impacts;
+  },
+  sleep,
+  resetTargets,
+  targets: targetReport,
+  resetGlass() { for (const b of rebuildGlassPanes(field)) chunks.markBounds(b); glassBase = glassPanes().map(countSolid); },
+  glass(i) {
+    const pane = glassPanes()[i]!;
+    if (glassBase.length === 0) glassBase = glassPanes().map(countSolid);
+    const c = field.cell;
+    return { center: { x: ((pane.i0 + pane.i1) / 2) * c, y: ((pane.j0 + pane.j1) / 2) * c, z: pane.k0 * c }, solid: countSolid(pane) / Math.max(1, glassBase[i]!) };
+  },
+  airBlast(x, y, z, energyJ) { queueAirBlast(new THREE.Vector3(x, y, z), energyJ); },
+  surfaceZ(x, y) {
+    const c = field.cell, i = Math.round(x / c), j = Math.round(y / c);
+    for (let k = 0; k < field.nz; k++) if (field.density[field.idx(i, j, k)]! >= ISO && field.material[field.idx(i, j, k)] !== 0 && k * c > 0.5) return k * c;
+    return -1;
+  },
+  ignite: (x, y, z, r) => fire.ignite(x, y, z, r),
+  advanceFire(seconds) {
+    const ts = fire.timeScale;
+    fire.timeScale = 1;
+    for (let t = 0; t < seconds; t += 10) fire.step(Math.min(10, seconds - t));
+    fire.timeScale = ts;
+    let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
+    for (const q of field.heat?.keys() ?? []) { const i = q % field.nx, j = Math.floor(q / field.nx) % field.ny, k = Math.floor(q / (field.nx * field.ny)); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); k0 = Math.min(k0, k); k1 = Math.max(k1, k); }
+    if (i0 <= i1) chunks.markBounds({ i0, j0, k0, i1, j1, k1 }); // przebarwienie zwęglonych węzłów
+  },
+  tempAt: (x, y, z) => fire.temperature(field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))),
+  materialAt: (x, y, z) => { const m = field.material[field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))]!; return m ? materialIdFromIndex(m) : "air"; },
+  clearFire() { fire.extinguish(); field.heat?.clear(); },
+  errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
+};
+/** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */
+(window as unknown as Record<string, unknown>).__e2e = {
+  api: e2eApi,
+  /** Diagnostyka: bieżący układ ognia (pomiar czasu plastrów w konsoli). */
+  fire: () => fire,
+  /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */
+  meshStats: () => ({ pending: chunks.pending, workers: chunks.usesWorkers, jobs: chunks.workerJobs, avgMs: chunks.workerMs / Math.max(1, chunks.workerJobs), triangles: chunks.triangles }),
+  run: async (filter?: string) => {
+    const res = await runScenarios(e2eApi, filter);
+    (window as unknown as Record<string, unknown>).__e2eResults = res;
+    note(`E2E: ${res.filter((r) => r.pass).length}/${res.length} zaliczonych`);
+    return res;
+  },
+};
 (window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; } };

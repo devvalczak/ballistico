@@ -57,6 +57,37 @@ export function materialIdFromIndex(idx: number): string {
   if (!m) throw new Error(`Unknown material index: ${idx}`);
   return m.id;
 }
+/**
+ * Rzadka tablica bajtów indeksowana węzłem pola: strony po 64 Ki węzłów alokowane przy pierwszym zapisie wartości niezerowej
+ * (odczyt z nieistniejącej strony daje 0). Pełna tablica miała tyle bajtów co pole (136 MB na scenie poligonu); uszkodzenia
+ * (okolice trafień) i słoje (tylko drewno i sklejka) zajmują niewielki ułamek pola.
+ */
+export class ByteStore {
+  private static readonly SHIFT = 16;
+  private static readonly MASK = (1 << 16) - 1;
+  private pages: Array<Uint8Array | undefined> = [];
+  private count = 0;
+  get(n: number): number {
+    const p = this.pages[n >>> ByteStore.SHIFT];
+    return p === undefined ? 0 : p[n & ByteStore.MASK]!;
+  }
+  set(n: number, v: number): void {
+    const key = n >>> ByteStore.SHIFT;
+    let p = this.pages[key];
+    if (p === undefined) {
+      if (v === 0) return; // zerowanie nieistniejącej strony nic nie zmienia
+      p = new Uint8Array(1 << ByteStore.SHIFT);
+      this.pages[key] = p;
+      this.count++;
+    }
+    p[n & ByteStore.MASK] = v;
+  }
+  /** Liczba zaalokowanych stron (diagnostyka pamięci). */
+  get pageCount(): number { return this.count; }
+}
+/** Uszkodzenia węzłów (0..255): `ByteStore`. */
+export const DamageStore = ByteStore;
+export type DamageStore = ByteStore;
 
 /**
  * Pole gęstości na regularnej siatce punktów. Punkt (i,j,k) leży w świecie w
@@ -67,12 +98,17 @@ export class DensityField {
   readonly density: Float32Array;
   readonly material: Uint8Array;
   /** Kierunek słojów per punkt (patrz Grain). */
-  readonly grain: Uint8Array;
+  readonly grain: ByteStore;
   /**
    * Uszkodzenie materiału (0..255 ↔ 0..1): pęknięcia po wybuchu, które nie usunęły materiału, ale obniżają jego wytrzymałość
    * w analizie nośności (`structure.ts`) i przyciemniają siatkę. Tworzone leniwie (większość pól nigdy go nie ma).
    */
-  damage: Uint8Array | null = null;
+  damage: DamageStore | null = null;
+  /**
+   * Temperatura węzłów gorętszych niż otoczenie (°C, rzadka mapa: indeks węzła → temperatura), prowadzona przez `FireField` (`world/fire.ts`).
+   * Brak wpisu = temperatura otoczenia. Obniża wytrzymałość w analizie nośności (`structure.ts`, tabele `Material.fire`).
+   */
+  heat: Map<number, number> | null = null;
 
   constructor(
     readonly nx: number,
@@ -82,20 +118,20 @@ export class DensityField {
   ) {
     this.density = new Float32Array(nx * ny * nz);
     this.material = new Uint8Array(nx * ny * nz);
-    this.grain = new Uint8Array(nx * ny * nz);
+    this.grain = new ByteStore();
   }
 
   /** Uszkodzenie węzła n (0..1). */
   getDamage(n: number): number {
-    return this.damage ? this.damage[n]! / 255 : 0;
+    return this.damage ? this.damage.get(n) / 255 : 0;
   }
 
   /** Zwiększa uszkodzenie węzła do co najmniej `d` (0..1); nigdy go nie zmniejsza. */
   raiseDamage(n: number, d: number): void {
     const v = Math.min(255, Math.round(d * 255));
     if (v <= 0) return;
-    if (!this.damage) this.damage = new Uint8Array(this.density.length);
-    if (v > this.damage[n]!) this.damage[n] = v;
+    if (!this.damage) this.damage = new DamageStore();
+    if (v > this.damage.get(n)) this.damage.set(n, v);
   }
 
   idx(i: number, j: number, k: number): number {
@@ -123,7 +159,7 @@ export class DensityField {
           const n = this.idx(i, j, k);
           this.density[n] = 1;
           this.material[n] = m;
-          this.grain[n] = grain;
+          this.grain.set(n, grain);
         }
   }
 
@@ -176,7 +212,7 @@ export class DensityField {
     const i = Math.round(x / c);
     const j = Math.round(y / c);
     const k = Math.round(z / c);
-    return (this.inRange(i, j, k) ? this.grain[this.idx(i, j, k)]! : 0) as Grain;
+    return (this.inRange(i, j, k) ? this.grain.get(this.idx(i, j, k)) : 0) as Grain;
   }
 
   /** Materiał najbliższego punktu siatki (0 gdy pusto). */
@@ -305,7 +341,7 @@ export class DensityField {
           if (t >= 1) {
             nd[o] = this.density[n]!;
             nm[o] = this.material[n]!;
-            ng[o] = this.grain[n]!;
+            ng[o] = this.grain.get(n);
             continue;
           }
           const w = (1 - t * t) ** 2;
@@ -315,7 +351,7 @@ export class DensityField {
           const v = this.sample(sx, sy, sz);
           nd[o] = v;
           nm[o] = this.material[n]!;
-          ng[o] = this.grain[n]!;
+          ng[o] = this.grain.get(n);
           if (v >= ISO) {
             // Materiał z najbliższego węzła; gdy ten jest pusty (interpolacja przy krawędzi), z najgęstszego z 8 węzłów wokół
             // próbki. Punkt pełny bez materiału (indeks 0) łamał każdy kod, który tłumaczy indeks na nazwę (np. kruszenie).
@@ -332,7 +368,7 @@ export class DensityField {
                     if (mm !== 0 && dd > best) {
                       best = dd;
                       m = mm;
-                      gr = this.inRange(bi + di, bj + dj, bk + dk) ? (this.grain[this.idx(bi + di, bj + dj, bk + dk)]! as Grain) : 0;
+                      gr = this.inRange(bi + di, bj + dj, bk + dk) ? (this.grain.get(this.idx(bi + di, bj + dj, bk + dk)) as Grain) : 0;
                     }
                   }
             }
@@ -350,7 +386,7 @@ export class DensityField {
           const n = this.idx(i, j, k);
           this.density[n] = nd[o]!;
           this.material[n] = nm[o]!;
-          this.grain[n] = ng[o]!;
+          this.grain.set(n, ng[o]!);
         }
     return changed ? { i0, j0, k0, i1, j1, k1 } : null;
   }
@@ -420,8 +456,8 @@ export class DensityField {
           const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2));
           if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) > r) continue;
           if (!cohesive) this.density[n] = cracked;
-          if (!this.damage) this.damage = new Uint8Array(this.density.length);
-          this.damage[n] = 255;
+          if (!this.damage) this.damage = new DamageStore();
+          this.damage.set(n, 255);
           changed = true;
         }
     return changed ? { i0: i0 - 1, j0: j0 - 1, k0: k0 - 1, i1: i1 + 1, j1: j1 + 1, k1: k1 + 1 } : null;

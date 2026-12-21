@@ -11,4 +11,5 @@ export * from "./section";
 export * from "./connection";
 export * from "./extremes";
 export * from "./weapon";
+export * from "./pellets";
 export * from "./targets";

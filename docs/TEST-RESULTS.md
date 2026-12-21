@@ -1,0 +1,178 @@
+# Wyniki testów w grze
+
+Sesja 2026-12-21, Chrome (Claude in Chrome), `npm run dev` na porcie 5174 (5173 był zajęty). Plan: docs/TEST-PLAN.md.
+
+## 0. Przygotowanie
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Start gry, `window.__crashes` puste | 0 zgłoszeń | 12 po ~8 s, potem 14: 8 × `slow`, 6 × `frame`, 0 × `error`/`hang`/`extreme`/`late` | odchyłka |
+| Rozruch (budowa 2013 chunków) | klatki ≤ 50 ms | przebudowa chunków 57–70 ms, render 172 ms, klatka 272 ms, FPS 12 | odchyłka (tylko rozruch) |
+| Po zakończeniu budowy chunków | najgorsza klatka ≤ 8,3 ms (120 Hz) | FPS 60 (limit karty), najgorsza klatka 17,5 ms, `render()` 2,3 ms CPU, 709 wywołań rysowania, 264 632 trójkątów | odchyłka: 17,5 ms > 8,3 ms |
+| Sterta JS po starcie | < 1500 MB | 1096 MB tuż po starcie, 1195 MB po ok. 30 s (limit przeglądarki 4192 MB) | OK, ale rośnie ~100 MB w 30 s w bezruchu: do sprawdzenia |
+| Pole sceny | 1800×144×526 | 1800×144×526 (136,3 mln komórek, 2,5 cm) | OK |
+
+Uwagi:
+- Zgłoszenia z rozruchu to zacięcia przy pierwszej przebudowie chunków i renderze; nie ma wyjątków.
+- `logs/` zawiera 1003 pliki z wcześniejszych sesji; od tej sesji 14 nowych (`crash-2026-12-21T18-27-*`).
+- Nie zmierzono jeszcze, czy 17,5 ms to stan ustalony, czy kolejny skok; wymaga pomiaru w dłuższym oknie.
+
+## 1. Balistyka: penetracja (częściowo)
+
+Metoda: strzał z konsoli (`__game.setAmmo/shoot`, kamera 1,5 m przed ścianą, y = 1,6 m, prostopadle), po 1,8 s profil gęstości wzdłuż osi strzału (`field.sample`, krok 1,25 cm, próg 0,5). Głębokość = odległość od pierwotnej powierzchni (z = 3,49 m) do pierwszej komórki stałej. Dokładność ok. ±1,3 cm, a `sample` jest wygładzone, więc to oszacowanie, nie pomiar.
+
+| Punkt | Oczekiwane [L] | Zmierzone | Wynik |
+|---|---|---|---|
+| Beton 30 cm, 9 mm | ≈ 1,0 cm | ≈ 2,5 cm (HUD: stop) | odchyłka (+1,5 cm; w granicach rozdzielczości pomiaru ×2) |
+| Beton 30 cm, 5.56 | ≈ 5,5 cm | ≈ 5,0 cm (stop) | OK (−9%) |
+| Beton 30 cm, 7.62 | ≈ 7 cm | ≈ 6,2 cm (stop) | OK (−11%) |
+| Cegła 20 cm, 9 mm | ≈ 3,9 cm | krater z przodu ≈ 5 cm, z tyłu ubytek ≈ 1,3 cm (stop) | odchyłka (+1,1 cm) |
+| Cegła 20 cm, 5.56 | ≈ 14,8 cm | HUD: „stop (0 J)”, ale oś strzału pusta na całej grubości 20 cm | **niejasne**: sprzeczność HUD vs pole |
+| Cegła 20 cm, 7.62 | ≈ 17,1 cm | jak wyżej | **niejasne** |
+| Drewno 10 cm, 5.56 / 7.62 | przebija | „penetrate”, 5.56 zostaje 1014 J | OK |
+| Drewno 10 cm, 9 mm | ≈ 10,8 cm (granica) | „penetrate”, zostaje 28 J, potem stop w gruncie 52 cm | OK (granica) |
+| Stal 5 cm | brak wartości w planie | wszystkie trzy: stop (0 J) | brak odniesienia |
+
+Wizualnie [W]: na froncie betonu, cegły i drewna widać małe, ciemne otwory (po 3 na ścianę), bez „kwadratowych” kraterów. Tyłu cegły nie dało się ocenić (cień, zbyt ciemno).
+
+Do wyjaśnienia (cegła 5.56 i 7.62): albo odprysk od tyłu (`world/blast.ts` / model odprysku) łączy krater z tyłu z kanałem i oś jest pusta mimo „stop”, albo pomiar jest zawyżony wygładzeniem `sample`. Do sprawdzenia: zrzut stanu (`inspectSolid`) lub profil `tools/penresist.ts` dla cegły.
+
+Dalsze punkty bloku 1:
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Worki z piaskiem, 5.56 | ≈ 43 cm | 38 cm (płótno 2 + piasek 17 + płótno 2 + piasek 15 + płótno 2), zatrzymany | OK (−12%) |
+| Worki z piaskiem, 7.62 | ≈ 52 cm | 39 cm, zatrzymany z 79 J zapasu w ostatniej warstwie | odchyłka −25% (mur worków ma tylko ok. 39 cm) |
+| Worki z piaskiem, 9 mm | ≈ 22 cm | zatrzymany w pierwszej warstwie („fabric 40 cm”) | OK (zatrzymany) |
+| Cegła pod 45°, 5.56 / 7.62 / 9 mm | 5.56 nie przebija | wszystkie: „brick 28 cm → stop” (droga 20 cm / cos 45° = 28 cm) | OK; rykoszetu nie było (kąt ślizgowy 45° > 8° w modelu) |
+| Rykoszet, beton, 80°, 75°, 65° od normalnej | brak rykoszetu przy małym kącie ślizgowym > 10° | stop za każdym razem | zgodne z parametrem `ricochetAngleDeg` = 10° (patrz uwaga) |
+| Rykoszet, beton, 86° od normalnej | możliwy | 1 z 4 strzałów (5.56) rykoszet, 350 J po; reszta stop | zgodne z modelem (p = 1 − kąt/10°), próba za mała na statystykę |
+| PG-7 (HEAT) na cegle 20 cm | strumień przebija | `tools/jet.ts`: przebija cegłę 20 cm, beton 30 cm, drewno, stal 5 cm, potem jeszcze grunt 50 cm; w grze po trafieniu: ciemny krater, w środku mały otwór | OK (głębokość graniczna 1,3 m cegły nie była mierzona) |
+| Wygląd kratera HEAT [W] | okrągły | środek krateru nieregularny, ale ciemna otoczka (zadymienie/uszkodzenia) ma schodkowy, kwadratowy zarys o skoku ok. 5 cm | do oceny użytkownika; zarys kwadratowy |
+| Śrut/slug 12 ga < 20 ms | < 20 ms | nie strzelano; „symulacja strzału” w HUD dla innych kalibrów 0,1–0,8 ms | brak pomiaru dla slug |
+
+## 2. Wybuchy i fala (częściowo, bez oceny wyglądu)
+
+Pociski z konsoli: RPG-7 OG-7V (HE-Frag) w lewą ścianę domku z 6 m, po przeładowaniu sceny RPG-7 TBG-7V (termobaryczny) z 8 m.
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Najgorsza klatka po wybuchu w domek | ≤ 9 ms, brak `late` > 0,2 s | HE-Frag: 157 ms (etap następstw), 65 ms (fala: panele); TBG-7V: 359 ms (rAF), `ciała sztywne` 294 ms, `frame` 150 ms | **błąd** (B2) |
+| `late` po wybuchu | brak > 0,2 s | HE-Frag: 0,32–1,68 s; TBG-7V: 0,71–3,95 s (poza tym kilka zgłoszeń 18–47 s, patrz B8) | **błąd** (B2) |
+| Brak wiszących brył 2,5 s po wybuchu | 0 węzłów | HE-Frag: 457 węzłów w 6 składowych przy x ≈ 28,4 m (5 cienkich płatów po 77–108 węzłów, na wysokościach 1,2–1,5 m); TBG-7V: 1600 i 1665 węzłów, audyt „17 brył, 110 węzłów” po 0,81 s | **błąd** (B3) |
+| Prędkość ciał po wybuchu | brak nierealnych wartości | ciało swobodne 2,7 kg: v = (33; 40; 17) m/s, ω = 648 rad/s (limit `extreme` 646) | **błąd** (B4) |
+| Pamięć po wybuchach | < 1500 MB | 1421 MB po HE-Frag, 1617 MB po TBG-7V | **błąd** (B1) |
+| Progi fali dla szyb i ścian (kPa), TBG-7V zasięg i krater, połączenia dachu, pył i dym [W] | patrz plan | nie sprawdzono w grze; testy `tests/airload.test.ts` (14) przechodzą | brak weryfikacji w grze |
+
+## 3. Nośność (liczby z `tools/loadstands.ts`, ten sam kod co w grze)
+
+| Stoisko / punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Ściskanie: drewno 0,5 m | ok. 0,11–0,14 | 0,13 | OK |
+| Ściskanie: PVC 2,2 m | ratio ≈ 1,5, `buckle` | 1,47 `buckle` | OK |
+| Ściskanie: beton / wełna | trzyma / ≈ 30× | 0,04 / 33,6× | OK |
+| Zginanie 2 podpory: drewno płasko / na krawędzi | ≈ 1,2 / 0,23 | 1,19 / 0,23 | OK |
+| Zginanie: beton / stal | ≈ 3,5× / trzyma | 3,55 / 0,03 | OK |
+| Wsporniki: drewno wzdłuż / w poprzek / beton | 0,43 / 6× / ≈ 2× | 0,43 / 6,09 / 1,94 | OK |
+| Rozciąganie i styki: drewno, PVC | ≈ 9 / 4,4 | 8,88 / 4,44 | OK |
+| Plastyczność stali: 2,6 t / 1,25 t | załamanie / przegub | 3,20 / 1,58; `loadstands-detach`: odpadają oba kawałki | OK (kąt zgięcia 0,5 rad i ruch w grze nie oglądane) |
+| Stoiska stoją nieruchomo po „PRESETY: ustaw ponownie” | nic nie odpada | po resecie i „NOŚNOŚĆ: przelicz” 3 zgłoszenia `late` (z odpadania kawałków po przeliczeniu), bez `error` | częściowo (patrz B8) |
+
+Testy: `npm run typecheck` czysto, `npm test` 295 z 295 (37 plików).
+
+## 4. Presety (strzały z konsoli)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Szyba pancerna, pakiet szkło/PC/szkło/PC, 5.56 | zatrzymuje | przebija wszystkie 4 warstwy (po pakiecie zostaje 502 J z ok. 1750 J), potem 30 cm gruntu z 7 J | **błąd** (B6) |
+| Szyba pancerna, pakiet, 7.62 | – | po pakiecie 1217 J, po 30 cm gruntu 56 J | do kalibracji (B6) |
+| Szyba pojedyncza / klejona 3 cm, 9 mm | – | przechodzi z ≈ 400 J (z ≈ 520 J) | informacyjnie |
+| Drzwi stalowe (2 × blacha 1 mm + wełna), 5.56 / 7.62 | blacha przebita | przebita, zostaje 1488 / 2994 J | OK; rygiel i zawiasy nie testowane |
+| Samochód 5.56 / worki 7.62 | – | blok silnika (blacha 12 cm) przebity 5.56, 922 J po PVC; worki 7.62 zatrzymują się w 5. warstwie | informacyjnie |
+| Belka zbrojona, nadproże, strop, komin, ściana szkieletowa | patrz plan | nie sprawdzono | brak weryfikacji |
+
+## 5. Stare stoiska
+
+| Punkt | Wynik |
+|---|---|
+| SŁUPY: podcięcie 7.62 w to samo miejsce | po 2 strzałach przekrój przecięty, górna część słupa odpada (OK) |
+| STOS / GRUZ / SZKŁO / CELE / BELKI / UDAR (przyciski devtools) | każdy uruchomiony bez zgłoszeń `error`; solver ciał 1,9–2,5 ms; najgorsza klatka 20–56 ms (UDAR 56 ms) przy budżecie 8,3 ms |
+| WAHADŁO, DESKI PIONOWE, ugięcie belek δ = P·L³/(48·E·I), CELE (strefy 120/450/700 J), DACH | nie sprawdzono w grze |
+
+## 6. Układ, pamięć, edytor
+
+| Punkt | Wynik |
+|---|---|
+| Wał za pierwszym rzędem zatrzymuje pociski | **błąd** (B7): 30 cm gruntu nie zatrzymuje 5.56 ani 7.62 (z drzwi stalowych wychodzi 36 J i 164 J, 7.62 trafia dalej w drugi rząd) |
+| Pamięć JS | start 1096 MB, po 30 s 1195, po wybuchach 1421–1617, po zmianie scen 1515–1607; 4 × `extreme` powyżej 1500 MB, 1 × przyrost ≥ 250 MB/s; skoki klatek 899 i 1439 ms (GPU / GC) | **błąd** (B1) |
+| Przełączanie scen: Poligon, Pusta płaszczyzna, Ulica | działa; razem 2 nowe zgłoszenia (`slow` / `frame` „zmiana sceny”, 424 ms „reset sceny”); Ulica: 1,04 M trójkątów na ekranie |
+| Edytor (Tab): postawienie bloku 40 cm betonu i cofnięcie Cmd+Z | działa; klatka 100 ms przy stawianiu |
+| Edytor: prefaby, zapis i wczytanie; cień słońca w drugim rzędzie; podpisy i alejki | nie sprawdzono |
+
+# Raport: lista błędów i propozycje napraw
+
+Zgłoszenia w `logs/` z tej sesji: 59 plików (13 `slow`, 14 `frame`, 19 `late`, 11 `extreme`; `error` i `hang` brak). Najgorsze: klatka 1439 ms (GC / przeglądarka), `late` do 47 s (patrz B8), etap 419 ms.
+
+| ID | Waga | Błąd | Dowód | Propozycja naprawy |
+|---|---|---|---|---|
+| B1 | wysoka | Pamięć przekracza 1500 MB, przerwy GC do 1,4 s | start 1096 MB; pole 136,3 mln komórek × (gęstość 4 B + materiał 1 B + słoje 1 B) ≈ 820 MB, plus pole uszkodzeń 1 B/komórkę (136 MB); po wybuchach 1617 MB | Gęstość w `Uint8`/`Uint16` (kwantyzacja) zamiast `Float32Array` (−60%); `damage` i `grain` alokować per chunk w razie potrzeby; zmniejszyć głębokość lub wysokość pola poza strefą gry; po wybuchu zwalniać tablice robocze (BlastJob) i pulę debris (1660 sztuk w migawce) |
+| B2 | wysoka | Najgorsza klatka po wybuchu 150–360 ms (cel ≤ 9 ms) | `etap następstw` 139 ms, `ciała sztywne` 294 ms, `fala: panele ścienne` 52 ms, `tworzenie kawałka` 53 ms | Limit czasu na klatkę dla następstw (kolejka z budżetem ≈ 3 ms), rozbić tworzenie ciał na kilka klatek, `scanSections` i audyt do Web Workera, przejść na przyrostowe przeliczanie paneli fali |
+| B3 | wysoka | Materiał bez połączenia z gruntem po wybuchu | HE-Frag: 457 węzłów w 6 składowych (5 cienkich płatów jednokomórkowych na x ≈ 28,4, y 1,2–1,5); TBG-7V: 1600 / 1665 węzłów | Uruchomić „Zrzut stanu bryły” (J) na tych współrzędnych; porównać łączność w polu 2,5 cm i w analizie 5 cm (`structure.ts`, `detach.ts`); prawdopodobnie cienkie płaty trzymane przez próg gęstości lub maskę uszkodzeń: dodać je do `crumbleThin` albo wymusić odpadanie komponentów bez podpory po każdym wybuchu (nie tylko po audycie 2,5 s) |
+| B4 | średnia | Nierealna prędkość kątowa: 648 rad/s (ciało 2,7 kg, r = 0,12 m) | log `extreme` „ciało: prędkość kątowa”; v = 33 / 40 / 17 m/s; ω = (−4; −300; 574) | Wyznaczać pęd kątowy z ramienia siły i momentu bezwładności z bilansem energii: energia obrotu ≤ część energii przekazanej bryle; dodać tłumienie kątowe powietrza; nie zwiększać limitu `extreme` |
+| B5 | średnia | Cegła 20 cm, 5.56 i 7.62: HUD „stop (0 J)”, ale oś strzału pusta na całych 20 cm | profil pola `sample` po strzale (cegła z przodu 5.56: pusta cała oś) | Zweryfikować `inspectSolid` na otworze i objętość odprysku od tyłu (`core/collision.ts`, `world/blast.ts`): odprysk nie powinien usuwać materiału, gdy pocisk się zatrzymał głębiej niż 2 średnice przed tyłem; dodać test: stop w 14,8 cm ⇒ za nim ≥ 3 cm cegły |
+| B6 | średnia | SZYBA PANCERNA (pakiet 4 warstw ≈ 8 cm) nie zatrzymuje 5.56 | po pakiecie zostaje 502 J; szkło 2 cm zabiera tylko ok. 9% energii | Skalibrować `polycarbonate`, `laminated_glass` (`penResistMPa`) według danych klas odporności (EN 1063 / UL 752) w `tools/ponceletfit.ts`; test: pakiet zatrzymuje 5.56 FMJ i nie zatrzymuje 7.62 AP |
+| B7 | średnia | Wał ziemny (30 cm) nie zatrzymuje pocisków karabinowych | grunt zatrzymuje 5.56 na 46 cm, 7.62 na 56 cm (`npm run lab`); z drzwi wychodzi 36 J i 164 J, 7.62 trafia w drugi rząd | `BERM_T` w `scene.ts` z 0,3 na ≥ 0,6 m (pozostawić margines w `ROW_Z`), albo dodać warstwę betonu / stali; test: 7.62 AP nie opuszcza wału |
+| B8 | niska | Fałszywe `late`: czas liczony od ostatniego wybuchu także przy akcjach devtools | `late` 18,7 / 30,7 / 30,8 / 31 / 47,7 s po wciśnięciu „NOŚNOŚĆ: przelicz” i zmianie sceny | W `crashlog.ts` zerować punkt odniesienia w `impactStarted` przy każdej akcji devtools / resecie / zmianie sceny; nie zgłaszać `late` > 5 s bez nowego trafienia |
+| B9 | niska | Rozruch: FPS 12, 14 zgłoszeń `slow`/`frame` przez ok. 8 s | przebudowa chunków 57–70 ms, render 172 ms, klatka 272 ms przy 2013 chunkach w budowie | Budowa chunków z limitem czasu na klatkę; ekran ładowania; kompilacja shaderów przed pierwszą klatką |
+| B10 | niska | Zarys zadymienia/uszkodzeń kraterów jest schodkowy (≈ 5 cm) | zrzuty po PG-7 na cegle i HE-Frag w domek | Wygładzić maskę uszkodzeń (próbkowanie trójliniowe lub rozmycie 1 komórki) przed użyciem w shaderze; ocena wyglądu należy do użytkownika |
+| B11 | info | Rykoszet tylko poniżej 10° ślizgu (beton) i 8° (cegła) | 80°, 75°, 65° od normalnej: bez rykoszetu; 86°: 1 z 4 | Jeśli oczekiwane są rykoszety na betonie przy większych kątach: podnieść `ricochetAngleDeg` w `data/materials.json` na podstawie literatury; to decyzja o balansie, nie błąd |
+| B12 | info | Beton 9 mm: 2,5 cm zamiast 1,0 cm; cegła 9 mm: 5 cm zamiast 3,9 cm; worki 7.62: 39 zamiast 52 cm | pomiar z `field.sample` (±1,3 cm) | W granicach rozdzielczości; worki: sprawdzić grubość muru (≈ 39 cm), lub przyjąć 7.62 jako przebijające |
+
+## Czego nie sprawdziłem
+
+Nie oceniałem wyglądu (poza uwagami [W] wyżej); to zostaje dla użytkownika. Bez weryfikacji w grze: progi fali dla szyb i ścian (kPa), zasięg i krater TBG-7V, odrywanie dachu na `connections.json`, pył i dym, wahadło, deski pionowe, ugięcie belek, strefy celów, dach, plastyczność stali (kąt 0,5 rad), belka zbrojona, nadproże, strop, komin, ściana szkieletowa, rygiel i zawiasy drzwi, prefaby i zapis w edytorze, cień słońca, pamięć po 10 min zabawy, śrut/slug 12 ga. Pomiary penetracji mają rozdzielczość ok. 1,3 cm; strzały szły z konsoli (`__game.shoot`), nie z myszy.
+
+## Stan poprawek po sesji (2026-12-21, wieczór)
+
+Zrobione i sprawdzone w Chrome: B7 (wał 0,6 m), B8 (`clearImpact` przy przyciskach devtools), B6 (poliwęglan `penResistMPa` 1000). Częściowo: B1 (−136 MB, minimum sterty przed strzałem 989 MB). Bez zmian kodu po analizie: B5 (odprysk od tyłu przy ścianie 20 cm), B4 (granica detektora, nie model), B3 (telemetria audytu, który wycina bryły). Niezrobione: B2, B9. Szczegóły i pomiary: docs/FIX-PLAN.md. Typecheck czysty, 300 z 300 testów, `npx vite build` OK.
+
+## Dogrywka po sesji (2026-12-21): punkty z listy „Czego nie sprawdziłem”
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Strumień PG-7, głębokość w litym bloku (tsx, ten sam model co pocisk) | stal ≈ 25 cm, cegła ≈ 1,3 m, żelbet ≈ 0,9 m | stal 25,6 cm, cegła 136 cm, beton 89 cm | OK (beton bez zbrojenia; zbrojenie nie jest w tym teście) |
+| Szyby od fali PG-7 | nie przesadzone (użytkownik raz uznał za przesadzone) | przed poprawką próg statyczny: ok. 20 m dla szyby 0,7×1,0 m; po poprawce (DLF): 7 m; TBG-7V 77 m | ODCHYŁKA naprawiona (`airblast.ts`, test), wygląd do oceny użytkownika |
+| Panele ścian od fali (`tools/airpanels.ts`, 3 kg TNT, 24 m) | próg ścian/dachów 15–20 kPa | ekwiwalent p·DLF 12–21 kPa, pękają: drewno 10 cm 14,2 vs 12,5 kPa, cegła 20 cm 13,5 vs 12,2 kPa, beton 7 cm 12,3 vs 8,0 kPa | OK co do rzędu wielkości (płyty o małej rozpiętości mają próg poniżej 15 kPa, bo próg liczy się z grubości i rozpiętości) |
+| Zasięg ciśnień głowic (`airOverpressurePa`) | TNO: 20 kPa, 7 kPa, 1 kPa | PG-7: 20 kPa @ 4,3 m, 7 kPa @ 9,1 m, 1 kPa @ 58 m; TBG-7V: 20 kPa @ 13 m, 7 kPa @ 28 m, 1 kPa @ 180 m | OK (wzór Kinneya–Grahama, `tools/airfit.ts`) |
+| Krater TBG-7V (`tools/blast.ts` z głowicą tbg7v) | większy od PG-7 | beton r ≈ 36 cm, cegła 34, drewno 26, stal 19 (PG-7: 10 / 11 / 13 / 4 cm) | OK |
+| Obsługa strzału w ściany poligonu (`tools/shootlab.ts`) | bez wyjątków i NaN | najdłużej 56 ms, „brak problemów” | OK |
+| Wydajność po wybuchu TBG-7V (Chrome) | najgorsza klatka ≤ 9 ms | 328 → ok. 135 ms; klatka detonacji poniżej progu 40 ms | NIE OSIĄGNIĘTE, patrz FIX-PLAN B2 |
+| Pamięć `damage` po HE-Frag (Chrome) | brak skoku o 136 MB | 217 stron ≈ 14 MB | OK |
+
+## Testy e2e w grze (2026-12-21, `window.__e2e.run()`)
+
+| Scenariusz | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| beton 5.56 / 7.62 | 3,6–7,4 / 4,5–9,5 cm | 5,5 / 6,0 cm | OK |
+| cegła 9 mm / 5.56 / 7.62 | 3,9 / 14,8 / 17,1 cm (±35%) | 3,8 / 14,8 / 17,0 cm | OK |
+| drewno 10 cm | 5.56 i 7.62 przebijają | penetrate / penetrate | OK |
+| szyba pancerna vs 5.56 | pocisk zatrzymany w pakiecie | stop w ostatnim poliwęglanie | OK (strzał z z = 5,6 m; z 5,4 m pocisk tracił energię w wale) |
+| cele | głowa 9 mm tak, tułów 9 mm nie, tułów 7.62 tak, noga 5.56 tak | X głowa, stoi, X tułów, X noga | OK |
+| szyba od fali | 84 kJ cała, 0,75 MJ pęka | 100% / 7% | OK |
+
+Zmiana modelu w tej fazie: pulsacja zawiasu wg Rayleigha (wzrost ω o ok. 19%).
+
+## Sesja 2026-12-21 (część 2): grunt, ogień, śrut, szyba pancerna, workery siatki
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Nośność gruntu (test `impact.test.ts`) | q_ult = (π+2)·c, c = q_u/2: 0,77 MPa, stopa 20×20 cm ≤ 31 kN | zgodne | OK |
+| Ogień: drewno 30 min (e2e) | zwęglenie ≈ β·t (1 warstwa `char`) | 1 warstwa | OK |
+| Ogień: beton 60 min (e2e) | 3,75 cm: 380–520 °C, 8,75 cm: 70–170 °C | 417 / 128 °C | OK |
+| Ogień: stal na stoisku | rośnie do ~600+ °C, ciała 10 | 664 °C, najgorsza klatka 20 ms, 0 błędów | OK |
+| Szyba pancerna, 3 trafienia w trójkącie 120 mm (EN 1063) | zatrzymuje | stop, stop, stop | OK |
+| Śrut 00 buck, 2,5 m | 9 trafień, rozrzut ≈ 0,0278 m/m | promień ≤ 4,7 cm; 5,9 cm w sośnie | OK |
+| Siatka z workerów = bezpośrednia (vitest) | identyczne tablice | bitowo identyczne | OK |
+| Wydajność po TBG-7V (Chrome, workery) | najgorsza klatka ≤ 9 ms | 122 ms (przed zmianą 135–197 ms) | **NIE osiągnięte** |
+
+Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 ms (1 zgłoszenie w 12 s po wybuchu); średni czas siatkowania w workerze 6,4 ms/chunk. Pozostałe zacięcia: solver ciał (do 131–193 ms) i tworzenie kawałków (56 ms). Wygląd (kolor `char`, pożar, szyba) ocenia użytkownik; nie oceniałem go.

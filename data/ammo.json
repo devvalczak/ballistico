@@ -131,5 +131,20 @@
     "expansion": 1.0,
     "ricochetFactor": 0.3,
     "warhead": "tbg7v"
+  },
+  {
+    "id": "12ga_00buck",
+    "name": "12ga 00 Buck (9 kulek)",
+    "caliber": "12ga",
+    "type": "BUCK",
+    "massKg": 0.0035,
+    "diameterM": 0.0084,
+    "muzzleVelocityMs": 400,
+    "dragCoefficient": 0.47,
+    "penetration": 0.7,
+    "expansion": 1.0,
+    "ricochetFactor": 1.2,
+    "pellets": 9,
+    "patternDiameterPerMeter": 0.0278
   }
 ]

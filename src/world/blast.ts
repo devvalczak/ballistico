@@ -452,7 +452,7 @@ export class BlastJob {
               if (ratio >= BLAST_PULVERIZE && (frac === "crumble" || frac === "powder" || frac === "shatter") && this.surfaceBudgetJ >= nodeCost) {
                 this.surfaceBudgetJ -= nodeCost;
                 f.density[q] = 0;
-                if (f.damage) f.damage[q] = 0;
+                if (f.damage) f.damage.set(q, 0);
                 if (mq > 0) this.byMaterial.set(mq, (this.byMaterial.get(mq) ?? 0) + 1);
                 this.destroyed++;
                 this.pulverized++;

@@ -35,7 +35,7 @@ export function clear(f: DensityField, i0: number, j0: number, k0: number, i1: n
         const q = f.idx(i, j, k);
         f.density[q] = 0;
         f.material[q] = 0;
-        f.grain[q] = 0;
+        f.grain.set(q, 0);
       }
 }
 

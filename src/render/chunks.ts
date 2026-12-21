@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Bounds, DensityField } from "../world/field";
+import { snapshotChunk } from "../world/meshjob";
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
 
 export interface RebuildStats {
@@ -166,7 +167,98 @@ export class ChunkManager {
 
   /** Liczba chunków czekających na przebudowę. */
   get pending(): number {
-    return this.dirty.size + this.dirtyLow.size;
+    return this.dirty.size + this.dirtyLow.size + this.inFlight.size;
+  }
+
+  // --- Siatkowanie w web workerach (opcjonalne): wątek główny kopiuje wycinek pola, worker liczy siatkę, wynik podmienia stary chunk. ---
+  private workers: Worker[] = [];
+  private nextWorker = 0;
+  /** Chunki wysłane do workera i jeszcze nie podmienione (zmiana pola w tym czasie zabrudza chunk ponownie: wynik się podmienia, a chunk idzie jeszcze raz). */
+  private inFlight = new Set<number>();
+  private ready: Array<{ key: number; data: MeshData | null }> = [];
+  /** Łączny czas siatkowania w workerach (ms) i liczba gotowych siatek: diagnostyka. */
+  workerMs = 0;
+  workerJobs = 0;
+
+  /** Włącza workery (zwraca false, gdy środowisko ich nie ma: wtedy przebudowa zostaje synchroniczna). */
+  enableWorkers(count = Math.max(1, Math.min(3, (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4) - 1))): boolean {
+    if (typeof Worker === "undefined" || this.workers.length > 0) return this.workers.length > 0;
+    for (let i = 0; i < count; i++) {
+      const w = new Worker(new URL("./meshworker.ts", import.meta.url), { type: "module" });
+      w.onmessage = (e: MessageEvent<{ key: number; data: MeshData | null; ms: number }>) => {
+        this.workerMs += e.data.ms;
+        this.workerJobs++;
+        this.ready.push({ key: e.data.key, data: e.data.data });
+      };
+      this.workers.push(w);
+    }
+    return true;
+  }
+
+  /** Kończy workery (zmiana sceny: nowy `ChunkManager`). Wyniki w drodze są odrzucane. */
+  dispose(): void {
+    for (const w of this.workers) w.terminate();
+    this.workers = [];
+    this.inFlight.clear();
+    this.ready = [];
+  }
+
+  get usesWorkers(): boolean {
+    return this.workers.length > 0;
+  }
+
+  private rebuildDirtyAsync(budgetMs: number): RebuildStats {
+    const t0 = performance.now();
+    let n = 0;
+    // 1. Podmiana gotowych siatek (każda to kilka mikrosekund–ułamek ms: bufory trafiły do GPU bez kopiowania po stronie workera).
+    while (this.ready.length > 0) {
+      const r = this.ready.shift()!;
+      this.inFlight.delete(r.key);
+      this.applyMesh(r.key, r.data);
+      n++;
+      if (performance.now() - t0 >= budgetMs) break;
+    }
+    // 2. Wysłanie kolejnych chunków (najbliższych ostatniej zmianie), do limitu zadań w locie.
+    const maxInFlight = this.workers.length * 4; // kilka zadań na worker: odpowiedź wraca dopiero w kolejnej klatce, więc kolejka nie może być płytka
+    while (this.inFlight.size < maxInFlight && (this.dirty.size > 0 || this.dirtyLow.size > 0)) {
+      const pool = this.dirty.size > 0 ? this.dirty : this.dirtyLow;
+      let best = -1, bestD = Infinity;
+      for (const key of pool) {
+        if (this.inFlight.has(key)) continue; // poprzednia wersja jeszcze w drodze: nowa pójdzie po jej podmianie (kolejność)
+        const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
+        const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
+        if (d < bestD) { bestD = d; best = key; }
+      }
+      if (best < 0) {
+        // Cała pula to chunki w locie: sprawdzamy drugą pulę, inaczej czekamy na wyniki.
+        const other = pool === this.dirty ? this.dirtyLow : this.dirty;
+        if (other.size === 0 || [...other].every((k) => this.inFlight.has(k))) break;
+        let b2 = -1, d2 = Infinity;
+        for (const key of other) {
+          if (this.inFlight.has(key)) continue;
+          const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
+          const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
+          if (d < d2) { d2 = d; b2 = key; }
+        }
+        if (b2 < 0) break;
+        this.dispatch(b2);
+        other.delete(b2);
+        continue;
+      }
+      this.dispatch(best);
+      pool.delete(best);
+    }
+    if (n > 0) this.version++;
+    return { chunks: n, ms: performance.now() - t0 };
+  }
+
+  private dispatch(key: number): void {
+    const cx = key % this.ncx, cy = Math.floor(key / this.ncx) % this.ncy, cz = Math.floor(key / (this.ncx * this.ncy));
+    const snap = snapshotChunk(this.field, key, cx, cy, cz);
+    const transfer: ArrayBuffer[] = [snap.density.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
+    if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
+    this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
+    this.inFlight.add(key);
   }
 
   /**
@@ -175,6 +267,7 @@ export class ChunkManager {
    * przebudowywany zastępuje stary dopiero po zbudowaniu, więc w międzyczasie widać poprzedni stan.
    */
   rebuildDirty(budgetMs = Infinity): RebuildStats {
+    if (this.workers.length > 0) return this.rebuildDirtyAsync(budgetMs);
     const t0 = performance.now();
     let n = 0;
     while (this.dirty.size > 0 || this.dirtyLow.size > 0) {
@@ -200,6 +293,11 @@ export class ChunkManager {
   }
 
   private rebuild(key: number, cx: number, cy: number, cz: number): void {
+    this.applyMesh(key, meshChunk(this.field, cx, cy, cz, { mergeFlat: true }));
+  }
+
+  /** Podmienia siatki chunku na `data` (null = chunk pusty). */
+  private applyMesh(key: number, data: MeshData | null): void {
     const old = this.meshes.get(key);
     if (old) {
       for (const m of old) {
@@ -209,7 +307,6 @@ export class ChunkManager {
       }
       this.meshes.delete(key);
     }
-    const data = meshChunk(this.field, cx, cy, cz, { mergeFlat: true });
     this.glassSites.delete(key);
     if (!data) return;
     if (data.glassIndices.length > 0) {

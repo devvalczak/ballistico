@@ -25,6 +25,7 @@ const COLORS: Record<string, [number, number, number]> = {
   cardboard: [0.7, 0.55, 0.35],
   foliage: [0.22, 0.45, 0.2],
   roof_tile: [0.55, 0.22, 0.16],
+  char: [0.08, 0.07, 0.07],
 };
 
 /** Kolor bazowy dla id materiału z pola (indeks + 1). */

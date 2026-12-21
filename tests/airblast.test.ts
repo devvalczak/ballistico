@@ -33,6 +33,17 @@ describe("fala wybuchu w powietrzu a szyby", () => {
     expect(far).toHaveLength(0);
   });
 
+  it("szyba pęka od małej głowicy (PG-7, 0,75 MJ w powietrzu) tylko z kilku metrów, mimo że statyczny próg ciśnienia sięga ok. 20 m; od dużej (TBG-7V) z kilkudziesięciu", () => {
+    const { f, mid, seeds } = setup();
+    const at = (E: number, d: number) => airBlastPlates(f, mats, { x: mid.x, y: mid.y, z: mid.z - d }, E, [seeds[1]!], () => 1);
+    const small = 0.75e6, big = 23e6;
+    expect(at(small, 5)).toHaveLength(1);
+    expect(at(small, 12)).toHaveLength(0); // statycznie ciśnienie przekracza próg (ok. 6 kPa) jeszcze w 20 m, ale fala trwa ok. 1 ms (DLF < 1)
+    expect(at(small, 5)[0]!.dlf).toBeLessThan(1);
+    expect(at(big, 50)).toHaveLength(1);
+    expect(at(big, 50)[0]!.dlf).toBeGreaterThan(at(small, 5)[0]!.dlf);
+  });
+
   it("osłona (przepuszczalność 0) chroni szybę; mniejsza szyba jest wytrzymalsza od większej", () => {
     const { f, mid, seeds } = setup();
     const c = { x: mid.x, y: mid.y, z: mid.z - 6 };

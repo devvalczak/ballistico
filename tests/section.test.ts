@@ -169,3 +169,17 @@ describe("stabilność oparcia: ściskanie, mimośród (przewracanie), poślizg"
     expect(along / across).toBeCloseTo(35 / 5, 6);
   });
 });
+
+describe("pulsacja zawiasu (wspornik, pierwszy mod): wzór Rayleigha", () => {
+  it("jednorodny pręt: ω zgodne z dokładnym 3,516·√(E·I/(m·L³)) w 2%; bez poprawki wyszłoby ok. 15% mniej", async () => {
+    const { hingeOmega, RAYLEIGH_INERTIA } = await import("../src/core/section");
+    const E = 10e9, b = 0.1, h = 0.025, L = 2, rho = 600;
+    const I = (b * h ** 3) / 12, m = rho * b * h * L;
+    const exact = 3.516 * Math.sqrt((E * I) / (m * L ** 3));
+    const w = hingeOmega(E, I, L, (m * L * L) / 3);
+    expect(Math.abs(w / exact - 1)).toBeLessThan(0.02);
+    const naive = Math.sqrt((3 * E * I) / (L * ((m * L * L) / 3)));
+    expect(naive / exact).toBeLessThan(0.87);
+    expect(RAYLEIGH_INERTIA).toBeCloseTo(0.7071, 3);
+  });
+});

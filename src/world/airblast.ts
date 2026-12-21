@@ -1,4 +1,4 @@
-import { AIR_REFLECTION, airOverpressurePa, plateFailurePa } from "../core/blast";
+import { AIR_REFLECTION, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../core/blast";
 import type { Material } from "../core";
 import { shatterPlate } from "./damage";
 import { ISO, materialIdFromIndex, type Bounds, type DensityField } from "./field";
@@ -9,6 +9,8 @@ export interface PlateHit {
   pressurePa: number;
   /** Ciśnienie, przy którym tafla pęka (Pa). */
   failPa: number;
+  /** Współczynnik obciążenia dynamicznego (ten sam wzór co dla paneli ścian, `dynamicLoadFactor`): krótka fala małej głowicy obciąża szybę słabiej niż statyczne ciśnienie. */
+  dlf: number;
   spanM: number;
   areaM2: number;
   /** Odległość od środka wybuchu (m) i czas dojścia fali (s). */
@@ -25,6 +27,8 @@ const SEED_OFFSETS: ReadonlyArray<readonly [number, number, number]> = [[0, 0, 0
  * startowych `seeds`) liczymy nadciśnienie na jej środku (wzór Kinneya–Grahama, odbicie ×2, osłonięcie `transmission` 0..1: ściany i ciała
  * na drodze) i porównujemy z ciśnieniem pękania płyty o jej rozpiętości i rzeczywistej grubości (`plateFailurePa`). Pęknięta tafla
  * dostaje pęknięcia o energii p·A·(b/100) skalowanej do kwadratu przekroczenia progu, więc daleko pęka lekko, blisko rozsypuje się.
+ * Obciążenie jest dynamiczne jak dla paneli ścian (`airload.ts`): ciśnienie ekwiwalentne = p·DLF, gdzie DLF zależy od pulsacji własnej
+ * tafli i czasu trwania fazy dodatniej fali; mała głowica (ok. 1 ms) łamie szybę dużo bliżej niż wynika z samego progu statycznego.
  */
 export function airBlastPlates(
   f: DensityField,
@@ -100,14 +104,18 @@ export function airBlastPlates(
     const to = [cx - center.x, cy - center.y, cz - center.z];
     const cosInc = Math.abs((to[0]! * nrm[0]! + to[1]! * nrm[1]! + to[2]! * nrm[2]!) / Math.max(dist, 1e-6));
     const p = airOverpressurePa(blastEnergyJ, pathLen) * t * (1 + (AIR_REFLECTION - 1) * cosInc);
-    if (p < failPa) continue;
-    const over = p / failPa;
+    const longSide = dims[order[2]!]!;
+    const omega = plateNaturalOmega((mat.joint?.youngGPa ?? 70) * 1e9, mat.densityKgM3, mat.plateThicknessM ?? thick, longSide, span);
+    const dlf = dynamicLoadFactor(omega, airPositiveDurationS(blastEnergyJ, Math.max(pathLen, 0.5)));
+    const eq = p * dlf;
+    if (eq < failPa) continue;
+    const over = eq / failPa;
     const energy = p * area * (span / 100) * over * over;
     const sign = (to[tAxis]! >= 0 ? 1 : -1);
     const inward = { x: nrm[0]! * sign, y: nrm[1]! * sign, z: nrm[2]! * sign };
     const origin = { x: cx - inward.x * thick * 0.5, y: cy - inward.y * thick * 0.5, z: cz - inward.z * thick * 0.5 };
     out.push({
-      center: { x: cx, y: cy, z: cz }, pressurePa: p, failPa, spanM: span, areaM2: area, distance: dist,
+      center: { x: cx, y: cy, z: cz }, pressurePa: p, failPa, dlf, spanM: span, areaM2: area, distance: dist,
       apply: () => shatterPlate(f, origin, inward, thick, energy, mat, Math.floor(cx * 1000 + cy * 31 + cz * 7)),
     });
   }

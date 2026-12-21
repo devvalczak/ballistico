@@ -41,6 +41,10 @@ const EDGES: ReadonlyArray<readonly [number, number]> = [
  * Czysta funkcja – gotowa do przeniesienia do web workera.
  */
 export interface MeshOptions {
+  /** Początek siatkowanego obszaru w węzłach tego pola (domyślnie chunk·CHUNK): worker dostaje wycinek pola z marginesem i podaje tu jego początek. */
+  origin?: { i: number; j: number; k: number };
+  /** Przesunięcie (węzły) dodawane do pozycji wierzchołków: współrzędne świata, gdy pole to wycinek (`origin` w wycinku, `worldShift` = początek wycinka w świecie). */
+  worldShift?: { i: number; j: number; k: number };
   /** Scala płaskie, osiowe, jednakowe kolorem czworokąty w duże prostokąty (teren, ściany: kilkakrotnie mniej trójkątów). Siatka przestaje być szczelna krawędziowo (T-złącza leżą na prostej, bez szczelin). */
   mergeFlat?: boolean;
 }
@@ -48,9 +52,10 @@ export interface MeshOptions {
 export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, opts: MeshOptions = {}): MeshData | null {
   const S = CHUNK;
   const N = S + 1; // komórki lokalne -1..S-1 => indeksy 0..S
-  const ox = cx * S;
-  const oy = cy * S;
-  const oz = cz * S;
+  const ox = opts.origin ? opts.origin.i : cx * S;
+  const oy = opts.origin ? opts.origin.j : cy * S;
+  const oz = opts.origin ? opts.origin.k : cz * S;
+  const sh = opts.worldShift ?? { i: 0, j: 0, k: 0 };
   const cell = f.cell;
   const vidx = new Int32Array(N * N * N).fill(-1);
   const checked = new Uint8Array(N * N * N);
@@ -118,7 +123,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
       sz += ((a >> 2) & 1) + (((b >> 2) & 1) - ((a >> 2) & 1)) * t;
       n++;
     }
-    pos.push((gx + sx / n) * cell, (gy + sy / n) * cell, (gz + sz / n) * cell);
+    pos.push((gx + sh.i + sx / n) * cell, (gy + sh.j + sy / n) * cell, (gz + sh.k + sz / n) * cell);
 
     // Normalna zewnętrzna = −gradient gęstości w komórce.
     let gxn = 0;
@@ -144,7 +149,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
     let shade = 1;
     if (f.damage) {
       const gi = gx + (best & 1), gj = gy + ((best >> 1) & 1), gk = gz + ((best >> 2) & 1);
-      if (f.inRange(gi, gj, gk)) shade = 1 - 0.45 * (f.damage[f.idx(gi, gj, gk)]! / 255);
+      if (f.inRange(gi, gj, gk)) shade = 1 - 0.45 * (f.damage.get(f.idx(gi, gj, gk)) / 255);
     }
     if (glassHere) {
       crack.push(1 - shade > 0 ? (1 - shade) / 0.45 : 0);

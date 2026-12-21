@@ -76,20 +76,19 @@ export const STRONG_SOLID_COUNT = 36;
 
 interface Scratch {
   st: Uint8Array;
-  wk: Uint8Array;
 }
 const scratch = new WeakMap<DensityField, Scratch>();
 
 function scratchFor(f: DensityField): Scratch {
   let sc = scratch.get(f);
   if (!sc) {
-    sc = { st: new Uint8Array(f.nx * f.ny * f.nz), wk: new Uint8Array(f.nx * f.ny * f.nz) };
+    sc = { st: new Uint8Array(f.nx * f.ny * f.nz) };
     scratch.set(f, sc);
   }
   return sc;
 }
 
-/** Alokuje bufory robocze z góry (po ~26 MB), żeby pierwszy strzał nie powodował zacięcia. */
+/** Alokuje bufor roboczy z góry (136 MB na scenie poligonu), żeby pierwszy strzał nie powodował zacięcia. */
 export function warmDetach(f: DensityField): void {
   scratchFor(f);
 }
@@ -172,11 +171,11 @@ function boxCount5(f: DensityField, i0: number, j0: number, k0: number, wx: numb
  * gdzie liczba w kostce nigdy nie przekracza 25 × grubość): szyjka węższa niż ok. 4 + 2·erode komórki znika ze zbioru.
  */
 export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH, strong = STRONG_SOLID_COUNT, islands = true): Int32Array[] {
-  const { st, wk } = scratchFor(f);
+  const { st } = scratchFor(f);
+  const wk = new Map<number, number>(); // pamięć podręczna wytrzymałości poza oknem (na jedno wywołanie; dawna tablica na całe pole kosztowała 136 MB)
   // Stany st: 0 nieodwiedzony, 1 w bieżącym przeszukiwaniu, 2 podparty, 3 oderwany (zebrany), 4 przypisany do kawałka.
   // wk: 0 nieznane, 1 wytrzymały, 2 słaby (pamięć podręczna, czyszczona na końcu).
   const touched: number[] = [];
-  const wkTouched: number[] = [];
   const { nx, ny, nz } = f;
   const nxy = nx * ny;
   const dens = f.density;
@@ -191,11 +190,10 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
       const o = i - i0 + wx * (j - j0 + wy * (k - k0));
       return dens[n]! >= ISO && tbl[o]! >= strong;
     }
-    let w = wk[n]!;
+    let w = wk.get(n) ?? 0;
     if (w === 0) {
       w = dens[n]! >= ISO && solidCount5(f, i, j, k, strong) >= strong ? 1 : 2;
-      wk[n] = w;
-      wkTouched.push(n);
+      wk.set(n, w);
     }
     return w === 1;
   };
@@ -356,7 +354,6 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
       }
 
   for (const t of touched) st[t] = 0;
-  for (const t of wkTouched) wk[t] = 0;
   return comps.map((c) => Int32Array.from(c));
 }
 
@@ -474,8 +471,33 @@ export const MIN_HINGE_RATIO = 0.05;
 export function detachPoints(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): DetachResult {
   return extract(f, idxs, materials);
 }
+/** To samo w plastrach (generator): wołający wykonuje `next()` w budżecie klatki. Wycięcie z pola dzieje się atomowo na końcu; wcześniejsze etapy tylko czytają. */
+export function* detachPointsGen(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): Generator<void, DetachResult, void> {
+  return yield* extractGen(f, idxs, materials);
+}
 
 function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): DetachResult {
+  const g = extractGen(f, idxs, materials);
+  let r = g.next();
+  while (!r.done) r = g.next();
+  return r.value;
+}
+
+const EXTRACT_SLICE_POINTS = 8192;
+/** Węzły z listy, które nadal są materiałem (gęstość ≥ ISO i przypisany materiał): lista mogła powstać wcześniej niż to wycięcie. */
+function liveNodes(f: DensityField, idxs: Int32Array): Int32Array {
+  let live = 0;
+  for (const n of idxs) if (f.density[n]! >= ISO && f.material[n]! !== 0) live++;
+  if (live === idxs.length) return idxs;
+  const out = new Int32Array(live);
+  let o = 0;
+  for (const n of idxs) if (f.density[n]! >= ISO && f.material[n]! !== 0) out[o++] = n;
+  return out;
+}
+function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string, Material>): Generator<void, DetachResult, void> {
+  // Wycinanie bywa rozłożone na klatki, a pole zmienia się w międzyczasie (wybuch, inne wycinanie): bierzemy tylko to, co jeszcze jest.
+  const idxs = liveNodes(f, idxsIn);
+  if (idxs.length === 0) return { kind: "dust", center: { x: 0, y: 0, z: 0 }, materialIdx: 0, points: 0, bounds: { i0: 0, j0: 0, k0: 0, i1: -1, j1: -1, k1: -1 } };
   const { nx, ny } = f;
   const nxy = nx * ny;
   const c = f.cell;
@@ -495,10 +517,14 @@ function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Mater
   const M = 2; // margines pola kawałka: miejsce na rampę gęstości
   const mi = i0 - M, mj = j0 - M, mk = k0 - M;
   const mini = new DensityField(i1 - i0 + 1 + 2 * M, j1 - j0 + 1 + 2 * M, k1 - k0 + 1 + 2 * M, c);
-  const matCount = new Map<number, number>();
+  const matCount = new Float64Array(256); // liczba punktów na materiał (indeks materiału to bajt)
   let mass = 0, cx = 0, cy = 0, cz = 0;
   const kg = (idx: number): number => (idx > 0 ? materials.get(materialIdFromIndex(idx))?.densityKgM3 : undefined) ?? 2000;
-  const pts: Array<[number, number, number, number]> = []; // i,j,k,masa punktu
+  const kgByMat = new Float64Array(256).fill(-1); // masa punktu na materiał (pamięć podręczna: wcześniej wyszukiwanie w Map dla każdego punktu)
+  // Punkty kawałka w tablicach typowanych (dawniej tablica krotek na punkt: kilkadziesiąt tysięcy obiektów dla panelu ściany).
+  const nPts = idxs.length;
+  const pI = new Int32Array(nPts), pJ = new Int32Array(nPts), pK = new Int32Array(nPts), pM = new Float64Array(nPts);
+  let q = 0;
   for (const n of idxs) {
     const k = Math.floor(n / nxy);
     const rem = n - k * nxy;
@@ -508,11 +534,12 @@ function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Mater
     const mn = mini.idx(i - mi, j - mj, k - mk);
     mini.density[mn] = f.density[n]!;
     mini.material[mn] = m;
-    mini.grain[mn] = f.grain[n]!;
-    if (f.damage && f.damage[n]) mini.raiseDamage(mn, f.damage[n]! / 255);
-    matCount.set(m, (matCount.get(m) ?? 0) + 1);
-    const pm = kg(m) * c * c * c;
-    pts.push([i, j, k, pm]);
+    mini.grain.set(mn, f.grain.get(n));
+    if (f.damage && f.damage.get(n)) mini.raiseDamage(mn, f.damage.get(n) / 255);
+    matCount[m]! += 1;
+    let pm = kgByMat[m]!;
+    if (pm < 0) { pm = kg(m) * c * c * c; kgByMat[m] = pm; }
+    pI[q] = i; pJ[q] = j; pK[q] = k; pM[q] = pm; q++;
     mass += pm;
     cx += pm * i * c;
     cy += pm * j * c;
@@ -520,28 +547,34 @@ function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Mater
   }
   cx /= mass; cy /= mass; cz /= mass;
   let dominant = 0, best = -1;
-  for (const [m, cnt] of matCount) if (cnt > best) { best = cnt; dominant = m; }
+  for (let m = 0; m < 256; m++) if (matCount[m]! > 0 && matCount[m]! > best) { best = matCount[m]!; dominant = m; }
 
   const bounds: Bounds = { i0: i0 - M, j0: j0 - M, k0: k0 - M, i1: i1 + M, j1: j1 + M, k1: k1 + M };
 
   // Rampa gęstości wokół kawałka (punkty częściowo wypełnione sąsiadujące z bryłą) przechodzi razem z nim.
   const ramp: number[] = [];
-  for (const [i, j, k] of pts)
+  const { nx: fnx, ny: fny, nz: fnz } = f;
+  const dens = f.density;
+  for (let p = 0; p < nPts; p++) {
+    if ((p & (EXTRACT_SLICE_POINTS - 1)) === EXTRACT_SLICE_POINTS - 1) yield;
+    const i = pI[p]!, j = pJ[p]!, k = pK[p]!;
+    const interior = i > 0 && j > 0 && k > 0 && i < fnx - 1 && j < fny - 1 && k < fnz - 1;
     for (let dk = -1; dk <= 1; dk++)
       for (let dj = -1; dj <= 1; dj++)
         for (let di = -1; di <= 1; di++) {
           const ni = i + di, nj = j + dj, nk = k + dk;
-          if (!f.inRange(ni, nj, nk)) continue;
-          const n = f.idx(ni, nj, nk);
-          const d = f.density[n]!;
-          if (d <= 0 || d >= ISO) continue;
+          if (!interior && !f.inRange(ni, nj, nk)) continue;
+          const n = ni + fnx * (nj + fny * nk);
+          const d = dens[n]!;
+          if (d <= 0 || d >= ISO) continue; // prawie wszystkie sąsiedztwa kończą się tutaj: bryła albo pustka
           const mn = mini.idx(ni - mi, nj - mj, nk - mk);
           if (mini.density[mn]! > 0) continue;
           mini.density[mn] = d;
           mini.material[mn] = f.material[n]!;
-          mini.grain[mn] = f.grain[n]!;
+          mini.grain.set(mn, f.grain.get(n));
           ramp.push(n);
         }
+  }
 
   if (idxs.length < MIN_FRAGMENT_POINTS) {
     removeFromWorld(f, idxs, ramp);
@@ -551,14 +584,23 @@ function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Mater
   // Moment bezwładności (osie siatki) i punkty powierzchni do kolizji.
   let ixx = 0, iyy = 0, izz = 0;
   const surface: number[] = [];
-  for (const [i, j, k, pm] of pts) {
+  const fnxy = fnx * fny;
+  for (let p = 0; p < nPts; p++) {
+    if ((p & (EXTRACT_SLICE_POINTS - 1)) === EXTRACT_SLICE_POINTS - 1) yield;
+    const i = pI[p]!, j = pJ[p]!, k = pK[p]!, pm = pM[p]!;
     const dx = i * c - cx, dy = j * c - cy, dz = k * c - cz;
     ixx += pm * (dy * dy + dz * dz);
     iyy += pm * (dx * dx + dz * dz);
     izz += pm * (dx * dx + dy * dy);
-    const exposed =
-      f.get(i + 1, j, k) < ISO || f.get(i - 1, j, k) < ISO || f.get(i, j + 1, k) < ISO ||
-      f.get(i, j - 1, k) < ISO || f.get(i, j, k + 1) < ISO || f.get(i, j, k - 1) < ISO;
+    let exposed: boolean;
+    if (i > 0 && j > 0 && k > 0 && i < fnx - 1 && j < fny - 1 && k < fnz - 1) {
+      const n = i + fnx * j + fnxy * k;
+      exposed = dens[n + 1]! < ISO || dens[n - 1]! < ISO || dens[n + fnx]! < ISO || dens[n - fnx]! < ISO || dens[n + fnxy]! < ISO || dens[n - fnxy]! < ISO;
+    } else {
+      exposed =
+        f.get(i + 1, j, k) < ISO || f.get(i - 1, j, k) < ISO || f.get(i, j + 1, k) < ISO ||
+        f.get(i, j - 1, k) < ISO || f.get(i, j, k + 1) < ISO || f.get(i, j, k - 1) < ISO;
+    }
     if (exposed) surface.push(dx, dy, dz);
   }
   // Zwykły pojedynczy punkt nie ma momentu: zabezpieczenie przed dzieleniem przez zero.
@@ -581,22 +623,22 @@ function removeFromWorld(f: DensityField, idxs: Int32Array, ramp: number[]): voi
   for (const n of idxs) {
     f.density[n] = 0;
     f.material[n] = 0;
-    f.grain[n] = 0;
-    if (f.damage) f.damage[n] = 0;
+    f.grain.set(n, 0);
+    if (f.damage) f.damage.set(n, 0);
   }
-  const { nx, ny } = f;
+  const { nx, ny, nz } = f;
   const nxy = nx * ny;
+  const dens = f.density;
   for (const n of ramp) {
     const k = Math.floor(n / nxy);
     const rem = n - k * nxy;
     const j = Math.floor(rem / nx);
     const i = rem - j * nx;
     // Rampa, która nie sąsiaduje już z żadną bryłą, znika razem z kawałkiem.
-    if (
-      f.get(i + 1, j, k) < ISO && f.get(i - 1, j, k) < ISO && f.get(i, j + 1, k) < ISO &&
-      f.get(i, j - 1, k) < ISO && f.get(i, j, k + 1) < ISO && f.get(i, j, k - 1) < ISO
-    )
-      f.density[n] = 0;
+    const solidNear = i > 0 && j > 0 && k > 0 && i < nx - 1 && j < ny - 1 && k < nz - 1
+      ? dens[n + 1]! >= ISO || dens[n - 1]! >= ISO || dens[n + nx]! >= ISO || dens[n - nx]! >= ISO || dens[n + nxy]! >= ISO || dens[n - nxy]! >= ISO
+      : f.get(i + 1, j, k) >= ISO || f.get(i - 1, j, k) >= ISO || f.get(i, j + 1, k) >= ISO || f.get(i, j - 1, k) >= ISO || f.get(i, j, k + 1) >= ISO || f.get(i, j, k - 1) >= ISO;
+    if (!solidNear) dens[n] = 0;
   }
 }
 
@@ -646,8 +688,8 @@ export function bakeFragment(
         f.density[n] = d;
         const mat = m.materialAt(bx, by, bz) || frag.materialIdx;
         if (d >= ISO || f.material[n] === 0) f.material[n] = mat;
-        f.grain[n] = 0;
-        if (m.damage) { const dm = m.damage[m.idx(Math.min(m.nx - 1, Math.max(0, Math.round(bx / c))), Math.min(m.ny - 1, Math.max(0, Math.round(by / c))), Math.min(m.nz - 1, Math.max(0, Math.round(bz / c))))]!; if (dm) f.raiseDamage(n, dm / 255); }
+        f.grain.set(n, 0);
+        if (m.damage) { const dm = m.damage.get(m.idx(Math.min(m.nx - 1, Math.max(0, Math.round(bx / c))), Math.min(m.ny - 1, Math.max(0, Math.round(by / c))), Math.min(m.nz - 1, Math.max(0, Math.round(bz / c))))); if (dm) f.raiseDamage(n, dm / 255); }
         changed = true;
       }
   return changed ? { i0, j0, k0, i1, j1, k1 } : null;
@@ -692,8 +734,8 @@ export function crumbleThin(f: DensityField, b: Bounds, margin = 3, threshold = 
     if (!mat) mat = f.material[n]!;
     f.density[n] = 0;
     f.material[n] = 0;
-    f.grain[n] = 0;
-    if (f.damage) f.damage[n] = 0;
+    f.grain.set(n, 0);
+    if (f.damage) f.damage.set(n, 0);
     sx += i; sy += j; sz += k;
     ti0 = Math.min(ti0, i); ti1 = Math.max(ti1, i);
     tj0 = Math.min(tj0, j); tj1 = Math.max(tj1, j);
@@ -796,7 +838,15 @@ export interface HangingComponent {
  * pominął je, więc log wskaże, czym te bryły się różnią (np. brak punktów „wytrzymałych”).
  */
 export function hangingComponents(f: DensityField, b: Bounds, margin = 4): HangingComponent[] {
+  const g = hangingComponentsGen(f, b, margin);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+/** Liczba odwiedzonych węzłów między `yield` w `hangingComponentsGen` (kroki do rozłożenia na klatki). */
+const HANGING_SLICE_NODES = 6000;
+/** To samo co `hangingComponents`, ale jako generator: `yield` co ~`HANGING_SLICE_NODES` węzłów, wynik w `return`. */
+export function* hangingComponentsGen(f: DensityField, b: Bounds, margin = 4): Generator<void, HangingComponent[], void> {
   const { nx, ny, nz } = f;
+  let budget = HANGING_SLICE_NODES;
   const i0 = Math.max(0, b.i0 - margin), j0 = Math.max(0, b.j0 - margin), k0 = Math.max(0, b.k0 - margin);
   const i1 = Math.min(nx - 1, b.i1 + margin), j1 = Math.min(ny - 1, b.j1 + margin), k1 = Math.min(nz - 1, b.k1 + margin);
   const wx = i1 - i0 + 1, wy = j1 - j0 + 1, wz = k1 - k0 + 1;
@@ -805,6 +855,7 @@ export function hangingComponents(f: DensityField, b: Bounds, margin = 4): Hangi
   const stack: number[] = [];
   const D = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const;
   for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    if (i === i0 && (budget -= wx) <= 0) { budget = HANGING_SLICE_NODES; yield; }
     const o = i - i0 + wx * (j - j0 + wy * (k - k0));
     if (seen[o] || f.density[f.idx(i, j, k)]! < ISO) continue;
     let anchored = false, n = 0, sx = 0, sy = 0, sz = 0;
@@ -817,6 +868,7 @@ export function hangingComponents(f: DensityField, b: Bounds, margin = 4): Hangi
       // (kolejność odwrotna do wkładania: k, j, i)
       const ci = a, cj = bj, ck = c;
       n++; sx += ci; sy += cj; sz += ck;
+      if (--budget <= 0) { budget = HANGING_SLICE_NODES; yield; }
       if (cj <= ANCHOR_J || ci === i0 || ci === i1 || ck === k0 || ck === k1 || cj === j1) anchored = true;
       list.push(f.idx(ci, cj, ck));
       bb.i0 = Math.min(bb.i0, ci); bb.j0 = Math.min(bb.j0, cj); bb.k0 = Math.min(bb.k0, ck);
@@ -931,7 +983,7 @@ export function inspectSolid(f: DensityField, p: { x: number; y: number; z: numb
     const n = f.idx(i, j, k);
     layers.set(j, (layers.get(j) ?? 0) + 1);
     mats[f.material[n]!] = (mats[f.material[n]!] ?? 0) + 1;
-    const dm = f.damage ? f.damage[n]! / 255 : 0;
+    const dm = f.damage ? f.damage.get(n) / 255 : 0;
     dmSum += dm; dmMax = Math.max(dmMax, dm);
     dMin = Math.min(dMin, f.density[n]!); dMax = Math.max(dMax, f.density[n]!);
   }

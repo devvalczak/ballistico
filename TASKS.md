@@ -126,3 +126,83 @@ Legenda: [x] zrobione, [ ] do zrobienia
 - [x] Edytor w grze (Tab): narzędzia, prefaby, presety, cofanie, zapis/wczytanie (docs/EDITOR.md).
 - [x] Podgląd półprzezroczysty (siatka z materiałami), katalog z kategoriami i wariantami, elementy długie (belki, płoty), scena „Ulica”, devtools w akordeonach z przyciskami zamiast skrótów klawiszowych (2026-12-19).
 - [ ] Do oceny w grze i poprawy: ergonomia sterowania, zapis zniszczeń (tylko operacje edytora), większe płaszczyzny (limit pamięci), skrzynki/ciała/obiekty ruchome w edytorze (nie ma), przesuwanie zaznaczenia.
+
+## Runda naprężeń (2026-12-19 – 2026-12-21)
+- [x] Wyboczenie (Euler/Johnson, `bucklingStressPa`), belka na dwóch podporach (`evalSpan`), nietknięty materiał poza oknem analizy (`DAMAGE_ZONE_BLOCKS`)
+- [x] Przegub plastyczny stali (`plasticRatio`, `ductileRupture`, `ductileHolds`, `updateJoint`), sprężyna zawiasu k = I·ω² z prawdziwym tensorem bezwładności i wstępnym napięciem
+- [x] Naprawa „kwadratowych” kraterów HEAT (jitter addytywny w `carveSphere`)
+- [x] Stoiska nośności: ŚCISK I WYBOCZENIE, ZGINANIE NA DWÓCH PODPORACH, WSPORNIKI, ROZCIĄGANIE I STYKI, PLASTYCZNOŚĆ STALI (`world/loadstands.ts`, `tests/loadstands.test.ts`)
+- [x] Układ stoisk w trzech grupach (3×2) za starą linią ścian, `standOrigin`/`standIndex`, przyciski „IDŹ DO: grupa”, wał za pierwszym rzędem
+- [ ] Skrócenie słupa przy zgniataniu (zamiast odcinania kawałka); nośność gruntu
+- [ ] Dach/strop na pierścieniu ścian jako rozpiętość (przypadek obciążenia grawitacją w `AirPanelJob`); ścinanie i przebicie
+- [ ] `beams.ts` kontra wspólny model (belka deski liczona osobno)
+- [ ] Niezweryfikowane stałe: `K = 1` (wyboczenie), `MEMBER_END_AREA_RATIO = 2`, `DAMAGE_ZONE_BLOCKS = 6`; elementy < 10×5 cm to nitka dla łączności (`STRONG_SOLID_COUNT`)
+- [ ] Skok ω w kontakcie ciało–ciało, narost sterty, 1-komórkowe skórki tynku po cięciu paneli
+- [ ] Pamięć: pole sceny 136 M komórek (było 95 M); jeśli przeglądarka ma kłopot, zmniejszyć głębokość (jeden rząd na grupę) lub zrzedzić pole
+
+## M6: Sesja testowa w grze (następna)
+Plan: docs/TEST-PLAN.md, sposób pracy: skill `game-test` (`.claude/skills/game-test/SKILL.md`), wyniki: docs/TEST-RESULTS.md. Wymaga połączonego Chrome (`/chrome`, rozszerzenie „Claude in Chrome”).
+- [ ] 0. Przygotowanie: dev, F3, baza pamięci i klatek, puste `__crashes`
+- [ ] 1. Penetracja vs tabela z literatury (beton, cegła, drewno, piasek; 9 mm / 5.56 / 7.62; PG-7)
+- [ ] 2. Wybuchy i fala (progi TNO, TBG-7V ≈ 5,5 kg TNT, domek, połączenia, pył)
+- [ ] 3. Pięć stoisk nośności (wyniki z obliczeń ręcznych)
+- [ ] 4. Presety (grupy OSŁONY I OTWORY, KONSTRUKCJE)
+- [ ] 5. Stare stoiska + regresja po naprawie sprężyny zawiasu (szyjki mogą pękać wcześniej)
+- [ ] 6. Układ grup, cień, wał, pamięć, edytor
+- [ ] 7. Wyniki do docs/TEST-RESULTS.md, poprawki modelu (nie progów), nowe testy, aktualizacja TASKS
+- [ ] Niesprawdzone po ostatnich zmianach: `tools/roof.ts`, `tools/airpanels.ts`, `tools/perfprobe.ts` (uruchomić przed sesją)
+
+## Po sesji testowej 2026-12-21 (docs/TEST-RESULTS.md, docs/FIX-PLAN.md)
+- [x] Wał ziemny 0,6 m (zatrzymuje 5.56, 7.62, slug), fałszywe `late` z devtools, poliwęglan `penResistMPa` 1000 (pakiet szyby pancernej zatrzymuje 5.56 FMJ), pamięć podręczna `findFloating` bez tablicy 136 MB
+- [ ] Pamięć: `damage` i `grain` per chunk (pierwszy strzał +136 MB), gęstość w mniejszym typie; cel < 1500 MB po serii wybuchów
+- [ ] Wydajność po wybuchu: pojedyncze porcje pracy > budżet (139 ms etap następstw, 294 ms ciała sztywne po termobarycznym): etykiety porcji w `work`, profilowanie, cel ≤ 9 ms
+- [ ] Po `detachOverloaded` uruchamiać `detachFloating` na sumie `bounds` wyników (audyt dziś wycina 3–15 brył po wybuchu w domek)
+- [ ] Przejść punkty niesprawdzone w grze (docs/FIX-PLAN.md „Niesprawdzone w grze”)
+
+- [x] Szyby od fali w powietrzu liczone z DLF (jak panele ścian), nie z progu statycznego (test w `tests/airblast.test.ts`).
+- [ ] B2: dalej pociąć `auditRegion`/`hangingComponents` i `detachFloating` na plastry; cel najgorszej klatki po wybuchu ≤ 9 ms (stan: ok. 250 ms, patrz docs/FIX-PLAN.md).
+- [x] B1: `damage` w stronach (`DamageStore`), pierwszy strzał nie dodaje już 136 MB; [ ] to samo dla `grain`.
+
+## Kolejne zadania (ustalone 2026-12-21)
+Tryb pracy dla każdego: 1) literatura (wzory, dane; źródło w docs/MATERIALS.md lub BALLISTICS.md), 2) testy `vitest` z wartością z literatury lub obliczenia ręcznego, 3) implementacja we wspólnym modelu (bez progów pod przypadek), 4) stoisko testowe w grze (devtools), 5) test w Chrome (pomiar, nie ocena wyglądu), 6) weryfikacja (`npm run typecheck && npm test && npx vite build`), 7) test e2e w grze na zgodność zachowania z literaturą.
+- [~] 1. Nośność gruntu ZROBIONA (siła styku ≤ q_ult·A, Prandtl–Terzaghi; tests/impact.test.ts, docs/MATERIALS.md „Udar”). OTWARTE: skrócenie słupa przy zgniataniu (wymaga przesuwania węzłów górnej części) i podparcie całą powierzchnią styku zamiast kilku próbek (patrz „Znane braki” w „Udar”)
+- [~] 2. Przewracanie wokół krawędzi podparcia jest już w modelu (reakcja w punkcie płatu najbliższym środkowi masy + nośność styku z `connections.json`; tests/roof.test.ts, tests/support.test.ts), poślizg: kryterium `slide` (tarcie μ·σ_n). OTWARTE: poślizg po skośnym pęknięciu (przekroje to tylko fronty osiowe)
+- [~] 3. Obciążenia dynamiczne są w modelu (udar: V = v·√(k·m_eff), `core/collision.ts`, `resolveImpact`; fala: DLF płyty, `world/airblast.ts`, `airload.ts`; tests/impact.test.ts, tests/airblast.test.ts); doszło ograniczenie nośnością gruntu. OTWARTE: udar pocisk–ciało
+- [~] 4. Belka na dwóch podporach jest w `scanSections` (`evalSpan`: M = w·L²/8 w środku rozpiętości; tests/spans.test.ts, stoisko ZGINANIE NA DWÓCH PODPORACH). OTWARTE: płyta (dach/strop) na pierścieniu ścian jako rozpiętość dwuwymiarowa: zginanie w środku rozpiętości
+- [x] 5. Ogień i temperatura (komin, drewno, stal): `core/fire.ts`, `world/fire.ts`, tabele `Material.fire`, materiał `char`, ubytek wytrzymałości w `scanSections`, devtools „Ogień i temperatura”, testy (tests/fire.test.ts, 9+1) i e2e (drewno 30 min, beton 60 min); zależy od niego jeszcze zapis „komin w ogniu” jako osobne stoisko (do oceny wyglądu przez użytkownika): spadek wytrzymałości z temperaturą, palenie drewna
+- [x] 6. Szyba pancerna: kalibracja do EN 1063 / UL 752 (klasa BR5 dla pakietu 58 mm, seria 3 trafień, tył NS; testy + e2e). Geometryczne rozwarstwienie (szczelina) świadomie niemodelowane, patrz docs/BALLISTICS.md
+- [x] 7. Śrut strzelby 00 buck: 9 kulek, wzór 1 cal/jard, osobna penetracja każdej (tests/pellets.test.ts, e2e, docs/BALLISTICS.md)
+- [x] 8. Meshowanie w web workerach: `world/meshjob.ts` (wycinek pola z marginesem → ta sama `meshChunk`, siatka bitowo identyczna: tests/meshjob.test.ts), `render/meshworker.ts`, `ChunkManager.enableWorkers` (kolejka w locie, ponowne zabrudzenie w trakcie nie ginie: tests/chunkworker.test.ts). Chrome: etap „przebudowa chunków” po TBG-7V nie przekracza już progu 40 ms; zostaje solver ciał (131 ms) i tworzenie kawałków (56 ms)
+- [ ] Wcześniej otwarte (kolejka bieżąca): B2 wydajność po wybuchu (cel ≤ 9 ms), B1 `grain` w stronach, węzły z materiałem 0 po wybuchu, deski pionowe i wahadło (pomiary), testy e2e w grze dla przypadków już uznanych za zgodne z literaturą
+
+## Co zrobić przed zatrzymaniem sesji (kolejność obowiązuje; start dopiero po poleceniu użytkownika)
+Sesja nie kończy się raportem, dopóki wszystkie punkty nie są zrobione albo oznaczone blokadą z powodem. Zatrzymanie tylko gdy: skończyła się kolejka, albo potrzebna jest decyzja użytkownika (jedno pytanie, potem następny punkt niezależny od niej), albo wymagana jest zgoda (np. pobranie pliku; ten punkt pomijamy). Bez commitów i pushy; wygląd ocenia użytkownik.
+Tryb każdego punktu: literatura → testy → implementacja → stoisko testowe → test w Chrome → weryfikacja → test e2e w grze na zgodność z literaturą.
+- [ ] A. B2: wydajność po wybuchu (solver ciał, `addFromBlast`, przebudowa chunków), cel ≤ 9 ms
+- [ ] B. B1: `grain` w stronach jak `damage`
+- [ ] C. Węzły z materiałem 0 po wybuchu: przyczyna, test (dziś tylko łatka `matByIdx`)
+- [x] D. Deski pionowe i wahadło: okres wahadła zgodny z T = 2π√((r²/4+d²)/(g·d)) (test), pulsacja zawiasu skorygowana wg Rayleigha (`hingeOmega`, test w tests/section.test.ts)
+- [x] E. Framework e2e w grze (`src/e2e/scenarios.ts`, `window.__e2e.run()`, przycisk w devtools): 9/9 scenariuszy zaliczonych w Chrome (penetracja beton/cegła, drewno, szyba pancerna, cele, szyba od fali)
+- [~] 1. Nośność gruntu zrobiona; skrócenie słupa otwarte (patrz wyżej)
+- [~] 2. Stabilność oparcia: część w modelu, poślizg po skośnym pęknięciu otwarty (patrz wyżej)
+- [~] 3. Obciążenia dynamiczne: w modelu, udar pocisk–ciało otwarty (patrz wyżej)
+- [~] 4. Belka na dwóch podporach: w modelu, płyta na pierścieniu ścian otwarta (patrz wyżej)
+- [x] 5. Ogień i temperatura (komin, drewno, stal)
+- [x] 6. Szyba pancerna: kalibracja do EN 1063 / UL 752 (patrz wyżej)
+- [x] 7. Śrut strzelby: wiele kulek z rozrzutem, osobna penetracja każdej
+- [x] 8. Meshowanie w web workerze (patrz wyżej)
+- [x] F. (zrobione 2026-12-21: typecheck, 337 testów, vite build OK; docs zaktualizowane) Kontrola końcowa (`npm run typecheck && npm test && npx vite build`), aktualizacja docs/FIX-PLAN.md, TEST-RESULTS.md, TASKS.md, zamknięcie mojego serwera i karty Chrome
+
+
+## Stan na koniec sesji 2026-12-21 i plan na kolejne sesje
+Zrobione: D, E, 5 (ogień), 6 (szyba pancerna), 7 (śrut), 8 (workery siatki), nośność gruntu. Weryfikacja: typecheck, 337 testów, `vite build` OK; e2e w Chrome zaliczone (penetracja, szyba, cele, fala, ogień, śrut).
+Otwarte, w kolejności sugerowanej:
+- [ ] **Decyzja użytkownika:** budżet przebudowy chunków 60 ms przy zaległości (tańsze klatki, wolniejsze odświeżanie siatki) czy niższy (wolniejsze zanikanie zaległości po wybuchu).
+- [ ] A. B2 wydajność po TBG-7V: najgorsza klatka ≈ 122 ms, cel ≤ 9 ms. Winni: solver ciał (do ~190 ms przy nagłym przyroście ciał; limit miękki 10 / twardy 20), `tworzenie kawałka` (~56 ms), kopiowanie wycinków w `snapshotChunk` (główny wątek). Pomysły: plasterkowanie solvera, szybsze `snapshotChunk` (kopiowanie wierszami), mniejszy limit zadań w locie, sprawdzenie, czy 33 klatek > 50 ms po zmianie `maxInFlight = 4·workery` to regres.
+- [ ] B. B1 `grain` w stronach jak `damage`.
+- [ ] C. Węzły z materiałem 0 po wybuchu: znaleźć przyczynę, test (dziś łatka `matByIdx`).
+- [ ] 1b. Skrócenie słupa przy zgniataniu (przesuwanie węzłów górnej części) i podparcie całą powierzchnią styku zamiast próbek.
+- [ ] 2b. Poślizg po skośnym pęknięciu (dziś tylko fronty osiowe w `scanSections`).
+- [ ] 3b. Udar pocisk–ciało (dziś tylko zderzenia ciał).
+- [ ] 4b. Płyta (dach/strop) na pierścieniu ścian jako rozpiętość 2D.
+- [ ] Przejść w grze rzeczy oceniane wizualnie przez użytkownika: kolor `char`, wygląd pożaru, szyba pancerna, śrut.

@@ -60,6 +60,18 @@ export interface Material {
   /** Wytrzymałość litego materiału na ściskanie (MPa): wzdłuż włókien i w poprzek nich (zgniatanie przekroju pod ciężarem). */
   compMPa?: number;
   crossCompMPa?: number;
+  /**
+   * Zachowanie w ogniu (`core/fire.ts`): przewodność (W/(m·K)), ciepło właściwe (J/(kg·K)), tabela spadku wytrzymałości z temperaturą
+   * (°C → ułamek wytrzymałości w 20 °C; brak = bez spadku) oraz temperatura zwęglania (materiał palny przy niej zamienia się w `charTo`).
+   */
+  fire?: {
+    conductivityWmK: number;
+    specificHeatJkgK: number;
+    strengthTable?: Array<[number, number]>;
+    charC?: number;
+    /** Materiał, w który zamienia się węzeł po przekroczeniu `charC` (zwęglenie: warstwa zostaje, ale traci wytrzymałość i izoluje). */
+    charTo?: string;
+  };
   /** Współczynnik tarcia powierzchni pęknięcia (ścinanie przekroju ściskanego: poślizg po skośnym pęknięciu). */
   friction?: number;
   /**
@@ -84,7 +96,7 @@ export interface Material {
   };
 }
 
-export type AmmoType = "FMJ" | "HP" | "AP" | "SLUG" | "HE";
+export type AmmoType = "FMJ" | "HP" | "AP" | "SLUG" | "HE" | "BUCK";
 
 export interface Ammo {
   id: string;
@@ -101,6 +113,9 @@ export interface Ammo {
   expansion: number;
   /** Mnożnik kąta rykoszetu (AP < 1, HP > 1). */
   ricochetFactor: number;
+  /** Śrut: liczba kulek w naboju (każda z masą `massKg`, średnicą `diameterM`) i średnica wzoru na metr odległości (m/m); patrz `core/pellets.ts`. */
+  pellets?: number;
+  patternDiameterPerMeter?: number;
   /** Id głowicy z `warheads.json`: pocisk detonuje przy pierwszym trafieniu (wybuch + opcjonalny strumień kumulacyjny). */
   warhead?: string;
 }

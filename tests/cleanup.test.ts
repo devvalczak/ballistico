@@ -188,4 +188,45 @@ describe("inspectSolid", () => {
     expect(thick.eroded[0]!.survivors).toBeGreaterThan(0);
     expect(thin.eroded[0]!.survivors).toBe(0); // mostek 1 węzła znika po pierwszej erozji
   });
+
+  it("hangingComponentsGen oddaje sterowanie w plastrach i daje ten sam wynik co wersja jednorazowa", async () => {
+    const { DensityField } = await import("../src/world/field");
+    const { hangingComponents, hangingComponentsGen } = await import("../src/world/detach");
+    const f = new DensityField(120, 80, 120, 0.05);
+    f.fillBox(0, 0, 0, 119, 1, 119, "concrete");
+    f.fillBox(10, 2, 10, 90, 40, 90, "concrete"); // duża bryła na gruncie: zalewka dłuższa niż jeden plaster
+    f.fillBox(30, 50, 30, 36, 54, 36, "brick");
+    const b = { i0: 0, j0: 0, k0: 0, i1: 119, j1: 79, k1: 119 };
+    const g = hangingComponentsGen(f, b, 0);
+    let yields = 0, r = g.next();
+    while (!r.done) { yields++; r = g.next(); }
+    expect(yields).toBeGreaterThan(3);
+    expect(r.value.length).toBe(1);
+    expect(r.value[0]!.points).toBe(hangingComponents(f, b, 0)[0]!.points);
+  });
+
+  it("wycięcie z listy węzłów, które zdążyły zniknąć, nie zwraca materiału 0 ani nie podwaja masy", async () => {
+    const { DensityField } = await import("../src/world/field");
+    const { hangingComponents, detachPoints } = await import("../src/world/detach");
+    const { materialMap } = await import("../src/core");
+    const mats = materialMap();
+    const f = new DensityField(60, 60, 60, 0.05);
+    f.fillBox(0, 0, 0, 59, 1, 59, "concrete");
+    f.fillBox(30, 30, 30, 38, 36, 38, "brick"); // wisi w powietrzu
+    const b = { i0: 0, j0: 0, k0: 0, i1: 59, j1: 59, k1: 59 };
+    const nodes = hangingComponents(f, b, 0)[0]!.nodes;
+    const first = detachPoints(f, nodes, mats);
+    expect(first.kind).toBe("fragment");
+    // Ta sama lista po wycięciu (np. drugie wycinanie w toku): nic już nie ma, więc nic nie powstaje.
+    const again = detachPoints(f, nodes, mats);
+    expect(again.kind).toBe("dust");
+    if (again.kind === "dust") { expect(again.points).toBe(0); expect(again.materialIdx).toBe(0); }
+    // Lista, z której połowę usunięto w międzyczasie: wycinamy tylko to, co zostało.
+    f.fillBox(30, 30, 30, 38, 36, 38, "brick");
+    const half = nodes.slice(0, nodes.length >> 1);
+    for (const n of nodes.slice(nodes.length >> 1)) { f.density[n] = 0; f.material[n] = 0; }
+    const part = detachPoints(f, nodes, mats);
+    if (part.kind === "fragment" && first.kind === "fragment") expect(part.fragment.mass).toBeLessThan(first.fragment.mass);
+    expect(half.length).toBeGreaterThan(0);
+  });
 });

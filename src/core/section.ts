@@ -221,3 +221,15 @@ export function plasticRatio(area: number, depth: number, axial: number, moment:
 export function ductileRupture(area: number, axial: number, ultimatePa: number): number {
   return area > 0 && axial > 0 && ultimatePa > 0 ? axial / (area * ultimatePa) : 0;
 }
+
+/** Stosunek bezwładności zastępczej pierwszego modu giętnego wspornika (masa zastępcza 33/140·m wg Rayleigha, ramię L) do sztywnego obrotu wokół zawiasu (m·L²/3). */
+export const RAYLEIGH_INERTIA = (33 / 140) * 3;
+
+/**
+ * Pulsacja (rad/s) pierwszego modu wspornika zastąpionego sztywnym kawałkiem na sprężynie obrotowej w zawiasie: k_θ = 3·E·I/L, bezwładność kawałka
+ * względem zawiasu `inertiaHinge` (kg·m²) skorygowana o kształt modu (`RAYLEIGH_INERTIA`). Dla jednorodnego pręta (I_h = m·L²/3) daje
+ * ω = 3,57·√(E·I/(m·L³)), tj. wzór dokładny 3,516·√(E·I/(m·L³)) z błędem 1,6%.
+ */
+export function hingeOmega(youngPa: number, iSection: number, reachM: number, inertiaHinge: number): number {
+  return Math.sqrt((3 * youngPa * iSection) / (reachM * inertiaHinge * RAYLEIGH_INERTIA));
+}

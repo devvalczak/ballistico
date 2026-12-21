@@ -50,7 +50,7 @@ export const GROUP_X0 = 6;
 export const GROUP_PITCH = GROUP_COLS * PRESET_PITCH + 4;
 export const ROW_Z = [7.5, 11.3];
 const STAND_DEPTH_M = 1.45; // najgłębsze stoisko (nośność): 58 komórek
-const BERM_T = 0.3;
+const BERM_T = 0.6; // grunt zatrzymuje 5.56 na 46 cm i 7.62 na 56 cm (npm run lab): 30 cm nie wystarczało
 export interface StandSlot { group: number; col: number; row: number; x: number; z: number }
 export const STAND_SLOTS: StandSlot[] = STAND_GROUPS.flatMap((g, gi) => g.ids.map((_, k) => ({
   group: gi, col: k % GROUP_COLS, row: Math.floor(k / GROUP_COLS), x: GROUP_X0 + gi * GROUP_PITCH + (k % GROUP_COLS) * PRESET_PITCH, z: ROW_Z[Math.floor(k / GROUP_COLS)]!,
@@ -134,7 +134,7 @@ export function glassPanes(): GlassPane[] {
 export function rebuildGlassPanes(f: DensityField): Bounds[] {
   return glassPanes().map((g) => {
     f.fillBox(g.i0, g.j0, g.k0, g.i1, g.j1, g.k1, g.material);
-    if (f.damage) for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) f.damage[f.idx(i, j, k)] = 0;
+    if (f.damage) for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) f.damage.set(f.idx(i, j, k), 0);
     return { i0: g.i0 - 2, j0: g.j0 - 2, k0: g.k0 - 2, i1: g.i1 + 2, j1: g.j1 + 2, k1: g.k1 + 2 };
   });
 }
@@ -297,7 +297,7 @@ export function emptyBox(f: DensityField, i0: number, j0: number, k0: number, i1
         const q = f.idx(i, j, k);
         f.density[q] = 0;
         f.material[q] = 0;
-        f.grain[q] = 0;
+        f.grain.set(q, 0);
       }
 }
 export function buildBlastStand(f: DensityField): void {

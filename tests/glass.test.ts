@@ -19,7 +19,7 @@ function shoot(ammoId: string, paneIdx: number): { left: number; shards: number;
   for (const e of trace.events) if (e.kind === "impact" && e.hit.materialId.endsWith("glass")) applyImpact(f, e, mats);
   const det = detachFloating(f, { i0: g.i0 - 3, j0: g.j0 - 3, k0: g.k0 - 3, i1: g.i1 + 3, j1: g.j1 + 3, k1: g.k1 + 3 }, mats);
   let cracked = 0;
-  if (f.damage) for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.damage[f.idx(i, j, k)]! >= 200) cracked++;
+  if (f.damage) for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.damage.get(f.idx(i, j, k)) >= 200) cracked++;
   return { left: count() / full, shards: det.filter((r) => r.kind === "fragment").length, pieces: det.length, cracked: cracked / full };
 }
 

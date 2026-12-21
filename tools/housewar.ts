@@ -12,7 +12,7 @@ const f = buildRangeLab();
 const { ix, iz } = HOUSE_ORIGIN();
 const brick = materialIndex("brick"), mortar = materialIndex("masonry_mortar");
 const wallCount = () => { let n = 0; for (let k = iz; k < iz + 8; k++) for (let j = 0; j < f.ny; j++) for (let i = ix; i < ix + 160; i++) { const q = f.idx(i, j, k); if (f.density[q]! >= ISO && (f.material[q] === brick || f.material[q] === mortar)) n++; } return n; };
-const damagedCount = () => { let n = 0; if (f.damage) for (let q = 0; q < f.damage.length; q++) if (f.damage[q]! > 40) n++; return n; };
+const damagedCount = () => { let n = 0; if (f.damage) for (let q = 0; q < f.density.length; q++) if (f.damage.get(q) > 40) n++; return n; };
 const shots: Array<[number, number]> = (process.argv[2] ?? "60,1.3;60,1.3;50,1.0;70,1.5;60,1.2").split(";").map((s) => s.split(",").map(Number) as [number, number]);
 const front = wallCount();
 console.log(`ściana frontowa: ${front} węzłów cegły+zaprawy`);

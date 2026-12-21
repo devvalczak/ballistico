@@ -80,3 +80,22 @@ export function projectileImpulse(massKg: number, energyDepositedJ: number, dir:
   const vIn = Math.sqrt((2 * (energyDepositedJ + 0.5 * m * (velAfter.x ** 2 + velAfter.y ** 2 + velAfter.z ** 2))) / m);
   return { x: m * (dir.x * vIn - velAfter.x), y: m * (dir.y * vIn - velAfter.y), z: m * (dir.z * vIn - velAfter.z) };
 }
+
+/** Współczynnik nośności N_c gruntu spoistego (φ = 0) pod pasem fundamentowym (Prandtl 1921, Terzaghi): q_ult = N_c·c = (π + 2)·c = 5,14·c. */
+export const BEARING_NC = Math.PI + 2;
+
+/**
+ * Nośność graniczna gruntu (Pa) pod płytkim fundamentem lub stykiem: q_ult = (π + 2)·c, spójność c = połowa wytrzymałości na jednoosiowe ściskanie
+ * (c = q_u/2). Grunt miękki (q_u 0,3 MPa) daje 0,77 MPa (ok. 77 t/m²), ponad tym styk się zapada, a nie przenosi większej siły.
+ */
+export function soilBearingCapacityPa(unconfinedCompressionPa: number): number {
+  return BEARING_NC * 0.5 * unconfinedCompressionPa;
+}
+
+/**
+ * Największa siła, jaką styk o polu `areaM2` przeniesie na grunt o nośności `bearingPa` (N). Siła hamowania ciała uderzającego w teren nie przekroczy
+ * jej: grunt płynie plastycznie (zapadanie), więc udar nie obciąża ciała bardziej, niż grunt wytrzyma.
+ */
+export function maxSoilContactForce(bearingPa: number, areaM2: number): number {
+  return Math.max(0, bearingPa) * Math.max(0, areaM2);
+}

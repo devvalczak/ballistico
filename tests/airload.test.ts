@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AIR_REFLECTION, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
-import { DensityField, GRAIN } from "../src/world/field";
+import { DamageStore, DensityField, GRAIN } from "../src/world/field";
 import { buildBrickWall } from "../src/world/builders";
 
 const mats = materialMap();
@@ -68,7 +68,8 @@ describe("fala w powietrzu a panele ścienne", () => {
     const d0 = maxFailDistance(f, E3);
     expect(hitsAt(f, E3, d0 - 3, 0.01).hits).toHaveLength(0);
     const g = solid((q) => q.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
-    g.damage = new Uint8Array(g.density.length).fill(200); // pęknięty beton
+    g.damage = new DamageStore();
+    for (let q = 0; q < g.density.length; q++) g.damage.set(q, 200); // pęknięty beton
     expect(maxFailDistance(g, E3)).toBeGreaterThan(d0);
   });
 

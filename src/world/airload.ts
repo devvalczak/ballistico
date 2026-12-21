@@ -254,9 +254,9 @@ export class AirPanelJob {
         const m = f.material[q]!;
         counts.set(m, (counts.get(m) ?? 0) + 1);
         total++;
-        const gk = m * 8 + f.grain[q]!;
+        const gk = m * 8 + f.grain.get(q);
         grains.set(gk, (grains.get(gk) ?? 0) + 1);
-        if (f.damage) dmg += f.damage[q]! / 255;
+        if (f.damage) dmg += f.damage.get(q) / 255;
       }
     }
     if (total === 0) return;

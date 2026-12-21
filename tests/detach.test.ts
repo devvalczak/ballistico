@@ -75,7 +75,7 @@ describe("łączność i odrywanie", () => {
     // narożnik betonu odcięty 2 komórkami wokół punktu (3 punkty)
     f.density[f.idx(OX + 15, 49, OZ + 15)] = 1; // nic nie zmienia – kawałek połączony
     // izolowana wysepka 3 punktów w powietrzu
-    for (let i = 30; i < 33; i++) f.density[f.idx(i, 60, 30)] = 1;
+    f.fillBox(30, 60, 30, 33, 61, 31, "concrete"); // węzły z materiałem (puste węzły bez materiału są pomijane przy wycinaniu)
     const res = detachFloating(f, { i0: 28, j0: 58, k0: 28, i1: 34, j1: 62, k1: 32 }, mats);
     expect(res).toHaveLength(1);
     expect(res[0]!.kind).toBe("dust");

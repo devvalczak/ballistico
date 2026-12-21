@@ -24,7 +24,35 @@
     "crossFlexMPa": 2.5,
     "compMPa": 35,
     "crossCompMPa": 5,
-    "friction": 0.5
+    "friction": 0.5,
+    "fire": {
+      "conductivityWmK": 0.14,
+      "specificHeatJkgK": 1700,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          100,
+          0.7
+        ],
+        [
+          200,
+          0.4
+        ],
+        [
+          300,
+          0.1
+        ],
+        [
+          350,
+          0
+        ]
+      ],
+      "charC": 300,
+      "charTo": "char"
+    }
   },
   {
     "id": "brick",
@@ -50,7 +78,61 @@
     "crossFlexMPa": 2,
     "compMPa": 12,
     "crossCompMPa": 12,
-    "friction": 0.65
+    "friction": 0.65,
+    "fire": {
+      "conductivityWmK": 0.8,
+      "specificHeatJkgK": 900,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          100,
+          1
+        ],
+        [
+          200,
+          0.95
+        ],
+        [
+          300,
+          0.85
+        ],
+        [
+          400,
+          0.75
+        ],
+        [
+          500,
+          0.6
+        ],
+        [
+          600,
+          0.45
+        ],
+        [
+          700,
+          0.3
+        ],
+        [
+          800,
+          0.15
+        ],
+        [
+          900,
+          0.08
+        ],
+        [
+          1000,
+          0.04
+        ],
+        [
+          1200,
+          0
+        ]
+      ]
+    }
   },
   {
     "id": "concrete",
@@ -76,7 +158,61 @@
     "crossFlexMPa": 3,
     "compMPa": 30,
     "crossCompMPa": 30,
-    "friction": 0.6
+    "friction": 0.6,
+    "fire": {
+      "conductivityWmK": 1.6,
+      "specificHeatJkgK": 1000,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          100,
+          1
+        ],
+        [
+          200,
+          0.95
+        ],
+        [
+          300,
+          0.85
+        ],
+        [
+          400,
+          0.75
+        ],
+        [
+          500,
+          0.6
+        ],
+        [
+          600,
+          0.45
+        ],
+        [
+          700,
+          0.3
+        ],
+        [
+          800,
+          0.15
+        ],
+        [
+          900,
+          0.08
+        ],
+        [
+          1000,
+          0.04
+        ],
+        [
+          1200,
+          0
+        ]
+      ]
+    }
   },
   {
     "id": "steel",
@@ -105,7 +241,49 @@
     "crossFlexMPa": 250,
     "compMPa": 250,
     "crossCompMPa": 250,
-    "friction": 0.4
+    "friction": 0.4,
+    "fire": {
+      "conductivityWmK": 45,
+      "specificHeatJkgK": 600,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          400,
+          1
+        ],
+        [
+          500,
+          0.78
+        ],
+        [
+          600,
+          0.47
+        ],
+        [
+          700,
+          0.23
+        ],
+        [
+          800,
+          0.11
+        ],
+        [
+          900,
+          0.06
+        ],
+        [
+          1000,
+          0.04
+        ],
+        [
+          1200,
+          0
+        ]
+      ]
+    }
   },
   {
     "id": "glass",
@@ -245,7 +423,35 @@
     "crossFlexMPa": 20,
     "compMPa": 25,
     "crossCompMPa": 10,
-    "friction": 0.45
+    "friction": 0.45,
+    "fire": {
+      "conductivityWmK": 0.13,
+      "specificHeatJkgK": 1700,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          100,
+          0.7
+        ],
+        [
+          200,
+          0.4
+        ],
+        [
+          300,
+          0.1
+        ],
+        [
+          350,
+          0
+        ]
+      ],
+      "charC": 300,
+      "charTo": "char"
+    }
   },
   {
     "id": "gypsum",
@@ -407,7 +613,7 @@
     "name": "Poliwęglan",
     "densityKgM3": 1200,
     "strengthJPerCm3": 700,
-    "penResistMPa": 439,
+    "penResistMPa": 1000,
     "hardness": 0.2,
     "brittleness": 0.05,
     "ricochetAngleDeg": 4,
@@ -457,7 +663,49 @@
     "crossFlexMPa": 0.4,
     "compMPa": 10,
     "crossCompMPa": 10,
-    "friction": 0.4
+    "friction": 0.4,
+    "fire": {
+      "conductivityWmK": 45,
+      "specificHeatJkgK": 600,
+      "strengthTable": [
+        [
+          20,
+          1
+        ],
+        [
+          400,
+          1
+        ],
+        [
+          500,
+          0.78
+        ],
+        [
+          600,
+          0.47
+        ],
+        [
+          700,
+          0.23
+        ],
+        [
+          800,
+          0.11
+        ],
+        [
+          900,
+          0.06
+        ],
+        [
+          1000,
+          0.04
+        ],
+        [
+          1200,
+          0
+        ]
+      ]
+    }
   },
   {
     "id": "sand",
@@ -644,5 +892,35 @@
     "compMPa": 25,
     "crossCompMPa": 25,
     "friction": 0.6
+  },
+  {
+    "id": "char",
+    "name": "Węgiel drzewny (zwęglone drewno)",
+    "densityKgM3": 150,
+    "strengthJPerCm3": 5,
+    "penResistMPa": 0.4,
+    "hardness": 0.0,
+    "brittleness": 0.9,
+    "ricochetAngleDeg": 1,
+    "ricochetRetention": 0.05,
+    "deflectionDeg": 5,
+    "debris": "dust",
+    "fracture": "powder",
+    "holdMPa": 0.01,
+    "joint": {
+      "damping": 0.4,
+      "youngGPa": 0.05,
+      "mode": "brittle",
+      "omega": 10
+    },
+    "compMPa": 0.5,
+    "crossCompMPa": 0.5,
+    "flexMPa": 0.3,
+    "crossFlexMPa": 0.3,
+    "friction": 0.6,
+    "fire": {
+      "conductivityWmK": 0.12,
+      "specificHeatJkgK": 1000
+    }
   }
 ]

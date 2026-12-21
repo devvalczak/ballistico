@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
+import * as THREE from "three";
 import { materialMap } from "../src/core";
+import { FragmentSystem } from "../src/render/fragments";
+import { detachOverloaded } from "../src/world/detach";
+import { materialIdFromIndex } from "../src/world/field";
 import { CELL, STANDS, WORLD_SIZE, buildRangeLab, loadStandSeeds, standIndex, standOrigin } from "../src/world/scene";
 import { scanSections, type Section } from "../src/world/structure";
 
@@ -87,5 +91,39 @@ describe("stoiska nośności: wyniki znane z obliczeń ręcznych (ta sama analiz
     expect(rod(2)?.neck.ratio).toBeGreaterThan(1);
     expect(rod(3)?.neck.ratio ?? 0).toBeLessThan(1);
     expect(rod(0)?.neck.load?.mode).toBe("tension");
+  });
+
+  it("PLASTYCZNOŚĆ STALI: 0,5 t trzyma sprężyście, 1,25 t przekracza granicę plastyczności (przegub), 2,6 t jest ponad nośnością plastyczną (3,2×)", () => {
+    const secs = analyse("load_plastic");
+    const o = origin("load_plastic");
+    const arm = (z0: number) => secs.filter((s) => { const z = s.neck.center.z / CELL - o.iz; return z >= z0 - 2 && z < z0 + 6; }).sort((a, b) => b.neck.ratio - a.neck.ratio)[0];
+    expect(arm(8)?.neck.ratio ?? 0).toBeLessThan(1);
+    // M = 16,5 kNm wobec M_y = 250 MPa · 41,7 cm³ = 10,4 kNm (z wytrzymałością 230 MPa: ≈ 1,6), M_p = 15,6 kNm
+    expect(arm(28)?.neck.ratio).toBeGreaterThan(1.3);
+    expect(arm(28)?.neck.ratio).toBeLessThan(2);
+    expect(arm(48)?.neck.ratio).toBeGreaterThan(2.8);
+    expect(arm(28)?.neck.load?.mode).toBe("tension");
+  });
+
+  it("PLASTYCZNOŚĆ STALI (dynamika): 1,25 t zgina wspornik trwale i zostaje on na zawiasie, 2,6 t przekracza zdolność obrotu i spada", () => {
+    const seed = loadStandSeeds().find((q) => q.id === "load_plastic")!;
+    const o = origin("load_plastic");
+    const res = detachOverloaded(f, seed.windows[0]!, mats).filter((r) => r.kind === "fragment");
+    const run = (z0: number) => {
+      const r = res.find((q) => { if (q.kind !== "fragment") return false; const z = (q.neck ?? q.failed)!.center.z / CELL - o.iz; return z >= z0 - 2 && z < z0 + 6; });
+      if (!r || r.kind !== "fragment") throw new Error(`brak kawałka na z=${z0}`);
+      if (!r.neck) return { failed: true, bend: -1 };
+      const j = mats.get(materialIdFromIndex(r.neck.materialIdx))!.joint!;
+      const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+      sys.addHinged(r.fragment, { neck: r.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 230e6, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+      let bend = 0;
+      for (let t = 0; t < 12; t += 1 / 120) { sys.update(1 / 120); const info = sys.jointInfo(1); if (!info) return { failed: false, bend: -1 }; bend = info.bend; }
+      return { failed: false, bend };
+    };
+    const mid = run(28), heavy = run(48);
+    expect(mid.failed).toBe(false);
+    expect(mid.bend).toBeGreaterThan(0.1); // wygięty trwale, nie tylko sprężyście
+    expect(mid.bend).toBeLessThan(1.3); // i nie zerwany
+    expect(heavy.failed || heavy.bend < 0).toBe(true); // zerwany
   });
 });

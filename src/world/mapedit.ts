@@ -90,8 +90,8 @@ const grainOf = (g: number): 0 | 1 | 2 | 3 | 4 => (g >= 0 && g <= 4 ? (g as 0 | 
 function clearNode(f: DensityField, q: number): void {
   f.density[q] = 0;
   f.material[q] = 0;
-  f.grain[q] = 0;
-  if (f.damage) f.damage[q] = 0;
+  f.grain.set(q, 0);
+  if (f.damage) f.damage.set(q, 0);
 }
 
 /** Ta sama operacja przesunięta o (di, dj, dk) komórek (podgląd w polu tymczasowym). */
@@ -122,8 +122,8 @@ export function applyOp(f: DensityField, op: Op): Bounds | null {
           const q = f.idx(i, j, k);
           f.density[q] = tmp.density[a]!;
           f.material[q] = tmp.material[a]!;
-          f.grain[q] = tmp.grain[a]!;
-          if (f.damage) f.damage[q] = 0;
+          f.grain.set(q, tmp.grain.get(a));
+          if (f.damage) f.damage.set(q, 0);
         }
   } else if (op.t === "paste") {
     pastePrefabBox(f, decodePrefab(op.prefab), op.i, op.j, op.k, op.overwrite);
@@ -140,17 +140,17 @@ export function applyOp(f: DensityField, op: Op): Bounds | null {
           if (op.t === "erase") {
             const nd = Math.min(f.density[q]!, 1 - v);
             if (nd <= 0.001) clearNode(f, q);
-            else { f.density[q] = nd; if (f.damage) f.damage[q] = 0; }
+            else { f.density[q] = nd; if (f.damage) f.damage.set(q, 0); }
           } else if (op.t === "fill") {
             const d0 = f.density[q]!;
             if (v >= d0) {
               f.density[q] = v;
-              if (v >= 0.5 || d0 < 0.5) { f.material[q] = m; f.grain[q] = g; }
-              if (f.damage) f.damage[q] = 0;
+              if (v >= 0.5 || d0 < 0.5) { f.material[q] = m; f.grain.set(q, g); }
+              if (f.damage) f.damage.set(q, 0);
             }
           } else if (v >= 0.5 && f.density[q]! >= 0.5) {
             f.material[q] = m; // malowanie: tylko zmiana materiału istniejącej bryły
-            f.grain[q] = g;
+            f.grain.set(q, g);
           }
         }
   }
@@ -195,7 +195,7 @@ export function capturePrefab(f: DensityField, b: Box): Prefab {
         const a = i + w * (j + h * k);
         p.dens[a] = Math.max(1, Math.round(dv * 255));
         p.mat[a] = pi;
-        p.grain[a] = f.grain[q]!;
+        p.grain[a] = f.grain.get(q);
       }
   return p;
 }
@@ -259,8 +259,8 @@ function pastePrefabBox(f: DensityField, p: Prefab, i0: number, j0: number, k0: 
         if (!p.dens[a]) { if (overwrite) clearNode(f, q); continue; }
         f.density[q] = p.dens[a]! / 255;
         f.material[q] = ids[p.mat[a]! - 1] ?? 0;
-        f.grain[q] = p.grain[a]!;
-        if (f.damage) f.damage[q] = 0;
+        f.grain.set(q, p.grain[a]!);
+        if (f.damage) f.damage.set(q, 0);
       }
 }
 
@@ -341,8 +341,8 @@ export function takeSnapshot(f: DensityField, b: Box): Snapshot {
   let a = 0;
   for (let k = b.k0; k < b.k1; k++) for (let j = b.j0; j < b.j1; j++) for (let i = b.i0; i < b.i1; i++, a++) {
     const q = f.idx(i, j, k);
-    s.density[a] = f.density[q]!; s.material[a] = f.material[q]!; s.grain[a] = f.grain[q]!;
-    if (s.damage) s.damage[a] = f.damage![q]!;
+    s.density[a] = f.density[q]!; s.material[a] = f.material[q]!; s.grain[a] = f.grain.get(q);
+    if (s.damage) s.damage[a] = f.damage!.get(q);
   }
   return s;
 }
@@ -352,8 +352,8 @@ export function restoreSnapshot(f: DensityField, s: Snapshot): Bounds {
   let a = 0;
   for (let k = b.k0; k < b.k1; k++) for (let j = b.j0; j < b.j1; j++) for (let i = b.i0; i < b.i1; i++, a++) {
     const q = f.idx(i, j, k);
-    f.density[q] = s.density[a]!; f.material[q] = s.material[a]!; f.grain[q] = s.grain[a]!;
-    if (f.damage) f.damage[q] = s.damage ? s.damage[a]! : 0;
+    f.density[q] = s.density[a]!; f.material[q] = s.material[a]!; f.grain.set(q, s.grain[a]!);
+    if (f.damage) f.damage.set(q, s.damage ? s.damage[a]! : 0);
   }
   return { i0: b.i0 - 1, j0: b.j0 - 1, k0: b.k0 - 1, i1: b.i1, j1: b.j1, k1: b.k1 };
 }

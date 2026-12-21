@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
-import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, plasticRatio, sectionStresses } from "../core/section";
+import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
 import { MIN_FRAGMENT_POINTS, bakeFragment, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
@@ -10,8 +10,8 @@ import { scanSections, type Section } from "../world/structure";
 import { blastBodyVelocity, blastReach } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
-import { blastField } from "../world/blast";
-import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass } from "../core/collision";
+import { BlastJob } from "../world/blast";
+import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass, maxSoilContactForce, soilBearingCapacityPa } from "../core/collision";
 import { CHUNK, meshChunk } from "../world/surfaceNets";
 import { addChunkMeshes } from "./chunks";
 
@@ -30,6 +30,11 @@ const MAX_AGE = 12;
  * przekroczeniu najlżejszy kawałek w locie rozsypuje się w pył (`onDissolve`; małe znikają mniej zauważalnie niż płyty) zamiast zostać w świecie.
  */
 const MAX_BODIES = 10;
+/** Marsz promieni wybuchu w polu dużego ciała idzie w plastrach tej długości (ms). */
+const BODY_BLAST_SLICE_MS = 4;
+/** Pole kawałka większe niż tyle komórek (np. panel ściany 164×100×12) dostaje siatkę stopniowo; `MESH_SLICE_MS` na klatkę. */
+const DEFER_MESH_CELLS = 120_000;
+const MESH_SLICE_MS = 4;
 const HARD_MAX_BODIES = 20;
 const ITERATIONS = 8;
 /** Swobodny kawałek bez ruchu tak długo (s) zasypia (dłużej niż SETTLE_TIME, żeby podparty zdążył się wtopić). */
@@ -268,6 +273,8 @@ interface Body {
  */
 export class FragmentSystem {
   private bodies: Body[] = [];
+  /** Siatki dużych kawałków budowane po jednym chunku na plaster budżetu (panel ściany to ok. 80–100 ms naraz): ciało już działa, siatka dochodzi w kolejnych klatkach. */
+  private meshJobs: Array<{ group: THREE.Group; gen: Generator<void, void, void>; done?: () => void }> = [];
   private tmpP = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
@@ -432,7 +439,7 @@ export class FragmentSystem {
     const iSec = (width * thickness ** 3) / 12;
     const reach = Math.max(0.1, 2 * pivot.distanceTo(body.pos));
     const iBody = this.jointInertia(body, pivot);
-    const phys = Math.sqrt((3 * spec.youngPa * iSec) / (reach * iBody));
+    const phys = hingeOmega(spec.youngPa, iSec, reach, iBody); // z poprawką na kształt pierwszego modu (Rayleigh), patrz core/section.ts
     return Math.min(spec.omega, Math.max(4, phys));
   }
 
@@ -492,7 +499,11 @@ export class FragmentSystem {
   }
 
   private addBody(frag: Fragment, v0: THREE.Vector3): Body | null {
-    const group = this.buildMesh(frag);
+    let group: THREE.Group | null;
+    if (frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS) {
+      group = new THREE.Group();
+      this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group) });
+    } else group = this.buildMesh(frag);
     if (!group) return null;
     const com = new THREE.Vector3(frag.origin.x + frag.comLocal.x, frag.origin.y + frag.comLocal.y, frag.origin.z + frag.comLocal.z);
     group.position.copy(com);
@@ -548,6 +559,7 @@ export class FragmentSystem {
   }
 
   update(dt: number): void {
+    this.stepMeshJobs();
     if (this.bodies.length === 0 && this.chains.length === 0) return;
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
     while (this.acc >= STEP) {
@@ -801,19 +813,46 @@ export class FragmentSystem {
     };
   }
 
+  private stepMeshJobs(): void {
+    if (this.meshJobs.length === 0) return;
+    const t0 = performance.now();
+    while (this.meshJobs.length > 0 && performance.now() - t0 < MESH_SLICE_MS) {
+      const job = this.meshJobs[0]!;
+      if (!this.bodies.some((b) => b.group === job.group)) { this.meshJobs.shift(); continue; } // ciało zniknęło, zanim dostało siatkę
+      if (job.gen.next().done) { this.meshJobs.shift(); job.done?.(); }
+    }
+  }
+
   /** Po zniszczeniu kawałka: nowa siatka i nowe punkty kolizji (usunięty materiał nie może już zderzać się ze światem). */
   remesh(id: number): void {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return;
     b.areas = null; // pole się zmieniło: rzuty do ponownego policzenia
-    for (const child of [...b.group.children]) {
-      if (child.userData.embedded) continue; // wbity pocisk zostaje na ciele
-      b.group.remove(child);
-      if (child instanceof THREE.Mesh) child.geometry.dispose();
+    this.meshJobs = this.meshJobs.filter((j) => j.group !== b.group); // niedokończona siatka jest nieaktualna
+    const dropOld = (): void => {
+      for (const child of [...b.group.children]) {
+        if (child.userData.embedded) continue; // wbity pocisk zostaje na ciele
+        b.group.remove(child);
+        if (child instanceof THREE.Mesh) child.geometry.dispose();
+      }
+    };
+    if (b.frag.field.nx * b.frag.field.ny * b.frag.field.nz > DEFER_MESH_CELLS) {
+      // Duży kawałek: nowa siatka powstaje obok starej w plastrach, a podmiana następuje dopiero po jej zbudowaniu (bez migotania ciała).
+      const fresh = new THREE.Group();
+      this.meshJobs.push({
+        group: b.group,
+        gen: this.buildMeshGen(b.frag, fresh),
+        done: () => {
+          dropOld();
+          for (const child of [...fresh.children]) b.group.add(child);
+        },
+      });
+    } else {
+      dropOld();
+      const fresh = this.buildMesh(b.frag);
+      if (!fresh) return this.remove(b); // kawałek został całkiem zniszczony
+      for (const child of [...fresh.children]) b.group.add(child);
     }
-    const fresh = this.buildMesh(b.frag);
-    if (!fresh) return this.remove(b); // kawałek został całkiem zniszczony
-    for (const child of [...fresh.children]) b.group.add(child);
     b.frag.samples = surfaceSamples(b.frag.field, b.frag.comLocal);
     b.samples = [];
     for (let i = 0; i < b.frag.samples.length; i += 3) b.samples.push(new THREE.Vector3(b.frag.samples[i], b.frag.samples[i + 1], b.frag.samples[i + 2]));
@@ -1012,11 +1051,18 @@ export class FragmentSystem {
     return b.frag.field.cell * b.frag.field.cell;
   }
 
+  /** Diagnostyka: wołane, gdy dodanie kawałka z wybuchu trwa > 8 ms (rozbicie na tworzenie ciała i osłanianie fali). */
+  onSlowAdd: ((msg: string) => void) | null = null;
+
   /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
   addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
+    const t0 = performance.now();
     const body = this.addBody(frag, new THREE.Vector3());
+    const t1 = performance.now();
     if (!body) return false;
     this.applyBlastImpulse(body, center, blastEnergyJ, shield);
+    const t2 = performance.now();
+    if (t2 - t0 > 8) this.onSlowAdd?.(`addBody ${(t1 - t0).toFixed(0)} ms, osłanianie fali ${(t2 - t1).toFixed(0)} ms`);
     return true;
   }
 
@@ -1028,9 +1074,10 @@ export class FragmentSystem {
    * Pęd dostają od razu; zniszczenia w polach ciał są drogie (marsz promieni + `split`/`remesh`, ok. 7 ms na małe ciało), więc z `defer`
    * zwracamy je jako zadania (po jednym na ciało) do rozłożenia na klatki, zamiast liczyć wszystkie w klatce detonacji.
    */
-  blast(center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false): Array<() => void> {
+  blast(center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false): Array<() => void | false> {
     const reach = blastReach(blastEnergyJ, 30) + 1; // zasięg niszczenia najsłabszego materiału + zapas
-    const jobs: Array<() => void> = [];
+    // Zadanie zwraca `false`, gdy marsz promieni nie skończył się w budżecie plastra: wołający wywołuje je ponownie (na początku kolejki).
+    const jobs: Array<() => void | false> = [];
     for (const b of [...this.bodies]) {
       const rel = new THREE.Vector3().subVectors(b.pos, center);
       const dist = rel.length();
@@ -1040,16 +1087,22 @@ export class FragmentSystem {
       const inv = new THREE.Quaternion().copy(b.q).invert();
       const lp = new THREE.Vector3().subVectors(center, b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
       const id = b.id;
-      const job = (): void => {
+      let bj: BlastJob | null = null;
+      const job = (): void | false => {
         const body = this.bodies.find((x) => x.id === id);
         if (!body) return; // ciało zdążyło osiąść albo zniknąć
         const f = body.frag.field;
-        const far = Math.hypot(f.nx, f.ny, f.nz) * f.cell + Math.hypot(lp.x - (f.nx * f.cell) / 2, lp.y - (f.ny * f.cell) / 2, lp.z - (f.nz * f.cell) / 2);
-        const r = blastField(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far);
+        if (!bj) {
+          const far = Math.hypot(f.nx, f.ny, f.nz) * f.cell + Math.hypot(lp.x - (f.nx * f.cell) / 2, lp.y - (f.ny * f.cell) / 2, lp.z - (f.nz * f.cell) / 2);
+          bj = new BlastJob(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far);
+        }
+        bj.step(defer ? BODY_BLAST_SLICE_MS : Infinity);
+        if (!bj.done) return false;
+        const r = bj.result();
         if (r.bounds && !this.split(id, materials)) this.remesh(id);
       };
       if (defer) jobs.push(job);
-      else job();
+      else while (job() === false) { /* bez budżetu: do końca */ }
     }
     return jobs;
   }
@@ -1138,6 +1191,30 @@ export class FragmentSystem {
     if (B && this.bodies.includes(B)) this.impactBody(B, A, ev, matA, true, energy, mid);
   }
 
+  /**
+   * Górna granica siły styku z terenem (N): nośność gruntu (Prandtl: 5,14·c, c = q_u/2) razy pole styku, czyli pole rzutu warstwy ciała przy jego przodzie
+   * (węzły w odległości jednej komórki od najdalszego punktu w kierunku ruchu `dirLocal`, układ pola ciała). Wzór dotyczy gruntu (materiał sypki/spoisty,
+   * `fracture` = powder); sztywniejsze cele (beton, drewno) nie płyną plastycznie pod stykiem, tylko się kruszą (osobny rachunek).
+   */
+  private terrainContactCap(targetMat: number, f: DensityField, dirLocal: THREE.Vector3): number | undefined {
+    const m = this.materials?.get(materialIdFromIndex(targetMat || 1));
+    if (!m?.compMPa || m.fracture !== "powder") return undefined;
+    const { nx, ny, nz } = f, c = f.cell;
+    let smax = -Infinity;
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      const s = i * dirLocal.x + j * dirLocal.y + k * dirLocal.z;
+      if (s > smax) smax = s;
+    }
+    if (smax === -Infinity) return undefined;
+    let cnt = 0;
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (i * dirLocal.x + j * dirLocal.y + k * dirLocal.z >= smax - 1) cnt++;
+    }
+    return maxSoilContactForce(soilBearingCapacityPa(m.compMPa * 1e6), cnt * c * c);
+  }
+
   /** Indeks materiału ciała w punkcie świata (0 gdy pusto). */
   private materialAtWorld(b: Body, p: THREE.Vector3): number {
     const inv = this.tmpQ2.copy(b.q).invert();
@@ -1198,7 +1275,7 @@ export class FragmentSystem {
     const dir = n.clone().negate().applyQuaternion(inv); // kierunek ruchu X względem przeszkody (układ pola)
     const secs = scanSections(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
       anchors: { points: ev.points.map(toLocal), radius: IMPACT_ANCHOR_RADIUS },
-      impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other ? other.frag.mass : Infinity },
+      impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other ? other.frag.mass : Infinity, maxForceN: other ? undefined : this.terrainContactCap(targetMat, f, dir) },
     });
     const report: ImpactReport = { clock: this.clock, bodyId: X.id, otherId: other ? other.id : null, closing: ev.closing, energy, sections: [], point: { x: mid.x, y: mid.y, z: mid.z } };
     this.impactLog.push(report);
@@ -1266,8 +1343,8 @@ export class FragmentSystem {
           const m = nf.idx(i + pad, j + pad, k + pad);
           nf.density[m] = f.density[n]!;
           nf.material[m] = f.material[n]!;
-          nf.grain[m] = f.grain[n]!;
-          if (f.damage && f.damage[n]) nf.raiseDamage(m, f.damage[n]! / 255);
+          nf.grain.set(m, f.grain.get(n));
+          if (f.damage && f.damage.get(n)) nf.raiseDamage(m, f.damage.get(n) / 255);
         }
     const off = pad * c;
     items.forEach((it, q) => {
@@ -1299,8 +1376,8 @@ export class FragmentSystem {
             if (d <= nf.density[m]!) continue;
             nf.density[m] = d;
             nf.material[m] = f.material[on]!;
-            nf.grain[m] = f.grain[on]!;
-            if (f.damage && f.damage[on]) nf.raiseDamage(m, f.damage[on]! / 255);
+            nf.grain.set(m, f.grain.get(on));
+            if (f.damage && f.damage.get(on)) nf.raiseDamage(m, f.damage.get(on) / 255);
           }
     });
     const oldCom = { x: X.frag.comLocal.x + off, y: X.frag.comLocal.y + off, z: X.frag.comLocal.z + off };
@@ -1723,9 +1800,8 @@ export class FragmentSystem {
     if (i >= 0) this.bodies.splice(i, 1);
   }
 
-  private buildMesh(frag: Fragment): THREE.Group | null {
+  private *buildMeshGen(frag: Fragment, group: THREE.Group): Generator<void, void, void> {
     const f = frag.field;
-    const group = new THREE.Group();
     const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
     for (let cz = 0; cz < ncz; cz++)
       for (let cy = 0; cy < ncy; cy++)
@@ -1734,7 +1810,13 @@ export class FragmentSystem {
           if (!data) continue;
           const meshes = addChunkMeshes(group, data, this.material, this.glassMaterial, (g) => g.translate(-frag.comLocal.x, -frag.comLocal.y, -frag.comLocal.z)); // pivot w środku masy
           for (const m of meshes) m.castShadow = false; // mapa cieni jest statyczna, więc ruchome kawałki same cienia nie rzucają
+          yield;
         }
+  }
+  private buildMesh(frag: Fragment): THREE.Group | null {
+    const group = new THREE.Group();
+    const g = this.buildMeshGen(frag, group);
+    while (!g.next().done) { /* całość naraz */ }
     return group.children.length > 0 ? group : null;
   }
 }

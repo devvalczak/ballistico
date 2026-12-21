@@ -3,6 +3,7 @@ import type { Material } from "../core";
 import { materialIdFromIndex, type Bounds, type DensityField } from "../world/field";
 import type { Neck } from "../world/detach";
 import { scanSections } from "../world/structure";
+import { clearImpact } from "./crashlog";
 
 /**
  * Tryb debugowania (F3): odblokowany kursor, interaktywne menu, liczniki wydajności i symulacji, siatka, podgląd analizy
@@ -311,7 +312,7 @@ export class DebugOverlay {
       `punkt  ${hit.point.x.toFixed(3)}, ${hit.point.y.toFixed(3)}, ${hit.point.z.toFixed(3)} m\n` +
       `komórka ${i}, ${j}, ${k}   odl. ${hit.point.distanceTo(this.d.camera.position).toFixed(2)} m\n` +
       `materiał (promień) ${hit.materialId}${hit.body !== undefined ? `   ciało #${hit.body}` : "   świat"}   grubość ${(hit.thickness * 100).toFixed(1)} cm\n` +
-      (n >= 0 ? `pole: ${mat}, gęstość ${f.density[n]!.toFixed(2)}, słoje ${GR[f.grain[n]!] ?? f.grain[n]}\n` : "") +
+      (n >= 0 ? `pole: ${mat}, gęstość ${f.density[n]!.toFixed(2)}, słoje ${GR[f.grain.get(n)] ?? f.grain.get(n)}\n` : "") +
       `masa 5×5×5 komórek wokół: ${this.solidAround(f, i, j, k)}/125 punktów bryły`;
     this.inspected = { point: hit.point.clone(), text };
     this.inspectMarker.position.copy(hit.point);
@@ -556,7 +557,8 @@ export class DebugOverlay {
     b.textContent = label;
     if (hint) b.title = hint;
     b.style.cssText = "display:block;width:100%;margin:3px 0;padding:4px;background:#22364a;color:#e8f4ff;border:1px solid #3a5670;border-radius:3px;font:inherit;cursor:pointer;text-align:left";
-    b.addEventListener("click", () => { cb(); b.blur(); });
+    // Akcja z devtools nie jest następstwem starego trafienia: bez tego `late` liczy opóźnienie od ostatniego wybuchu (np. 30 s).
+    b.addEventListener("click", () => { clearImpact(); cb(); b.blur(); });
     this.cur.appendChild(b);
   }
   check(label: string, init: boolean, cb: (v: boolean) => void): void {

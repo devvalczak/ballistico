@@ -136,6 +136,23 @@ describe("wahadło: tarcza na łańcuchu", () => {
     expect(sys.count).toBe(1);
   });
 
+  it("okres małych drgań zgadza się z wahadłem fizycznym: T = 2π·√((r²/4 + d²) / (g·d)), d = długość łańcucha + promień tarczy", () => {
+    const { sys, a } = setup();
+    sys.kick(1, new THREE.Vector3(a.x, a.y - 1.0, a.z), new THREE.Vector3(0, 0, 1), 3); // słabsze uderzenie: kilka stopni
+    const z0 = sys.poses()[0]!.pos.z;
+    const zs: number[] = [];
+    const dt = 1 / 120;
+    for (let t = 0; t < 14; t += dt) { sys.update(dt); zs.push(sys.poses()[0]!.pos.z - z0); }
+    // Okres z przejść przez zero (w górę): odstęp między pierwszym a ostatnim podzielony przez liczbę okresów.
+    const ups: number[] = [];
+    for (let i = 1; i < zs.length; i++) if (zs[i - 1]! < 0 && zs[i]! >= 0) ups.push(i * dt);
+    expect(ups.length).toBeGreaterThan(3);
+    const measured = (ups[ups.length - 1]! - ups[0]!) / (ups.length - 1);
+    const d = PENDULUM.length + PENDULUM.radius, r = PENDULUM.radius;
+    const theory = 2 * Math.PI * Math.sqrt((r * r / 4 + d * d) / (9.81 * d));
+    expect(Math.abs(measured - theory) / theory).toBeLessThan(0.1);
+  });
+
   it("strzał w ogniwo karabinem przebija drut i zrywa łańcuch: tarcza spada, a po uspokojeniu wtapia się w teren", () => {
     const { sys, world, a, field } = setup();
     const ammo = getAmmo("762_ap");

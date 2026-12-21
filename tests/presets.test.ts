@@ -131,6 +131,38 @@ describe("SZYBA PANCERNA", () => {
   });
 });
 
+describe("SZYBA PANCERNA: karabin 5.56", () => {
+  it("pakiet 10 cm szkło/poliwęglan zatrzymuje 5.56 FMJ w sobie (nie w wale za nim), a 7.62 FMJ wychodzi z niego z resztką energii", () => {
+    const f5 = buildRangeLab();
+    const r5 = shoot(f5, "armor_glass", "556_fmj", 58, 48);
+    expect(r5.stopZ).not.toBeNull();
+    expect(r5.seq.every((m) => m === "glass" || m === "polycarbonate")).toBe(true);
+    expect(shoot(buildRangeLab(), "armor_glass", "762_fmj", 58, 50).stopZ).toBeNull();
+  });
+});
+
+describe("SZYBA PANCERNA: kalibracja do EN 1063 / UL 752", () => {
+  // Pakiet to 4 mm szkła + 25 mm poliwęglanu, dwa razy (ok. 58 mm materiału): klasa BR5 (grubość typowa 55–60 mm; BR6: ok. 70 mm; BR7: ok. 80 mm).
+  const triangle = [[58, 50], [63, 50], [60.5, 45.7]]; // trójkąt o boku 120 mm (5 komórek) jak w EN 1063
+  it("trzy trafienia w trójkącie 120 mm (EN 1063): 9 mm FMJ (BR2) i 5.56 FMJ (BR5) zostają w pakiecie za każdym razem", () => {
+    for (const ammo of ["9x19_fmj", "556_fmj"]) {
+      const f = buildRangeLab();
+      for (const [px, py] of triangle) expect(shoot(f, "armor_glass", ammo, px!, py!).stopZ, `${ammo} ${px},${py}`).not.toBeNull();
+    }
+  });
+  it("klasy ponad grubość pakietu: 7.62 FMJ (BR6) i 7.62 AP (BR7) go przebijają (potrzebne ok. 70–80 mm)", () => {
+    for (const ammo of ["762_fmj", "762_ap"]) expect(shoot(buildRangeLab(), "armor_glass", ammo, 58, 50).stopZ, ammo).toBeNull();
+  });
+  it("tylna warstwa to poliwęglan, który nie pęka na odłamki (typ NS: bez odprysków od strony chronionej)", () => {
+    const f = buildRangeLab();
+    shoot(f, "armor_glass", "556_fmj", 58, 48);
+    const k = Z0("armor_glass") + 3; // tylna komórka pakietu
+    let pc = 0;
+    for (let j = 28; j < 68; j++) for (let i = 50; i < 70; i++) if (f.material[f.idx(X0("armor_glass") + i, Y0 + j, k)] === materialIndex("polycarbonate") && f.density[f.idx(X0("armor_glass") + i, Y0 + j, k)]! >= ISO) pc++;
+    expect(pc).toBeGreaterThan(0.9 * 20 * 40); // tylna warstwa została praktycznie cała
+  });
+});
+
 describe("DRZWI STALOWE", () => {
   it("skrzydło z blach 1 mm: karabin przechodzi na wylot, rygiel ze stali zatrzymuje pocisk", () => {
     const f = buildRangeLab();

@@ -249,7 +249,7 @@ export class BeamSystem {
           f.density[n] = v;
           if (v > 0.001) {
             f.material[n] = bm.materialIdx;
-            f.grain[n] = s.grain;
+            f.grain.set(n, s.grain);
           }
         }
     }

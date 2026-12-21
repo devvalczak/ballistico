@@ -247,7 +247,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
     expect(jobs.length).toBe(1);
     expect(a.body.v.length()).toBeGreaterThan(0.1); // pęd od razu
     expect(solid(a.body.frag.field)).toBe(before); // zniszczeń jeszcze nie ma
-    jobs.forEach((j) => j());
+    jobs.forEach((j) => { while (j() === false) { /* zadanie w plastrach: do końca */ } });
     const b = build();
     b.sys.blast(c, E, mats);
     const total = (s: FragmentSystem) => (s as unknown as { bodies: Array<{ frag: { field: DensityField } }> }).bodies.reduce((m, x) => m + solid(x.frag.field), 0);

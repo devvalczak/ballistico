@@ -122,3 +122,43 @@ describe("udar: stoisko UDAR na mapie", () => {
     expect(bodies.filter((b) => b.frag.mass > 50 && b.frag.mass < 70).length).toBe(1);
   });
 });
+
+describe("nośność gruntu (Prandtl–Terzaghi, grunt spoisty φ = 0)", () => {
+  it("q_ult = (π + 2)·c = 5,14·c, c = q_u/2: q_u = 100 kPa daje 257 kPa; siła graniczna = q_ult·pole", async () => {
+    const { BEARING_NC, soilBearingCapacityPa, maxSoilContactForce } = await import("../src/core/collision");
+    expect(BEARING_NC).toBeCloseTo(5.14, 2);
+    expect(soilBearingCapacityPa(100e3)).toBeCloseTo(257e3, -3);
+    expect(maxSoilContactForce(soilBearingCapacityPa(100e3), 0.5)).toBeCloseTo(128.5e3, -2);
+    expect(maxSoilContactForce(-1, 1)).toBe(0);
+  });
+  it("grunt w grze (q_u = 0,3 MPa): nośność 0,77 MPa, czyli stopa 20×20 cm przenosi najwyżej ok. 31 kN (3,1 t)", async () => {
+    const { soilBearingCapacityPa, maxSoilContactForce } = await import("../src/core/collision");
+    const soil = mats.get("soil")!;
+    const q = soilBearingCapacityPa(soil.compMPa! * 1e6);
+    expect(q).toBeGreaterThan(0.7e6);
+    expect(q).toBeLessThan(0.85e6);
+    expect(maxSoilContactForce(q, 0.04)).toBeGreaterThan(28e3);
+    expect(maxSoilContactForce(q, 0.04)).toBeLessThan(34e3);
+  });
+});
+
+describe("udar o grunt: siła styku ograniczona nośnością gruntu", () => {
+  it("słup betonowy 20×20 cm × 3 m uderzający pionowo z 7 m/s w grunt: siła hamowania to najwyżej nośność gruntu × pole (31 kN), więc naprężenie ściskające jest kilka razy mniejsze niż bez limitu", async () => {
+    const { scanSections } = await import("../src/world/structure");
+    const { soilBearingCapacityPa, maxSoilContactForce } = await import("../src/core/collision");
+    const f = new DensityField(60, 200, 60, CELL);
+    f.fillBox(20, 10, 20, 28, 130, 28, "concrete"); // 20×20 cm, 3 m: samo ciało (jak pole ciała w grze), podpora to okolica punktów styku
+    const pts: Array<{ x: number; y: number; z: number }> = [];
+    for (let k = 20; k < 28; k++) for (let i = 20; i < 28; i++) pts.push({ x: (i + 0.5) * CELL, y: 10 * CELL, z: (k + 0.5) * CELL });
+    const bounds = { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 };
+    const cap = maxSoilContactForce(soilBearingCapacityPa(mats.get("soil")!.compMPa! * 1e6), 0.04);
+    const run = (maxForceN?: number) => scanSections(f, bounds, mats, 0.0001, 10, 0, {
+      anchors: { points: pts, radius: 0.05 },
+      impact: { dir: { x: 0, y: -1, z: 0 }, speed: 7, targetYoungPa: 5e7, maxForceN },
+    }).reduce((m, s) => Math.max(m, s.neck.ratio), 0);
+    const free = run(), capped = run(cap);
+    expect(free).toBeGreaterThan(0.05); // udar jest liczony (siła rzędu 200 kN)
+    expect(capped).toBeLessThan(0.6 * free);
+    expect(capped).toBeLessThan(0.1); // 31 kN / 0,04 m² = 0,8 MPa wobec 35 MPa
+  });
+});

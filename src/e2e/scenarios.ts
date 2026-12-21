@@ -1,0 +1,227 @@
+/**
+ * Testy e2e w działającej grze: scenariusze strzałów i wybuchów, których wynik porównujemy z literaturą lub obliczeniem ręcznym.
+ * Moduł jest czysty (bez DOM i Three.js): gra dostarcza `E2EApi` (patrz `main.ts`), a runner zwraca tabelę wyników.
+ * Uruchomienie w grze: F3 → „E2E: uruchom testy zgodności” albo `await window.__e2e.run()` w konsoli (wyniki: `window.__e2eResults`).
+ * Wynik ma sens tylko na świeżej scenie (Poligon): scenariusze strzelają w ściany range lab i stoiska, więc po nich zostają dziury.
+ */
+
+export interface E2EImpact {
+  materialId: string;
+  thicknessM: number;
+  outcome: string;
+  energyBeforeJ: number;
+  energyAfterJ: number;
+  tunnelDepthM: number;
+  /** Punkt trafienia (m). */
+  point?: { x: number; y: number; z: number };
+}
+
+export interface E2ETarget {
+  down: boolean;
+  cause: string;
+  /** Energia oddana w strefach ciała (J) od ostatniego ustawienia manekinów. */
+  energyJ: Record<string, number>;
+}
+
+export interface E2EApi {
+  /** Strzał z punktu `o` w kierunku (yaw, pitch) amunicją `ammoId`; czeka na dolot pocisku i zwraca trafienia w kolejności toru. */
+  shoot(o: { x: number; y: number; z: number }, yaw: number, pitch: number, ammoId: string): Promise<E2EImpact[]>;
+  sleep(ms: number): Promise<void>;
+  resetTargets(): void;
+  targets(): E2ETarget[];
+  /** Nowe szyby stoiska SZKŁO (pięć tafli). */
+  resetGlass(): void;
+  /** Środek i odległość od ściany (m) tafli o indeksie `i` (0 małe, 1 średnie, 2 duże, 3 hartowane, 4 klejone) oraz ułamek jej materiału, który został. */
+  glass(i: number): { center: { x: number; y: number; z: number }; solid: number };
+  /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
+  airBlast(x: number, y: number, z: number, energyJ: number): void;
+  errorCount(): number;
+  /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
+  surfaceZ(x: number, y: number): number;
+  ignite(x: number, y: number, z: number, radius: number): void;
+  advanceFire(seconds: number): void;
+  tempAt(x: number, y: number, z: number): number;
+  materialAt(x: number, y: number, z: number): string;
+  clearFire(): void;
+}
+
+export interface E2EScenario {
+  id: string;
+  /** Skąd wartość oczekiwana (literatura, norma, obliczenie ręczne). */
+  source: string;
+  expected: string;
+  run(api: E2EApi): Promise<{ measured: string; pass: boolean }>;
+}
+
+export interface E2EResult { id: string; source: string; expected: string; measured: string; pass: boolean }
+
+const PI = Math.PI;
+const within = (v: number, lo: number, hi: number): boolean => v >= lo && v <= hi;
+const cm = (m: number): string => `${(m * 100).toFixed(1)} cm`;
+
+/** Strzał prostopadły w ścianę poligonu (z = 3,5 m od strony z = 1 m); zwraca pierwsze trafienie w materiał `mat`. */
+async function wallShot(api: E2EApi, x: number, y: number, ammoId: string, mat: string): Promise<E2EImpact | null> {
+  const impacts = await api.shoot({ x, y, z: 1 }, PI, 0, ammoId);
+  return impacts.find((i) => i.materialId === mat) ?? null;
+}
+
+function penetration(id: string, source: string, ammoId: string, mat: string, x: number, y: number, lo: number, hi: number): E2EScenario {
+  return {
+    id, source, expected: `głębokość tunelu ${cm(lo)} – ${cm(hi)}`,
+    async run(api) {
+      const hit = await wallShot(api, x, y, ammoId, mat);
+      if (!hit) return { measured: `brak trafienia w ${mat}`, pass: false };
+      return { measured: `${cm(hit.tunnelDepthM)} (${hit.outcome})`, pass: within(hit.tunnelDepthM, lo, hi) };
+    },
+  };
+}
+
+export const SCENARIOS: E2EScenario[] = [
+  // Tablica „Kalibracja do danych z literatury” w docs/BALLISTICS.md (FM 90-10, Metropolis); zakres ±35% wartości z literatury.
+  penetration("beton: 5.56 FMJ", "FM 90-10: 5,56 mm przebija ok. 5–5,5 cm betonu", "556_fmj", "concrete", 0.9, 1.3, 0.036, 0.074),
+  penetration("beton: 7.62 FMJ", "docs/BALLISTICS.md: 7.62 ≈ 7 cm betonu", "762_fmj", "concrete", 1.4, 1.3, 0.045, 0.095),
+  penetration("cegła: 9 mm FMJ", "Metropolis: 9 mm ≈ 3,9 cm cegły", "9x19_fmj", "brick", 3.6, 1.3, 0.025, 0.053),
+  penetration("cegła: 5.56 FMJ", "Metropolis: 5,56 mm ≈ 14,8 cm cegły", "556_fmj", "brick", 4.1, 1.3, 0.096, 0.2),
+  penetration("cegła: 7.62 FMJ", "Metropolis: 7,62 mm ≈ 17,1 cm cegły", "762_fmj", "brick", 4.6, 1.3, 0.111, 0.2),
+  {
+    id: "drewno 10 cm: 5.56 i 7.62 przebijają",
+    source: "docs/BALLISTICS.md: drewno 5.56 ≈ 43 cm, 7.62 ≈ 50 cm (ściana 10 cm jest przebijana)",
+    expected: "oba pociski przechodzą przez ścianę 10 cm (outcome penetrate)",
+    async run(api) {
+      const a = await wallShot(api, 6.1, 1.3, "556_fmj", "wood");
+      const b = await wallShot(api, 7.1, 1.3, "762_fmj", "wood");
+      return { measured: `5.56: ${a?.outcome ?? "brak"}, 7.62: ${b?.outcome ?? "brak"}`, pass: a?.outcome === "penetrate" && b?.outcome === "penetrate" };
+    },
+  },
+  {
+    id: "szyba pancerna zatrzymuje 5.56 FMJ",
+    source: "EN 1063 / UL 752: pakiet szkło–poliwęglan klasy BR4+ zatrzymuje 5,56×45 (kalibracja `penResistMPa` poliwęglanu)",
+    expected: "pocisk zostaje w pakiecie (ostatnie trafienie: stop, 0 J)",
+    async run(api) {
+      const impacts = await api.shoot({ x: 9.6, y: 1.5, z: 5.6 }, PI, 0, "556_fmj");
+      const last = impacts[impacts.length - 1];
+      const inPack = impacts.some((i) => i.materialId === "polycarbonate");
+      return { measured: `${impacts.length} trafień, ostatnie: ${last ? `${last.materialId} ${last.outcome} ${last.energyAfterJ.toFixed(0)} J` : "brak"}`, pass: inPack && last?.outcome === "stop" };
+    },
+  },
+  {
+    id: "szyba pancerna: trzy trafienia w trójkącie 120 mm",
+    source: "EN 1063: odporność wielokrotna, trzy trafienia w trójkąt o boku 120 mm; klasa BR5 (5,56 mm SS109) wymaga zatrzymania każdego pocisku, pakiet ok. 58 mm mieści się w BR5 (55–60 mm)",
+    expected: "każdy z trzech pocisków 5.56 FMJ zostaje w pakiecie (ostatni kontakt: poliwęglan, stop), żaden nie dochodzi do gruntu",
+    async run(api) {
+      api.resetGlass();
+      const pts: Array<[number, number]> = [[9.54, 1.62], [9.66, 1.62], [9.6, 1.516]];
+      const res: string[] = [];
+      let ok = true;
+      for (const [x, y] of pts) {
+        const im = await api.shoot({ x, y, z: 5.6 }, PI, 0, "556_fmj");
+        const last = im[im.length - 1];
+        const stopped = last?.outcome === "stop" && im.every((i) => i.materialId === "glass" || i.materialId === "polycarbonate");
+        ok &&= stopped;
+        res.push(stopped ? "stop" : `PRZEBIJA(${im.map((i) => i.materialId).join(">")})`);
+      }
+      return { measured: res.join(", "), pass: ok };
+    },
+  },
+  {
+    id: "śrut 00 buck: wzór na 2,5 m i penetracja w sośnie",
+    source: "Cylinder: wzór ok. 1 cal/jard (promień 3,5 cm na 2,5 m plus rozrzut broni 15 MOA ≈ 1,1 cm); kulka 8,4 mm / 3,5 g / 400 m/s: ok. 4–8 cm w sośnie (próby strzeleckie, orientacyjnie)",
+    expected: "9 kulek w promieniu ≤ 4,7 cm od osi, co najmniej 3 dalej niż 1,5 cm; w drewnie każda zostaje w ścianie 10 cm (stop) na głębokości 4–8 cm",
+    async run(api) {
+      const x0 = 3.6; // cegła (x 3,1–5,1): wzór mierzymy na pierwszym trafieniu
+      const im = await api.shoot({ x: x0, y: 1.3, z: 1 }, PI, 0, "12ga_00buck");
+      const firsts = im.filter((i) => i.materialId === "brick" && i.point);
+      const radii = firsts.map((i) => Math.hypot(i.point!.x - x0, i.point!.y - 1.3));
+      const wood = await api.shoot({ x: 6.6, y: 1.3, z: 1 }, PI, 0, "12ga_00buck");
+      const w = wood.filter((i) => i.materialId === "wood");
+      const depthsOk = w.length >= 8 && w.every((i) => i.outcome === "stop" && i.tunnelDepthM >= 0.04 && i.tunnelDepthM <= 0.08);
+      const patternOk = firsts.length >= 8 && Math.max(...radii) <= 0.047 && radii.filter((r) => r > 0.015).length >= 3;
+      return { measured: `${firsts.length} trafień w cegłę, promień max ${(Math.max(...radii) * 100).toFixed(1)} cm; w drewnie ${w.length} kulek, głębokość ${w.map((i) => (i.tunnelDepthM * 100).toFixed(1)).join("/")} cm`, pass: patternOk && depthsOk };
+    },
+  },
+  {
+    id: "cele: strefy ciała i powalenie",
+    source: "core/targets.ts: progi powalenia głowa 120 J, tułów 450 J, noga 700 J",
+    expected: "głowa od 9 mm: powalony; tułów od 9 mm (< 450 J): stoi; tułów od 7.62: powalony; noga od 5.56 (> 700 J): powalona",
+    async run(api) {
+      api.resetTargets();
+      await api.sleep(1500);
+      const at = async (x: number, y: number, ammoId: string): Promise<void> => { await api.shoot({ x, y, z: 1 }, PI, 0, ammoId); };
+      await at(42.4, 2.0, "9x19_fmj"); // manekin 1: głowa
+      await at(43.05, 1.5, "9x19_fmj"); // manekin 2: tułów
+      await at(43.7, 1.5, "762_fmj"); // manekin 3: tułów
+      await at(44.25, 0.8, "556_fmj"); // manekin 4: lewa noga
+      const t = api.targets();
+      const ok = t[0]!.down && !t[1]!.down && t[2]!.down && t[3]!.down;
+      return { measured: t.map((x, i) => `${i + 1}:${x.down ? "X " + x.cause : "stoi"}`).join(", "), pass: ok };
+    },
+  },
+  {
+    id: "szyba od fali: mała głowica z 3 m nie tłucze, PG-7 tłucze",
+    source: "Obciążenie dynamiczne (Biggs; ASCE 59): płyta o pulsacji ω pod impulsem t_d ma DLF ≈ ω·t_d/2 < 1, więc krótka fala małego ładunku nie łamie szyby, choć ciśnienie szczytowe przekracza próg statyczny (docs/MATERIALS.md)",
+    expected: "20 g TNT (84 kJ): szyba 0,7×1,0 m cała; PG-7 (0,75 MJ w powietrzu): szyba pęka",
+    async run(api) {
+      api.resetGlass();
+      await api.sleep(500);
+      const g = api.glass(1);
+      api.airBlast(g.center.x, g.center.y, g.center.z - 3, 84e3);
+      await api.sleep(2500);
+      const small = api.glass(1).solid;
+      api.resetGlass();
+      await api.sleep(500);
+      api.airBlast(g.center.x, g.center.y, g.center.z - 3, 0.75e6);
+      await api.sleep(3500);
+      const big = api.glass(1).solid;
+      return { measured: `po 84 kJ zostało ${(small * 100).toFixed(0)}% tafli, po 0,75 MJ ${(big * 100).toFixed(0)}%`, pass: small >= 0.99 && big < 0.9 };
+    },
+  },
+  {
+    id: "drewno w ogniu: warstwa zwęglona po 30 min",
+    source: "EN 1995-1-2 tab. 3.1: drewno iglaste, β₀ = 0,65 mm/min, po 30 min w pożarze ISO 834 zwęglenie 19,5 mm (komórka gry 2,5 cm: jedna warstwa)",
+    expected: "zwęglona jedna warstwa węzłów (2,5 cm), nie zero i nie dwie; głębiej drewno niezwęglone",
+    async run(api) {
+      const x = 6.6, y = 1.3;
+      const z0 = api.surfaceZ(x, y);
+      api.ignite(x, y, z0 - 0.45, 0.5); // kula sięga 5 cm za powierzchnię: tylna strona ściany nie płonie
+      api.advanceFire(1800);
+      let chars = 0;
+      for (let d = 0.0125; d < 0.12; d += 0.025) if (api.materialAt(x, y, z0 + d) === "char") chars++;
+      const deepWood = api.materialAt(x, y, z0 + 0.0625) === "wood";
+      api.clearFire();
+      return { measured: `${chars} warstw zwęglonych (${(chars * 2.5).toFixed(1)} cm), głębiej drewno: ${deepWood}`, pass: chars === 1 && deepWood };
+    },
+  },
+  {
+    id: "beton w ogniu: temperatura w głębi po 60 min",
+    source: "EN 1992-1-2 Annex A: płyta betonowa w pożarze ISO 834, 60 min: ok. 500 °C na 30 mm, ok. 350 °C na 50 mm, ok. 100 °C na 100 mm",
+    expected: "druga warstwa węzłów (środek 3,75 cm): 380–520 °C; środek 8,75 cm: 70–170 °C",
+    async run(api) {
+      const x = 1.6, y = 1.3;
+      const z0 = api.surfaceZ(x, y);
+      api.ignite(x, y, z0 - 0.45, 0.5); // kula sięga 5 cm za powierzchnię: tylna strona ściany nie płonie
+      api.advanceFire(3600);
+      const t38 = api.tempAt(x, y, z0 + 0.0375), t88 = api.tempAt(x, y, z0 + 0.0875);
+      api.clearFire();
+      return { measured: `3,75 cm: ${t38.toFixed(0)} °C, 8,75 cm: ${t88.toFixed(0)} °C`, pass: within(t38, 380, 520) && within(t88, 70, 170) };
+    },
+  },
+];
+
+/** Uruchamia scenariusze po kolei (opcjonalnie tylko te, których id zawiera `filter`); błąd w scenariuszu to niezaliczony wynik. */
+export async function runScenarios(api: E2EApi, filter?: string): Promise<E2EResult[]> {
+  const out: E2EResult[] = [];
+  for (const s of SCENARIOS) {
+    if (filter && !s.id.includes(filter)) continue;
+    const errors0 = api.errorCount();
+    let r: { measured: string; pass: boolean };
+    try {
+      r = await s.run(api);
+    } catch (e) {
+      r = { measured: `wyjątek: ${(e as Error).message}`, pass: false };
+    }
+    const newErrors = api.errorCount() - errors0;
+    if (newErrors > 0) r = { measured: `${r.measured}; nowe błędy gry: ${newErrors}`, pass: false };
+    out.push({ id: s.id, source: s.source, expected: s.expected, measured: r.measured, pass: r.pass });
+  }
+  return out;
+}
