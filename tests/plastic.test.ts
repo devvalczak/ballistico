@@ -1,0 +1,104 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { materialMap } from "../src/core";
+import { DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, plasticRatio } from "../src/core/section";
+import { FragmentSystem } from "../src/render/fragments";
+import { detachOverloaded } from "../src/world/detach";
+import { DensityField, materialIdFromIndex } from "../src/world/field";
+import { CELL } from "../src/world/scene";
+
+const mats = materialMap();
+const n = (m: number) => Math.round(m / CELL / 2) * 2;
+
+describe("przegub plastyczny: wzory", () => {
+  it("przekrój prostokątny: M_p = 1,5·M_y; czyste rozciąganie N_y; interakcja M/M_p + (N/N_y)²", () => {
+    const A = 0.005, h = 0.05, fy = 250e6, Z = A * h / 6;
+    expect(RECT_SHAPE_FACTOR).toBe(1.5);
+    expect(plasticRatio(A, h, 0, fy * Z, fy)).toBeCloseTo(1 / 1.5, 9); // M_y to 2/3 nośności plastycznej
+    expect(plasticRatio(A, h, 0, 1.5 * fy * Z, fy)).toBeCloseTo(1, 9);
+    expect(plasticRatio(A, h, fy * A, 0, fy)).toBeCloseTo(1, 9);
+    expect(plasticRatio(A, h, 0.5 * fy * A, 0.75 * 1.5 * fy * Z, fy)).toBeCloseTo(0.25 + 0.75, 9);
+    expect(ductileRupture(A, 400e6 * A, 400e6)).toBeCloseTo(1, 9);
+    expect(ductileRupture(A, -1e6, 400e6)).toBe(0); // ściskanie nie zrywa
+    expect(DEFAULT_ULTIMATE_RATIO).toBeGreaterThan(1);
+  });
+});
+
+/** Wspornik 10 × 5 cm (płasko), długość 2 m, z betonowej ściany; na końcu klocek stalowy 40 cm w rzucie o masie `kg`. */
+function cantilever(mat: string, kg: number, len = 2.0) {
+  const f = new DensityField(n(len + 1.4), n(6.0), n(0.8), CELL);
+  f.fillBox(1, 1, 1, f.nx - 1, 8, f.nz - 1, "soil");
+  const y0 = 8, z0 = n(0.3), root = n(0.3);
+  f.fillBox(0 + 2, y0, 2, root, y0 + n(4.0), f.nz - 2, "concrete");
+  const yA = y0 + n(3.2), x1 = root + n(len);
+  f.fillBox(root - 4, yA, z0, x1, yA + n(0.05), z0 + n(0.1), mat);
+  const side = n(0.4), hh = Math.max(2, Math.round(kg / 7850 / (0.4 * 0.3) / CELL / 2) * 2);
+  f.fillBox(x1 - side, yA + n(0.05), z0 - n(0.1) , x1, yA + n(0.05) + hh, z0 + n(0.2), "steel");
+  const b = { i0: x1 - 3, j0: yA + n(0.05) + hh - 2, k0: z0 - 2, i1: x1 - 1, j1: yA + n(0.05) + hh, k1: z0 + 2 };
+  return { f, box: b };
+}
+
+describe("stal przeciążona zginaniem: zawias plastyczny zamiast pęknięcia", () => {
+  it("wspornik stalowy ponad granicą plastyczności zwisa na zawiasie (neck), a beton o tym samym przekroju odpada (failed)", () => {
+    // Stal 10 × 5 cm płasko: M_y = 250 MPa · 4,17e-5 m³ = 10,4 kNm; M_p = 15,6 kNm; ramię 1,8 m → 1,0 t daje ≈ 17,6 kNm (1,7 M_y, ok. 1,1 M_p).
+    const s = cantilever("steel", 1000);
+    const res = detachOverloaded(s.f, s.box, mats).filter((r) => r.kind === "fragment");
+    const root = res.find((r) => r.kind === "fragment" && (r.neck ?? r.failed)!.load!.mode === "tension");
+    expect(root).toBeTruthy();
+    if (root?.kind !== "fragment") return;
+    expect(root.failed).toBeUndefined();
+    expect(root.neck).toBeTruthy();
+    expect(root.neck!.ratio).toBeGreaterThan(1); // sprężysty zapas przekroczony
+    const c = cantilever("concrete", 1000);
+    const rc = detachOverloaded(c.f, c.box, mats).filter((r) => r.kind === "fragment");
+    expect(rc.some((r) => r.kind === "fragment" && r.failed)).toBe(true);
+  });
+
+  it("zawias stalowy zgina się trwale (pozycja spoczynkowa podąża za obrotem), nie pęka od razu i zachowuje zgięcie", () => {
+    const s = cantilever("steel", 900);
+    const root = detachOverloaded(s.f, s.box, mats).find((r) => r.kind === "fragment" && r.neck && r.neck.load!.mode === "tension");
+    if (!root || root.kind !== "fragment" || !root.neck) throw new Error("oczekiwano zawiasu");
+    const m = mats.get(materialIdFromIndex(root.neck.materialIdx))!, j = m.joint!;
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => s.f, () => {});
+    sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 230e6, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+    let bend = 0;
+    for (let t = 0; t < 12; t += 1 / 120) { sys.update(1 / 120); bend = sys.jointInfo(1)?.bend ?? bend; }
+    expect(sys.jointInfo(1)).not.toBeNull(); // nadal trzyma
+    expect(bend).toBeGreaterThan(0.05); // wygięty trwale, nie tylko sprężyście
+    expect(bend).toBeLessThan(1.3); // ale poniżej kąta zerwania
+  });
+
+  it("silne przeciążenie (ok. 4× nośności plastycznej, wspornik 3 m): przegub przekracza zdolność obrotu (`maxBendRad`) i kawałek się zrywa, a lekkie przeciążenie tylko zgina", () => {
+    const run = (kg: number, len: number) => {
+      const s = cantilever("steel", kg, len);
+      const root = detachOverloaded(s.f, s.box, mats).find((r) => r.kind === "fragment" && (r.neck ?? r.failed)!.load!.mode === "tension");
+      if (!root || root.kind !== "fragment" || !root.neck) throw new Error("oczekiwano zawiasu");
+      const m = mats.get(materialIdFromIndex(root.neck.materialIdx))!, j = m.joint!;
+      const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => s.f, () => {});
+      sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 230e6, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+      for (let t = 0; t < 12; t += 1 / 120) sys.update(1 / 120);
+      return { bend: sys.jointInfo(1)?.bend ?? -1, ratio: root.neck.ratio };
+    };
+    const light = run(900, 2.0), heavy = run(2200, 3.0);
+    expect(heavy.ratio).toBeGreaterThan(2 * light.ratio);
+    expect(light.bend).toBeGreaterThan(0.05); // ≈ 1,1 M_p: zgina się i zatrzymuje, gdy ramię się skróci (cos kąta; z bezwładnością zatrzymanie przy M₀·sin θ = M_p·θ)
+    expect(light.bend).toBeLessThan(1.3);
+    expect(heavy.bend).toBe(-1); // 4 M_p: nie ma równowagi przed kątem granicznym
+  });
+
+describe("sprężyna zawiasu: ugięcie sprężyste wg M/k", () => {
+  it("stalowy wspornik 2 m z klockiem 300 kg ugina się sprężyście o kilka stopni (M/k, k = 3EI/L), a nie o kilkanaście–kilkadziesiąt", () => {
+    const s = cantilever("steel", 300, 2.0);
+    const root = detachOverloaded(s.f, s.box, mats).find((r) => r.kind === "fragment" && r.neck && r.neck.load!.mode === "tension");
+    if (!root || root.kind !== "fragment" || !root.neck) throw new Error("oczekiwano zawiasu");
+    const m = mats.get(materialIdFromIndex(root.neck.materialIdx))!, j = m.joint!;
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => s.f, () => {});
+    sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 230e6, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+    for (let t = 0; t < 8; t += 1 / 240) sys.update(1 / 240);
+    const info = sys.jointInfo(1)!;
+    expect(info.sag).toBeGreaterThan(0.01);
+    expect(info.sag).toBeLessThan(0.25);
+    expect(info.bend).toBeLessThan(0.01); // poniżej granicy plastyczności: bez trwałego zgięcia
+  });
+});
+});

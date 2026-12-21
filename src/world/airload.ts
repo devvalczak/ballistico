@@ -1,0 +1,568 @@
+import { AIR_REFLECTION, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
+import { FIELD_DAMAGE_TENSION_LOSS, compositeTensionPa, sectionStrengthPa } from "../core/section";
+import { connectionSpec, releaseUnderLoad } from "../core/connection";
+import type { Material } from "../core";
+import { ISO, materialIdFromIndex, materialIndex, type DensityField } from "./field";
+
+/**
+ * Fala w powietrzu a ściany, stropy i dachy: panele (płaskie, cienkie, ograniczone otworami, narożnikami, gruntem i stropem albo ścianami) liczone tym samym
+ * wzorem co szyby (`plateFailurePa`, płyta swobodnie podparta), z rzeczywistą wytrzymałością materiałów ściany (zginanie w poprzek
+ * spoin: zaprawa przed cegłą) i obciążeniem dynamicznym płyty (`plateNaturalOmega`, `dynamicLoadFactor`, czas fazy dodatniej).
+ * Panel, który nie wytrzymuje, wylatuje w całości jako ciało (patrz `main.ts`). Wzór: TNO/Glasstone: ściany z cegły i betonu bez zbrojenia
+ * ustępują przy 7–20 kPa; tu wynika to z grubości, rozpiętości i wytrzymałości materiału, nie z progu.
+ */
+export interface PanelHit {
+  center: { x: number; y: number; z: number };
+  /** Ciśnienie padające z odbiciem i osłonięciem (Pa) i obciążenie zastępcze po współczynniku dynamicznym. */
+  pressurePa: number;
+  equivalentPa: number;
+  /** Ciśnienie, przy którym panel pęka (Pa). */
+  failPa: number;
+  thicknessM: number;
+  spanM: number;
+  areaM2: number;
+  distance: number;
+  /** Oś normalnej panelu: 0 = x, 1 = y (strop, dach, podłoga), 2 = z. */
+  axis: 0 | 1 | 2;
+  /** Węzły panelu (indeksy pola). */
+  /** Węzły panelu (płaskie indeksy pola), liczone dopiero na żądanie (kilka–kilkanaście ms dla dużego panelu); null, gdy panel jest zbyt duży. Wynik jest pamiętany. */
+  nodes: () => Int32Array | null;
+  materialId: string;
+  durationS: number;
+  dlf: number;
+  /** Co zawiodło: zginanie płyty (`plyta`) albo połączenie z podporą (`polaczenie`: oderwanie od podpory lub ześlizg na krawędziach). */
+  mode: "plyta" | "polaczenie";
+}
+
+const STRIDE = 4; // próbkowanie w płaszczyźnie panelu co 4 węzły (10 cm)
+const SA = 2; // wzdłuż normalnej co 2 węzły (5 cm): wykrywa także deski dachu i płyty g-k
+const MAX_THICKNESS_M = 0.6; // grubsze = masyw, nie płyta
+const MIN_SPAN_M = 0.4;
+const MIN_AREA_M2 = 0.4;
+const MAX_NODES = 700_000;
+const RUNS_PER_COLUMN = 4;
+/** Poniżej tego ciśnienia padającego (Pa) połączeń nie sprawdzamy: nawet najsłabsze łączniki (gwoździe poszycia, ok. 2–3 kPa) trzymają. */
+const CONNECTION_MIN_PA = 800;
+const OVERLAP_DEPTH = 10; // zakładka warstwy na podporze: do 1 m od krawędzi panelu
+const MAX_ROOM_CELLS = 300_000; // 300 m³ przy kroku 10 cm; większe lub wychodzące poza pole = niezamknięte
+const NEIGH: ReadonlyArray<[number, number, number]> = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+/** Dla normalnej panelu: osie świata, wzdłuż których biegną kolumny `u` i `v` (ściana: u poziomo, v w górę; strop: u = x, v = z). */
+const AXES: Record<0 | 1 | 2, { uAxis: 0 | 1 | 2; vAxis: 0 | 1 | 2 }> = { 0: { uAxis: 2, vAxis: 1 }, 1: { uAxis: 0, vAxis: 2 }, 2: { uAxis: 0, vAxis: 1 } };
+
+interface Cand {
+  axis: 0 | 1 | 2; ctr: { x: number; y: number; z: number }; thick: number; span: number; area: number; failPa: number; omega: number;
+  /** Szczyt obciążenia zewnętrznego (z odbiciem i osłonięciem) i czas trwania fazy dodatniej; dist = odległość od ładunku. */
+  pExt: number; dur: number; dist: number; failed: boolean; materialId: string;
+  build: (withOverlap?: boolean) => Int32Array | null;
+  /** Kierunek (±1 na osi panelu), w którym dociska go obciążenie dodatnie (fala od ładunku; dach: w dół). */
+  uw: number;
+  massKg: number;
+  /** Połączenia z podporami (liczone leniwie, raz): patrz `Contact`. */
+  contact: () => Contact;
+}
+
+/** Nośność połączeń panelu, smugłowana z pól styku wg `data/connections.json`. */
+interface Contact {
+  /** Oderwanie od podpór leżących po stronie −osi (opór ruchu w +oś) i po stronie +osi (opór ruchu w −oś), N. */
+  tensionPlus: number;
+  tensionMinus: number;
+  /** Ześlizg na krawędziach (styk czołowy z innym materiałem), N: opór w obu kierunkach. */
+  shearN: number;
+  /** Podpora po stronie ruchu blokuje go (ściskanie): ruch w tę stronę jest niemożliwy. */
+  blockPlus: boolean;
+  blockMinus: boolean;
+  slipM: number;
+  /** Kolumny (u, v) zakładki warstwy panelu na podporze: razem z panelem wyrwane, gdy zawiedzie połączenie. */
+  overlap: Array<[number, number, number]>;
+  kinds: string[];
+}
+
+type Route = (to: { x: number; y: number; z: number }) => number | { t: number; length: number };
+
+export class AirPanelJob {
+  done = false;
+  hits: PanelHit[] = [];
+  /** Liczba przeanalizowanych paneli (diagnostyka). */
+  panels = 0;
+  /** Diagnostyka: każdy oceniony panel (także ten, który wytrzymał). */
+  trace: Array<{ axis: 0 | 1 | 2; materialId: string; thicknessM: number; spanM: number; areaM2: number; failPa: number; equivalentPa: number; distance: number }> = [];
+  /** Wszystkie ocenione panele (także te, które wytrzymały): wejście do drugiego przebiegu (ciśnienie wewnątrz pomieszczeń). */
+  private cands: Cand[] = [];
+  /** Diagnostyka pomieszczeń: kubatura, liczba otworów, szczytowe nadciśnienie wewnątrz (Pa). */
+  rooms: Array<{ volumeM3: number; openings: number; peakPa: number }> = [];
+  private gen: Generator<void, void, void>;
+  constructor(
+    private f: DensityField,
+    private materials: Map<string, Material>,
+    private center: { x: number; y: number; z: number },
+    private energyJ: number,
+    private route: Route,
+    private opts: { minPa?: number; maxRangeM?: number; maxHeightM?: number; /** Dodatkowe otwory (zbite szyby): środek, powierzchnia, ciśnienie na otworze, odległość od ładunku. */ openings?: Array<{ center: { x: number; y: number; z: number }; areaM2: number; pressurePa: number; distance: number }> } = {},
+  ) {
+    this.gen = this.run();
+  }
+
+  /** Wykonuje pracę przez `budgetMs` milisekund (porcjami po jednym plastrze). */
+  step(budgetMs: number): void {
+    const t0 = performance.now();
+    while (!this.done && performance.now() - t0 < budgetMs) {
+      if (this.gen.next().done) this.done = true;
+    }
+  }
+
+  private *run(): Generator<void, void, void> {
+    const { f, center, energyJ } = this;
+    const c = f.cell, s = STRIDE, cs = s * c, half = s >> 1;
+    // Zasięg: do ciśnienia, przy którym nawet najsłabszy panel (g-k) zwykle się nie łamie.
+    let R = 1;
+    const minPa = this.opts.minPa ?? 1500;
+    while (R < (this.opts.maxRangeM ?? 40) && airOverpressurePa(energyJ, R) > minPa) R += 0.5;
+    const soilIdx = materialIndex("soil");
+    const dens = f.density, mat = f.material, nx = f.nx, ny = f.ny;
+    const dims = [f.nx, f.ny, f.nz];
+    const cen = [center.x, center.y, center.z];
+    const maxH = this.opts.maxHeightM ?? 9;
+    // Zakres (w komórkach próbkowania) wzdłuż każdej osi świata; wysokość od gruntu do `maxH`.
+    const rangeLo = (p: number, st: number): number => (p === 1 ? 0 : Math.max(0, Math.floor((cen[p]! - R) / (st * c))));
+    const rangeHi = (p: number, st: number): number => (p === 1 ? Math.min(Math.ceil(dims[1]! / st) - 1, Math.ceil(maxH / (st * c))) : Math.min(Math.ceil(dims[p]! / st) - 1, Math.ceil((cen[p]! + R) / (st * c))));
+    for (const axis of [0, 2, 1] as const) {
+      const { uAxis, vAxis } = AXES[axis];
+      const a0 = rangeLo(axis, SA), a1 = rangeHi(axis, SA), u0 = rangeLo(uAxis, s), u1 = rangeHi(uAxis, s), v0 = rangeLo(vAxis, s), v1 = rangeHi(vAxis, s);
+      if (u1 < u0 || a1 < a0 || v1 < v0) continue; // ładunek poza polem i jego zasięgiem
+      const Nu = u1 - u0 + 1, Nv = v1 - v0 + 1;
+      const runId = new Int32Array(Nu * Nv * RUNS_PER_COLUMN).fill(-1);
+      const rStart: number[] = [], rLen: number[] = [], rU: number[] = [], rV: number[] = [];
+      /** 0 puste, 1 materiał konstrukcyjny, 2 grunt. */
+      const cls = (a: number, u: number, v: number): number => {
+        const p = [0, 0, 0];
+        p[axis] = a * SA + (SA >> 1); p[uAxis] = u * s + half; p[vAxis] = v * s + half;
+        if (p[0]! >= nx || p[1]! >= ny || p[2]! >= f.nz) return 0;
+        const n = p[0]! + nx * (p[1]! + ny * p[2]!);
+        if (dens[n]! < ISO) return 0;
+        return mat[n] === soilIdx ? 2 : 1;
+      };
+      // 1) Przebiegi materiału wzdłuż normalnej (grubość płyty) dla każdej kolumny (u, v).
+      for (let v = v0; v <= v1; v++) {
+        for (let u = u0; u <= u1; u++) {
+          let a = a0, nRuns = 0;
+          while (a <= a1) {
+            if (cls(a, u, v) !== 1) { a++; continue; }
+            const st = a;
+            while (a <= a1 && cls(a, u, v) === 1) a++;
+            const len = a - st;
+            // Płyta jest ograniczona pustką po obu stronach; oparta na gruncie (fundament, jezdnia) jest podparta ciągle.
+            if (st > a0 && a <= a1 && cls(st - 1, u, v) === 0 && cls(a, u, v) === 0 && len >= 1 && len * SA * c <= MAX_THICKNESS_M && nRuns < RUNS_PER_COLUMN) {
+              runId[(((v - v0) * Nu) + (u - u0)) * RUNS_PER_COLUMN + nRuns++] = rStart.length;
+              rStart.push(st); rLen.push(len); rU.push(u); rV.push(v);
+            }
+          }
+        }
+        if ((v - v0) % 2 === 1) yield;
+      }
+      // 2) Panele: zlewanie przebiegów sąsiednich kolumn o podobnym położeniu i grubości (union-find).
+      const nr = rStart.length;
+      const parent = new Int32Array(nr);
+      for (let i = 0; i < nr; i++) parent[i] = i;
+      const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]!]!; x = parent[x]!; } return x; };
+      const tryUnion = (r: number, u: number, v: number): void => {
+        if (u < u0 || u > u1 || v < v0 || v > v1) return;
+        for (let q = 0; q < RUNS_PER_COLUMN; q++) {
+          const o = runId[(((v - v0) * Nu) + (u - u0)) * RUNS_PER_COLUMN + q]!;
+          if (o < 0) break;
+          if (Math.abs(rStart[o]! - rStart[r]!) <= 1 && Math.abs(rLen[o]! - rLen[r]!) <= 1) { const x = find(r), y = find(o); if (x !== y) parent[x] = y; }
+        }
+      };
+      for (let r = 0; r < nr; r++) { tryUnion(r, rU[r]! + 1, rV[r]!); tryUnion(r, rU[r]!, rV[r]! + 1); }
+      const groups = new Map<number, number[]>();
+      for (let r = 0; r < nr; r++) { const g = find(r); const l = groups.get(g); if (l) l.push(r); else groups.set(g, [r]); }
+      yield;
+      // 3) Ocena każdego panelu.
+      let evalN = 0;
+      for (const members of groups.values()) {
+        this.evalPanel(axis, members, rStart, rLen, rU, rV, u0, u1, v0, v1);
+        this.panels++;
+        if (++evalN % 1 === 0) yield; // ocena jednego panelu to kilka ms (grubość, materiały, połączenia)
+      }
+      yield;
+    }
+    yield* this.interiorPass();
+  }
+
+  /** Ciągły materiał (nie grunt) wokół węzła wzdłuż normalnej: [lo, hi] indeksów węzłów w kolumnie (fu, fv). */
+  private fineRun(axis: 0 | 1 | 2, fu: number, fv: number, fa: number): [number, number] {
+    const { f } = this;
+    const { uAxis, vAxis } = AXES[axis];
+    const soilIdx = materialIndex("soil");
+    const dims = [f.nx, f.ny, f.nz];
+    const at = (a: number): boolean => {
+      const p = [0, 0, 0];
+      p[axis] = a; p[uAxis] = fu; p[vAxis] = fv;
+      if (p[0]! < 0 || p[1]! < 0 || p[2]! < 0 || p[0]! >= dims[0]! || p[1]! >= dims[1]! || p[2]! >= dims[2]!) return false;
+      const q = p[0]! + f.nx * (p[1]! + f.ny * p[2]!);
+      return f.density[q]! >= ISO && f.material[q] !== soilIdx;
+    };
+    let lo = fa, hi = fa;
+    while (at(lo - 1) && fa - lo < 64) lo--;
+    while (at(hi + 1) && hi - fa < 64) hi++;
+    return [lo, hi];
+  }
+
+  private evalPanel(axis: 0 | 1 | 2, members: number[], rStart: number[], rLen: number[], rU: number[], rV: number[], u0: number, u1: number, v0: number, v1: number): void {
+    const { f, materials, center, energyJ } = this;
+    const { uAxis, vAxis } = AXES[axis];
+    const c = f.cell, s = STRIDE, cs = s * c, half = s >> 1;
+    const dims = [f.nx, f.ny, f.nz];
+    /** Węzeł pola dla (a, u, v) w jednostkach węzłów (nie próbek). */
+    const node = (a: number, fu: number, fv: number): number => {
+      const p = [0, 0, 0];
+      p[axis] = a; p[uAxis] = fu; p[vAxis] = fv;
+      if (p[0]! < 0 || p[1]! < 0 || p[2]! < 0 || p[0]! >= dims[0]! || p[1]! >= dims[1]! || p[2]! >= dims[2]!) return -1;
+      return p[0]! + f.nx * (p[1]! + f.ny * p[2]!);
+    };
+    let umin = Infinity, umax = -Infinity, vmin = Infinity, vmax = -Infinity, sumA = 0, sumU = 0, sumV = 0, sumLen = 0;
+    for (const r of members) {
+      umin = Math.min(umin, rU[r]!); umax = Math.max(umax, rU[r]!); vmin = Math.min(vmin, rV[r]!); vmax = Math.max(vmax, rV[r]!);
+      sumA += rStart[r]! + rLen[r]! / 2; sumU += rU[r]!; sumV += rV[r]!; sumLen += rLen[r]!;
+    }
+    const n = members.length;
+    // Panel przycięty obszarem analizy ma nieznaną rozpiętość (od dołu ściana kończy się na gruncie, więc to nie jest przycięcie).
+    if (umin <= u0 || umax >= u1 || vmax >= v1 || (vmin <= v0 && vAxis !== 1)) return;
+    const area = n * cs * cs;
+    const extU = (umax - umin + 1) * cs, extV = (vmax - vmin + 1) * cs;
+    const span = Math.min(extU, extV), longSide = Math.max(extU, extV);
+    if (span < MIN_SPAN_M || area < MIN_AREA_M2) return;
+    // Rzeczywista grubość z węzłów (próbkowanie co 10 cm dawałoby błąd do 40%): średnia z kilkudziesięciu kolumn panelu.
+    let thSum = 0, thN = 0;
+    const stepM = Math.max(1, Math.floor(n / 40));
+    for (let mi = 0; mi < n; mi += stepM) {
+      const r = members[mi]!;
+      const fa = (rStart[r]! + Math.floor(rLen[r]! / 2)) * SA + (SA >> 1);
+      const [lo, hi] = this.fineRun(axis, rU[r]! * s + half, rV[r]! * s + half, fa);
+      thSum += (hi - lo + 1) * c; thN++;
+    }
+    const thick = thN > 0 ? thSum / thN : (sumLen / n) * SA * c;
+    // Materiały (liczba próbek), słoje dominującego materiału, uszkodzenia z pola.
+    const counts = new Map<number, number>();
+    const grains = new Map<number, number>();
+    let dmg = 0, total = 0;
+    for (const r of members) {
+      const fu = rU[r]! * s + half, fv = rV[r]! * s + half;
+      for (let a = rStart[r]!; a < rStart[r]! + rLen[r]!; a++) {
+        const q = node(a * SA + (SA >> 1), fu, fv);
+        if (q < 0) continue;
+        const m = f.material[q]!;
+        counts.set(m, (counts.get(m) ?? 0) + 1);
+        total++;
+        const gk = m * 8 + f.grain[q]!;
+        grains.set(gk, (grains.get(gk) ?? 0) + 1);
+        if (f.damage) dmg += f.damage[q]! / 255;
+      }
+    }
+    if (total === 0) return;
+    let dominant = 0, best = -1;
+    for (const [m, w] of counts) if (w > best) { best = w; dominant = m; }
+    const domMat = materials.get(materialIdFromIndex(dominant || 1));
+    if (!domMat || domMat.fracture === "shatter" || !domMat.joint) return; // szkło liczy `airBlastPlates`; grunt i miękkie ścianki pomijamy
+    const grainOf = (m: number): number => {
+      let g = 0, bw = -1;
+      for (const [k, w] of grains) if (Math.floor(k / 8) === m && w > bw) { bw = w; g = k % 8; }
+      return g;
+    };
+    // Elementy nośne: sztywność ≥ 20% najsztywniejszego z istotnym udziałem (wełna nic nie niesie).
+    const young = (m: Material | undefined) => (m?.joint?.youngGPa ?? 10) * 1e9;
+    let eMax = 0;
+    for (const [m, w] of counts) if (w / total >= 0.02) eMax = Math.max(eMax, young(materials.get(materialIdFromIndex(m || 1))));
+    // Zginanie wzdłuż krótszej rozpiętości: rozciąganie działa wzdłuż tej osi (słoje drewna w poprzek rozpiętości dają wytrzymałość poprzeczną).
+    const spanAxis = extU <= extV ? uAxis : vAxis;
+    const nrm = { x: spanAxis === 0 ? 1 : 0, y: spanAxis === 1 ? 1 : 0, z: spanAxis === 2 ? 1 : 0 };
+    const parts: Array<{ m: Material | undefined; weight: number }> = [];
+    let weakest = Infinity, eSum = 0, rhoSum = 0, structW = 0, ductile = false, grainDom = 0;
+    for (const [m, w] of counts) {
+      const mm = materials.get(materialIdFromIndex(m || 1));
+      rhoSum += (mm?.densityKgM3 ?? 2000) * w;
+      if (w / total < 0.02 || young(mm) < 0.2 * eMax) continue;
+      parts.push({ m: mm, weight: w });
+      const g = grainOf(m);
+      if (m === dominant) grainDom = g;
+      weakest = Math.min(weakest, sectionStrengthPa(mm, g, nrm));
+      eSum += young(mm) * w; structW += w;
+      if (mm?.fracture === "ductile") ductile = true;
+    }
+    if (parts.length === 0 || structW === 0) return;
+    const avgDmg = dmg / total;
+    // Zbrojenie (materiał plastyczny) pracuje równolegle z betonem (E·A); w murze bez zbrojenia decyduje najsłabsze ogniwo (zaprawa).
+    const tensionPa = (ductile && parts.length > 1 ? compositeTensionPa(parts, grainDom, nrm, avgDmg) : weakest * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, avgDmg)));
+    const failPa = plateFailurePa(tensionPa, thick, span);
+    // Obciążenie: nadciśnienie na środku panelu po osłonięciu; odbicie rośnie z kątem padania względem normalnej panelu.
+    const mean = [0, 0, 0];
+    mean[axis] = ((sumA / n) * SA + (SA >> 1)) * c; mean[uAxis] = ((sumU / n) * s + half) * c; mean[vAxis] = ((sumV / n) * s + half) * c;
+    const ctr = { x: mean[0]!, y: mean[1]!, z: mean[2]! };
+    const to = { x: ctr.x - center.x, y: ctr.y - center.y, z: ctr.z - center.z };
+    const dist = Math.hypot(to.x, to.y, to.z);
+    const rt = this.route(ctr);
+    const t = typeof rt === "number" ? rt : rt.t;
+    const len = typeof rt === "number" ? dist : rt.length;
+    const cosInc = Math.abs((axis === 0 ? to.x : axis === 1 ? to.y : to.z) / Math.max(dist, 1e-6));
+    const p = t <= 0.02 ? 0 : airOverpressurePa(energyJ, len) * t * (1 + (AIR_REFLECTION - 1) * cosInc);
+    const rho = rhoSum / total;
+    const omega = plateNaturalOmega(eSum / structW, rho, thick, longSide, span);
+    const dur = airPositiveDurationS(energyJ, Math.max(len, 0.5));
+    const dlf = dynamicLoadFactor(omega, dur);
+    const eq = p * dlf;
+    const materialId = materialIdFromIndex(dominant || 1);
+    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, areaM2: area, failPa, equivalentPa: eq, distance: dist });
+    // Węzły panelu: ciągły materiał wokół próbki w każdej kolumnie członków (pełna grubość, także krawędzie poza próbkami).
+    const columnNodes = (list: number[], u: number, v: number, fa: number): boolean => {
+      for (let dv = 0; dv < s; dv++) for (let du = 0; du < s; du++) {
+        const fu = u * s + du, fv = v * s + dv;
+        const [lo, hi] = this.fineRun(axis, fu, fv, fa);
+        for (let a = lo; a <= hi; a++) {
+          const q = node(a, fu, fv);
+          if (q >= 0) list.push(q);
+        }
+      }
+      return list.length <= MAX_NODES;
+    };
+    let contactMemo: Contact | null = null;
+    const contact = (): Contact => {
+      if (contactMemo) return contactMemo;
+      const memberKey = new Set<number>();
+      const KEY = 65536;
+      for (const r of members) memberKey.add(rU[r]! * KEY + rV[r]!);
+      const panelMat = domMat;
+      const ct: Contact = { tensionPlus: 0, tensionMinus: 0, shearN: 0, blockPlus: false, blockMinus: false, slipM: 0, overlap: [], kinds: [] };
+      let slipW = 0, capW = 0, areaPlus = 0, areaMinus = 0;
+      const seen = new Set<number>(memberKey);
+      const kinds = new Set<string>();
+      const matAt = (a: number, fu: number, fv: number): { idx: number; solid: boolean } => {
+        const q = node(a, fu, fv);
+        if (q < 0 || f.density[q]! < ISO) return { idx: 0, solid: false };
+        return { idx: f.material[q]!, solid: true };
+      };
+      const soilIdx = materialIndex("soil");
+      const stack: Array<[number, number, number, number]> = []; // kolumna zakładki: u, v, głębokość, fa warstwy
+      for (const r of members) {
+        const u = rU[r]!, v = rV[r]!;
+        const fa = (rStart[r]! + Math.floor(rLen[r]! / 2)) * SA + (SA >> 1);
+        for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+          const nu = u + du, nv = v + dv, k = nu * KEY + nv;
+          if (memberKey.has(k)) continue;
+          const here = matAt(fa, nu * s + half, nv * s + half);
+          if (!here.solid) continue; // krawędź wolna (otwór, brzeg)
+          if (here.idx === soilIdx) continue; // grunt: oparcie, nie połączenie
+          const m2 = materials.get(materialIdFromIndex(here.idx));
+          if (m2 && m2.id !== panelMat.id) {
+            // Styk czołowy z innym materiałem (mur na płycie, ściana w ścianie): ześlizg wzdłuż styku na polu krawędzi × grubość.
+            const spec = connectionSpec(panelMat, m2);
+            const a = cs * thick;
+            ct.shearN += spec.shearPa * a;
+            capW += spec.shearPa * a; slipW += spec.slipM * spec.shearPa * a;
+            kinds.add(spec.kind);
+          } else if (!seen.has(k)) {
+            seen.add(k);
+            stack.push([nu, nv, 1, fa]);
+          }
+        }
+      }
+      // Zakładka: ta sama warstwa ciągnie się dalej nad podporą (poszycie dachu nad murem). Podpora po obu stronach osi panelu.
+      let guardN = 0;
+      while (stack.length > 0 && guardN++ < 3000) {
+        const [u, v, depth, fa] = stack.pop()!;
+        const fu = u * s + half, fv = v * s + half;
+        const own = matAt(fa, fu, fv);
+        if (!own.solid || own.idx === soilIdx) continue;
+        if (own.idx !== (materialIndex(panelMat.id))) continue; // warstwa się kończy (inny materiał): nie ma zakładki
+        const [lo2, hi2] = this.fineRun(axis, fu, fv, fa);
+        // Warstwa panelu w tej kolumnie to ciągły przebieg materiału panelu wokół `fa`.
+        let a0 = fa, a1 = fa;
+        while (a0 - 1 >= lo2 && matAt(a0 - 1, fu, fv).idx === own.idx) a0--;
+        while (a1 + 1 <= hi2 && matAt(a1 + 1, fu, fv).idx === own.idx) a1++;
+        let supported = false;
+        for (const side of [-1, 1] as const) {
+          const q = side < 0 ? a0 - 1 : a1 + 1;
+          if (q < lo2 || q > hi2) continue;
+          const sm = matAt(q, fu, fv);
+          if (!sm.solid || sm.idx === own.idx) continue;
+          const sup = sm.idx === soilIdx ? undefined : materials.get(materialIdFromIndex(sm.idx));
+          const spec = connectionSpec(panelMat, sup ?? materials.get("soil"));
+          const a = cs * cs;
+          if (side < 0) { ct.tensionPlus += spec.tensionPa * a; areaMinus += a; } else { ct.tensionMinus += spec.tensionPa * a; areaPlus += a; }
+          capW += spec.tensionPa * a; slipW += spec.slipM * spec.tensionPa * a;
+          kinds.add(spec.kind);
+          supported = true;
+        }
+        if (supported) ct.overlap.push([u, v, fa]);
+        if (depth < OVERLAP_DEPTH) {
+          for (const [du, dv] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+            const k = (u + du) * KEY + (v + dv);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            stack.push([u + du, v + dv, depth + 1, fa]);
+          }
+        }
+      }
+      ct.blockPlus = areaPlus > 0 && areaPlus >= areaMinus; // podpora nad panelem: ruch w +oś ją ściska
+      ct.blockMinus = areaMinus > 0 && areaMinus >= areaPlus;
+      ct.slipM = capW > 0 ? slipW / capW : 0.002;
+      ct.kinds = [...kinds];
+      contactMemo = ct;
+      return ct;
+    };
+    const build = (withOverlap = false): Int32Array | null => {
+      const list: number[] = [];
+      for (const r of members) {
+        if (!columnNodes(list, rU[r]!, rV[r]!, (rStart[r]! + Math.floor(rLen[r]! / 2)) * SA + (SA >> 1))) return null;
+      }
+      if (withOverlap) for (const [u, v, fa] of contact().overlap) if (!columnNodes(list, u, v, fa)) return null;
+      return Int32Array.from(list);
+    };
+    const uw = axis === 1 ? -1 : (Math.sign(axis === 0 ? to.x : to.z) || 1);
+    const massKg = rho * thick * area;
+    const cand: Cand = { axis, ctr, thick, span, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact };
+    this.cands.push(cand);
+    if (p >= 0.2 * failPa && eq >= failPa) this.fail(cand, p, eq, dlf);
+    else if (p >= CONNECTION_MIN_PA) {
+      const arr = dist / AIR_SOUND_SPEED;
+      if (this.connectionFails(cand, (tt) => friedlanderPa(p, dur, tt - arr), arr + 5 * dur + 0.01)) this.fail(cand, p, p, 1, "polaczenie");
+    }
+  }
+
+  private fail(c: Cand, p: number, eq: number, dlf: number, mode: "plyta" | "polaczenie" = "plyta"): void {
+    let memo: Int32Array | null | undefined;
+    const nodes = (): Int32Array | null => (memo === undefined ? (memo = c.build(mode === "polaczenie")) : memo);
+    c.failed = true;
+    this.hits.push({ center: c.ctr, pressurePa: p, equivalentPa: eq, failPa: c.failPa, thicknessM: c.thick, spanM: c.span, areaM2: c.area, distance: c.dist, axis: c.axis, nodes, materialId: c.materialId, durationS: c.dur, dlf, mode });
+  }
+
+  /**
+   * Połączenie z podporami: obciążenie `load(t)` (Pa, dodatnie = dociska panel w kierunku `uw` na jego osi) działa na pole panelu jako siła
+   * poprzeczna do niego. Ruch w stronę podpory blokuje ściskanie; ruch od podpory hamują łączniki (rozciąganie) i styki czołowe (ścinanie)
+   * oraz ciężar (dach unoszony). Panel odpada, gdy w czasie obciążenia przesunie się o `slipM` (rozluźnione łączniki puszczają).
+   */
+  private connectionFails(c: Cand, load: (t: number) => number, endS: number): boolean {
+    const ct = c.contact();
+    for (const dir of [1, -1] as const) {
+      if (dir > 0 ? ct.blockPlus : ct.blockMinus) continue;
+      const cap = ct.shearN + (dir > 0 ? ct.tensionPlus : ct.tensionMinus);
+      if (cap <= 0 && ct.overlap.length === 0 && ct.shearN === 0) continue; // panel z wolnymi krawędziami, bez żadnej podpory: nie jest tym modelem połączeń
+      const hold = c.axis === 1 ? dir * c.massKg * 9.81 : 0; // unoszenie pod górę pokonuje ciężar, opadanie go wspomaga
+      const r = releaseUnderLoad(c.massKg, (t) => dir * c.uw * load(t) * c.area, cap, hold, Math.max(ct.slipM, 1e-4), endS);
+      if (r.released) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Drugi przebieg: ciśnienie wewnątrz zamkniętych pomieszczeń. Dla każdego panelu, który wytrzymał, szukamy pomieszczenia po stronie od ładunku
+   * (zalewanie powietrza co 10 cm, limit kubatury; wyjście poza pole = otwarte, bez efektu). Otwory to wcześniej złamane panele i zbite szyby
+   * z tego pomieszczenia; ciśnienie wewnątrz z `interiorPressureSeries` odejmujemy od obciążenia zewnętrznego i całkujemy odpowiedź płyty.
+   * Dach unoszony od środka i tylna ściana wypychana na zewnątrz łamią się tym samym kryterium co reszta.
+   */
+  private *interiorPass(): Generator<void, void, void> {
+    const { f, center } = this;
+    const g = STRIDE, cg = g * f.cell;
+    const gx = Math.ceil(f.nx / g), gy = Math.ceil(f.ny / g), gz = Math.ceil(f.nz / g);
+    const key = (i: number, j: number, k: number): number => i + gx * (j + gy * k);
+    // Komórka jest ścianą, jeśli którykolwiek z jej 4³ węzłów jest pełny: warstwa cieńsza niż komórka (poszycie 5 cm, płyta g-k) nie może prześlizgnąć się przez próbkowanie.
+    const solidAt = (i: number, j: number, k: number): boolean => {
+      const nxf = f.nx, nyf = f.ny, d = f.density;
+      for (let dk = 0; dk < g; dk++) {
+        const kk = k * g + dk;
+        if (kk >= f.nz) break;
+        for (let dj = 0; dj < g; dj++) {
+          const jj = j * g + dj;
+          if (jj >= nyf) break;
+          const row = nxf * (jj + nyf * kk) + i * g;
+          for (let di = 0; di < g; di++) if (i * g + di < nxf && d[row + di]! >= ISO) return true;
+        }
+      }
+      return false;
+    };
+    interface Room { cells: Set<number> | null; volume: number }
+    const roomOf = new Map<number, Room>();
+    const flood = (i0: number, j0: number, k0: number): Room => {
+      const cells = new Set<number>();
+      const stack = [key(i0, j0, k0)];
+      cells.add(stack[0]!);
+      let open = false;
+      while (stack.length > 0) {
+        const kk = stack.pop()!;
+        const i = kk % gx, j = Math.floor(kk / gx) % gy, k = Math.floor(kk / (gx * gy));
+        for (const [di, dj, dk] of NEIGH) {
+          const a = i + di, b = j + dj, c = k + dk;
+          if (a < 0 || b < 0 || c < 0 || a >= gx || b >= gy || c >= gz) { open = true; continue; }
+          const q = key(a, b, c);
+          if (cells.has(q) || solidAt(a, b, c)) continue;
+          cells.add(q);
+          if (cells.size > MAX_ROOM_CELLS) { open = true; break; }
+          stack.push(q);
+        }
+        if (open) break;
+      }
+      const room: Room = open ? { cells: null, volume: 0 } : { cells, volume: cells.size * cg ** 3 };
+      if (!open) for (const q of cells) roomOf.set(q, room);
+      else roomOf.set(key(i0, j0, k0), room);
+      return room;
+    };
+    const cellAt = (x: number, y: number, z: number): [number, number, number] => [Math.floor(x / cg), Math.floor(y / cg), Math.floor(z / cg)];
+    const roomAt = (x: number, y: number, z: number): Room | null => {
+      const [i, j, k] = cellAt(x, y, z);
+      if (i < 0 || j < 0 || k < 0 || i >= gx || j >= gy || k >= gz || solidAt(i, j, k)) return null;
+      return roomOf.get(key(i, j, k)) ?? flood(i, j, k);
+    };
+    for (let pass = 0; pass < 2; pass++) {
+      let added = false;
+      for (const c of this.cands) {
+        if (c.failed) continue;
+        const e = c.axis === 0 ? [1, 0, 0] : c.axis === 1 ? [0, 1, 0] : [0, 0, 1];
+        const tc = [c.ctr.x - center.x, c.ctr.y - center.y, c.ctr.z - center.z];
+        // Wnętrze może leżeć po obu stronach panelu: ściana frontowa (pokój za nią) lub tylna (pokój przed nią); dach i strop od dołu.
+        // `uw` = kierunek, w którym fala zewnętrzna dociska panel (od ładunku; dla dachu w dół), `rs` = strona pokoju na osi panelu.
+        const uw = c.axis === 1 ? -1 : (Math.sign(tc[c.axis]!) || 1);
+        let room: Room | null = null, rs = 0;
+        for (const side of c.axis === 1 ? [-1, 1] : [uw, -uw]) {
+          for (const d of [c.thick / 2 + cg, c.thick / 2 + 3 * cg]) {
+            room = roomAt(c.ctr.x + e[0]! * side * d, c.ctr.y + e[1]! * side * d, c.ctr.z + e[2]! * side * d);
+            if (room) break;
+          }
+          if (room && room.cells) { rs = side; break; }
+          room = null;
+        }
+        if (!room || !room.cells) continue;
+        const cells = room.cells;
+        const inRoom = (x: number, y: number, z: number): boolean => { const [i, j, k] = cellAt(x, y, z); return cells.has(key(i, j, k)); };
+        const ops: InteriorOpening[] = [];
+        for (const o of this.cands) {
+          if (!o.failed || o === c) continue;
+          const oe = o.axis === 0 ? [1, 0, 0] : o.axis === 1 ? [0, 1, 0] : [0, 0, 1];
+          const d = o.thick / 2 + 2 * cg;
+          if (!inRoom(o.ctr.x + oe[0]! * d, o.ctr.y + oe[1]! * d, o.ctr.z + oe[2]! * d) && !inRoom(o.ctr.x - oe[0]! * d, o.ctr.y - oe[1]! * d, o.ctr.z - oe[2]! * d)) continue;
+          const arr = o.dist / AIR_SOUND_SPEED;
+          ops.push({ areaM2: o.area, openS: arr + 0.0005, peakPa: o.pExt, durationS: o.dur, arrivalS: arr });
+        }
+        for (const o of this.opts.openings ?? []) {
+          // Szyba w ścianie: wnętrze jest po drugiej stronie muru, więc sondujemy do 0,6 m w każdą stronę.
+          let near = false;
+          for (let d = cg; d <= 0.6 && !near; d += cg) near = [[d, 0, 0], [-d, 0, 0], [0, 0, d], [0, 0, -d], [0, d, 0], [0, -d, 0]].some((v) => inRoom(o.center.x + v[0]!, o.center.y + v[1]!, o.center.z + v[2]!));
+          if (!near) continue;
+          const arr = o.distance / AIR_SOUND_SPEED;
+          ops.push({ areaM2: o.areaM2, openS: arr + 0.0005, peakPa: o.pressurePa, durationS: airPositiveDurationS(this.energyJ, Math.max(o.distance, 0.5)), arrivalS: arr });
+        }
+        if (ops.length === 0) continue;
+        const arrC = c.dist / AIR_SOUND_SPEED;
+        const endS = Math.max(...ops.map((o) => o.arrivalS + 4 * o.durationS), arrC + 4 * c.dur) + 0.005;
+        const dt = 2e-5;
+        const series = interiorPressureSeries(room.volume, ops, dt, endS);
+        const pk = series.reduce((m, v) => Math.max(m, v), 0);
+        this.rooms.push({ volumeM3: room.volume, openings: ops.length, peakPa: pk });
+        const load = (t: number): number => friedlanderPa(c.pExt, c.dur, t - arrC) - rs * uw * series[Math.min(series.length - 1, Math.floor(t / dt))]!;
+        const eq = plateEquivalentPa(c.omega, load, endS);
+        if (eq >= c.failPa) { this.fail(c, c.pExt, eq, c.pExt > 0 ? eq / c.pExt : 0); added = true; }
+        else if (this.connectionFails(c, load, endS)) { this.fail(c, c.pExt, Math.max(eq, c.pExt), 1, "polaczenie"); added = true; }
+        yield;
+      }
+      if (!added) break;
+    }
+  }
+}

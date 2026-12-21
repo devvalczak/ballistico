@@ -1,0 +1,167 @@
+{
+  "note": "Połączenia elementów (styk dwóch materiałów w polu): nośność SMUGLONA na pole styku (MPa), czyli łączniki (gwoździe, kotwy, spoina, zaprawa, klej) rozłożone na powierzchni, a nie wytrzymałość materiału. Rozciąganie = odrywanie od podpory, ścinanie = ześlizg wzdłuż styku. slipM = przemieszczenie, po którym łącznik puszcza. Pary bez wpisu: min(holdMPa obu materiałów), ścinanie 1,5×.",
+  "pairs": [
+    {
+      "a": "wood",
+      "b": "wood",
+      "kind": "gwoździe (poszycie na krokwiach)",
+      "tensionMPa": 0.003,
+      "shearMPa": 0.006,
+      "slipM": 0.01,
+      "source": "szacunek z norm: gwóźdź 8d, wyrywanie ok. 200 N, ok. 8 gwoździ/m² => 1,6 kPa; poszycie dachu tradycyjnie tracone przy 2–5 kPa (FEMA, Glasstone)"
+    },
+    {
+      "a": "wood",
+      "b": "plywood",
+      "kind": "gwoździe",
+      "tensionMPa": 0.003,
+      "shearMPa": 0.006,
+      "slipM": 0.01,
+      "source": "jak drewno–drewno"
+    },
+    {
+      "a": "wood",
+      "b": "brick",
+      "kind": "kotwy/gwoździe do murłaty, brak spinania",
+      "tensionMPa": 0.006,
+      "shearMPa": 0.015,
+      "slipM": 0.015,
+      "source": "szacunek: dach niekotwiony do muru (gwoździe do murłaty, ciężar). Pole styku w polu to cały pas 20–30 cm na koronie muru, więc przeliczone na styk dach 6 m² ma ok. 4 kPa na odrywanie (wiatr urywa takie dachy przy 3–7 kPa)"
+    },
+    {
+      "a": "wood",
+      "b": "mortar",
+      "kind": "kotwy/gwoździe do murłaty",
+      "tensionMPa": 0.006,
+      "shearMPa": 0.015,
+      "slipM": 0.015,
+      "source": "szacunek: dach niekotwiony do muru (gwoździe do murłaty, ciężar). Pole styku w polu to cały pas 20–30 cm na koronie muru, więc przeliczone na styk dach 6 m² ma ok. 4 kPa na odrywanie (wiatr urywa takie dachy przy 3–7 kPa)"
+    },
+    {
+      "a": "wood",
+      "b": "concrete",
+      "kind": "kotwy do betonu",
+      "tensionMPa": 0.01,
+      "shearMPa": 0.025,
+      "slipM": 0.01,
+      "source": "szacunek: kotwy rozporowe co ok. 1,5 m, przeliczone na pas styku 20–30 cm: ok. 6 kPa na odrywanie"
+    },
+    {
+      "a": "wood",
+      "b": "steel",
+      "kind": "śruby",
+      "tensionMPa": 0.5,
+      "shearMPa": 0.8,
+      "slipM": 0.005,
+      "source": "szacunek: śruby M10 co 30 cm"
+    },
+    {
+      "a": "plywood",
+      "b": "wood",
+      "kind": "gwoździe (poszycie ściany szkieletowej)",
+      "tensionMPa": 0.004,
+      "shearMPa": 0.008,
+      "slipM": 0.01,
+      "source": "szacunek: gwoździe co 15 cm po obwodzie"
+    },
+    {
+      "a": "gypsum",
+      "b": "wood",
+      "kind": "wkręty do płyt g-k",
+      "tensionMPa": 0.002,
+      "shearMPa": 0.004,
+      "slipM": 0.008,
+      "source": "szacunek: wkręt co 30 cm, przeciągnięcie przez płytę ok. 150 N"
+    },
+    {
+      "a": "brick",
+      "b": "brick",
+      "kind": "zaprawa (przyczepność)",
+      "tensionMPa": 2.0,
+      "shearMPa": 3.0,
+      "slipM": 0.002,
+      "source": "skalibrowane do stoisk (ściany EU/USA, materiał `mortar`/`brick` flexMPa = 2): spoina murarska pracuje tu jak materiał. Literatura (EC6) podaje przyczepność zaprawy 0,1–0,4 MPa, czyli mur w grze jest ok. 5× mocniejszy na zginanie w poprzek spoin, niż wynikałoby z norm"
+    },
+    {
+      "a": "brick",
+      "b": "mortar",
+      "kind": "zaprawa (przyczepność)",
+      "tensionMPa": 2.0,
+      "shearMPa": 3.0,
+      "slipM": 0.002,
+      "source": "skalibrowane do stoisk (ściany EU/USA, materiał `mortar`/`brick` flexMPa = 2): spoina murarska pracuje tu jak materiał. Literatura (EC6) podaje przyczepność zaprawy 0,1–0,4 MPa, czyli mur w grze jest ok. 5× mocniejszy na zginanie w poprzek spoin, niż wynikałoby z norm"
+    },
+    {
+      "a": "brick",
+      "b": "concrete",
+      "kind": "zaprawa/płyta fundamentowa",
+      "tensionMPa": 2.0,
+      "shearMPa": 3.0,
+      "slipM": 0.002,
+      "source": "jak cegła–cegła (mur na płycie na zaprawie, skalibrowane do stoisk)"
+    },
+    {
+      "a": "concrete",
+      "b": "concrete",
+      "kind": "szew roboczy (bez zbrojenia)",
+      "tensionMPa": 3.0,
+      "shearMPa": 4.0,
+      "slipM": 0.002,
+      "source": "jak materiał (flexMPa 3): szew roboczy traktowany jak monolit"
+    },
+    {
+      "a": "plaster",
+      "b": "brick",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.1,
+      "shearMPa": 0.15,
+      "slipM": 0.001,
+      "source": "przyczepność tynku do podłoża ok. 0,1–0,3 MPa (PN-EN 998-1)"
+    },
+    {
+      "a": "plaster",
+      "b": "concrete",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.15,
+      "shearMPa": 0.2,
+      "slipM": 0.001,
+      "source": "jak tynk–cegła"
+    },
+    {
+      "a": "glass",
+      "b": "wood",
+      "kind": "listwy przyszybowe",
+      "tensionMPa": 0.05,
+      "shearMPa": 0.05,
+      "slipM": 0.003,
+      "source": "szacunek: szyba w ramie na listwach i kicie"
+    },
+    {
+      "a": "glass",
+      "b": "brick",
+      "kind": "oprawa w murze",
+      "tensionMPa": 0.05,
+      "shearMPa": 0.05,
+      "slipM": 0.003,
+      "source": "szacunek"
+    },
+    {
+      "a": "steel",
+      "b": "concrete",
+      "kind": "kotwy",
+      "tensionMPa": 1,
+      "shearMPa": 1.5,
+      "slipM": 0.005,
+      "source": "szacunek: kotwy wklejane co 30 cm"
+    },
+    {
+      "a": "steel",
+      "b": "steel",
+      "kind": "spoina",
+      "tensionMPa": 100,
+      "shearMPa": 100,
+      "slipM": 0.02,
+      "source": "spoina pachwinowa ok. 0,6 granicy plastyczności (Eurokod 3)"
+    }
+  ]
+}

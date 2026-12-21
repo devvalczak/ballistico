@@ -1,0 +1,212 @@
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Material {
+  id: string;
+  name: string;
+  densityKgM3: number;
+  /** Energia (J) potrzebna do wybicia 1 cm3 materiału. */
+  strengthJPerCm3: number;
+  /**
+   * Statyczny opór wnikania pocisku (MPa) w modelu Ponceleta `p = S + ½·C·ρ·v²` (patrz `penetrationStopDepth`).
+   * Domyślnie `strengthJPerCm3`; osobne pole, bo ta sama wytrzymałość służy kruszeniu i wybuchowi, a pocisk w piasku
+   * czy cegle jest hamowany głównie bezwładnością materiału, nie jego wytrzymałością.
+   */
+  penResistMPa?: number;
+  /**
+   * Gęstość (kg/m³) w członie bezwładnościowym penetracji; domyślnie `densityKgM3`. Dla cienkich tafli rysowanych grubiej niż są
+   * (szyba 4 mm w komórce 2,5 cm) skaluje opór do rzeczywistej masy powierzchniowej: ρ·(grubość rzeczywista / grubość w polu).
+   */
+  penDensityKgM3?: number;
+  /** 0..1 – jak bardzo materiał „niweluje” przewagę amunicji AP. */
+  hardness: number;
+  /** 0..1 – skłonność do kruszenia się (większy krater/odpryski). */
+  brittleness: number;
+  /** Kąt ślizgowy (od powierzchni), poniżej którego rykoszet jest możliwy. */
+  ricochetAngleDeg: number;
+  /** Ułamek energii zachowany po rykoszecie. */
+  ricochetRetention: number;
+  /** Maks. odchylenie toru po przebiciu (stopnie) przy pełnej utracie energii. */
+  deflectionDeg: number;
+  debris: string;
+  /**
+   * Sposób niszczenia: crumble (kruszenie, nierówny krater i odpryski – beton, cegła, zaprawa),
+   * grain (pękanie wzdłuż słojów – drewno), ply (rozwarstwienie warstw krzyżowych – sklejka),
+   * ductile (gładkie wgniecenie i wybrzuszenie – stal), powder (pył – gips, ziemia, izolacja),
+   * shatter (szkło: dziura, pęknięcia promieniste i pierścieniowe, odłamki odpadają, gdy pęknięcia odetną je od ramy).
+   */
+  fracture?: "crumble" | "grain" | "ply" | "ductile" | "powder" | "shatter";
+  /** Szkło (`shatter`): zasięg pęknięć promienistych od trafienia w metrach na pierwiastek z energii oddanej tafli (m/√J); pęknięcia dochodzące do ramy odcinają odłamki. */
+  crackReachMPerSqrtJ?: number;
+  /** Szkło hartowane: pęknięcia tworzą siatkę o tym oczku (m) w całym zasięgu, więc taflę rozsypuje na drobnicę (naprężenia własne uwalniają się w całej tafli). */
+  crackSpacingM?: number;
+  /** Warstwa przylegająca do podłoża (tynk, okładzina): energia (J) potrzebna do odspojenia 1 m² od podłoża. Uderzenie w podłoże odspaja krąg o polu E/G. */
+  bondEnergyJPerM2?: number;
+  /** Rzeczywista grubość płyty z tego materiału (m), gdy siatka 2,5 cm jest od niej grubsza (szyba 6 mm): używana do wytrzymałości płyty na ciśnienie fali. */
+  plateThicknessM?: number;
+  /** Szkło klejone (folia PVB): pęknięcia osłabiają i bielą taflę, ale kawałki nie tracą spójności (folia je trzyma). */
+  crackCohesive?: boolean;
+  /**
+   * Wytrzymałość (MPa) połączenia osłabionego zniszczeniem: tyle naprężenia utrzyma przekrój łączący kawałek z resztą,
+   * zanim pęknie (strefa przy trafieniu jest skruszona, więc to znacznie mniej niż wytrzymałość litego materiału).
+   */
+  holdMPa?: number;
+  /** Wytrzymałość litego materiału na zginanie (MPa): z naprężeniem rozciągającym wzdłuż włókien i w poprzek nich (belki). */
+  flexMPa?: number;
+  crossFlexMPa?: number;
+  /** Wytrzymałość litego materiału na ściskanie (MPa): wzdłuż włókien i w poprzek nich (zgniatanie przekroju pod ciężarem). */
+  compMPa?: number;
+  crossCompMPa?: number;
+  /** Współczynnik tarcia powierzchni pęknięcia (ścinanie przekroju ściskanego: poślizg po skośnym pęknięciu). */
+  friction?: number;
+  /**
+   * Zachowanie przewężenia, na którym wisi oderwany kawałek (zawias):
+   * brittle = sztywne i pęka nagle; fibrous = sprężyste i zależne od słojów; ductile = wygina się plastycznie.
+   */
+  joint?: {
+    mode: "brittle" | "fibrous" | "ductile";
+    /** Pulsacja drgań kawałka na zawiasie (rad/s): im wyższa, tym sztywniejszy zawias. */
+    omega: number;
+    /** Tłumienie drgań na zawiasie (stosunek do krytycznego): drewno buja się długo, beton i ziemia prawie wcale. */
+    damping?: number;
+    /** Moduł Younga (GPa): z geometrii przekroju wynika, jak giętka jest szyjka (cienka deska buja się wolniej niż gruby słup). */
+    youngGPa?: number;
+    /** Udział wytrzymałości przy rozciąganiu w poprzek włókien (drewno, sklejka); 1 = brak zależności od słojów. */
+    crossGrain?: number;
+    /** Granica plastyczności (MPa) i kąt zgięcia (rad), po którym wygięte przewężenie pęka (tylko ductile). */
+    yieldMPa?: number;
+    /** Wytrzymałość doraźna na rozciąganie (MPa): ciągliwy przekrój pęka dopiero przy niej (stal ok. 1,3–1,6 granicy plastyczności); brak = 1,3 × plastyczność. */
+    ultimateMPa?: number;
+    maxBendRad?: number;
+  };
+}
+
+export type AmmoType = "FMJ" | "HP" | "AP" | "SLUG" | "HE";
+
+export interface Ammo {
+  id: string;
+  name: string;
+  caliber: string;
+  type: AmmoType;
+  massKg: number;
+  diameterM: number;
+  muzzleVelocityMs: number;
+  dragCoefficient: number;
+  /** Mnożnik penetracji – działa proporcjonalnie do twardości materiału. */
+  penetration: number;
+  /** Mnożnik pola przekroju po deformacji (HP > 1). */
+  expansion: number;
+  /** Mnożnik kąta rykoszetu (AP < 1, HP > 1). */
+  ricochetFactor: number;
+  /** Id głowicy z `warheads.json`: pocisk detonuje przy pierwszym trafieniu (wybuch + opcjonalny strumień kumulacyjny). */
+  warhead?: string;
+}
+
+/** Głowica: energia wybuchu (J, równoważnik energii chemicznej ładunku) i strumień kumulacyjny (wąski, bardzo szybki rdzeń). */
+export interface Warhead {
+  id: string;
+  name: string;
+  blastEnergyJ: number;
+  /**
+   * Jaka część `blastEnergyJ` trafia do fali w powietrzu (nadciśnienie na szybach): w ładunku kumulacyjnym część energii idzie w strumień
+   * i linerę, a fala jest kierunkowa. Domyślnie 1 (ładunek bez liner). Wartość 0,5 dla PG-7 to szacunek: nie ma publicznych danych o masie ładunku.
+   */
+  airBlastFraction?: number;
+  jet?: Omit<Ammo, "id" | "name" | "caliber" | "type" | "warhead">;
+  /**
+   * Odłamki obudowy (głowica odłamkowa): `count` kawałków stali (masa, średnica i prędkość z równania Gurneya dla ładunku i obudowy)
+   * lecących promieniście. To zwykłe pociski w `simulateShot`: ten sam model penetracji, rykoszetu i trafień w cele co każdy pocisk.
+   * Połowa, która leci w powierzchnię trafioną przez głowicę, grzęźnie w niej na milimetrach (jej energia jest w kraterze), więc startuje tylko druga.
+   */
+  fragments?: Omit<Ammo, "id" | "name" | "caliber" | "type" | "warhead"> & { count: number };
+  /**
+   * Promień źródła wybuchu (m): ładunek rozproszony w chmurze (głowica termobaryczna: paliwo rozpylone i spalone w objętości, nie w punkcie).
+   * Energia pozostaje ta sama, ale koszt kruszenia i fluencja liczą odległość efektywną √(r² + R²), więc blisko źródła nie ma
+   * kumulacji (płytszy krater), a siła rozchodzi się szerzej. Środek chmury leży przed powierzchnią o `cloudOffsetM` (albo mniej, gdy brakuje miejsca).
+   */
+  sourceRadiusM?: number;
+  cloudOffsetM?: number;
+}
+
+export interface Weapon {
+  id: string;
+  name: string;
+  caliber: string;
+  rpm: number;
+  spreadMoa: number;
+  velocityFactor: number;
+  /** Pojemność magazynka (strzały) i czas przeładowania (s). */
+  magazine: number;
+  reloadS: number;
+  /** Masa broni (kg): odrzut = pęd pocisku i gazów / masa. */
+  massKg: number;
+  /** Jaka część pędu pocisku i gazów trafia w strzelca (RPG-7 jest prawie bezodrzutowy: pęd bierze strumień gazów do tyłu). */
+  recoilCoupling: number;
+}
+
+export interface BulletState {
+  pos: Vec3;
+  vel: Vec3;
+  massKg: number;
+  diameterM: number;
+  dragCoefficient: number;
+}
+
+/** Trafienie w powierzchnię zwrócone przez świat. */
+export interface SurfaceHit {
+  point: Vec3;
+  /** Normalna powierzchni skierowana ku strzelcowi (jednostkowa). */
+  normal: Vec3;
+  materialId: string;
+  /** Odległość od początku promienia. */
+  distance: number;
+  /** Grubość materiału wzdłuż toru pocisku (m) – od wejścia do wyjścia. */
+  thickness: number;
+  /**
+   * Wejście nie jest wolną powierzchnią, tylko granicą warstw wewnątrz tej samej litej bryły
+   * (pocisk właśnie opuścił sąsiednią warstwę innego materiału).
+   */
+  entryInterface?: boolean;
+  /** Wyjście z tej warstwy prowadzi do kolejnej warstwy innego materiału, a nie w powietrze. */
+  exitInterface?: boolean;
+  /** Identyfikator oderwanego kawałka, w który trafiono (brak = teren). Ustawia warstwa świata. */
+  body?: number;
+  /** Trafienie w ogniwo łańcucha: identyfikator łańcucha × 10000 + numer odcinka (brak = nie łańcuch). */
+  chainSeg?: number;
+  /**
+   * Trafienie w ruchomy kawałek: punkt, normalna i kierunek strzału w układzie kawałka z chwili strzału.
+   * Pocisk dociera z opóźnieniem (lot wizualny), a kawałek zdąży się ruszyć, więc zniszczenia liczymy na tych danych.
+   */
+  local?: { point: Vec3; normal: Vec3; dir: Vec3 };
+}
+
+export interface World {
+  raycast(origin: Vec3, dir: Vec3, maxDist: number): SurfaceHit | null;
+}
+
+export type ImpactOutcome = "stop" | "penetrate" | "ricochet";
+
+export interface ImpactResult {
+  outcome: ImpactOutcome;
+  /** Prędkość pocisku po zdarzeniu (wektor). Dla "stop" zerowa. */
+  velAfter: Vec3;
+  energyBefore: number;
+  energyAfter: number;
+  energyDeposited: number;
+  /** Głębokość wybitego tunelu (m). */
+  tunnelDepth: number;
+  /** Promień tunelu (m) – wejście. */
+  tunnelRadius: number;
+  /** Promień krateru/odprysku od strony wyjścia (m); 0 gdy brak przebicia. */
+  exitCraterRadius: number;
+  /** Promień krateru od strony wejścia (m). */
+  entryCraterRadius: number;
+  grazingAngleDeg: number;
+}
+
+export type TraceEvent =
+  | { kind: "impact"; hit: SurfaceHit; result: ImpactResult; /** Jednostkowy kierunek lotu w chwili trafienia. */ dir: Vec3 }
+  | { kind: "end"; reason: "slow" | "range" | "max_events"; pos: Vec3; speed: number };

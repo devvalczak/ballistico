@@ -1,0 +1,206 @@
+import { describe, expect, it } from "vitest";
+import { AIR_REFLECTION, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
+import { AirPanelJob } from "../src/world/airload";
+import { DensityField, GRAIN } from "../src/world/field";
+import { buildBrickWall } from "../src/world/builders";
+
+const mats = materialMap();
+const CELL = 0.025;
+const n = (m: number) => Math.round(m / CELL);
+
+/** Ściana wolnostojąca 3 × 2,5 m (grubość t) wzdłuż x na gruncie; ładunek `d` m przed nią, na wysokości 1 m. */
+function setup(build: (f: DensityField) => void): DensityField {
+  const f = new DensityField(n(8), n(4), n(14), CELL);
+  f.fillBox(0, 0, 0, n(8), n(0.2), n(14), "soil");
+  build(f);
+  return f;
+}
+const hitsAt = (f: DensityField, E: number, d: number, shield = 1): ReturnType<typeof run> => run(f, E, d, shield);
+function run(f: DensityField, E: number, d: number, shield: number) {
+  const c = { x: 4, y: 1, z: 6 + d };
+  const job = new AirPanelJob(f, mats, c, E, (to) => ({ t: shield, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
+  while (!job.done) job.step(1000);
+  return job;
+}
+const maxFailDistance = (f: DensityField, E: number): number => {
+  let far = 0;
+  for (let d = 2; d <= 60; d += 2) if (hitsAt(f, E, d).hits.length > 0) far = d;
+  return far;
+};
+const solid = (build: (f: DensityField) => void) => setup(build);
+const E3 = 3 * TNT_J_PER_KG;
+
+describe("fala w powietrzu a panele ścienne", () => {
+  it("mur z cegły na zaprawie (26 cm) pęka z bliska, a daleko stoi; próg z płyty swobodnie podpartej i współczynnika dynamicznego", () => {
+    const f = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.26), false, false));
+    const near = hitsAt(f, E3, 6);
+    expect(near.hits).toHaveLength(1);
+    const h = near.hits[0]!;
+    expect(h.thicknessM).toBeGreaterThan(0.2);
+    expect(h.thicknessM).toBeLessThan(0.32);
+    // Próg to dokładnie plateFailurePa(najsłabsze ogniwo = zaprawa 0,3 MPa) dla rozpiętości 2,5 m.
+    expect(h.failPa).toBeCloseTo(plateFailurePa(0.3e6, h.thicknessM, h.spanM), -2);
+    expect(h.equivalentPa).toBeGreaterThanOrEqual(h.failPa);
+    expect(hitsAt(f, E3, 80).hits).toHaveLength(0);
+    // Zgodność z tabelami TNO: częściowa rozbiórka domu przy 7 kPa (tu: pęka w zakresie 3–15 kPa nadciśnienia padającego).
+    const d = maxFailDistance(f, E3);
+    const pInc = airOverpressurePa(E3, d) / 1000;
+    expect(pInc).toBeGreaterThan(1.5);
+    expect(pInc).toBeLessThan(15);
+  });
+
+  it("ten sam mur z samej cegły (bez słabych spoin) jest wielokrotnie mocniejszy: decyduje najsłabsze ogniwo", () => {
+    const weak = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.26), false, false));
+    const strong = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6) + n(0.26), "brick"));
+    expect(maxFailDistance(strong, E3)).toBeLessThan(maxFailDistance(weak, E3));
+  });
+
+  it("beton 20 cm znosi więcej niż cegła na zaprawie; masyw 1 m nie jest płytą i stoi", () => {
+    const brick = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.2), false, false));
+    const conc = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
+    expect(maxFailDistance(conc, E3)).toBeLessThan(maxFailDistance(brick, E3));
+    const massive = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(7), "concrete"));
+    expect(hitsAt(massive, E3, 4).hits).toHaveLength(0);
+  });
+
+  it("osłona (np. przeszkoda na drodze fali) zmniejsza zasięg, a uszkodzenia z pola obniżają próg", () => {
+    const f = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
+    const d0 = maxFailDistance(f, E3);
+    expect(hitsAt(f, E3, d0 - 3, 0.01).hits).toHaveLength(0);
+    const g = solid((q) => q.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
+    g.damage = new Uint8Array(g.density.length).fill(200); // pęknięty beton
+    expect(maxFailDistance(g, E3)).toBeGreaterThan(d0);
+  });
+
+  it("większy ładunek sięga dalej (skalowanie ok. ∛E), a ciśnienie zastępcze to p·DLF z odbiciem", () => {
+    const f = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
+    const d1 = maxFailDistance(f, E3), d8 = maxFailDistance(f, 8 * E3);
+    expect(d8 / d1).toBeGreaterThan(1.4);
+    expect(d8 / d1).toBeLessThan(2.8);
+    const h = hitsAt(f, E3, 3).hits[0]!;
+    expect(h.pressurePa).toBeLessThanOrEqual(airOverpressurePa(E3, h.distance) * AIR_REFLECTION * 1.001);
+    expect(h.equivalentPa).toBeCloseTo(h.pressurePa * h.dlf, 0);
+  });
+});
+
+describe("stropy i dachy pod falą (panele poziome)", () => {
+  /** Płyta (materiał, grubość, słoje) na dwóch ścianach betonowych z = 6 i 9 m; ładunek 8 m przed pierwszą ścianą. */
+  const slabField = (mat: string, thick: number, grain = 0): DensityField => setup((g) => {
+    g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete");
+    g.fillBox(n(2.5), n(0.2), n(9), n(5.5), n(2.7), n(9.2), "concrete");
+    g.fillBox(n(2.5), n(2.7), n(6), n(5.5), n(2.7) + n(thick), n(9.2), mat, grain as never);
+  });
+  const slabHits = (f: DensityField, E: number, d: number) => {
+    const c = { x: 4, y: 1, z: 6 - d };
+    const job = new AirPanelJob(f, mats, c, E, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
+    while (!job.done) job.step(1000);
+    return job;
+  };
+
+  it("płyta żelbetowa 15 cm na dwóch ścianach jest panelem poziomym o progu z płyty podpartej (rozpiętość między ścianami)", () => {
+    const f = slabField("concrete", 0.15);
+    const job = slabHits(f, 8 * E3, 8);
+    const horizontal = job.trace.filter((t) => t.axis === 1);
+    expect(horizontal.length).toBeGreaterThan(0);
+    const t = horizontal[0]!;
+    expect(t.spanM).toBeGreaterThan(2.5);
+    expect(t.spanM).toBeLessThan(3.2);
+    expect(t.failPa).toBeCloseTo(plateFailurePa(3e6, t.thicknessM, t.spanM), -2);
+  });
+
+  it("płyta leżąca na gruncie (fundament, jezdnia) jest podparta ciągle i nie jest panelem", () => {
+    const f = setup((g) => g.fillBox(n(1), n(0.2), n(5), n(7), n(0.35), n(10), "concrete"));
+    const job = slabHits(f, 50 * E3, 8);
+    expect(job.trace.filter((t) => t.axis === 1)).toHaveLength(0);
+    expect(job.hits.filter((h) => h.axis === 1)).toHaveLength(0);
+  });
+
+  it("deski dachu rozpięte w poprzek słojów są o rząd słabsze niż rozpięte wzdłuż słojów (kierunek słojów wchodzi do wytrzymałości)", () => {
+    // Krótsza rozpiętość to z (2,8 m między ścianami; x = 3 m): słoje wzdłuż z leżą wzdłuż rozpiętości, wzdłuż x w poprzek.
+    const along = slabHits(slabField("wood", 0.05, GRAIN.z), 8 * E3, 8).trace.find((t) => t.axis === 1)!;
+    const across = slabHits(slabField("wood", 0.05, GRAIN.x), 8 * E3, 8).trace.find((t) => t.axis === 1)!;
+    expect(along).toBeDefined();
+    expect(across).toBeDefined();
+    expect(across.failPa).toBeLessThan(along.failPa / 5);
+  });
+
+  it("mocny strop nie pęka od słabej fali, a ten sam strop z bliska pęka; hit niesie oś pionową", () => {
+    const f = slabField("wood", 0.05, GRAIN.z);
+    expect(slabHits(f, E3 / 8, 40).hits.filter((h) => h.axis === 1)).toHaveLength(0);
+    const near = slabHits(f, 8 * E3, 3).hits.filter((h) => h.axis === 1);
+    expect(near.length).toBeGreaterThan(0);
+    expect(near[0]!.nodes()!.length).toBeGreaterThan(1000);
+  });
+});
+
+describe("czysta fizyka fali: czas fazy dodatniej i obciążenie dynamiczne płyty", () => {
+  it("czas trwania rośnie z odległością i ładunkiem (ok. ∛W) i jest rzędu milisekund", () => {
+    const t5 = airPositiveDurationS(E3, 5), t20 = airPositiveDurationS(E3, 20);
+    expect(t5).toBeGreaterThan(0.001);
+    expect(t20).toBeLessThan(0.02);
+    expect(t20).toBeGreaterThan(t5);
+    expect(airPositiveDurationS(8 * E3, 10) / airPositiveDurationS(E3, 5)).toBeCloseTo(2, 1);
+  });
+  it("impuls krótki względem okresu płyty działa słabiej niż obciążenie statyczne, a długi do 2×", () => {
+    const w = plateNaturalOmega(15e9, 1800, 0.26, 3, 2.5);
+    expect(w).toBeGreaterThan(200);
+    expect(w).toBeLessThan(2000);
+    expect(dynamicLoadFactor(w, 0.0005)).toBeLessThan(1);
+    expect(dynamicLoadFactor(w, 1)).toBe(2);
+  });
+});
+
+describe("ciśnienie wewnątrz (rdzeń)", () => {
+  it("odpowiedź płyty zgadza się z współczynnikiem dynamicznym: impuls krótki ≈ ω·t_d/2, długi → do 2", () => {
+    const peak = 20e3;
+    for (const [omega, td] of [[50, 0.004], [2000, 0.02]] as const) {
+      const eq = plateEquivalentPa(omega, (t) => friedlanderPa(peak, td, t), Math.max(0.05, 6 / omega * 3));
+      const dlf = eq / peak;
+      const ref = dynamicLoadFactor(omega, td);
+      expect(dlf).toBeGreaterThan(ref * 0.4);
+      expect(dlf).toBeLessThan(ref * 1.6);
+    }
+  });
+  it("większa kubatura = mniejsze ciśnienie wewnątrz; większy otwór = większe; zamknięte pomieszczenie bez otworu zostaje 0", () => {
+    const op = { areaM2: 1, openS: 0, peakPa: 30e3, durationS: 0.005, arrivalS: 0 };
+    const peak = (v: number, a: number) => Math.max(...interiorPressureSeries(v, a > 0 ? [{ ...op, areaM2: a }] : [], 1e-5, 0.03));
+    expect(peak(30, 0)).toBe(0);
+    expect(peak(300, 1)).toBeLessThan(peak(30, 1));
+    expect(peak(30, 0.2)).toBeLessThan(peak(30, 2));
+    expect(peak(30, 2)).toBeLessThanOrEqual(30e3);
+  });
+});
+
+describe("ciśnienie wewnątrz pomieszczenia (panele)", () => {
+  /** Zamknięty pokój 3 × 2,5 m, ściana frontowa z oknem (szkło w polu); tylna ściana osłonięta od fali zewnętrznej. */
+  const roomField = (): DensityField => setup((g) => {
+    g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.5), "concrete");
+    g.fillBox(n(2.5), n(0.2), n(9), n(5.5), n(2.7), n(9.1), "brick");
+    g.fillBox(n(2.5), n(0.2), n(6), n(2.8), n(2.7), n(9.1), "concrete");
+    g.fillBox(n(5.2), n(0.2), n(6), n(5.5), n(2.7), n(9.1), "concrete");
+    g.fillBox(n(2.5), n(2.7), n(6), n(5.5), n(3.1), n(9.1), "concrete");
+    g.fillBox(n(3.25), n(1), n(6), n(4.75), n(2.5), n(6.5), "glass");
+  });
+  const run2 = (withWindow: boolean) => {
+    const f = roomField();
+    const c = { x: 4, y: 1, z: -6 };
+    const E = 12 * TNT_J_PER_KG;
+    const opening = { center: { x: 4, y: 1.75, z: 6.2 }, areaM2: 2.25, pressurePa: 2 * airOverpressurePa(E, 12), distance: 12 };
+    const job = new AirPanelJob(f, mats, c, E, (to) => ({ t: to.z > 6.6 ? 0 : 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500, openings: withWindow ? [opening] : [] });
+    while (!job.done) job.step(1000);
+    return job;
+  };
+
+  it("zbita szyba napełnia zamknięty pokój i wypycha osłoniętą tylną ścianę; bez otworu ściana stoi", () => {
+    const closed = run2(false);
+    expect(closed.rooms).toHaveLength(0);
+    expect(closed.hits.filter((h) => h.center.z > 8.9)).toHaveLength(0);
+    const open = run2(true);
+    expect(open.rooms.length).toBeGreaterThan(0);
+    const room = open.rooms[0]!;
+    expect(room.volumeM3).toBeGreaterThan(10);
+    expect(room.volumeM3).toBeLessThan(25);
+    expect(room.peakPa).toBeGreaterThan(5e3);
+    expect(open.hits.filter((h) => h.center.z > 8.9).length).toBeGreaterThan(0);
+  });
+});

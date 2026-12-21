@@ -1,0 +1,12 @@
+import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
+import { FieldWorld } from "../src/world/raycast";
+import { CELL, buildRangeLab, standIndex, standOrigin } from "../src/world/scene";
+import { PRESET_W, PRESETS } from "../src/world/presets";
+const mats = materialMap(); const n = (m: number) => Math.round(m / CELL);
+const [id, ammoId, px, py] = process.argv.slice(2) as [string, string, string, string];
+const i = standIndex(id);
+const f = buildRangeLab();
+const { ix: ox, iy: oy, iz: oz } = standOrigin(i);
+const a = AMMO.find((q) => q.id === ammoId)!;
+const t = simulateShot(new FieldWorld(f), a, createBullet(a, { x: (ox + +px + 0.5) * CELL, y: (oy + +py + 0.5) * CELL, z: 3.0 }, { x: 0, y: 0, z: 1 }, a.muzzleVelocityMs), { rng: createRng(7), materials: mats, maxTime: 0.05, maxEvents: 24 });
+for (const e of t.events) console.log(e.kind === "impact" ? `${e.hit.materialId} z=${(e.hit.point.z / CELL - oz).toFixed(1)} th=${(e.hit.thickness * 100).toFixed(1)}cm ${e.result.outcome} E ${e.result.energyBefore.toFixed(0)}→${e.result.energyAfter.toFixed(0)} tunnel ${(e.result.tunnelDepth * 100).toFixed(1)}cm` : JSON.stringify(e));

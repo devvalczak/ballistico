@@ -1,0 +1,62 @@
+[
+  {
+    "id": "pistol",
+    "name": "Pistolet 9mm",
+    "caliber": "9x19",
+    "rpm": 400,
+    "spreadMoa": 4,
+    "velocityFactor": 1.0,
+    "magazine": 15,
+    "reloadS": 1.6,
+    "massKg": 0.9,
+    "recoilCoupling": 1.0
+  },
+  {
+    "id": "rifle",
+    "name": "Karabin 5.56",
+    "caliber": "5.56x45",
+    "rpm": 750,
+    "spreadMoa": 2,
+    "velocityFactor": 1.0,
+    "magazine": 30,
+    "reloadS": 2.2,
+    "massKg": 3.4,
+    "recoilCoupling": 1.0
+  },
+  {
+    "id": "dmr",
+    "name": "Karabin 7.62",
+    "caliber": "7.62x51",
+    "rpm": 300,
+    "spreadMoa": 1,
+    "velocityFactor": 1.0,
+    "magazine": 20,
+    "reloadS": 2.5,
+    "massKg": 4.5,
+    "recoilCoupling": 1.0
+  },
+  {
+    "id": "shotgun",
+    "name": "Strzelba 12ga",
+    "caliber": "12ga",
+    "rpm": 70,
+    "spreadMoa": 15,
+    "velocityFactor": 1.0,
+    "magazine": 6,
+    "reloadS": 3.5,
+    "massKg": 3.2,
+    "recoilCoupling": 1.0
+  },
+  {
+    "id": "rpg",
+    "name": "RPG-7",
+    "caliber": "rpg",
+    "rpm": 60,
+    "spreadMoa": 8,
+    "velocityFactor": 1.0,
+    "magazine": 1,
+    "reloadS": 4.0,
+    "massKg": 6.3,
+    "recoilCoupling": 0.005
+  }
+]

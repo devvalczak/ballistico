@@ -1,0 +1,274 @@
+// Łapanie błędów w pętli gry: wyjątek w jednym etapie nie zabija pętli (pomijamy tylko ten etap), a zapis trafia do pliku
+// (`logs/crash-*.json`, przez endpoint dev serwera Vite). Zawieszenie w pętli nieskończonej wykrywa watchdog w workerze:
+// worker działa, gdy główny wątek stoi, więc może zapisać, w którym etapie i po jakich zdarzeniach gra stanęła.
+// Moduł dotyczy przeglądarki (DOM, fetch, Worker); nie należy do `src/core`.
+
+import { setExtremeSink, type ExtremeEvent } from "../core/extremes";
+
+export const CRASH_ENDPOINT = "/__crashlog";
+/** Etap dłuższy niż to (ms) jest zapisywany jako „wolny” (zawieszenie, które w końcu się skończyło). 40 ms = ponad dwie klatki 60 Hz. */
+export const SLOW_STAGE_MS = 40;
+/** Etap tak długi (ms) jest zawsze zapisywany jako „bardzo wolny”, nawet gdy ten sam etap był już zgłoszony (kolejne zgłoszenie przy 2× gorszym). */
+export const VERY_SLOW_STAGE_MS = 250;
+/** Odstęp między początkami klatek dłuższy niż to (ms) = zacięcie widoczne dla gracza (3 klatki 60 Hz); zgłaszane z rozbiciem na etapy. */
+export const SLOW_FRAME_MS = 50;
+/** Zadanie głównego wątku dłuższe niż to (ms) (Long Tasks API: też GC, renderowanie i obsługa zdarzeń poza etapami `guard`). */
+export const LONG_TASK_MS = 100;
+/** Zmiana świata widoczna dłużej niż to (s) po trafieniu/wybuchu jest zgłaszana jako „późna”. */
+export const LATE_UPDATE_S = 0.2;
+/** Sterta JS powyżej tego (MB) albo przyrost większy niż `HEAP_JUMP_MB` w ~2 s = zgłoszenie. */
+export const HEAP_MAX_MB = 1500;
+export const HEAP_JUMP_MB = 250;
+/** Główny wątek bez sygnału dłużej niż to (ms) = zawieszony. */
+export const HANG_MS = 2500;
+const MAX_REPORTS = 400;
+const MAX_PER_KIND = 90;
+const MAX_NOTES = 40;
+
+export interface CrashReport {
+  kind: "error" | "slow" | "hang" | "unhandled" | "extreme" | "frame" | "late";
+  stage: string;
+  message: string;
+  stack?: string;
+  count: number;
+  at: string;
+  ms?: number;
+  /** Dla `extreme`: wartość i dopuszczalny zakres, plus dane pomocnicze (masa, pozycja, ...). */
+  detail?: unknown;
+  snapshot?: unknown;
+  notes: string[];
+}
+
+let snapshotFn: () => unknown = () => ({});
+let sent = 0;
+let frameNo = 0;
+let failedThisFrame = 0;
+const notes: string[] = [];
+const seen = new Map<string, number>();
+export const reports: CrashReport[] = [];
+let worker: Worker | null = null;
+let currentStage = "—";
+
+/** Funkcja zwracająca migawkę stanu gry (liczniki, kolejki, kamera) dołączaną do każdego zgłoszenia. */
+export function setSnapshot(fn: () => unknown): void {
+  snapshotFn = fn;
+}
+
+/** Okruszek: krótki opis zdarzenia (strzał, wybuch, koniec wybuchu), dołączany do zgłoszeń i zawieszeń. */
+export function note(msg: string): void {
+  const line = `${(performance.now() / 1000).toFixed(2)}s ${msg}`;
+  notes.push(line);
+  if (notes.length > MAX_NOTES) notes.shift();
+  worker?.postMessage({ note: line });
+}
+
+const sentKind = new Map<string, number>();
+function post(r: CrashReport): void {
+  const k = (sentKind.get(r.kind) ?? 0) + 1;
+  if (sent >= MAX_REPORTS || k > MAX_PER_KIND) return; // limit na rodzaj: lawina `slow` nie zagłodzi błędów
+  sentKind.set(r.kind, k);
+  sent++;
+  reports.push(r);
+  console.error(`[crashlog] ${r.kind} @ ${r.stage}: ${r.message}`);
+  try {
+    void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(r), keepalive: true }).catch(() => {});
+  } catch { /* brak serwera: zostaje konsola i window.__crashes */ }
+}
+
+function report(kind: CrashReport["kind"], stage: string, err: unknown, ms?: number, detail?: unknown, key0?: string, force = false): void {
+  const e = err instanceof Error ? err : new Error(String(err));
+  const key = key0 ?? `${kind}|${stage}|${e.message}`;
+  const count = (seen.get(key) ?? 0) + 1;
+  seen.set(key, count);
+  // Ten sam błąd zapisujemy przy 1., 10. i 100. wystąpieniu (nie zalewamy dysku błędem w każdej klatce).
+  if (!force && count !== 1 && count !== 10 && count !== 100) return;
+  let snapshot: unknown;
+  try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
+  post({ kind, stage, message: e.message, stack: e.stack?.split("\n").slice(0, 14).join("\n"), count, at: new Date().toISOString(), ms, detail, snapshot, notes: [...notes] });
+}
+
+const worst = new Map<string, number>();
+const worstFrame = new Map<string, number>();
+/** Ujście dla `extreme()` z core: wartość poza zakresem fizycznym. Zapis przy 1., 10., 100. wystąpieniu oraz gdy odchylenie urosło ≥ 2×. */
+function onExtreme(ev: ExtremeEvent): void {
+  const bound = ev.value > ev.hi ? ev.hi : ev.lo;
+  const dev = Number.isFinite(ev.value) ? Math.abs(ev.value - bound) : Infinity;
+  const prev = worst.get(ev.name) ?? 0;
+  const grew = dev >= 2 * Math.max(prev, 1e-9) && prev > 0;
+  if (dev > prev) worst.set(ev.name, dev);
+  report("extreme", ev.name, new Error(`${ev.name} = ${ev.value} poza [${ev.lo}, ${ev.hi}]`), undefined, { value: Number.isFinite(ev.value) ? ev.value : String(ev.value), lo: ev.lo, hi: ev.hi, ...ev.detail }, `extreme|${ev.name}`, grew);
+}
+
+/** Uruchamia etap; wyjątek jest zapisywany, a etap pomijany (reszta klatki działa). Zwraca true, gdy etap się udał. */
+export function guard(stage: string, fn: () => void): boolean {
+  currentStage = stage;
+  worker?.postMessage({ stage });
+  const t0 = performance.now();
+  let ok = true;
+  try {
+    fn();
+  } catch (err) {
+    ok = false;
+    failedThisFrame++;
+    report("error", stage, err);
+  }
+  const ms = performance.now() - t0;
+  stageMs.set(stage, (stageMs.get(stage) ?? 0) + ms);
+  if (ms > SLOW_STAGE_MS) {
+    // Treść błędu bez liczby: ten sam etap zgłasza się przy 1., 10., 100. razie, a gorsze zacięcie (≥ 2×) od razu.
+    const prev = worstStage.get(stage) ?? 0;
+    const grew = prev > 0 && ms >= 2 * prev;
+    if (ms > prev) worstStage.set(stage, ms);
+    report("slow", stage, new Error(`etap trwał ${ms.toFixed(0)} ms (próg ${SLOW_STAGE_MS} ms${ms > VERY_SLOW_STAGE_MS ? ", bardzo wolny" : ""})`), ms, { worstSoFarMs: Math.round(Math.max(prev, ms)), lastFrameStages: topStages(prevStages) }, `slow|${stage}`, grew || ms > VERY_SLOW_STAGE_MS * 2);
+  }
+  return ok;
+}
+
+const stageMs = new Map<string, number>();
+let prevStages = new Map<string, number>();
+const worstStage = new Map<string, number>();
+const topStages = (m: Map<string, number>, n = 6): Array<[string, number]> => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, +v.toFixed(1)]);
+
+// --- zmiany świata długo po trafieniu/wybuchu ---
+// Gracz widzi, że coś pęka, odpada albo znika dopiero po chwili. Każdy etap następstw woła `visibleChange`; gdy mija więcej niż
+// `LATE_UPDATE_S` od ostatniego trafienia lub końca wybuchu, zgłaszamy to wraz z osią czasu poprzednich zmian.
+let impactAt = 0;
+let impactLabel = "";
+let timeline: Array<{ t: number; stage: string; what: string }> = [];
+const lateWorst = new Map<string, number>();
+/** Trafienie albo koniec wybuchu: od tej chwili liczymy opóźnienie widocznych zmian. */
+export function impactStarted(label: string): void {
+  impactAt = performance.now();
+  impactLabel = label;
+  timeline = [];
+}
+/** Nowa scena: poprzednie trafienia nie liczą się już jako punkt odniesienia. */
+export function clearImpact(): void { impactAt = 0; timeline = []; }
+/** Świat zmienił się w sposób widoczny (kawałek odpadł, kruszenie, nowa siatka, usunięta wisząca bryła). */
+export function visibleChange(stage: string, what: string, detail?: unknown): void {
+  if (impactAt === 0) return;
+  const dt = (performance.now() - impactAt) / 1000;
+  if (dt > 60) return;
+  timeline.push({ t: +dt.toFixed(2), stage, what });
+  if (timeline.length > 40) timeline.shift();
+  if (dt <= LATE_UPDATE_S) return;
+  const prev = lateWorst.get(stage) ?? 0;
+  const grew = prev > 0 && dt >= 2 * prev;
+  if (dt > prev) lateWorst.set(stage, dt);
+  report("late", stage, new Error(`${what}: ${dt.toFixed(2)} s po ${impactLabel}`), dt * 1000, { delayS: +dt.toFixed(2), after: impactLabel, what, timeline: timeline.slice(-14), ...(detail as object | undefined) }, `late|${stage}`, grew);
+}
+
+// --- pamięć ---
+let heapAt = 0;
+let heapPrev = 0;
+function watchHeap(nowMs: number): void {
+  if (nowMs - heapAt < 1000) return;
+  heapAt = nowMs;
+  const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+  if (!mem) return;
+  const mb = mem.usedJSHeapSize / 1048576;
+  if (mb > HEAP_MAX_MB) onExtreme({ name: "pamięć: sterta JS [MB]", value: mb, lo: 0, hi: HEAP_MAX_MB, detail: { stages: topStages(prevStages) } });
+  if (heapPrev > 0 && mb - heapPrev > HEAP_JUMP_MB) onExtreme({ name: "pamięć: przyrost sterty JS w ~1 s [MB]", value: mb - heapPrev, lo: 0, hi: HEAP_JUMP_MB, detail: { heapMB: Math.round(mb), lastFrameStages: topStages(prevStages) } });
+  heapPrev = mb;
+}
+
+/** Początek klatki: sygnał życia dla watchdoga (z migawką stanu na wypadek zawieszenia). */
+let lastFrameAt = 0;
+let longTaskMs = 0;
+let longTaskMax = 0;
+export function frameStart(): void {
+  frameNo++;
+  failedThisFrame = 0;
+  // Przerwa między klatkami bez długiego zadania na głównym wątku to nie zawieszenie gry: przeglądarka wstrzymała rAF (okno przysłonięte,
+  // zrzut ekranu, oszczędzanie). Zapisujemy to osobno, żeby nie mylić z pętlą w kodzie (tam jest długie zadanie albo etap `slow`).
+  const nowMs = performance.now();
+  if (lastFrameAt > 0 && nowMs - lastFrameAt > 2000) {
+    const busy = longTaskMax > 1000;
+    note(`przerwa między klatkami ${(nowMs - lastFrameAt).toFixed(0)} ms; długie zadanie ${longTaskMax.toFixed(0)} ms (${busy ? "to był kod gry" : "przeglądarka wstrzymała klatki"}); widoczność ${document.visibilityState}, fokus ${document.hasFocus()}`);
+  }
+  if (lastFrameAt > 0 && nowMs - lastFrameAt <= 2000) {
+    const gap = nowMs - lastFrameAt;
+    // Rozbicie poprzedniej klatki: etapy gry (CPU) kontra reszta (GPU, vsync, GC, kod poza etapami).
+    let sum = 0;
+    for (const v of stageMs.values()) sum += v;
+    if (gap > SLOW_FRAME_MS) {
+      const top = topStages(stageMs, 1)[0];
+      const key = `frame|${top?.[0] ?? "—"}|${sum / gap > 0.6 ? "cpu" : "reszta"}`;
+      const prev = worstFrame.get(key) ?? 0;
+      const grew = prev > 0 && gap >= 2 * prev;
+      if (gap > prev) worstFrame.set(key, gap);
+      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      report("frame", top?.[0] ?? "—", new Error(`klatka ${gap.toFixed(0)} ms; etapy gry ${sum.toFixed(0)} ms, reszta ${(gap - sum).toFixed(0)} ms (${sum / gap > 0.6 ? "winny kod gry" : "GPU / GC / przeglądarka"})`), gap, {
+        gapMs: +gap.toFixed(1), stagesMs: +sum.toFixed(1), otherMs: +(gap - sum).toFixed(1), topStages: topStages(stageMs), longTaskMaxMs: +longTaskMax.toFixed(0), heapMB: mem ? Math.round(mem.usedJSHeapSize / 1048576) : null,
+      }, key, grew);
+    }
+  }
+  prevStages = new Map(stageMs);
+  stageMs.clear();
+  watchHeap(nowMs);
+  lastFrameAt = nowMs;
+  longTaskMs = 0;
+  longTaskMax = 0;
+  let snap = "";
+  try { snap = JSON.stringify(snapshotFn()); } catch { /* pomijamy */ }
+  worker?.postMessage({ beat: true, frame: frameNo, snap, stage: "frame" });
+}
+/** Ile etapów tej klatki zgłosiło błąd. */
+export const framesFailed = (): number => failedThisFrame;
+
+const WORKER_SRC = `
+let last = performance.now(), stage = "start", frame = 0, snap = "", paused = false, armed = false, reported = false, hangStart = 0, reportedStage = "";
+const notes = [];
+const url = __ENDPOINT__;
+function send(body) { fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); }
+onmessage = (e) => {
+  const d = e.data;
+  if (d.note) { notes.push(d.note); if (notes.length > ${MAX_NOTES}) notes.shift(); return; }
+  if (d.pause !== undefined) { paused = d.pause; last = performance.now(); return; }
+  if (d.stage) stage = d.stage;
+  if (d.beat) {
+    if (reported) send({ kind: "hang", stage: reportedStage, message: "gra wróciła po " + Math.round(performance.now() - hangStart) + " ms; zawieszenie było w etapie: " + reportedStage, count: 1, at: new Date().toISOString(), ms: performance.now() - hangStart, notes: notes.slice(-4) });
+    armed = true; // ładowanie sceny przed pierwszą klatką trwa kilka sekund i nie jest zawieszeniem
+    reported = false; frame = d.frame; snap = d.snap;
+  }
+  last = performance.now();
+};
+setInterval(() => {
+  if (paused || reported || !armed) return;
+  const idle = performance.now() - last;
+  if (idle > ${HANG_MS}) {
+    reported = true; reportedStage = stage; hangStart = last;
+    let snapshot = null; try { snapshot = JSON.parse(snap); } catch (_) {}
+    send({ kind: "hang", stage, message: "główny wątek stoi od " + Math.round(idle) + " ms w etapie: " + stage + " (klatka " + frame + ")", count: 1, at: new Date().toISOString(), ms: idle, snapshot, notes: notes.slice() });
+  }
+}, 500);
+`;
+
+/** Podłącza globalne handlery błędów i watchdog zawieszeń. Wołać raz, przed pierwszą klatką. */
+/** Podłącza `extreme()` z core do logu (osobno, żeby dało się to sprawdzić bez DOM). */
+export function connectExtremeLog(): void {
+  setExtremeSink(onExtreme);
+}
+
+export function installCrashLog(): void {
+  connectExtremeLog();
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        longTaskMs += e.duration;
+        longTaskMax = Math.max(longTaskMax, e.duration);
+        // Długie zadanie poza etapami `guard` (GC, rysowanie po stronie przeglądarki, zdarzenia) też ma być widoczne w logu.
+        if (e.duration > LONG_TASK_MS) report("slow", "długie zadanie", new Error(`zadanie głównego wątku ${e.duration.toFixed(0)} ms (próg ${LONG_TASK_MS} ms)`), e.duration, { lastStage: currentStage, lastFrameStages: topStages(prevStages) }, `longtask|${currentStage}`, e.duration > 500);
+      }
+    }).observe({ entryTypes: ["longtask"] });
+  } catch { /* przeglądarka bez Long Tasks API */ }
+  addEventListener("error", (e) => report("unhandled", currentStage, e.error ?? new Error(e.message)));
+  addEventListener("unhandledrejection", (e) => report("unhandled", currentStage, e.reason));
+  (window as unknown as Record<string, unknown>).__crashes = reports;
+  try {
+    const src = WORKER_SRC.replace("__ENDPOINT__", JSON.stringify(new URL(CRASH_ENDPOINT, location.href).href));
+    worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    // Karta w tle nie rysuje klatek (rAF stoi), więc to nie jest zawieszenie.
+    document.addEventListener("visibilitychange", () => worker?.postMessage({ pause: document.hidden }));
+  } catch { worker = null; }
+}

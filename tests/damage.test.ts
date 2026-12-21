@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { getWarhead, materialMap, sectionCheck } from "../src/core";
+import { BlastJob } from "../src/world/blast";
+import { detachFloating } from "../src/world/detach";
+import { DensityField, ISO, materialIndex } from "../src/world/field";
+import { CELL, HOUSE_ORIGIN, buildRangeLab } from "../src/world/scene";
+
+const mats = materialMap();
+const E = getWarhead("pg7").blastEnergyJ;
+const run = (f: DensityField, x: number, y: number, z: number) => {
+  const job = new BlastJob(f, mats, x, y, z, E);
+  while (!job.done) job.step(Infinity);
+  return job;
+};
+
+describe("uszkodzenie materiału (pole damage)", () => {
+  it("uszkodzenie obniża wytrzymałość przekroju w tym samym kryterium", () => {
+    const m = mats.get("concrete")!;
+    const load = { axial: 0, shear: 0, moment: 400 };
+    const a = sectionCheck(m, 0, { x: 0, y: 1, z: 0 }, 0.01, 0.1, load);
+    const b = sectionCheck(m, 0, { x: 0, y: 1, z: 0 }, 0.01, 0.1, load, undefined, 0.8);
+    expect(b.ratio).toBeGreaterThan(a.ratio * 3);
+  });
+  it("wybuch zostawia gradient uszkodzeń wokół krateru, malejący z odległością", () => {
+    const f = new DensityField(160, 100, 80, CELL);
+    f.fillBox(0, 0, 40, 160, 100, 48, "concrete");
+    const job = run(f, 2.0, 1.25, 40 * CELL - CELL);
+    expect(job.damaged).toBeGreaterThan(500);
+    const at = (d: number) => f.getDamage(f.idx(80 + d, 50, 44));
+    expect(at(8)).toBeGreaterThan(at(30));
+  });
+  it("odprysk od tyłu: cienka ściana traci materiał na tylnej powierzchni", () => {
+    const f = new DensityField(160, 100, 80, CELL);
+    f.fillBox(0, 0, 40, 160, 100, 46, "concrete"); // 15 cm: grubość porównywalna z kraterem
+    const job = run(f, 2.0, 1.25, 40 * CELL - CELL);
+    expect(job.spalled).toBeGreaterThan(0);
+  });
+});
+
+describe("wybuch przyrostowy w zmieniającym się świecie", () => {
+  it("węzły usunięte w trakcie wybuchu (jak kruszenie czy odrywanie) nie powodują błędu", () => {
+    const f = new DensityField(160, 100, 80, CELL);
+    f.fillBox(0, 0, 40, 160, 100, 46, "concrete");
+    const job = new BlastJob(f, mats, 2.0, 1.25, 40 * CELL - CELL, E);
+    let n = 0;
+    while (!job.done) {
+      job.step(0.5);
+      // Świat zmienia się między krokami: usuwamy część bryły dokładnie tak jak removeFromWorld (gęstość, materiał, uszkodzenie).
+      if (++n % 2 === 0) {
+        for (let k = 41; k < 46; k++)
+          for (let j = 40; j < 60; j++)
+            for (let i = 70 + n; i < 80 + n && i < 160; i++) {
+              const q = f.idx(i, j, k);
+              f.density[q] = 0; f.material[q] = 0; f.grain[q] = 0;
+              if (f.damage) f.damage[q] = 0;
+            }
+      }
+    }
+    expect(job.done).toBe(true);
+  });
+});
+
+describe("mur z cegieł na zaprawie", () => {
+  it("nieuszkodzony domek jest stabilny, a trafienie uwalnia pojedyncze cegły", () => {
+    const f = buildRangeLab();
+    const { ix, iz } = HOUSE_ORIGIN();
+    const brick = materialIndex("brick");
+    const job = run(f, (ix + 60) * CELL, 1.3, iz * CELL - CELL);
+    expect(job.pulverized).toBeGreaterThan(500); // zaprawa (słabe spoiny) rozpada się dalej niż cegła
+    const b = job.result().bounds!;
+    const found = detachFloating(f, b, mats).filter((r) => r.kind === "fragment");
+    expect(found.length).toBeGreaterThan(3);
+    for (const r of found) if (r.kind === "fragment") expect(r.fragment.mass).toBeLessThan(40); // cegły, nie płyty
+    let intactBricks = 0;
+    for (let i = ix; i < ix + 160; i++) if (f.density[f.idx(i, 20, iz + 4)]! >= ISO && f.material[f.idx(i, 20, iz + 4)] === brick) intactBricks++;
+    expect(intactBricks).toBeGreaterThan(50);
+  });
+});
+
+describe("odrywanie warstwami (rozkład na klatki)", () => {
+  it("szukanie w kolejnych warstwach daje te same bryły co jedno szukanie (bryła przecinająca warstwy wycinana raz)", () => {
+    const build = () => {
+      const f = new DensityField(100, 60, 60, CELL);
+      f.fillBox(0, 0, 0, 100, 4, 60, "concrete"); // fundament
+      f.fillBox(40, 10, 20, 80, 18, 28, "brick"); // długa wisząca belka, przecina warstwy
+      f.fillBox(10, 10, 40, 18, 18, 48, "brick"); // druga, krótka
+      return f;
+    };
+    const whole = { i0: 0, j0: 0, k0: 0, i1: 99, j1: 59, k1: 59 };
+    const mass = (rs: ReturnType<typeof detachFloating>) => rs.reduce((a, r) => a + (r.kind === "fragment" ? r.fragment.mass : 0), 0);
+    const once = detachFloating(build(), whole, mats).filter((r) => r.kind === "fragment");
+    const f = build();
+    const sliced = [];
+    for (let i = 0; i < 100; i += 20) sliced.push(...detachFloating(f, { ...whole, i0: i, i1: i + 19 }, mats).filter((r) => r.kind === "fragment"));
+    expect(sliced.length).toBe(once.length);
+    expect(mass(sliced)).toBeCloseTo(mass(once), 3);
+  });
+});

@@ -1,0 +1,41 @@
+[
+  {
+    "id": "pg7",
+    "name": "PG-7 (kumulacyjna)",
+    "blastEnergyJ": 1500000,
+    "airBlastFraction": 0.5,
+    "jet": {
+      "massKg": 0.035,
+      "diameterM": 0.012,
+      "muzzleVelocityMs": 8000,
+      "dragCoefficient": 0.1,
+      "penetration": 40,
+      "expansion": 1.0,
+      "ricochetFactor": 0.1
+    }
+  },
+  {
+    "id": "og7v",
+    "name": "OG-7V (odłamkowa)",
+    "blastEnergyJ": 750000,
+    "airBlastFraction": 1,
+    "fragments": {
+      "count": 300,
+      "massKg": 0.003,
+      "diameterM": 0.009,
+      "muzzleVelocityMs": 900,
+      "dragCoefficient": 0.8,
+      "penetration": 1.0,
+      "expansion": 1.0,
+      "ricochetFactor": 1.0
+    }
+  },
+  {
+    "id": "tbg7v",
+    "name": "TBG-7V (termobaryczna)",
+    "blastEnergyJ": 23000000,
+    "airBlastFraction": 1,
+    "sourceRadiusM": 0.25,
+    "cloudOffsetM": 0.2
+  }
+]

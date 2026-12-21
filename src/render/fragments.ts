@@ -1,0 +1,1740 @@
+import * as THREE from "three";
+import type { Material, SurfaceHit, TraceEvent } from "../core";
+import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
+import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, plasticRatio, sectionStresses } from "../core/section";
+import { MIN_FRAGMENT_POINTS, bakeFragment, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
+import { VerletChain, LINK_PITCH } from "../world/chain";
+import { FieldWorld } from "../world/raycast";
+import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
+import { scanSections, type Section } from "../world/structure";
+import { blastBodyVelocity, blastReach } from "../core/blast";
+import { projectileImpulse } from "../core/collision";
+import { extreme } from "../core/extremes";
+import { blastField } from "../world/blast";
+import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass } from "../core/collision";
+import { CHUNK, meshChunk } from "../world/surfaceNets";
+import { addChunkMeshes } from "./chunks";
+
+const STEP = 1 / 240;
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const scaleDir = (d: { x: number; y: number; z: number }, k: number) => ({ x: d.x * k, y: d.y * k, z: d.z * k });
+const MAX_STEPS_PER_FRAME = 8;
+const GRAVITY = 9.81;
+const RESTITUTION = 0.12;
+const FRICTION = 0.7;
+const SETTLE_TIME = 0.6;
+const MAX_AGE = 12;
+/**
+ * Miękki limit swobodnych kawałków (koszt solvera): nadmiar wtapia się w świat, ale tylko kawałki, które leżą podparte.
+ * Kawałek w locie wtopiony na miejscu zamarzłby w powietrzu jako bryłka, więc ich limit jest twardy i dopiero po jego
+ * przekroczeniu najlżejszy kawałek w locie rozsypuje się w pył (`onDissolve`; małe znikają mniej zauważalnie niż płyty) zamiast zostać w świecie.
+ */
+const MAX_BODIES = 10;
+const HARD_MAX_BODIES = 20;
+const ITERATIONS = 8;
+/** Swobodny kawałek bez ruchu tak długo (s) zasypia (dłużej niż SETTLE_TIME, żeby podparty zdążył się wtopić). */
+const SLEEP_AFTER_S = 1.0;
+/** Uśpiony swobodny kawałek budzi się co tyle kroków sprawdzić podporę. */
+const WAKE_EVERY_STEPS = 120;
+/** Maks. odległość punktu zawieszenia od powierzchni ciała (m), powyżej której zawias jest zwalniany. */
+const HINGE_MAX_OFFSET = 0.1;
+/** Granice bezpieczeństwa solvera (rad/s, m/s): wyżej to już błąd numeryczny, nie fizyka. */
+const MAX_OMEGA = 800;
+const MAX_SPEED = 100;
+/** Najwyższa prędkość ciała (m/s), także punktu na obrysie i skoku w klatce: powyżej to błąd solvera, nie fizyka cegły. Kawałki muru tuż przy ładunku (pędem fali, `blastBodyVelocity`) dochodzą do kilkudziesięciu m/s; 80 m/s to szacunek (nie potwierdzony w źródle), wyżej zgłaszamy. */
+const MAX_BODY_SPEED = 80;
+/** Penetracja (m) tolerowana bez korekty: stabilne leżenie zamiast ciągłego wypychania. */
+const PENETRATION_SLOP = 0.002;
+const CORRECTION = 0.7;
+const MAX_CORRECTION = 0.04;
+/** Głębsze wnikanie w inne ciało uznajemy za nakładanie się od narodzin (kawałki wycięte obok siebie) i nie rozpychamy go. */
+const MAX_PAIR_DEPTH = 0.08;
+/** Prędkość zbliżania (m/s), od której kontakt się odbija; wolniej leżenie i toczenie bez podskoków. */
+const BOUNCE_SPEED = 1.5;
+/** Po udarze ciało nie wywołuje kolejnego przez tyle sekund (odbicia i toczenie to nie osobne udary). */
+const IMPACT_COOLDOWN = 0.4;
+/** Punkty styku zbieramy jeszcze tyle sekund po pierwszym kontakcie: element opadający prawie płasko dotyka drugim końcem kilka ms później, a podpora to wszystkie punkty styku. */
+const IMPACT_WINDOW = 0.03;
+/** W oknie liczą się kontakty, które nadal zbliżają się z co najmniej tym ułamkiem największej prędkości zbliżania. */
+const IMPACT_WINDOW_FRACTION = 0.25;
+const MAX_IMPACTS_PER_FRAME = 3;
+/** Promień (m) wokół punktów styku, w którym bloki ciała są podporą dla analizy udaru. */
+const IMPACT_ANCHOR_RADIUS = 0.06;
+/** Kawałki odłamane od udaru zachowują ten ułamek prędkości zbliżania (łamanie pochłania tylko część energii). */
+const IMPACT_KEEP_SPEED = 0.5;
+const MAX_BEND_PAD_CELLS = 40;
+const MAX_HINGED = 6;
+const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+const SPLIT_DI = [1, -1, 0, 0, 0, 0];
+const SPLIT_DJ = [0, 0, 1, -1, 0, 0];
+const SPLIT_DK = [0, 0, 0, 0, 1, -1];
+const IDENTITY_Q = new THREE.Quaternion();
+/** Tłumienie drgań na zawiasie (stosunek do krytycznego) i stała czasowa wygładzania siły reakcji (krok). */
+const JOINT_DAMPING = 0.18;
+const JOINT_SMOOTH = 0.25;
+const JOINT_HELD_EVERY = 24;
+
+/**
+ * Zawias: kawałek wciąż trzyma się reszty wąskim przekrojem. Punkt `pivot` jest nieruchomy w świecie (więz położenia),
+ * a obrót względem pozycji spoczynkowej `q0` jest sprężysty (pulsacja `omega`, zależna od materiału). Siła reakcji
+ * i moment sprężyny dają naprężenie w przekroju; po przekroczeniu wytrzymałości zawias pęka, a kawałek spada.
+ */
+interface Joint {
+  pivot: THREE.Vector3;
+  /** Zawias względem środka masy, w układzie ciała. */
+  rl: THREE.Vector3;
+  /** Pozycja spoczynkowa obrotu (ductile przesuwa ją plastycznie). */
+  q0: THREE.Quaternion;
+  /** Normalna przekroju (od kawałka ku reszcie). */
+  n: THREE.Vector3;
+  area: number;
+  /** Wysokość przekroju w płaszczyźnie zginania (najmniejszy wymiar przekroju): wchodzi do modułu przekroju Z = A·h/6. */
+  depth: number;
+  omega: number;
+  /** Sztywność sprężyny kątowej k (N·m/rad): moment zwrotny = k·θ. */
+  stiffness: number;
+  /** Pozycja spoczynkowa przy tworzeniu zawiasu (wstępnie obciążona sprężyna); zgięcie trwałe = obrót `q0` względem niej. */
+  q00: THREE.Quaternion;
+  damping: number;
+  mode: "brittle" | "fibrous" | "ductile";
+  /** Wytrzymałość przekroju (Pa) po uwzględnieniu słojów. */
+  holdPa: number;
+  compPa: number;
+  friction: number;
+  yieldPa: number;
+  /** Moment (N·m) i siła osiowa (N) przekroju przy tworzeniu zawiasu (z analizy nośności): odniesienie dla przegubu plastycznego. */
+  mStatic: number;
+  nStatic: number;
+  /** Prędkość obrotu przegubu plastycznego (rad/s). */
+  wP: number;
+  /** Wytrzymałość doraźna na rozciąganie (Pa), tylko ductile. */
+  ultimatePa: number;
+  maxBend: number;
+  materialIdx: number;
+  /** Suma impulsów więzu w bieżącym kroku oraz wygładzona siła reakcji (N). */
+  acc: THREE.Vector3;
+  force: THREE.Vector3;
+  over: number;
+  held: () => boolean;
+  tick: number;
+  /** Próbki, które w chwili powstania zawiasu stykały się ze światem (przecięta ściana): ignorowane, póki się nie oddalą. */
+  ignore: Uint8Array;
+  restW: Float32Array;
+  /** Do pomiarów i testów: ostatnie naprężenie / wytrzymałość i zgięcie. */
+  ratio: number;
+}
+
+export interface HingeSpec {
+  neck: Neck;
+  mode: "brittle" | "fibrous" | "ductile";
+  omega: number;
+  /** Tłumienie (ułamek krytycznego) i moduł Younga (Pa); gdy podany, giętkość wynika z geometrii przekroju. */
+  damping?: number;
+  youngPa?: number;
+  holdPa: number;
+  /** Wytrzymałość na ściskanie przekroju (Pa) i tarcie powierzchni pęknięcia; bez nich zawias sprawdza tylko rozciąganie i ścinanie. */
+  compPa?: number;
+  friction?: number;
+  yieldPa: number;
+  /** Wytrzymałość doraźna na rozciąganie (Pa), tylko ductile. */
+  ultimatePa?: number;
+  maxBend: number;
+  held: () => boolean;
+}
+
+/** Łańcuch (lina): nierozciągliwy, gdy napięty, luźny w przeciwnym razie; zaczep jest stałym punktem świata. */
+interface Tether {
+  anchor: THREE.Vector3;
+  length: number;
+  /** Punkt zawieszenia na ciele względem środka masy, w układzie ciała. */
+  attach: THREE.Vector3;
+  /** Czy zaczep nadal ma materiał (zniszczony wysięgnik zwalnia łańcuch). */
+  held: () => boolean;
+}
+
+/** Łańcuch jako symulacja cząstek z siatką ogniw; żyje niezależnie od ciała (górny kawałek zostaje na zaczepie). */
+interface ChainEntry {
+  id: number;
+  sim: VerletChain;
+  mesh: THREE.InstancedMesh;
+  /** Ciało, do którego przypięty jest dolny koniec (null = koniec swobodny). */
+  bodyId: number | null;
+  attach: THREE.Vector3;
+  anchor: THREE.Vector3;
+  held: () => boolean;
+  drawn: number;
+}
+
+export interface TetherSpec {
+  anchor: { x: number; y: number; z: number };
+  length: number;
+  attach: { x: number; y: number; z: number };
+  held: () => boolean;
+}
+
+/** Wpis dziennika udarów. */
+export interface ImpactReport {
+  clock: number;
+  bodyId: number;
+  otherId: number | null;
+  closing: number;
+  energy: number;
+  /** Wyniki analizy przekrojów ciała: iloraz, tryb zawodu i skutek (złamanie, zgięcie o kąt albo nic). */
+  sections: Array<{ ratio: number; mode: string; mass: number; effect: "cut" | "bend" | "none"; bendDeg?: number }>;
+  point: { x: number; y: number; z: number };
+}
+
+/** Zderzenie z dużą prędkością zbliżania: do rozstrzygnięcia po kroku (analiza przekrojów, zniszczenia). */
+interface PendingImpact {
+  id: number;
+  otherId: number | null;
+  closing: number;
+  /** Czas symulacji, od którego udar jest rozstrzygany (koniec okna zbierania punktów styku). */
+  due: number;
+  /** Punkty styku (świat) i normalna od przeszkody ku ciału `id`. */
+  points: THREE.Vector3[];
+  normal: THREE.Vector3;
+}
+
+/**
+ * Kontakt punktu powierzchni ciała z terenem albo z innym ciałem. `n` wskazuje od przeszkody do ciała; impulsy są skumulowane
+ * (normalny ≥ 0, styczne ograniczone tarciem Coulomba), więc późniejsza iteracja może cofnąć nadmiar wcześniejszej.
+ */
+interface Contact {
+  p: THREE.Vector3;
+  rA: THREE.Vector3;
+  rB: THREE.Vector3;
+  n: THREE.Vector3;
+  t1: THREE.Vector3;
+  t2: THREE.Vector3;
+  other: Body | null;
+  depth: number;
+  kN: number;
+  kT1: number;
+  kT2: number;
+  bounce: number;
+  /** Prędkość zbliżania (m/s) w chwili wykrycia kontaktu (przed solverem). */
+  closing: number;
+  accN: number;
+  accT1: number;
+  accT2: number;
+}
+
+interface Body {
+  id: number;
+  /** Promień kuli otaczającej próbki (m), do szybkiego odrzucania par ciał. */
+  radius: number;
+  /** Świat do rzucania promieni w pole kawałka (układ lokalny). */
+  ray: FieldWorld;
+  frag: Fragment;
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  q: THREE.Quaternion;
+  v: THREE.Vector3;
+  w: THREE.Vector3;
+  invMass: number;
+  invI: THREE.Vector3;
+  rest: number;
+  /** Czy w ostatnim kroku kawałek leży stabilnie (podparcie od dołu pod środkiem masy). */
+  supported: boolean;
+  /** Prędkość z poprzedniej klatki (wykrywanie nagłych skoków, patrz `checkExtremes`). */
+  lastSpeed: number;
+  /** Liczba kontaktów w ostatnim kroku i czas (s) bez ruchu i bez kontaktu (wykrywanie ciał wiszących w powietrzu, `checkExtremes`). */
+  nc: number;
+  hover: number;
+  /** Rzuty ciała na osie lokalne x, y, z (m²), liczone z jego pola przy pierwszym wybuchu; po zmianie pola (`remesh`) liczone od nowa. */
+  areas: [number, number, number] | null;
+  age: number;
+  tether: Tether | null;
+  joint: Joint | null;
+  /** Kawałek na zawiasie w spoczynku: nie jest liczony, dopóki go coś nie obudzi (uderzenie, zniszczenie, utrata przekroju). */
+  asleep: boolean;
+  calm: number;
+  /** Kroki od uśpienia swobodnego kawałka (okresowe budzenie). */
+  sleepTick: number;
+  /** Ciało trwałe (np. kostka na belce): nie wtapia się w teren, nie liczy się do limitu swobodnych kawałków. */
+  persistent: boolean;
+  /** Czas symulacji ostatniego udaru (s). */
+  lastImpact: number;
+  samples: THREE.Vector3[];
+  /** Próbki obrócone do świata w bieżącym kroku (bez alokacji). */
+  world: THREE.Vector3[];
+}
+
+/**
+ * Oderwane fragmenty świata jako bryły sztywne: grawitacja, kolizje punktów powierzchni z polem
+ * gęstości (impulsy z tarciem), po uspokojeniu wtopienie z powrotem w pole jako gruz.
+ * Kawałki nie zderzają się ze sobą ani z pociskami w locie; po wtopieniu są zwykłym terenem.
+ */
+export class FragmentSystem {
+  private bodies: Body[] = [];
+  private tmpP = new THREE.Vector3();
+  private tmpR = new THREE.Vector3();
+  private tmpN = new THREE.Vector3();
+  private tmpV = new THREE.Vector3();
+  private tmpA = new THREE.Vector3();
+  private tmpC = new THREE.Vector3();
+  private tmpB = new THREE.Vector3();
+  private tmpQ = new THREE.Quaternion();
+  private tmpQ2 = new THREE.Quaternion();
+  private tmpS = new THREE.Vector3();
+  private tmpT = new THREE.Vector3();
+  private tmpU = new THREE.Vector3();
+  private contacts: Contact[] = [];
+  /** Materiały do analizy udarów; bez nich zderzenia niczego nie niszczą (jak dotąd). */
+  materials: Map<string, Material> | null = null;
+  /** Materiał przezroczysty dla szklanych trójkątów kawałków (bez niego szkło jest rysowane jak reszta). */
+  glassMaterial: THREE.Material | null = null;
+  private impacts: PendingImpact[] = [];
+  /** Dziennik ostatnich udarów (diagnostyka, tryb debugowania i testy): prędkość, energia i wyniki analizy przekrojów. */
+  impactLog: ImpactReport[] = [];
+  private nContacts = 0;
+  private tmpM = new THREE.Matrix4();
+  private acc = 0;
+  private nextId = 1;
+  private chains: ChainEntry[] = [];
+  private nextChainId = 1;
+
+  constructor(
+    private scene: THREE.Scene,
+    private material: THREE.Material,
+    private getField: () => DensityField,
+    private onBaked: (b: Bounds) => void,
+  ) {}
+
+  get count(): number {
+    return this.bodies.length;
+  }
+
+  /** Dodaje oderwany kawałek; `v0` to prędkość początkowa (np. od pocisku). Zwraca false, gdy nie ma czego rysować. */
+  add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): boolean {
+    return this.addBody(frag, v0) !== null;
+  }
+
+  /**
+   * Dodaje ciało zawieszone na łańcuchu: wisi pod zaczepem, nie wtapia się w teren, a gdy zaczep zniknie
+   * (zniszczony wysięgnik), łańcuch odpada i ciało spada jak zwykły kawałek.
+   */
+  addTethered(frag: Fragment, spec: TetherSpec): boolean {
+    const anchor = new THREE.Vector3(spec.anchor.x, spec.anchor.y, spec.anchor.z);
+    const attach = new THREE.Vector3(spec.attach.x, spec.attach.y, spec.attach.z);
+    const body = this.addBody(frag, new THREE.Vector3());
+    if (!body) return false;
+    body.w.set(0, 0, 0);
+    body.pos.copy(anchor).sub(new THREE.Vector3(0, spec.length, 0)).sub(attach); // wisi pionowo, łańcuch napięty
+    body.tether = { anchor, length: spec.length, attach, held: spec.held };
+    // Łańcuch: jedna cząstka na ogniwo; górny koniec na zaczepie, dolny na tarczy.
+    const links = Math.max(6, Math.round(spec.length / LINK_PITCH));
+    const sim = new VerletChain(anchor, links, spec.length / links);
+    const mesh = new THREE.InstancedMesh(
+      new THREE.TorusGeometry(0.0085, 0.003, 6, 10),
+      new THREE.MeshStandardMaterial({ color: 0x8a8f98, metalness: 0.9, roughness: 0.4 }),
+      links,
+    );
+    mesh.frustumCulled = false;
+    this.scene.add(mesh);
+    this.chains.push({ id: this.nextChainId++, sim, mesh, bodyId: body.id, attach, anchor, held: spec.held, drawn: -1 });
+    return true;
+  }
+
+  /** Zegar symulacji (s) i odbiornik impulsów normalnych w punktach styku (pomiar obciążenia belek): (x, y, z, impuls N·s). */
+  clock = 0;
+  contactSink: ((x: number, y: number, z: number, impulse: number) => void) | null = null;
+
+  /** Dodaje ciało trwałe: leży na świecie jak zwykły kawałek, ale nigdy się nie wtapia. Zwraca id albo null. */
+  addPersistent(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): number | null {
+    const body = this.addBody(frag, v0);
+    if (!body) return null;
+    body.persistent = true;
+    body.w.set(0, 0, 0);
+    return body.id;
+  }
+
+  /** Usuwa ciało po id (np. nadmiar kostek). */
+  removeBody(id: number): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (b) this.remove(b);
+  }
+
+  /** Czy ciało o danym id wciąż istnieje. */
+  has(id: number): boolean {
+    return this.bodies.some((x) => x.id === id);
+  }
+
+  /** Wywoływane przy pęknięciu zawiasu: punkt przekroju (świat) i indeks materiału (do odłamków). */
+  onJointBreak: ((at: THREE.Vector3, materialIdx: number) => void) | null = null;
+
+  /**
+   * Dodaje kawałek na zawiasie: ruchome ciało przytrzymane w przekroju `spec.neck`. Ugina się i buja pod ciężarem
+   * i uderzeniami; pęka, gdy naprężenie przekroczy wytrzymałość materiału, albo gdy przekrój zostanie zniszczony.
+   */
+  addHinged(frag: Fragment, spec: HingeSpec): boolean {
+    const body = this.addBody(frag, new THREE.Vector3());
+    if (!body) return false;
+    body.w.set(0, 0, 0);
+    const pivot = new THREE.Vector3(spec.neck.center.x, spec.neck.center.y, spec.neck.center.z);
+    body.joint = {
+      pivot,
+      rl: pivot.clone().sub(body.pos),
+      q0: new THREE.Quaternion(),
+      n: new THREE.Vector3(spec.neck.normal.x, spec.neck.normal.y, spec.neck.normal.z),
+      area: spec.neck.area,
+      depth: Math.max(spec.neck.thickness, 1e-3),
+      omega: this.jointOmega(body, spec, pivot),
+      stiffness: 0,
+      q00: new THREE.Quaternion(),
+      damping: spec.damping ?? JOINT_DAMPING,
+      mode: spec.mode,
+      holdPa: spec.holdPa,
+      compPa: spec.compPa ?? Infinity,
+      friction: spec.friction ?? DEFAULT_FRICTION,
+      yieldPa: spec.yieldPa,
+      wP: 0,
+      mStatic: Math.abs(spec.neck.load?.moment ?? 0),
+      nStatic: Math.max(0, spec.neck.load?.axial ?? 0),
+      ultimatePa: spec.ultimatePa ?? spec.yieldPa * DEFAULT_ULTIMATE_RATIO,
+      maxBend: spec.maxBend,
+      materialIdx: spec.neck.materialIdx,
+      acc: new THREE.Vector3(),
+      force: new THREE.Vector3(0, body.invMass > 0 ? 9.81 / body.invMass : 0, 0),
+      over: 0,
+      held: spec.held,
+      tick: 0,
+      ignore: new Uint8Array(body.samples.length),
+      restW: new Float32Array(body.samples.length * 3),
+      ratio: 0,
+    };
+    const jn = body.joint;
+    jn.stiffness = this.jointInertia(body, jn.pivot) * jn.omega ** 2;
+    // Kawałek wisiał już pod obciążeniem, zanim stał się ciałem: sprężyna startuje wstępnie napięta (równowaga M = k·θ), więc nie ma sztucznego
+    // „skoku obciążenia” (dwukrotny moment dynamiczny) i nie pęka od samego ciężaru, który statyka uznała za bezpieczny.
+    const tg = this.tmpA.copy(jn.rl).negate().cross(this.tmpB.set(0, -9.81 / body.invMass, 0));
+    const tgm = tg.length();
+    if (tgm > 1e-9 && jn.stiffness > 0) {
+      const th0 = Math.min(0.5, tgm / jn.stiffness);
+      jn.q0.setFromAxisAngle(tg.divideScalar(tgm), -th0);
+    }
+    jn.q00.copy(jn.q0);
+    this.markContacts(body);
+    const hinged = this.bodies.filter((x) => x.joint);
+    if (hinged.length > MAX_HINGED) this.releaseJoint(hinged[0]!, false);
+    return true;
+  }
+
+  /**
+   * Pulsacja zawiasu: z tabeli materiału, ale nie większa niż wynika z belki wspornikowej o przekroju szyjki
+   * (k = 3·E·I / L, I – moment bezwładności przekroju względem osi słabej, L – długość kawałka od przekroju). Cienka,
+   * długa deska buja się więc wolniej niż krótki gruby blok, a nie z jedną częstością dla wszystkiego.
+   */
+  private jointOmega(body: Body, spec: HingeSpec, pivot: THREE.Vector3): number {
+    if (!spec.youngPa) return spec.omega;
+    const { width, thickness } = spec.neck;
+    const iSec = (width * thickness ** 3) / 12;
+    const reach = Math.max(0.1, 2 * pivot.distanceTo(body.pos));
+    const iBody = this.jointInertia(body, pivot);
+    const phys = Math.sqrt((3 * spec.youngPa * iSec) / (reach * iBody));
+    return Math.min(spec.omega, Math.max(4, phys));
+  }
+
+  /** Bezwładność kawałka względem zawiasu (średnia z osi + twierdzenie Steinera), kg·m². */
+  private jointInertia(body: Body, pivot: THREE.Vector3): number {
+    return 3 / (body.invI.x + body.invI.y + body.invI.z) + pivot.distanceToSquared(body.pos) / body.invMass;
+  }
+
+  /** Czy ciało (po id) wciąż wisi na zawiasie; zgięcie i obciążenie przekroju do testów. */
+  jointInfo(id: number): { ratio: number; bend: number; sag: number } | null {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b?.joint) return null;
+    return { ratio: b.joint.ratio, bend: b.joint.q0.angleTo(b.joint.q00), sag: b.joint.q0.angleTo(b.q) };
+  }
+
+  private releaseJoint(b: Body, notify = true): void {
+    const j = b.joint;
+    if (!j) return;
+    b.joint = null;
+    b.asleep = false;
+    b.age = 0;
+    b.rest = 0;
+    if (notify && this.onJointBreak) this.onJointBreak(j.pivot, j.materialIdx);
+  }
+
+  /** Zaznacza próbki stykające się ze światem w bieżącej pozie (przecięty przekrój); ignorujemy je, póki się nie oddalą. */
+  private markContacts(b: Body): void {
+    const j = b.joint;
+    if (!j) return;
+    const field = this.getField();
+    j.ignore = new Uint8Array(b.samples.length);
+    j.restW = new Float32Array(b.samples.length * 3);
+    for (let i = 0; i < b.samples.length; i++) {
+      const p = this.tmpP.copy(b.samples[i]!).applyQuaternion(b.q).add(b.pos);
+      j.restW[i * 3] = p.x;
+      j.restW[i * 3 + 1] = p.y;
+      j.restW[i * 3 + 2] = p.z;
+      if (field.sample(p.x, p.y, p.z) >= ISO) j.ignore[i] = 1;
+    }
+  }
+
+  /** Więz położenia zawiasu (trzy osie kolejno, impulsy sekwencyjne); impulsy sumujemy do siły reakcji. */
+  private solveJoint(b: Body, j: Joint): void {
+    const r = this.tmpR.copy(j.rl).applyQuaternion(b.q);
+    const e = this.tmpN.copy(r).add(b.pos).sub(j.pivot);
+    b.pos.addScaledVector(e, -0.8);
+    for (const axis of AXES) {
+      const vp = this.tmpV.copy(b.w).cross(r).add(b.v);
+      const vn = vp.dot(axis);
+      const rn = this.tmpA.copy(r).cross(axis);
+      const k = this.invInertia(b, rn, this.tmpB).cross(r).dot(axis);
+      const jn = -vn / (b.invMass + k);
+      b.v.addScaledVector(axis, jn * b.invMass);
+      b.w.add(this.invInertia(b, this.tmpA.copy(r).cross(axis).multiplyScalar(jn), this.tmpB));
+      j.acc.addScaledVector(axis, jn);
+    }
+  }
+
+  private addBody(frag: Fragment, v0: THREE.Vector3): Body | null {
+    const group = this.buildMesh(frag);
+    if (!group) return null;
+    const com = new THREE.Vector3(frag.origin.x + frag.comLocal.x, frag.origin.y + frag.comLocal.y, frag.origin.z + frag.comLocal.z);
+    group.position.copy(com);
+    this.scene.add(group);
+    const samples: THREE.Vector3[] = [];
+    for (let i = 0; i < frag.samples.length; i += 3) samples.push(new THREE.Vector3(frag.samples[i], frag.samples[i + 1], frag.samples[i + 2]));
+    const body: Body = {
+      id: this.nextId++,
+      ray: new FieldWorld(frag.field),
+      frag,
+      group,
+      pos: com,
+      q: new THREE.Quaternion(),
+      v: v0.clone(),
+      w: new THREE.Vector3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.4),
+      invMass: 1 / frag.mass,
+      invI: new THREE.Vector3(1 / frag.inertia.x, 1 / frag.inertia.y, 1 / frag.inertia.z),
+      rest: 0,
+      supported: false,
+      lastSpeed: 0,
+      nc: 0,
+      hover: 0,
+      areas: null,
+      age: 0,
+      tether: null,
+      joint: null,
+      asleep: false,
+      calm: 0,
+      sleepTick: 0,
+      persistent: false,
+      lastImpact: -1e9,
+      samples,
+      world: samples.map(() => new THREE.Vector3()),
+      radius: samples.reduce((m, v) => Math.max(m, v.length()), 0),
+    };
+    this.bodies.push(body);
+    // Limit dotyczy swobodnych kawałków; zawieszone tarcze się nie liczą.
+    let free = this.bodies.filter((x) => !x.tether && !x.joint && !x.persistent);
+    while (free.length > MAX_BODIES) {
+      // Najstarszy kawałek, który leży podparty, może się wtopić; w locie nie (zawisłby w powietrzu).
+      const resting = free.find((x) => x !== body && x.rest > 0);
+      if (resting) this.settle(resting);
+      else if (free.length > HARD_MAX_BODIES) {
+        // Koszt solvera rośnie szybciej niż liniowo z liczbą ciał (36 kawałków ≈ 13 ms na klatkę), więc nadmiar rozsypujemy.
+        let victim = free[0]!;
+        for (const x of free) if (x !== body && (victim === body || x.frag.mass < victim.frag.mass)) victim = x;
+        this.dissolve(victim);
+      }
+      else break;
+      free = this.bodies.filter((x) => !x.tether && !x.joint && !x.persistent);
+    }
+    return body;
+  }
+
+  update(dt: number): void {
+    if (this.bodies.length === 0 && this.chains.length === 0) return;
+    this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
+    while (this.acc >= STEP) {
+      this.acc -= STEP;
+      for (let n = this.bodies.length - 1; n >= 0; n--) {
+        const b = this.bodies[n]!;
+        if (b.asleep) {
+          // Uśpiony zawias: tylko okresowa kontrola, czy przekrój jeszcze istnieje.
+          const j = b.joint;
+          if (!j) {
+            // Swobodny kawałek: co WAKE_EVERY_STEPS krótko się budzi (podpora mogła zniknąć) i wraca do snu, jeśli nadal się nie rusza.
+            b.age += STEP;
+            if (++b.sleepTick >= WAKE_EVERY_STEPS || b.age >= MAX_AGE) { b.asleep = false; b.calm = SLEEP_AFTER_S - 0.1; } // po MAX_AGE zwykła decyzja: zostaje, wtapia się albo rozsypuje
+          } else if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) {
+            b.asleep = false;
+            this.releaseJoint(b);
+          }
+          continue;
+        }
+        this.step(b, STEP);
+        if (b.pos.y < -2) {
+          this.remove(b);
+          continue;
+        }
+        if (b.tether || b.joint || b.persistent) {
+          b.rest = 0;
+          continue;
+        }
+        b.age += STEP;
+        // Wtapiamy tylko kawałek podparty od dołu: wtopiony w pole staje się częścią konstrukcji i jej nośność (przekrój, wytrzymałość
+        // materiału) go trzyma. Kawałek oparty o ścianę albo o inne kawałki trzymało tylko tarcie, więc po wtopieniu wisiałby przyspawany
+        // do ściany. Taki kawałek zostaje ciałem sztywnym (nie znika, nie skleja się), dopóki coś go nie poruszy.
+        if (b.rest >= SETTLE_TIME && b.supported) this.settle(b);
+        else if (b.age >= MAX_AGE) {
+          if (b.rest > 0) b.age = MAX_AGE / 2; // w spoczynku, ale niepodparty: zostaje jako ciało, sprawdzimy znów później
+          else this.dissolve(b); // kawałek w ruchu albo wiszący w powietrzu rozsypuje się w pył
+        }
+      }
+      this.stepChains(STEP);
+      this.clock += STEP;
+    }
+    this.checkExtremes();
+    if (this.impacts.length > 0) this.processImpacts();
+    for (const b of this.bodies) {
+      b.group.position.copy(b.pos);
+      b.group.quaternion.copy(b.q);
+    }
+    this.drawChains();
+  }
+
+  /**
+   * Wartości spoza fizycznego zakresu trafiają do logu (core/extremes.ts): NaN w pozycji (ciało jest usuwane, żeby nie psuło reszty),
+   * zbyt duża prędkość liniowa lub kątowa, nagły skok prędkości w jednej klatce. Progi z fizyki: po wybuchu 1,5 MJ ciała mają
+   * kilka m/s, spadek z 20 m to ok. 20 m/s.
+   */
+  private checkExtremes(): void {
+    for (const b of [...this.bodies]) {
+      const info = () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), pos: [b.pos.x, b.pos.y, b.pos.z].map((x) => +x.toFixed(2)), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), kind: b.joint ? "zawias" : b.tether ? "lina" : b.persistent ? "trwałe" : "swobodne", asleep: b.asleep, supported: b.supported, contacts: b.nc, age: +b.age.toFixed(1), hoverS: +b.hover.toFixed(1), rest: +b.rest.toFixed(2) });
+      if (extreme("ciało: pozycja skończona i w świecie [m]", b.pos.x + b.pos.y + b.pos.z, -1e4, 1e4, info)) { this.remove(b); continue; }
+      const speed = b.v.length();
+      // Ciało bez ruchu i bez żadnego kontaktu wisi w powietrzu: swobodne spada, więc to nie może trwać; na zawiasie/linie to
+      // bywa poprawne (wtedy w szczegółach jest `kind` i czy zawias jeszcze trzyma).
+      if (!b.joint && !b.tether && !b.persistent && b.nc === 0 && speed < 0.05 && b.w.length() < 0.1) b.hover += 1 / 60;
+      else b.hover = 0;
+      extreme("ciało swobodne: czas bez ruchu i kontaktu w powietrzu [s]", b.hover, 0, 1.5, info);
+      if (b.asleep) continue;
+      if (extreme("ciało: prędkość liniowa [m/s]", speed, 0, MAX_BODY_SPEED, info)) b.v.clampLength(0, MAX_BODY_SPEED); // ucinamy, żeby jeden błąd nie wyrzucił ciała poza świat
+      // Obrót ograniczamy prędkością punktu na obrysie (ω·R), tą samą granicą co ruch postępowy: mała cegła kręci się szybciej niż duży blok.
+      extreme("ciało: prędkość kątowa [rad/s]", b.w.length(), 0, MAX_BODY_SPEED / Math.max(b.radius, 0.03), info);
+      extreme("ciało: zmiana prędkości w jednej klatce [m/s]", Math.abs(speed - b.lastSpeed), 0, MAX_BODY_SPEED, info);
+      b.lastSpeed = Number.isFinite(speed) ? speed : 0;
+    }
+  }
+
+  private releaseTether(b: Body): void {
+    if (!b.tether) return;
+    b.tether = null;
+    b.age = 0;
+  }
+
+  /** Pętla łańcuchów: piny (zaczep, tarcza), krok symulacji, zwolnienie liny przy zerwaniu/utracie zaczepu. */
+  private stepChains(dt: number): void {
+    const field = this.getField();
+    for (const c of this.chains) {
+      const body = c.bodyId === null ? undefined : this.bodies.find((x) => x.id === c.bodyId);
+      c.sim.setStart(c.held() ? c.anchor : null);
+      if (body) {
+        const p = this.tmpP.copy(c.attach).applyQuaternion(body.q).add(body.pos);
+        c.sim.setEnd(p);
+      } else {
+        c.bodyId = null;
+        c.sim.setEnd(null);
+      }
+      // Lina niesie ciało tylko wtedy, gdy łańcuch jest cały i zaczep trzyma; inaczej ciało spada.
+      if (body?.tether && (!c.sim.intact || !c.sim.startHeld)) this.releaseTether(body);
+      c.sim.step(dt, field);
+    }
+  }
+
+  private drawChains(): void {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const roll = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const hide = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const c of this.chains) {
+      if (c.drawn === c.sim.version) continue;
+      c.drawn = c.sim.version;
+      const p = c.sim.pos;
+      for (let i = 0; i < c.sim.n - 1; i++) {
+        if (c.sim.broken[i]) {
+          c.mesh.setMatrixAt(i, hide);
+          continue;
+        }
+        pos.set((p[i * 3]! + p[i * 3 + 3]!) / 2, (p[i * 3 + 1]! + p[i * 3 + 4]!) / 2, (p[i * 3 + 2]! + p[i * 3 + 5]!) / 2);
+        dir.set(p[i * 3 + 3]! - p[i * 3]!, p[i * 3 + 4]! - p[i * 3 + 1]!, p[i * 3 + 5]! - p[i * 3 + 2]!);
+        if (dir.lengthSq() < 1e-12) dir.set(0, -1, 0);
+        q.setFromUnitVectors(Y_AXIS, dir.normalize());
+        roll.setFromAxisAngle(Y_AXIS, (i & 1) * Math.PI * 0.5); // naprzemienne ogniwa obrócone o 90°
+        q.multiply(roll);
+        m.compose(pos, q, scl.set(1, 1.5, 1));
+        c.mesh.setMatrixAt(i, m);
+      }
+      c.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  /** Najbliższe trafienie w ogniwo któregokolwiek łańcucha (`chainSeg` = id łańcucha × 10000 + odcinek). */
+  chainRaycast(o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, maxDist: number): SurfaceHit | null {
+    let best: SurfaceHit | null = null;
+    for (const c of this.chains) {
+      const h = c.sim.raycast(o, d, maxDist);
+      if (!h || (best && h.distance >= best.distance)) continue;
+      const { seg, ...hit } = h;
+      best = { ...hit, chainSeg: c.id * 10000 + seg };
+    }
+    return best;
+  }
+
+  /**
+   * Skutek trafienia w ogniwo: przebicie drutu zrywa ogniwo (łańcuch się rozpada), zatrzymanie lub rykoszet tylko
+   * szarpią łańcuch. Zwraca true, gdy ogniwo zerwano.
+   */
+  hitChain(e: Extract<TraceEvent, { kind: "impact" }>, bulletMassKg: number): boolean {
+    const code = e.hit.chainSeg;
+    if (code === undefined) return false;
+    const c = this.chains.find((x) => x.id === Math.floor(code / 10000));
+    const seg = code % 10000;
+    if (!c || c.sim.broken[seg]) return false;
+    const broke = e.result.outcome === "penetrate";
+    if (broke) c.sim.breakSegment(seg);
+    // Pęd przekazany ogniwu (ograniczony: lekki łańcuch nie wystrzeli z prędkością pocisku).
+    const speed = Math.min(3, Math.sqrt((2 * e.result.energyDeposited) / Math.max(bulletMassKg, 1e-4)) * 0.02);
+    c.sim.kick(seg, e.dir.x * speed, e.dir.y * speed, e.dir.z * speed, 1 / 240);
+    // Pęd pocisku przechodzi przez łańcuch na zawieszone ciało (cząstki łańcucha nie niosą ciężaru, więc przekazujemy go
+    // wprost): pocisk zatrzymany lub odbity wprawia cel w ruch. Przy zerwanym ogniwie ciało i tak spada.
+    const body = c.bodyId !== null ? this.bodies.find((x) => x.id === c.bodyId) : undefined;
+    if (body?.tether && !broke) {
+      const ip = projectileImpulse(bulletMassKg, e.result.energyDeposited, e.dir, e.result.velAfter);
+      const imp = new THREE.Vector3(ip.x, ip.y, ip.z);
+      const at = this.tmpP.copy(body.tether.attach).applyQuaternion(body.q).add(body.pos);
+      body.v.addScaledVector(imp, body.invMass);
+      body.w.add(this.invInertia(body, new THREE.Vector3().subVectors(at, body.pos).cross(imp), new THREE.Vector3()));
+    }
+    return broke;
+  }
+
+  clear(): void {
+    for (const b of [...this.bodies]) this.remove(b);
+    for (const c of this.chains) {
+      this.scene.remove(c.mesh);
+      c.mesh.geometry.dispose();
+      (c.mesh.material as THREE.Material).dispose();
+    }
+    this.chains = [];
+  }
+
+  /** Pozycje i obroty (testy, diagnostyka). */
+  poses(): Array<{ pos: THREE.Vector3; q: THREE.Quaternion }> {
+    return this.bodies.map((b) => ({ pos: b.pos.clone(), q: b.q.clone() }));
+  }
+
+  /** Diagnostyka dla trybu debugowania: rodzaj ciała, obwiednia w świecie (z próbek), zawias i jego naprężenie. */
+  debugInfo(): Array<{ id: number; mass: number; kind: "hinged" | "tethered" | "persistent" | "free"; asleep: boolean; min: THREE.Vector3; max: THREE.Vector3; pivot: THREE.Vector3 | null; ratio: number; bend: number; com: THREE.Vector3; force: THREE.Vector3 | null }> {
+    return this.bodies.map((b) => {
+      const min = new THREE.Vector3(Infinity, Infinity, Infinity), max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      for (const w of b.world) {
+        min.min(w);
+        max.max(w);
+      }
+      if (!Number.isFinite(min.x)) {
+        min.copy(b.pos).addScalar(-0.05);
+        max.copy(b.pos).addScalar(0.05);
+      }
+      return {
+        id: b.id,
+        mass: b.frag.mass,
+        kind: b.joint ? "hinged" : b.tether ? "tethered" : b.persistent ? "persistent" : "free",
+        asleep: b.asleep,
+        min,
+        max,
+        pivot: b.joint ? b.joint.pivot.clone() : null,
+        ratio: b.joint?.ratio ?? 0,
+        bend: b.joint ? b.joint.q0.angleTo(b.joint.q00) : 0,
+        com: b.pos.clone(),
+        force: b.joint ? b.joint.force.clone() : null,
+      };
+    });
+  }
+
+  /** Pozy kawałków dla promieni pocisków (CompositeWorld). */
+  bodyPoses(): BodyPose[] {
+    return this.bodies.map((b) => this.poseOf(b));
+  }
+
+  private poseOf(b: Body): BodyPose {
+    return {
+      id: b.id,
+      world: b.ray,
+      com: { x: b.pos.x, y: b.pos.y, z: b.pos.z },
+      e: new THREE.Matrix4().makeRotationFromQuaternion(b.q).elements,
+      comLocal: b.frag.comLocal,
+    };
+  }
+
+  /**
+   * Zdarzenie trafienia w kawałek przeliczone do układu jego pola (żeby `applyImpact` wycięło zniszczenia
+   * w kawałku). Zwraca null, gdy kawałek już nie istnieje (wtopił się w teren, zanim pocisk dotarł).
+   */
+  localEvent(e: Extract<TraceEvent, { kind: "impact" }>): { id: number; field: Fragment["field"]; event: Extract<TraceEvent, { kind: "impact" }> } | null {
+    const b = this.bodies.find((x) => x.id === e.hit.body);
+    if (!b) return null;
+    const pose = this.poseOf(b);
+    // Dane z chwili strzału (kawałek mógł się od tego czasu przesunąć i obrócić); gdy ich brak, przeliczamy bieżącą pozą.
+    const local = e.hit.local;
+    const point = local ? local.point : pointToLocal(pose, e.hit.point);
+    const normal = local ? local.normal : dirToLocal(pose, e.hit.normal);
+    const dir = local ? local.dir : dirToLocal(pose, e.dir);
+    return {
+      id: b.id,
+      field: b.frag.field,
+      event: {
+        ...e,
+        hit: { ...e.hit, point, normal },
+        // Prędkość po zdarzeniu: ten sam moduł, kierunek zapisany lokalnie (zniszczenia jej nie czytają, ale ma być spójna).
+        result: { ...e.result, velAfter: scaleDir(dir, Math.hypot(e.result.velAfter.x, e.result.velAfter.y, e.result.velAfter.z)) },
+        dir,
+      },
+    };
+  }
+
+  /** Po zniszczeniu kawałka: nowa siatka i nowe punkty kolizji (usunięty materiał nie może już zderzać się ze światem). */
+  remesh(id: number): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b) return;
+    b.areas = null; // pole się zmieniło: rzuty do ponownego policzenia
+    for (const child of [...b.group.children]) {
+      if (child.userData.embedded) continue; // wbity pocisk zostaje na ciele
+      b.group.remove(child);
+      if (child instanceof THREE.Mesh) child.geometry.dispose();
+    }
+    const fresh = this.buildMesh(b.frag);
+    if (!fresh) return this.remove(b); // kawałek został całkiem zniszczony
+    for (const child of [...fresh.children]) b.group.add(child);
+    b.frag.samples = surfaceSamples(b.frag.field, b.frag.comLocal);
+    b.samples = [];
+    for (let i = 0; i < b.frag.samples.length; i += 3) b.samples.push(new THREE.Vector3(b.frag.samples[i], b.frag.samples[i + 1], b.frag.samples[i + 2]));
+    b.ray = new FieldWorld(b.frag.field);
+    b.rest = 0;
+    if (b.samples.length === 0) this.remove(b);
+    else {
+      b.world = b.samples.map(() => new THREE.Vector3());
+      b.radius = b.samples.reduce((m, v) => Math.max(m, v.length()), 0);
+    }
+    if (b.joint) this.markContacts(b);
+    b.asleep = false;
+    b.calm = 0;
+  }
+
+  /**
+   * Po zniszczeniu ciała: części odcięte od głównej (spójność w jego własnym polu) stają się osobnymi ciałami, które
+   * lecą dalej z prędkością odpowiedniego punktu bryły (v + ω × r); drobiny poniżej progu znikają jako pył. Główna jest ta, na której
+   * ciało się trzyma (łańcuch, zawias), a bez tego największa. Masa, środek masy i bezwładność głównej są liczone od nowa.
+   * Zwraca true, gdy ciało się zmieniło (i zostało przebudowane); false = nic się nie rozdzieliło.
+   */
+  split(id: number, materials: Map<string, Material>): boolean {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b) return false;
+    const f = b.frag.field;
+    const { nx, ny, nz } = f;
+    const nxy = nx * ny;
+    const label = new Int32Array(nx * ny * nz).fill(-1);
+    const comps: number[][] = [];
+    const stack: number[] = [];
+    for (let n0 = 0; n0 < label.length; n0++) {
+      if (label[n0] !== -1 || f.density[n0]! < ISO) continue;
+      const members: number[] = [];
+      label[n0] = comps.length;
+      stack.push(n0);
+      while (stack.length > 0) {
+        const n = stack.pop()!;
+        members.push(n);
+        const k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / nx), i = rem - j * nx;
+        for (let d = 0; d < 6; d++) {
+          const ni = i + SPLIT_DI[d]!, nj = j + SPLIT_DJ[d]!, nk = k + SPLIT_DK[d]!;
+          if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
+          const m = ni + nx * (nj + ny * nk);
+          if (label[m] !== -1 || f.density[m]! < ISO) continue;
+          label[m] = comps.length;
+          stack.push(m);
+        }
+      }
+      comps.push(members);
+    }
+    if (comps.length <= 1) return false;
+    // Główna część: ta, w której leży punkt zawieszenia/zawiasu (współrzędne pola = względem środka masy + comLocal), inaczej największa.
+    const com = b.frag.comLocal;
+    const hold = b.tether ? b.tether.attach : b.joint ? b.joint.rl : null;
+    let main = 0;
+    if (hold) {
+      let best = Infinity;
+      for (let q = 0; q < comps.length; q++)
+        for (const n of comps[q]!) {
+          const k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / nx), i = rem - j * nx;
+          const dd = (i * f.cell - com.x - hold.x) ** 2 + (j * f.cell - com.y - hold.y) ** 2 + (k * f.cell - com.z - hold.z) ** 2;
+          if (dd < best) {
+            best = dd;
+            main = q;
+          }
+        }
+    } else for (let q = 1; q < comps.length; q++) if (comps[q]!.length > comps[main]!.length) main = q;
+    const oldCom = { ...com };
+    const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
+    for (let q = 0; q < comps.length; q++) {
+      if (q === main) continue;
+      const r = detachPoints(f, Int32Array.from(comps[q]!), materials);
+      if (r.kind !== "fragment") continue; // pył: usunięty z pola
+      const fr = r.fragment;
+      children.push({ frag: fr, rel: new THREE.Vector3(fr.origin.x + fr.comLocal.x - oldCom.x, fr.origin.y + fr.comLocal.y - oldCom.y, fr.origin.z + fr.comLocal.z - oldCom.z) });
+    }
+    this.finishSplit(b, oldCom, children, materials);
+    return true;
+  }
+
+  /**
+   * Ułamuje z ciała wskazane części (punkty jego pola, np. kawałki za przekrojem, który zawiódł od udaru): wycina je z pola
+   * i zamienia w osobne ciała lecące z prędkością odpowiedniego punktu bryły; reszta zostaje. Zwraca liczbę oderwanych części.
+   */
+  private breakPieces(b: Body, pieces: Int32Array[], materials: Map<string, Material>, extraV?: THREE.Vector3): number {
+    const f = b.frag.field;
+    const oldCom = { ...b.frag.comLocal };
+    const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
+    // Reszta musi coś zachować: ciało bez materiału nie ma masy.
+    let total = 0;
+    for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO) total++;
+    let cut = 0;
+    for (const piece of pieces) cut += piece.length;
+    if (total - cut < MIN_FRAGMENT_POINTS) return 0;
+    for (const piece of pieces) {
+      const r = detachPoints(f, piece, materials);
+      if (r.kind !== "fragment") continue;
+      const fr = r.fragment;
+      children.push({ frag: fr, rel: new THREE.Vector3(fr.origin.x + fr.comLocal.x - oldCom.x, fr.origin.y + fr.comLocal.y - oldCom.y, fr.origin.z + fr.comLocal.z - oldCom.z) });
+    }
+    this.finishSplit(b, oldCom, children, materials, extraV);
+    return children.length;
+  }
+
+  /**
+   * Wspólny koniec podziału i ułamania: główna część dostaje nową masę, środek masy i bezwładność, ciało przesuwa się tak, by
+   * materiał został na miejscu, a oderwane części zaczynają lecieć z prędkością punktu bryły (v + ω × r).
+   */
+  private finishSplit(b: Body, oldCom: { x: number; y: number; z: number }, children: Array<{ frag: Fragment; rel: THREE.Vector3 }>, materials: Map<string, Material>, extraV?: THREE.Vector3): void {
+    const f = b.frag.field;
+    const id = b.id;
+    // Główna część: nowe parametry masowe; środek masy się przesunął, więc przesuwamy ciało tak, by materiał został na miejscu.
+    const fresh = fragmentFromField(f, materials);
+    const d = new THREE.Vector3(fresh.comLocal.x - oldCom.x, fresh.comLocal.y - oldCom.y, fresh.comLocal.z - oldCom.z);
+    b.frag.comLocal = fresh.comLocal;
+    b.frag.mass = fresh.mass;
+    b.frag.inertia = fresh.inertia;
+    b.frag.points = fresh.points;
+    b.frag.materialIdx = fresh.materialIdx;
+    b.invMass = 1 / fresh.mass;
+    b.invI.set(1 / fresh.inertia.x, 1 / fresh.inertia.y, 1 / fresh.inertia.z);
+    b.pos.add(d.clone().applyQuaternion(b.q));
+    if (b.tether) b.tether.attach.sub(d);
+    if (b.joint) b.joint.rl.sub(d);
+    for (const ch of b.group.children) if (ch.userData.embedded) ch.position.sub(d); // środek masy się przesunął, pociski w układzie ciała też
+    for (const ch of this.chains) if (ch.bodyId === b.id) ch.attach.sub(d);
+    this.remesh(id);
+    for (const { frag, rel } of children) {
+      const r = rel.clone().applyQuaternion(b.q); // oldCom → środek części, w układzie świata
+      const v = b.v.clone().add(new THREE.Vector3().crossVectors(b.w, r));
+      if (extraV) v.add(extraV);
+      const child = this.addBody(frag, v);
+      if (!child) continue;
+      // Środek masy części w świecie: oldCom (w świecie) + r, a oldCom w świecie = nowy środek masy − q·d.
+      child.pos.copy(b.pos).sub(d.clone().applyQuaternion(b.q)).add(r);
+      child.q.copy(b.q);
+      child.w.copy(b.w);
+      child.group.position.copy(child.pos);
+      child.group.quaternion.copy(child.q);
+    }
+  }
+
+
+  /**
+   * Pęd od fali wybuchu dla jednego ciała (ten sam wzór dla ciał, które były w pobliżu, i dla kawałków oderwanych przez wybuch).
+   * Zwraca false, gdy ciało jest całkowicie osłonięte (bez pędu i bez zniszczeń).
+   */
+  private applyBlastImpulse(b: Body, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
+    const rel = new THREE.Vector3().subVectors(b.pos, center);
+    const dist = rel.length();
+    // Osłonięcie: średnia przepuszczalność terenu do środka ciała i czterech punktów na jego obrysie (poziomo).
+    let t = 1;
+    if (shield) {
+      const r = b.radius * 0.7;
+      const pts = [b.pos, b.pos.clone().add(new THREE.Vector3(r, 0, 0)), b.pos.clone().add(new THREE.Vector3(-r, 0, 0)), b.pos.clone().add(new THREE.Vector3(0, 0, r)), b.pos.clone().add(new THREE.Vector3(0, 0, -r))];
+      t = pts.reduce((sum, p) => sum + shield(center, p, b.id), 0) / pts.length;
+      if (t < 0.02) return false;
+    }
+    // Pęd: kierunek od środka wybuchu; fala dociera na odległość do najbliższej powierzchni ciała.
+    const area = this.projectedArea(b, rel.clone().divideScalar(Math.max(dist, 1e-9)));
+    const v = Math.min(blastBodyVelocity(blastEnergyJ * t, Math.max(dist - 0.5 * b.radius, 0.3), area, b.frag.mass), MAX_BODY_SPEED);
+    extreme("fala: prędkość nadana ciału [m/s]", v, 0, MAX_BODY_SPEED, () => ({ mass: +b.frag.mass.toFixed(1), dist: +dist.toFixed(2), radius: +b.radius.toFixed(2), transmission: +t.toFixed(2), energyJ: blastEnergyJ }));
+    if (v > 0.05 && dist > 1e-6) {
+      b.v.addScaledVector(rel.divideScalar(dist), v);
+      b.rest = 0;
+      b.asleep = false;
+      b.calm = 0;
+      b.lastSpeed = b.v.length(); // kopnięcie od fali nie jest „skokiem w klatce” (patrz checkExtremes)
+    }
+    return true;
+  }
+
+  /**
+   * Rzeczywisty przekrój ciała widziany od strony ładunku (m²): suma rzutów na osie lokalne ważona składowymi kierunku fali.
+   * Dawny przekrój „tarcza o promieniu 0,7·R” zawyżał go dla długich, cienkich kawałków (3 kg deska o promieniu 1,2 m dostawała
+   * 40 m/s), bo liczył powierzchnię koła opisanego, a nie ciała.
+   */
+  private projectedArea(b: Body, dirWorld: THREE.Vector3): number {
+    if (!b.areas) {
+      const f = b.frag.field;
+      const cell2 = f.cell * f.cell;
+      const px = new Uint8Array(f.ny * f.nz), py = new Uint8Array(f.nx * f.nz), pz = new Uint8Array(f.nx * f.ny);
+      for (let k = 0; k < f.nz; k++) for (let j = 0; j < f.ny; j++) for (let i = 0; i < f.nx; i++) {
+        if (f.density[f.idx(i, j, k)]! < ISO) continue;
+        px[j + f.ny * k] = 1; py[i + f.nx * k] = 1; pz[i + f.nx * j] = 1;
+      }
+      const sum = (a: Uint8Array) => { let n = 0; for (let q = 0; q < a.length; q++) n += a[q]!; return n * cell2; };
+      b.areas = [sum(px), sum(py), sum(pz)];
+    }
+    const d = dirWorld.clone().applyQuaternion(new THREE.Quaternion().copy(b.q).invert());
+    return Math.max(Math.abs(d.x) * b.areas[0] + Math.abs(d.y) * b.areas[1] + Math.abs(d.z) * b.areas[2], this.cellArea(b));
+  }
+
+  /** Najmniejszy sensowny przekrój: jedna komórka pola (ciało z samych pojedynczych węzłów). */
+  private cellArea(b: Body): number {
+    return b.frag.field.cell * b.frag.field.cell;
+  }
+
+  /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
+  addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
+    const body = this.addBody(frag, new THREE.Vector3());
+    if (!body) return false;
+    this.applyBlastImpulse(body, center, blastEnergyJ, shield);
+    return true;
+  }
+
+  /**
+   * Wybuch w punkcie świata (`blastEnergyJ` w J). Każde ciało w zasięgu dostaje pęd od fali (energia padająca na jego przekrój,
+   * częściowo przekazana) i ma zniszczony materiał tym samym marszem promieni co teren (`blastField` w jego układzie).
+   * `shield(od, do)` zwraca przepuszczalność terenu dla fali (0..1; uśredniamy z kilku punktów ciała): osłona z betonu odcina falę.
+   * Nie uwzględnia osłaniania jednych ciał przez drugie (fala dociera do każdego bezpośrednio).
+   * Pęd dostają od razu; zniszczenia w polach ciał są drogie (marsz promieni + `split`/`remesh`, ok. 7 ms na małe ciało), więc z `defer`
+   * zwracamy je jako zadania (po jednym na ciało) do rozłożenia na klatki, zamiast liczyć wszystkie w klatce detonacji.
+   */
+  blast(center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false): Array<() => void> {
+    const reach = blastReach(blastEnergyJ, 30) + 1; // zasięg niszczenia najsłabszego materiału + zapas
+    const jobs: Array<() => void> = [];
+    for (const b of [...this.bodies]) {
+      const rel = new THREE.Vector3().subVectors(b.pos, center);
+      const dist = rel.length();
+      if (dist > b.radius + Math.max(reach, 6)) continue;
+      if (!this.applyBlastImpulse(b, center, blastEnergyJ, shield)) continue;
+      // Zniszczenia w polu ciała: środek wybuchu w układzie pola (comLocal + R⁻¹(p − pos)), zapamiętany w chwili wybuchu.
+      const inv = new THREE.Quaternion().copy(b.q).invert();
+      const lp = new THREE.Vector3().subVectors(center, b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
+      const id = b.id;
+      const job = (): void => {
+        const body = this.bodies.find((x) => x.id === id);
+        if (!body) return; // ciało zdążyło osiąść albo zniknąć
+        const f = body.frag.field;
+        const far = Math.hypot(f.nx, f.ny, f.nz) * f.cell + Math.hypot(lp.x - (f.nx * f.cell) / 2, lp.y - (f.ny * f.cell) / 2, lp.z - (f.nz * f.cell) / 2);
+        const r = blastField(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far);
+        if (r.bounds && !this.split(id, materials)) this.remesh(id);
+      };
+      if (defer) jobs.push(job);
+      else job();
+    }
+    return jobs;
+  }
+
+  /**
+   * Zbiera zderzenie z dużą prędkością zbliżania z kontaktów kroku. Pierwszy kontakt otwiera okno `IMPACT_WINDOW`, w którym
+   * dopisujemy punkty styku tego samego partnera (rozstrzygamy po oknie, gdy wiadomo, na czym ciało naprawdę się oparło).
+   */
+  private detectImpact(b: Body, nc: number): void {
+    const open = this.impacts.find((e) => e.id === b.id);
+    let maxC = 0, best: Contact | null = null;
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.closing > maxC) {
+        maxC = ct.closing;
+        best = ct;
+      }
+    }
+    if (open) {
+      const other = open.otherId;
+      for (let c = 0; c < nc; c++) {
+        const ct = this.contacts[c]!;
+        if (ct.closing < IMPACT_WINDOW_FRACTION * open.closing) continue;
+        if ((ct.other ? ct.other.id : null) !== other) continue;
+        open.points.push(ct.p.clone());
+      }
+      return;
+    }
+    if (this.clock - b.lastImpact < IMPACT_COOLDOWN) return;
+    if (!best || maxC < IMPACT_MIN_SPEED) return;
+    const points: THREE.Vector3[] = [];
+    const normal = new THREE.Vector3();
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.other !== best.other) continue;
+      points.push(ct.p.clone());
+      normal.add(ct.n);
+    }
+    if (normal.lengthSq() < 1e-9) normal.copy(best.n);
+    normal.normalize();
+    b.lastImpact = this.clock;
+    if (best.other) best.other.lastImpact = this.clock;
+    this.impacts.push({ id: b.id, otherId: best.other ? best.other.id : null, closing: maxC, due: this.clock + IMPACT_WINDOW, points, normal });
+  }
+
+  private processImpacts(): void {
+    const ready: PendingImpact[] = [];
+    this.impacts = this.impacts.filter((e) => {
+      if (e.due > this.clock) return true;
+      ready.push(e);
+      return false;
+    });
+    for (const ev of ready.slice(0, MAX_IMPACTS_PER_FRAME)) this.resolveImpact(ev);
+  }
+
+  /** Moduł Younga (Pa) materiału o indeksie `idx` (pole `joint.youngGPa`; domyślnie 10 GPa). */
+  private youngOf(idx: number): number {
+    const m = this.materials?.get(materialIdFromIndex(idx || 1));
+    return (m?.joint?.youngGPa ?? 10) * 1e9;
+  }
+
+  /**
+   * Skutek udaru: najpierw odpryski w miejscu styku (energia zderzenia rozbija materiał słabszej strony bardziej), potem analiza
+   * przekrojów obu ciał tym samym modelem co dla ciężaru, tylko z siłą hamowania zamiast ciężaru (`scanSections` z `impact`):
+   * przekrój kruchy, który zawiódł, łamie ciało; ciągliwy (stal) zgina się plastycznie o kąt wynikający z energii.
+   */
+  private resolveImpact(ev: PendingImpact): void {
+    const mats = this.materials;
+    const A = this.bodies.find((x) => x.id === ev.id);
+    if (!mats || !A) return;
+    const B = ev.otherId !== null ? this.bodies.find((x) => x.id === ev.otherId) ?? null : null;
+    const field = this.getField();
+    const mid = new THREE.Vector3();
+    for (const p of ev.points) mid.add(p);
+    mid.divideScalar(Math.max(ev.points.length, 1));
+    const energy = collisionEnergy(reducedMass(A.frag.mass, B ? B.frag.mass : Infinity), ev.closing, RESTITUTION);
+    const strengthAt = (idx: number) => mats.get(materialIdFromIndex(idx || 1))?.strengthJPerCm3 ?? 100;
+    const matA = this.materialAtWorld(A, mid);
+    const matB = B ? this.materialAtWorld(B, mid) : field.materialAt(mid.x - ev.normal.x * 0.5 * field.cell, mid.y - ev.normal.y * 0.5 * field.cell, mid.z - ev.normal.z * 0.5 * field.cell);
+    // Energia rozbijania dzieli się odwrotnie do wytrzymałości: miększa strona (grunt, drewno) kruszy się bardziej.
+    const wA = 1 / strengthAt(matA), wB = 1 / strengthAt(matB);
+    this.crush(A, mid, ev.normal, (energy * wA) / (wA + wB), strengthAt(matA));
+    if (B) this.crush(B, mid, ev.normal.clone().negate(), (energy * wB) / (wA + wB), strengthAt(matB));
+    else this.crushTerrain(mid, ev.normal, (energy * wB) / (wA + wB), strengthAt(matB));
+    this.impactBody(A, B, ev, matB, false, energy, mid);
+    if (B && this.bodies.includes(B)) this.impactBody(B, A, ev, matA, true, energy, mid);
+  }
+
+  /** Indeks materiału ciała w punkcie świata (0 gdy pusto). */
+  private materialAtWorld(b: Body, p: THREE.Vector3): number {
+    const inv = this.tmpQ2.copy(b.q).invert();
+    const l = new THREE.Vector3().copy(p).sub(b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
+    const f = b.frag.field;
+    // Punkt styku leży na powierzchni, więc szukamy materiału w niewielkim otoczeniu.
+    for (const r of [0, 1, 2]) {
+      const m = f.materialAt(l.x, l.y, l.z);
+      if (m) return m;
+      const c = f.cell * r;
+      for (const [dx, dy, dz] of [[c, 0, 0], [-c, 0, 0], [0, c, 0], [0, -c, 0], [0, 0, c], [0, 0, -c]] as const) {
+        const mm = f.materialAt(l.x + dx, l.y + dy, l.z + dz);
+        if (mm) return mm;
+      }
+    }
+    return b.frag.materialIdx;
+  }
+
+  /** Promień półkulistego odprysku (m) dla energii rozbijania `energyJ` w materiale o energii wybicia `strength` (J/cm³); 0 gdy za mały. */
+  private chipRadius(energyJ: number, strength: number, cell: number): number {
+    const v = crushedVolume(energyJ, strength);
+    const r = Math.cbrt((3 * v) / (2 * Math.PI));
+    return r < 0.4 * cell ? 0 : Math.min(r, 0.2);
+  }
+
+  private crushTerrain(at: THREE.Vector3, n: THREE.Vector3, energyJ: number, strength: number): void {
+    const f = this.getField();
+    const r = this.chipRadius(energyJ, strength, f.cell);
+    if (r <= 0) return;
+    const c = at.clone().addScaledVector(n, -0.3 * r); // środek wnęki tuż pod powierzchnią styku (teren leży po stronie −n)
+    const bounds = f.carveSphere(c.x, c.y, c.z, r);
+    if (bounds) this.onBaked(bounds);
+  }
+
+  private crush(b: Body, at: THREE.Vector3, nToBody: THREE.Vector3, energyJ: number, strength: number): void {
+    const f = b.frag.field;
+    const r = this.chipRadius(energyJ, strength, f.cell);
+    if (r <= 0 || !this.materials) return;
+    const inv = new THREE.Quaternion().copy(b.q).invert();
+    const l = new THREE.Vector3().copy(at).sub(b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
+    const nl = nToBody.clone().applyQuaternion(inv); // od przeszkody ku ciału: wnętrze ciała leży po stronie +n
+    l.addScaledVector(nl, 0.3 * r); // środek wnęki tuż pod powierzchnią styku
+    if (f.carveSphere(l.x, l.y, l.z, r) && !this.split(b.id, this.materials)) this.remesh(b.id);
+  }
+
+  /**
+   * Analiza przekrojów ciała `X` po udarze: podporą są bloki przy punktach styku, obciążeniem siła hamowania kawałków
+   * (wsporniki o sztywności z materiału). Kruche przekroje (ratio > 1) łamią ciało, ciągliwe zginają się plastycznie.
+   */
+  private impactBody(X: Body, other: Body | null, ev: PendingImpact, targetMat: number, flip: boolean, energy: number, mid: THREE.Vector3): void {
+    const mats = this.materials;
+    if (!mats || !this.bodies.includes(X)) return;
+    const f = X.frag.field;
+    const inv = new THREE.Quaternion().copy(X.q).invert();
+    const cl = X.frag.comLocal as THREE.Vector3;
+    const toLocal = (p: THREE.Vector3) => new THREE.Vector3().copy(p).sub(X.pos).applyQuaternion(inv).add(cl);
+    const n = flip ? ev.normal.clone().negate() : ev.normal; // od przeszkody ku X
+    const dir = n.clone().negate().applyQuaternion(inv); // kierunek ruchu X względem przeszkody (układ pola)
+    const secs = scanSections(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
+      anchors: { points: ev.points.map(toLocal), radius: IMPACT_ANCHOR_RADIUS },
+      impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other ? other.frag.mass : Infinity },
+    });
+    const report: ImpactReport = { clock: this.clock, bodyId: X.id, otherId: other ? other.id : null, closing: ev.closing, energy, sections: [], point: { x: mid.x, y: mid.y, z: mid.z } };
+    this.impactLog.push(report);
+    if (this.impactLog.length > 20) this.impactLog.shift();
+    for (const sec of secs) report.sections.push({ ratio: sec.neck.ratio, mode: sec.neck.load?.mode ?? "?", mass: sec.mass, effect: "none" });
+    const failing = secs.map((sec, i) => ({ sec, i })).filter((q) => q.sec.neck.ratio > 1);
+    if (failing.length === 0) return;
+    const bends: Array<{ points: Int32Array; pivot: THREE.Vector3; axis: THREE.Vector3; angle: number }> = [];
+    const cuts: Section[] = [];
+    for (const { sec, i } of failing) {
+      const m = mats.get(materialIdFromIndex(sec.neck.materialIdx || 1));
+      const ld = sec.neck.load;
+      if (m?.fracture === "ductile" && ld?.axis && ld.ke !== undefined) {
+        const z = (sec.neck.area * sec.neck.thickness) / 6;
+        const angle = plasticBendAngle(ld.ke, plasticMoment((m.flexMPa ?? m.holdMPa ?? 100) * 1e6, z));
+        if (angle <= (m.joint?.maxBendRad ?? 1.3)) {
+          report.sections[i]!.bendDeg = (angle * 180) / Math.PI;
+          if (angle > 0.01) report.sections[i]!.effect = "bend";
+          if (angle > 0.01) bends.push({ points: sec.points, pivot: new THREE.Vector3(sec.neck.center.x, sec.neck.center.y, sec.neck.center.z), axis: new THREE.Vector3(ld.axis.x, ld.axis.y, ld.axis.z), angle });
+          continue; // zgięcie, bez zerwania
+        }
+      }
+      report.sections[i]!.effect = "cut";
+      cuts.push(sec);
+    }
+    const toWorld = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z).sub(cl).applyQuaternion(X.q).add(X.pos);
+    if (cuts.length > 0) {
+      const at = toWorld(cuts[0]!.neck.center);
+      const matIdx = cuts[0]!.neck.materialIdx;
+      const keep = n.clone().negate().multiplyScalar(ev.closing * IMPACT_KEEP_SPEED);
+      if (this.breakPieces(X, cuts.map((c) => c.points), mats, keep) > 0 && this.onJointBreak) this.onJointBreak(at, matIdx);
+    } else if (bends.length > 0) this.bendPieces(X, bends, mats);
+  }
+
+  /**
+   * Plastyczne zgięcie: każda wskazana część pola obraca się wokół swojego przekroju o kąt (oś i kąt z energii udaru), a pole
+   * jest odbudowywane w większej siatce (zgięty koniec wychodzi poza dawne granice). Masa, środek masy i bezwładność liczone od nowa.
+   */
+  private bendPieces(X: Body, items: Array<{ points: Int32Array; pivot: THREE.Vector3; axis: THREE.Vector3; angle: number }>, mats: Map<string, Material>): void {
+    const f = X.frag.field;
+    const c = f.cell;
+    const { nx, ny, nz } = f;
+    const nxy = nx * ny;
+    const label = new Int16Array(f.density.length).fill(-1);
+    items.forEach((it, q) => {
+      for (const n of it.points) label[n] = q;
+    });
+    // Zasięg obracanych części od ich zawiasów decyduje o dopełnieniu siatki.
+    let pad = 2;
+    items.forEach((it) => {
+      let reach = 0;
+      for (const n of it.points) {
+        const k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / nx), i = rem - j * nx;
+        reach = Math.max(reach, Math.hypot(i * c - it.pivot.x, j * c - it.pivot.y, k * c - it.pivot.z));
+      }
+      pad = Math.max(pad, Math.ceil((reach * 2 * Math.sin(Math.min(it.angle, Math.PI) / 2)) / c) + 3);
+    });
+    pad = Math.min(pad, MAX_BEND_PAD_CELLS);
+    const nf = new DensityField(nx + 2 * pad, ny + 2 * pad, nz + 2 * pad, c);
+    for (let k = 0; k < nz; k++)
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++) {
+          const n = i + nx * (j + ny * k);
+          if (f.density[n]! <= 0 || label[n]! >= 0) continue;
+          const m = nf.idx(i + pad, j + pad, k + pad);
+          nf.density[m] = f.density[n]!;
+          nf.material[m] = f.material[n]!;
+          nf.grain[m] = f.grain[n]!;
+          if (f.damage && f.damage[n]) nf.raiseDamage(m, f.damage[n]! / 255);
+        }
+    const off = pad * c;
+    items.forEach((it, q) => {
+      const rot = new THREE.Quaternion().setFromAxisAngle(it.axis, it.angle);
+      const rinv = rot.clone().invert();
+      // Pudełko obejmujące obrócone punkty części (+ margines): tylko tam próbkujemy.
+      const lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      const v = new THREE.Vector3();
+      for (const n of it.points) {
+        const k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / nx), i = rem - j * nx;
+        v.set(i * c, j * c, k * c).sub(it.pivot).applyQuaternion(rot).add(it.pivot);
+        lo.min(v);
+        hi.max(v);
+      }
+      const i0 = Math.max(0, Math.floor((lo.x + off) / c) - 1), i1 = Math.min(nf.nx - 1, Math.ceil((hi.x + off) / c) + 1);
+      const j0 = Math.max(0, Math.floor((lo.y + off) / c) - 1), j1 = Math.min(nf.ny - 1, Math.ceil((hi.y + off) / c) + 1);
+      const k0 = Math.max(0, Math.floor((lo.z + off) / c) - 1), k1 = Math.min(nf.nz - 1, Math.ceil((hi.z + off) / c) + 1);
+      for (let k = k0; k <= k1; k++)
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0; i <= i1; i++) {
+            // Punkt nowej siatki → punkt starego pola (obrót odwrotny wokół zawiasu); bierzemy go, tylko jeśli leży w tej części.
+            v.set(i * c - off, j * c - off, k * c - off).sub(it.pivot).applyQuaternion(rinv).add(it.pivot);
+            const oi = Math.round(v.x / c), oj = Math.round(v.y / c), ok = Math.round(v.z / c);
+            if (oi < 0 || oj < 0 || ok < 0 || oi >= nx || oj >= ny || ok >= nz) continue;
+            const on = oi + nx * (oj + ny * ok);
+            if (label[on] !== q) continue;
+            const d = f.sample(v.x, v.y, v.z);
+            const m = nf.idx(i, j, k);
+            if (d <= nf.density[m]!) continue;
+            nf.density[m] = d;
+            nf.material[m] = f.material[on]!;
+            nf.grain[m] = f.grain[on]!;
+            if (f.damage && f.damage[on]) nf.raiseDamage(m, f.damage[on]! / 255);
+          }
+    });
+    const oldCom = { x: X.frag.comLocal.x + off, y: X.frag.comLocal.y + off, z: X.frag.comLocal.z + off };
+    X.frag.field = nf;
+    this.finishSplit(X, oldCom, [], mats);
+  }
+
+  /** Dodatkowa masa (utknięty pocisk): pęd się zachowuje (masa rośnie po przekazaniu impulsu), bezwładność skaluje się proporcjonalnie. */
+  addMass(id: number, dm: number): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b || !(dm > 0)) return;
+    const k = (b.frag.mass + dm) / b.frag.mass;
+    b.v.divideScalar(k);
+    b.w.divideScalar(k);
+    b.frag.mass += dm;
+    b.invMass = 1 / b.frag.mass;
+    b.frag.inertia.x *= k; b.frag.inertia.y *= k; b.frag.inertia.z *= k;
+    b.invI.divideScalar(k);
+  }
+
+  /** Pęd od pocisku: impuls `j` (kg·m/s) w kierunku `dir` przyłożony w punkcie świata `at`. */
+  kick(id: number, at: THREE.Vector3, dir: THREE.Vector3, j: number): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b) return;
+    const imp = dir.clone().multiplyScalar(j);
+    b.v.addScaledVector(imp, b.invMass);
+    b.w.add(this.invInertia(b, new THREE.Vector3().subVectors(at, b.pos).cross(imp), new THREE.Vector3()));
+    b.rest = 0;
+    b.asleep = false;
+    b.calm = 0;
+  }
+
+  private step(b: Body, dt: number): void {
+    const field = this.getField();
+    b.v.y -= GRAVITY * dt;
+    // Zawias musi być przy ciele: gdy po podziale (wybuch odciął część) punkt zawieszenia jest dalej od środka masy niż rozmiar kawałka,
+    // więz o małej bezwładności robi z ciała procę (w logu: 0,3 kg, 2150 m/s). Takie ciało przestaje wisieć i spada swobodnie.
+    if (b.joint && b.joint.rl.length() > b.radius + HINGE_MAX_OFFSET) this.releaseJoint(b);
+    const jt = b.joint;
+    let springAngle = 0;
+    if (jt) {
+      // Sprężyna obrotowa zawiasu: przyspieszenie kątowe −ω²·θ − 2ζω·w (θ – obrót względem pozycji spoczynkowej).
+      const rel = this.tmpQ.copy(jt.q0).invert().premultiply(b.q);
+      if (rel.w < 0) rel.set(-rel.x, -rel.y, -rel.z, -rel.w);
+      const vl = Math.hypot(rel.x, rel.y, rel.z);
+      springAngle = 2 * Math.atan2(vl, rel.w);
+      if (vl > 1e-9) {
+        // Moment sprężyny τ = −k·θ (k = I_zawiasu·ω² = 3EI/L dla belki), przeliczony na przyspieszenie kątowe wokół środka masy przez prawdziwy tensor
+        // bezwładności ciała (I⁻¹·τ), a nie przez jedną liczbę ω² dla wszystkich osi: ciężki kawałek na końcu długiego wspornika ugina się wtedy o M/k.
+        const kk = (-jt.stiffness * springAngle) / vl;
+        const acc = this.invInertia(b, this.tmpA.set(rel.x * kk, rel.y * kk, rel.z * kk), this.tmpB);
+        b.w.x += (acc.x - 2 * jt.damping * jt.omega * b.w.x) * dt;
+        b.w.y += (acc.y - 2 * jt.damping * jt.omega * b.w.y) * dt;
+        b.w.z += (acc.z - 2 * jt.damping * jt.omega * b.w.z) * dt;
+      } else {
+        b.w.multiplyScalar(1 - 2 * jt.damping * jt.omega * dt);
+      }
+      jt.acc.set(0, 0, 0);
+    }
+    b.pos.addScaledVector(b.v, dt);
+    // Całkowanie obrotu: q += ½ dt (w ⊗ q).
+    this.tmpQ.set(b.w.x, b.w.y, b.w.z, 0).multiply(b.q);
+    b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
+    for (let i = 0; i < b.samples.length; i++) b.world[i]!.copy(b.samples[i]!).applyQuaternion(b.q);
+
+    // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście.
+    this.nContacts = 0;
+    this.gatherTerrain(b, jt, field);
+    this.gatherBodies(b);
+    const contacts = this.contacts;
+    const nc = this.nContacts;
+    for (let it = 0; it < ITERATIONS; it++) {
+      if (b.tether) this.solveTether(b, b.tether);
+      if (jt) this.solveJoint(b, jt);
+      for (let c = 0; c < nc; c++) this.solveContact(b, contacts[c]!);
+    }
+    // Bezpiecznik numeryczny: żaden iteracyjny więz nie może dać ciału prędkości spoza fizycznego zakresu (zgłasza to `checkExtremes`).
+    if (b.w.lengthSq() > MAX_OMEGA * MAX_OMEGA) b.w.setLength(MAX_OMEGA);
+    if (b.v.lengthSq() > MAX_SPEED * MAX_SPEED) b.v.setLength(MAX_SPEED);
+    // Korekta położenia raz na krok: średnia z głębokości, bez wpływu na prędkość (nie dodaje energii). Gdy kontakt jest
+    // z innym ciałem, każde z nich cofa się proporcjonalnie do swojej odwrotności masy (lekkie ustępuje, ciężkie prawie stoi).
+    let cnt = 0;
+    this.tmpC.set(0, 0, 0);
+    // Podparcie od dołu (do decyzji o wtopieniu): punkty styku z normalną skierowaną w górę i ich rozstaw w poziomie.
+    let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
+    for (let c = 0; c < nc; c++) {
+      const ct = contacts[c]!;
+      if (ct.depth > PENETRATION_SLOP) {
+        const o = ct.other;
+        const share = o && !o.asleep ? b.invMass / (b.invMass + o.invMass) : 1;
+        this.tmpC.addScaledVector(ct.n, (ct.depth - PENETRATION_SLOP) * share);
+        cnt++;
+      }
+      if (ct.n.y > 0.5) {
+        supN++;
+        sx0 = Math.min(sx0, ct.p.x); sx1 = Math.max(sx1, ct.p.x);
+        sz0 = Math.min(sz0, ct.p.z); sz1 = Math.max(sz1, ct.p.z);
+      }
+      if (ct.other) {
+        // Mocne uderzenie budzi uśpiony kawałek (zawias w spoczynku), inaczej ciężki blok przeszedłby przez niego.
+        if (ct.other.asleep && ct.accN > 0.5) {
+          ct.other.asleep = false;
+          ct.other.calm = 0;
+        }
+      } else if (this.contactSink && ct.accN > 0) this.contactSink(ct.p.x, ct.p.y, ct.p.z, ct.accN);
+    }
+    if (cnt > 0) {
+      this.tmpC.divideScalar(cnt).multiplyScalar(CORRECTION);
+      if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
+      b.pos.add(this.tmpC);
+    }
+    const touching = nc > 0;
+    if (this.materials && nc > 0) this.detectImpact(b, nc);
+    if (jt) {
+      this.updateJoint(b, jt, springAngle, dt);
+      // Spoczynek: ruch zanikł (tłumienie zawiasu), więc przestajemy liczyć, dopóki coś nie obudzi kawałka.
+      if (b.joint && b.v.lengthSq() < 0.01 * 0.01 && b.w.lengthSq() < 0.04 * 0.04) {
+        b.calm += dt;
+        if (b.calm > 0.4) b.asleep = true;
+      } else b.calm = 0;
+    }
+    else if (!b.tether && !b.persistent && nc > 0) {
+      // Swobodny kawałek, który leży niewtopiony (oparty o ścianę, o inne kawałki): po SLEEP_AFTER_S bez ruchu przestaje być liczony.
+      // Wtapiany (podparty od dołu) kawałek robi to wcześniej (SETTLE_TIME), więc tu trafiają tylko te, które zostają ciałami.
+      if (b.v.lengthSq() < 0.01 * 0.01 && b.w.lengthSq() < 0.04 * 0.04) {
+        b.calm += dt;
+        if (b.calm > SLEEP_AFTER_S) { b.asleep = true; b.sleepTick = 0; }
+      } else b.calm = 0;
+    }
+    if (b.tether) {
+      b.v.multiplyScalar(0.9994);
+      b.w.multiplyScalar(0.998);
+    }
+    if (touching) {
+      // Leżenie: tarcie toczne i tłumienie drgań. Wolny kawałek wytraca energię szybko, szybki prawie wcale.
+      const calm = b.v.lengthSq() < 0.5 * 0.5 && b.w.lengthSq() < 1.5 * 1.5;
+      b.v.multiplyScalar(calm ? 0.97 : 0.9995);
+      b.w.multiplyScalar(calm ? 0.93 : 0.995);
+    }
+    const slow = b.v.lengthSq() < 0.25 * 0.25 && b.w.lengthSq() < 0.8 * 0.8;
+    // Stabilne leżenie: kilka punktów podparcia od dołu, a środek masy nad ich obrysem. Kawałek oparty o ścianę, zawieszony
+    // na jednym narożniku albo balansujący na krawędzi jeszcze się przewróci, więc nie wtapiamy go w świat.
+    const margin = field.cell * 0.5;
+    b.supported = supN >= 3 && b.pos.x >= sx0 - margin && b.pos.x <= sx1 + margin && b.pos.z >= sz0 - margin && b.pos.z <= sz1 + margin;
+    // Spoczynek: styk w co najmniej dwóch punktach i brak ruchu. Kawałek oparty o ścianę albo o inny kawałek (nie tylko leżący
+    // na ziemi) też jest w równowadze, jeśli solver go nie porusza; kawałek, który się przewraca, przekracza próg `slow`.
+    b.rest = nc >= 2 && slow ? b.rest + dt : 0;
+    b.nc = nc;
+  }
+
+  /** Nowy kontakt z puli (bez alokacji w kroku). */
+  private newContact(): Contact {
+    let c = this.contacts[this.nContacts];
+    if (!c) {
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, closing: 0, accN: 0, accT1: 0, accT2: 0 };
+      this.contacts.push(c);
+    }
+    this.nContacts++;
+    return c;
+  }
+
+  /** Odwrotność masy efektywnej ciała w punkcie `r` wzdłuż kierunku `d`: 1/m + (I⁻¹(r×d) × r)·d. */
+  private invEff(b: Body, r: THREE.Vector3, d: THREE.Vector3): number {
+    const rn = this.tmpS.copy(r).cross(d);
+    return b.invMass + this.invInertia(b, rn, this.tmpT).cross(r).dot(d);
+  }
+
+  /** Prędkość punktu ciała `b` (r od środka masy). */
+  private pointVel(b: Body, r: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(b.w).cross(r).add(b.v);
+  }
+
+  /** Wypełnia pola kontaktu poza położeniem i normalną: masy efektywne, styczne i prędkość odbicia (z prędkości przed solverem). */
+  private finishContact(b: Body, c: Contact): void {
+    const n = c.n;
+    const o = c.other && !c.other.asleep ? c.other : null; // uśpiony kawałek traktujemy jak nieruchomy
+    if (Math.abs(n.x) < 0.9) c.t1.set(1, 0, 0);
+    else c.t1.set(0, 1, 0);
+    c.t1.cross(n).normalize();
+    c.t2.copy(n).cross(c.t1);
+    c.kN = this.invEff(b, c.rA, n) + (o ? this.invEff(o, c.rB, n) : 0);
+    c.kT1 = this.invEff(b, c.rA, c.t1) + (o ? this.invEff(o, c.rB, c.t1) : 0);
+    c.kT2 = this.invEff(b, c.rA, c.t2) + (o ? this.invEff(o, c.rB, c.t2) : 0);
+    const vp = this.pointVel(b, c.rA, this.tmpU);
+    if (o) vp.sub(this.pointVel(o, c.rB, this.tmpS));
+    const vn = vp.dot(n);
+    c.bounce = vn < -BOUNCE_SPEED ? -RESTITUTION * vn : 0;
+    c.closing = Math.max(0, -vn);
+    c.accN = 0;
+    c.accT1 = 0;
+    c.accT2 = 0;
+  }
+
+  /** Kontakty punktów powierzchni ciała z polem gęstości świata. */
+  private gatherTerrain(b: Body, jt: Joint | null, field: DensityField): void {
+    const n = b.samples.length;
+    for (let i = 0; i < n; i++) {
+      const r = b.world[i]!;
+      const p = this.tmpP.copy(r).add(b.pos);
+      if (jt && jt.ignore[i]) {
+        const dx = p.x - jt.restW[i * 3]!, dy = p.y - jt.restW[i * 3 + 1]!, dz = p.z - jt.restW[i * 3 + 2]!;
+        if (dx * dx + dy * dy + dz * dz < 9 * field.cell * field.cell) continue;
+        jt.ignore[i] = 0;
+      }
+      const d = field.sample(p.x, p.y, p.z);
+      if (d < ISO) continue;
+      const g = field.gradient(p.x, p.y, p.z);
+      const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
+      let depth: number;
+      if (nrm.lengthSq() < 1e-8) {
+        nrm.set(0, 1, 0);
+        depth = field.cell;
+      } else {
+        nrm.normalize();
+        depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
+        // Cienka płyta (1 komórka): próbka w jej dolnej połowie dostaje z gradientu normalną w dół i wciągałaby bryłę głębiej.
+        // Normalna świata musi przeciwdziałać kierunkowi „na zewnątrz” próbki (od środka masy), inaczej ją odwracamy.
+        // Dotyczy tylko normalnej z gradientu: głęboko we wnętrzu (bez gradientu) wypychamy w górę, także górną powierzchnią ciała.
+        if (nrm.dot(r) > 0.3 * r.length()) nrm.negate();
+      }
+      const c = this.newContact();
+      c.p.copy(p);
+      c.rA.copy(r);
+      c.n.copy(nrm);
+      c.other = null;
+      c.depth = depth;
+      this.finishContact(b, c);
+    }
+  }
+
+  /**
+   * Kontakty z innymi ciałami: próbki `b` sprawdzamy w polu gęstości drugiego ciała (jego układ lokalny), więc kawałki
+   * zderzają się tym samym mechanizmem co z terenem. Drugie ciało przejmuje swoją część impulsu (masa, bezwładność).
+   */
+  private gatherBodies(b: Body): void {
+    for (const o of this.bodies) {
+      if (o === b) continue;
+      const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
+      const rr = b.radius + o.radius + 0.05;
+      if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+      const field = o.frag.field;
+      const cl = o.frag.comLocal;
+      const inv = this.tmpQ2.copy(o.q).invert(); // osobny kwaternion: invInertia (w finishContact) używa tmpQ
+      for (let i = 0; i < b.samples.length; i++) {
+        const r = b.world[i]!;
+        const p = this.tmpP.copy(r).add(b.pos);
+        const lp = this.tmpR.copy(p).sub(o.pos).applyQuaternion(inv);
+        const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
+        const d = field.sample(fx, fy, fz);
+        if (d < ISO) continue;
+        const g = field.gradient(fx, fy, fz);
+        const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
+        let depth: number;
+        if (nrm.lengthSq() < 1e-8) {
+          // Bez gradientu (punkt głęboko we wnętrzu): wypychamy od środka masy drugiego ciała.
+          nrm.copy(lp);
+          if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
+          nrm.normalize();
+          depth = field.cell;
+        } else {
+          nrm.normalize();
+          depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
+        }
+        // Normalna ma wskazywać od drugiego ciała (jak wyżej: cienkie płyty mają odwrócony gradient w jednej połowie).
+        if (nrm.dot(lp) < -0.3 * lp.length()) nrm.negate();
+        nrm.applyQuaternion(o.q);
+        if (depth > MAX_PAIR_DEPTH) continue;
+        const c = this.newContact();
+        c.p.copy(p);
+        c.rA.copy(r);
+        c.rB.copy(p).sub(o.pos);
+        c.n.copy(nrm);
+        c.other = o;
+        c.depth = depth;
+        this.finishContact(b, c);
+      }
+    }
+  }
+
+  /** Impuls `P` w punkcie kontaktu: ciało `b` dostaje +P, drugie ciało −P. */
+  private applyContact(b: Body, c: Contact, P: THREE.Vector3): void {
+    b.v.addScaledVector(P, b.invMass);
+    b.w.add(this.invInertia(b, this.tmpS.copy(c.rA).cross(P), this.tmpT));
+    const o = c.other;
+    if (o && !o.asleep) {
+      o.v.addScaledVector(P, -o.invMass);
+      o.w.sub(this.invInertia(o, this.tmpS.copy(c.rB).cross(P), this.tmpT));
+    }
+  }
+
+  /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */
+  private solveContact(b: Body, c: Contact): void {
+    const o = c.other && !c.other.asleep ? c.other : null;
+    const rel = (): THREE.Vector3 => {
+      const vp = this.pointVel(b, c.rA, this.tmpU);
+      if (o) vp.sub(this.pointVel(o, c.rB, this.tmpV));
+      return vp;
+    };
+    const lam = (c.bounce - rel().dot(c.n)) / c.kN;
+    const accN = Math.max(c.accN + lam, 0);
+    const dn = accN - c.accN;
+    c.accN = accN;
+    if (dn !== 0) this.applyContact(b, c, this.tmpA.copy(c.n).multiplyScalar(dn));
+    const lim = FRICTION * c.accN;
+    const lt1 = -rel().dot(c.t1) / c.kT1;
+    const a1 = Math.max(-lim, Math.min(lim, c.accT1 + lt1));
+    const d1 = a1 - c.accT1;
+    c.accT1 = a1;
+    if (d1 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t1).multiplyScalar(d1));
+    const lt2 = -rel().dot(c.t2) / c.kT2;
+    const a2 = Math.max(-lim, Math.min(lim, c.accT2 + lt2));
+    const d2 = a2 - c.accT2;
+    c.accT2 = a2;
+    if (d2 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t2).multiplyScalar(d2));
+  }
+
+  /** Naprężenie w przekroju zawiasu: pęknięcie, plastyczne wyginanie (stal) i sprawdzanie, czy przekrój jeszcze istnieje. */
+  private updateJoint(b: Body, j: Joint, springAngle: number, dt: number): void {
+    this.tmpA.copy(j.acc).divideScalar(dt); // siła reakcji w tym kroku
+    j.force.lerp(this.tmpA, JOINT_SMOOTH);
+    const tension = j.force.dot(j.n);
+    const shear = this.tmpB.copy(j.force).addScaledVector(j.n, -tension).length();
+    const inertia = 3 / (b.invI.x + b.invI.y + b.invI.z);
+    const moment = j.stiffness * springAngle; // moment zginający przekrój = moment sprężyny
+    // Ten sam rozkład naprężeń co w analizie nośności (core/section.ts): rozciąganie ze ścinaniem pomniejszonym o tarcie i ściskanie.
+    const st = sectionStresses(j.area, j.depth, { axial: tension, shear, moment }, j.friction);
+    const sigma = st.tension;
+    j.ratio = Math.max(sigma / j.holdPa, st.compression / j.compPa);
+    if (j.mode === "ductile") {
+      // Przegub plastyczny (`plasticRatio`: M/M_p + (N/N_y)²): powyżej 1 pozycja spoczynkowa podąża za obrotem (szybciej przy większym przeciążeniu),
+      // więc zgięcie zostaje po ustaniu obciążenia. Zginanie samo nie zrywa; zrywa rozciąganie osiowe ponad wytrzymałość doraźną i kąt `maxBend`.
+      // Moment zginający przekrój: statyczny moment z analizy nośności (`Neck.load`, ciężar × ramię), malejący z cos(kąta obrotu): wygięty wspornik ma krótsze ramię
+      // (nieliniowość geometryczna), więc zwisa tylko do kąta, przy którym moment spada do nośności plastycznej; sprężynowy moment (uderzenia) bywa większy.
+      const sag = Math.cos(Math.min(Math.PI / 2, b.q.angleTo(IDENTITY_Q)));
+      const mReal = Math.max(j.mStatic * sag, Math.abs(moment));
+      const pr = plasticRatio(j.area, j.depth, Math.max(tension, j.nStatic), mReal, j.yieldPa);
+      // Przegub obraca się pod nadwyżką momentu nad nośnością plastyczną (M − M_p(1 − n²) = (pr − 1)·M_p): α = nadwyżka / I względem zawiasu; poniżej nośności
+      // obrót hamuje (przegub niesie M_p). Pozycja spoczynkowa `q0` goni obrót ciała, więc zgięcie zostaje trwałe.
+      const mp = RECT_SHAPE_FACTOR * j.yieldPa * (j.area * j.depth / 6);
+      const ip = inertia + (b.invMass > 0 ? j.rl.lengthSq() / b.invMass : 0);
+      j.wP = Math.max(0, j.wP + ((pr - 1) * mp / Math.max(ip, 1e-6)) * dt);
+      const step = Math.min(j.wP * dt, j.q0.angleTo(b.q));
+      if (step > 0) j.q0.rotateTowards(b.q, step);
+      if (j.q0.angleTo(j.q00) > j.maxBend) return this.releaseJoint(b);
+      j.ratio = Math.max(ductileRupture(j.area, tension, j.ultimatePa), st.compression / j.compPa);
+    }
+    j.over = j.ratio > 1 ? j.over + 1 : 0;
+    if (j.over >= 2) return this.releaseJoint(b);
+    if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) this.releaseJoint(b);
+  }
+
+  /** Więz liny: gdy punkt zawieszenia oddala się od zaczepu ponad długość łańcucha, przyciąga ciało i zeruje prędkość „na zewnątrz”. */
+  private solveTether(b: Body, t: Tether): void {
+    const r = this.tmpR.copy(t.attach).applyQuaternion(b.q);
+    const pa = this.tmpP.copy(r).add(b.pos);
+    const d = this.tmpN.copy(pa).sub(t.anchor);
+    const dist = d.length();
+    if (dist <= t.length || dist < 1e-9) return;
+    d.divideScalar(dist);
+    b.pos.addScaledVector(d, -(dist - t.length));
+    const vp = this.tmpV.copy(b.w).cross(r).add(b.v);
+    const vn = vp.dot(d);
+    if (vn <= 0) return;
+    const rn = this.tmpA.copy(r).cross(d);
+    const k = this.invInertia(b, rn, this.tmpB).cross(r).dot(d);
+    const j = -vn / (b.invMass + k);
+    b.v.addScaledVector(d, j * b.invMass);
+    b.w.add(this.invInertia(b, this.tmpA.copy(r).cross(d).multiplyScalar(j), this.tmpB));
+  }
+
+  /** I⁻¹ · vec w układzie świata (tensor diagonalny w układzie ciała). Wynik w `out`. */
+  private invInertia(b: Body, vec: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+    const inv = this.tmpQ.copy(b.q).invert();
+    out.copy(vec).applyQuaternion(inv);
+    out.set(out.x * b.invI.x, out.y * b.invI.y, out.z * b.invI.z);
+    return out.applyQuaternion(b.q);
+  }
+
+  /** Wywoływane, gdy kawałek rozsypuje się w pył zamiast wtopić się w świat: środek (m), masa (kg), materiał (indeks). */
+  onDissolve: ((at: { x: number; y: number; z: number }, mass: number, materialIdx: number) => void) | null = null;
+
+  /** Kawałek znika bez śladu w polu (rozsypuje się w pył); używane, gdy nie ma gdzie go bezpiecznie wtopić. */
+  private dissolve(b: Body): void {
+    this.onDissolve?.({ x: b.pos.x, y: b.pos.y, z: b.pos.z }, b.frag.mass, b.frag.materialIdx);
+    this.remove(b);
+  }
+
+  /** Uspokojony kawałek wtapia się w świat jako gruz. */
+  private settle(b: Body): void {
+    const field = this.getField();
+    this.tmpM.makeRotationFromQuaternion(b.q);
+    // Lekko w dół, żeby kawałek „wgryzł się” w podłoże i był z nim spójny.
+    const com = { x: b.pos.x, y: b.pos.y - 0.6 * field.cell, z: b.pos.z };
+    const bounds = bakeFragment(field, b.frag, com, this.tmpM.elements);
+    this.remove(b);
+    if (bounds) this.onBaked(bounds);
+  }
+
+  /** Scena ciała o danym id (do przyczepiania wbitych pocisków). */
+  groupOf(id: number): THREE.Object3D | null {
+    return this.bodies.find((b) => b.id === id)?.group ?? null;
+  }
+
+  /** Wywoływane dla obiektów przyczepionych do ciała (pociski), gdy ciało znika. */
+  onReleaseAttached: ((obj: THREE.Object3D) => void) | null = null;
+
+  private remove(b: Body): void {
+    this.releaseTether(b);
+    for (const ch of [...b.group.children]) {
+      if (ch.userData.embedded) {
+        if (this.onReleaseAttached) this.onReleaseAttached(ch);
+        else b.group.remove(ch);
+      }
+    }
+    this.scene.remove(b.group);
+    b.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
+    const i = this.bodies.indexOf(b);
+    if (i >= 0) this.bodies.splice(i, 1);
+  }
+
+  private buildMesh(frag: Fragment): THREE.Group | null {
+    const f = frag.field;
+    const group = new THREE.Group();
+    const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
+    for (let cz = 0; cz < ncz; cz++)
+      for (let cy = 0; cy < ncy; cy++)
+        for (let cx = 0; cx < ncx; cx++) {
+          const data = meshChunk(f, cx, cy, cz);
+          if (!data) continue;
+          const meshes = addChunkMeshes(group, data, this.material, this.glassMaterial, (g) => g.translate(-frag.comLocal.x, -frag.comLocal.y, -frag.comLocal.z)); // pivot w środku masy
+          for (const m of meshes) m.castShadow = false; // mapa cieni jest statyczna, więc ruchome kawałki same cienia nie rzucają
+        }
+    return group.children.length > 0 ? group : null;
+  }
+}

@@ -1,0 +1,465 @@
+import { MATERIALS } from "../core/data";
+import { valueNoise3 } from "./noise";
+
+/** Zakres punktów siatki (włącznie), które zmieniły wartość. */
+export interface Bounds {
+  i0: number;
+  j0: number;
+  k0: number;
+  i1: number;
+  j1: number;
+  k1: number;
+}
+
+export const ISO = 0.5;
+
+/** Kierunek słojów/włókien: 0 brak, 1 = x, 2 = y, 3 = z, 4 = sklejka (warstwy krzyżowe w płaszczyźnie powierzchni). */
+export type Grain = 0 | 1 | 2 | 3 | 4;
+export const GRAIN = { none: 0, x: 1, y: 2, z: 3, cross: 4 } as const;
+
+export interface CarveOptions {
+  /** Wycinaj tylko po stronie materiału. */
+  gate?: HalfSpace;
+  /** Rozciągnięcie: składowa wzdłuż osi U jest mnożona przez s (s < 1 wydłuża kulę wzdłuż U). */
+  stretch?: { ux: number; uy: number; uz: number; s: number };
+  /** Zasięg (m) od punktu `gate` w każdej osi: płytka czasza wielkiej kuli nie przegląda całej kuli (R = (a² + d²)/2d bywa metrami). */
+  reach?: number;
+  /** Nierówny brzeg: promień efektywny r·(1 + amp·szum), szum o częstotliwości freq [1/m]. */
+  /**
+   * Nierówność powierzchni: przesunięcie powierzchni o ±`amp`·`scale` (domyślnie `scale` = promień kuli). Dla płytkiej czaszy na wielkiej kuli
+   * skala musi być rozmiarem czaszy (jej promieniem otwarcia), a nie promieniem kuli, bo inaczej nierówność sięga metrów poza czaszę.
+   */
+  jitter?: { amp: number; freq: number; seed: number; scale?: number };
+}
+
+/**
+ * Półprzestrzeń: punkty z (x − p)·n ≥ −0,5 komórki. Ogranicza wycinanie kuli do strony
+ * materiału, żeby płytka czasza nie wycinała też brył leżących za powierzchnią.
+ */
+export interface HalfSpace {
+  px: number;
+  py: number;
+  pz: number;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+/** Id materiału w polu: indeks w MATERIALS + 1 (0 = brak). */
+export function materialIndex(id: string): number {
+  const i = MATERIALS.findIndex((m) => m.id === id);
+  if (i < 0) throw new Error(`Unknown material: ${id}`);
+  return i + 1;
+}
+
+export function materialIdFromIndex(idx: number): string {
+  const m = MATERIALS[idx - 1];
+  if (!m) throw new Error(`Unknown material index: ${idx}`);
+  return m.id;
+}
+
+/**
+ * Pole gęstości na regularnej siatce punktów. Punkt (i,j,k) leży w świecie w
+ * (i,j,k)·cell. Gęstość 1 = bryła, 0 = pusto, powierzchnia przy ISO = 0.5.
+ * Poza siatką pole jest puste.
+ */
+export class DensityField {
+  readonly density: Float32Array;
+  readonly material: Uint8Array;
+  /** Kierunek słojów per punkt (patrz Grain). */
+  readonly grain: Uint8Array;
+  /**
+   * Uszkodzenie materiału (0..255 ↔ 0..1): pęknięcia po wybuchu, które nie usunęły materiału, ale obniżają jego wytrzymałość
+   * w analizie nośności (`structure.ts`) i przyciemniają siatkę. Tworzone leniwie (większość pól nigdy go nie ma).
+   */
+  damage: Uint8Array | null = null;
+
+  constructor(
+    readonly nx: number,
+    readonly ny: number,
+    readonly nz: number,
+    readonly cell: number,
+  ) {
+    this.density = new Float32Array(nx * ny * nz);
+    this.material = new Uint8Array(nx * ny * nz);
+    this.grain = new Uint8Array(nx * ny * nz);
+  }
+
+  /** Uszkodzenie węzła n (0..1). */
+  getDamage(n: number): number {
+    return this.damage ? this.damage[n]! / 255 : 0;
+  }
+
+  /** Zwiększa uszkodzenie węzła do co najmniej `d` (0..1); nigdy go nie zmniejsza. */
+  raiseDamage(n: number, d: number): void {
+    const v = Math.min(255, Math.round(d * 255));
+    if (v <= 0) return;
+    if (!this.damage) this.damage = new Uint8Array(this.density.length);
+    if (v > this.damage[n]!) this.damage[n] = v;
+  }
+
+  idx(i: number, j: number, k: number): number {
+    return i + this.nx * (j + this.ny * k);
+  }
+
+  inRange(i: number, j: number, k: number): boolean {
+    return i >= 0 && j >= 0 && k >= 0 && i < this.nx && j < this.ny && k < this.nz;
+  }
+
+  get(i: number, j: number, k: number): number {
+    return this.inRange(i, j, k) ? this.density[this.idx(i, j, k)]! : 0;
+  }
+
+  getMaterial(i: number, j: number, k: number): number {
+    return this.inRange(i, j, k) ? this.material[this.idx(i, j, k)]! : 0;
+  }
+
+  /** Wypełnia prostopadłościan punktów [i0,i1) × [j0,j1) × [k0,k1) bryłą materiału. */
+  fillBox(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, materialId: string, grain: Grain = 0): void {
+    const m = materialIndex(materialId);
+    for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)
+      for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++)
+        for (let i = Math.max(i0, 0); i < Math.min(i1, this.nx); i++) {
+          const n = this.idx(i, j, k);
+          this.density[n] = 1;
+          this.material[n] = m;
+          this.grain[n] = grain;
+        }
+  }
+
+  /** Gęstość interpolowana trójliniowo; współrzędne w metrach. */
+  sample(x: number, y: number, z: number): number {
+    const c = this.cell;
+    const fx = x / c;
+    const fy = y / c;
+    const fz = z / c;
+    const i = Math.floor(fx);
+    const j = Math.floor(fy);
+    const k = Math.floor(fz);
+    const tx = fx - i;
+    const ty = fy - j;
+    const tz = fz - k;
+    const nx = this.nx, ny = this.ny;
+    if (i >= 0 && j >= 0 && k >= 0 && i + 1 < nx && j + 1 < ny && k + 1 < this.nz) {
+      // Szybka ścieżka (cały sześcian w siatce): bez sprawdzania zakresu i bez domknięć; to najgorętsza funkcja pola (raycast, bake, siatki ciał).
+      const d = this.density;
+      const o = i + nx * (j + ny * k), sy = nx, sz = nx * ny;
+      const a00 = d[o]! * (1 - tx) + d[o + 1]! * tx;
+      const a10 = d[o + sy]! * (1 - tx) + d[o + sy + 1]! * tx;
+      const a01 = d[o + sz]! * (1 - tx) + d[o + sz + 1]! * tx;
+      const a11 = d[o + sz + sy]! * (1 - tx) + d[o + sz + sy + 1]! * tx;
+      return (a00 * (1 - ty) + a10 * ty) * (1 - tz) + (a01 * (1 - ty) + a11 * ty) * tz;
+    }
+    const g = (a: number, b: number, d: number) => this.get(i + a, j + b, k + d);
+    const c00 = g(0, 0, 0) * (1 - tx) + g(1, 0, 0) * tx;
+    const c10 = g(0, 1, 0) * (1 - tx) + g(1, 1, 0) * tx;
+    const c01 = g(0, 0, 1) * (1 - tx) + g(1, 0, 1) * tx;
+    const c11 = g(0, 1, 1) * (1 - tx) + g(1, 1, 1) * tx;
+    const c0 = c00 * (1 - ty) + c10 * ty;
+    const c1 = c01 * (1 - ty) + c11 * ty;
+    return c0 * (1 - tz) + c1 * tz;
+  }
+
+  /** Gradient gęstości (rośnie ku bryle); normalna zewnętrzna = −gradient. */
+  gradient(x: number, y: number, z: number): [number, number, number] {
+    const h = this.cell * 0.5;
+    return [
+      this.sample(x + h, y, z) - this.sample(x - h, y, z),
+      this.sample(x, y + h, z) - this.sample(x, y - h, z),
+      this.sample(x, y, z + h) - this.sample(x, y, z - h),
+    ];
+  }
+
+  /** Kierunek słojów najbliższego punktu siatki. */
+  grainAt(x: number, y: number, z: number): Grain {
+    const c = this.cell;
+    const i = Math.round(x / c);
+    const j = Math.round(y / c);
+    const k = Math.round(z / c);
+    return (this.inRange(i, j, k) ? this.grain[this.idx(i, j, k)]! : 0) as Grain;
+  }
+
+  /** Materiał najbliższego punktu siatki (0 gdy pusto). */
+  materialAt(x: number, y: number, z: number): number {
+    const c = this.cell;
+    return this.getMaterial(Math.round(x / c), Math.round(y / c), Math.round(z / c));
+  }
+
+  /**
+   * Wygryza kulę. Gęstość spada liniowo na szerokości jednej komórki wokół
+   * promienia, więc powierzchnia krateru leży dokładnie w r (dokładność poniżej komórki).
+   */
+  carveSphere(cx: number, cy: number, cz: number, r: number, opts: CarveOptions = {}): Bounds | null {
+    const c = this.cell;
+    const { gate, stretch, jitter } = opts;
+    const jit = jitter ? jitter.amp * (jitter.scale ?? r) : 0; // największe przesunięcie powierzchni (m)
+    const ext = r * (stretch ? Math.max(1, 1 / stretch.s) : 1) + jit;
+    let x0 = cx - ext, y0 = cy - ext, z0 = cz - ext, x1 = cx + ext, y1 = cy + ext, z1 = cz + ext;
+    if (gate && opts.reach !== undefined) {
+      x0 = Math.max(x0, gate.px - opts.reach); x1 = Math.min(x1, gate.px + opts.reach);
+      y0 = Math.max(y0, gate.py - opts.reach); y1 = Math.min(y1, gate.py + opts.reach);
+      z0 = Math.max(z0, gate.pz - opts.reach); z1 = Math.min(z1, gate.pz + opts.reach);
+    }
+    return this.carve(x0, y0, z0, x1, y1, z1, r, (x, y, z) => {
+      // Poza półprzestrzenią nic nie wycinamy (dystans nieskończony => gęstość bez zmian).
+      if (gate && (x - gate.px) * gate.nx + (y - gate.py) * gate.ny + (z - gate.pz) * gate.nz < -0.5 * c)
+        return Infinity;
+      let dx = x - cx;
+      let dy = y - cy;
+      let dz = z - cz;
+      if (stretch) {
+        const k = (stretch.s - 1) * (dx * stretch.ux + dy * stretch.uy + dz * stretch.uz);
+        dx += k * stretch.ux;
+        dy += k * stretch.uy;
+        dz += k * stretch.uz;
+      }
+      let d = Math.hypot(dx, dy, dz);
+      if (jitter) d -= jit * (2 * valueNoise3(x * jitter.freq + jitter.seed, y * jitter.freq, z * jitter.freq) - 1);
+      return d;
+    });
+  }
+
+  /** Wygryza kapsułę (walec z półkulistymi końcami) od punktu a do b o promieniu r. */
+  carveCapsule(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): Bounds | null {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len2 = dx * dx + dy * dy + dz * dz || 1;
+    return this.carve(
+      Math.min(ax, bx) - r,
+      Math.min(ay, by) - r,
+      Math.min(az, bz) - r,
+      Math.max(ax, bx) + r,
+      Math.max(ay, by) + r,
+      Math.max(az, bz) + r,
+      r,
+      (x, y, z) => {
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2));
+        return Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t));
+      },
+    );
+  }
+
+  /**
+   * Wygryza tunel (walec) od a do b o promieniu r. Końce są płaskie, chyba że włączono
+   * półkulę (`capStart` / `capEnd`). Płaskie końce pozwalają łączyć tunele kolejnych warstw ściany
+   * bez kulistych „gryzów” na każdej granicy.
+   */
+  carveTube(
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    r: number,
+    capStart = false,
+    capEnd = false,
+  ): Bounds | null {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const len2 = dx * dx + dy * dy + dz * dz || 1;
+    return this.carve(
+      Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.min(az, bz) - r,
+      Math.max(ax, bx) + r, Math.max(ay, by) + r, Math.max(az, bz) + r,
+      r,
+      (x, y, z) => {
+        const t = ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2;
+        if (t < 0) return capStart ? Math.hypot(x - ax, y - ay, z - az) : Infinity;
+        if (t > 1) return capEnd ? Math.hypot(x - bx, y - by, z - bz) : Infinity;
+        return Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t));
+      },
+    );
+  }
+
+  /**
+   * Plastyczne odkształcenie: przesuwa materiał w kuli o promieniu R wokół (cx,cy,cz) o wektor
+   * (ux,uy,uz) z gładkim zanikiem ku brzegowi (w = (1 − (d/R)²)²). Pole jest próbkowane wstecz
+   * (nowa gęstość w x = stara w x − u(x)), więc kształt, krawędzie i narożniki płyty naprawdę się
+   * wyginają, a nie tylko są wgniatane. Materiał i słoje przenoszą się razem z gęstością.
+   */
+  warp(cx: number, cy: number, cz: number, R: number, ux: number, uy: number, uz: number): Bounds | null {
+    const c = this.cell;
+    const ext = R + Math.hypot(ux, uy, uz);
+    const i0 = Math.max(0, Math.floor((cx - ext) / c) - 1);
+    const j0 = Math.max(0, Math.floor((cy - ext) / c) - 1);
+    const k0 = Math.max(0, Math.floor((cz - ext) / c) - 1);
+    const i1 = Math.min(this.nx - 1, Math.ceil((cx + ext) / c) + 1);
+    const j1 = Math.min(this.ny - 1, Math.ceil((cy + ext) / c) + 1);
+    const k1 = Math.min(this.nz - 1, Math.ceil((cz + ext) / c) + 1);
+    if (i0 > i1 || j0 > j1 || k0 > k1) return null;
+    const ni = i1 - i0 + 1;
+    const nj = j1 - j0 + 1;
+    const nk = k1 - k0 + 1;
+    const nd = new Float32Array(ni * nj * nk);
+    const nm = new Uint8Array(ni * nj * nk);
+    const ng = new Uint8Array(ni * nj * nk);
+    let changed = false;
+    // Najpierw liczymy wszystko ze starego pola, dopiero potem zapisujemy.
+    for (let k = k0; k <= k1; k++)
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const x = i * c;
+          const y = j * c;
+          const z = k * c;
+          const o = i - i0 + ni * (j - j0 + nj * (k - k0));
+          const n = this.idx(i, j, k);
+          const t = Math.hypot(x - cx, y - cy, z - cz) / R;
+          if (t >= 1) {
+            nd[o] = this.density[n]!;
+            nm[o] = this.material[n]!;
+            ng[o] = this.grain[n]!;
+            continue;
+          }
+          const w = (1 - t * t) ** 2;
+          const sx = x - ux * w;
+          const sy = y - uy * w;
+          const sz = z - uz * w;
+          const v = this.sample(sx, sy, sz);
+          nd[o] = v;
+          nm[o] = this.material[n]!;
+          ng[o] = this.grain[n]!;
+          if (v >= ISO) {
+            // Materiał z najbliższego węzła; gdy ten jest pusty (interpolacja przy krawędzi), z najgęstszego z 8 węzłów wokół
+            // próbki. Punkt pełny bez materiału (indeks 0) łamał każdy kod, który tłumaczy indeks na nazwę (np. kruszenie).
+            let m = this.materialAt(sx, sy, sz);
+            let gr: Grain = m !== 0 ? this.grainAt(sx, sy, sz) : 0;
+            if (m === 0) {
+              const bi = Math.floor(sx / c), bj = Math.floor(sy / c), bk = Math.floor(sz / c);
+              let best = -1;
+              for (let dk = 0; dk <= 1; dk++)
+                for (let dj = 0; dj <= 1; dj++)
+                  for (let di = 0; di <= 1; di++) {
+                    const mm = this.getMaterial(bi + di, bj + dj, bk + dk);
+                    const dd = this.get(bi + di, bj + dj, bk + dk);
+                    if (mm !== 0 && dd > best) {
+                      best = dd;
+                      m = mm;
+                      gr = this.inRange(bi + di, bj + dj, bk + dk) ? (this.grain[this.idx(bi + di, bj + dj, bk + dk)]! as Grain) : 0;
+                    }
+                  }
+            }
+            if (m !== 0) {
+              nm[o] = m;
+              ng[o] = gr;
+            } else if (nm[o] === 0) nd[o] = 0; // nie ma skąd wziąć materiału: punkt zostaje pusty
+          }
+          if (Math.abs(nd[o]! - this.density[n]!) > 1e-4) changed = true;
+        }
+    for (let k = k0; k <= k1; k++)
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const o = i - i0 + ni * (j - j0 + nj * (k - k0));
+          const n = this.idx(i, j, k);
+          this.density[n] = nd[o]!;
+          this.material[n] = nm[o]!;
+          this.grain[n] = ng[o]!;
+        }
+    return changed ? { i0, j0, k0, i1, j1, k1 } : null;
+  }
+
+  /**
+   * Dodaje materiał w kuli (wybrzuszenie), ale tylko po "tamtej" stronie płaszczyzny
+   * (punkt p, normalna n): punkty z (x−p)·n < −0,5 komórki są pomijane. Dzięki temu
+   * kula zakotwiczona we wnętrzu ściany nie wyrasta po jej przedniej stronie.
+   * Nowy materiał dostaje id `materialIdx` tylko w punktach, które wcześniej były puste.
+   */
+  addSphereBeyond(
+    cx: number, cy: number, cz: number, r: number,
+    px: number, py: number, pz: number,
+    nx: number, ny: number, nz: number,
+    materialIdx: number,
+  ): Bounds | null {
+    const c = this.cell;
+    const pad = 1;
+    const i0 = Math.max(0, Math.floor((cx - r) / c) - pad);
+    const j0 = Math.max(0, Math.floor((cy - r) / c) - pad);
+    const k0 = Math.max(0, Math.floor((cz - r) / c) - pad);
+    const i1 = Math.min(this.nx - 1, Math.ceil((cx + r) / c) + pad);
+    const j1 = Math.min(this.ny - 1, Math.ceil((cy + r) / c) + pad);
+    const k1 = Math.min(this.nz - 1, Math.ceil((cz + r) / c) + pad);
+    if (i0 > i1 || j0 > j1 || k0 > k1) return null;
+    let changed = false;
+    for (let k = k0; k <= k1; k++)
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const x = i * c;
+          const y = j * c;
+          const z = k * c;
+          if ((x - px) * nx + (y - py) * ny + (z - pz) * nz < -c * 0.5) continue;
+          const v = Math.min(1, Math.max(0, ISO + (r - Math.hypot(x - cx, y - cy, z - cz)) / c));
+          const n = this.idx(i, j, k);
+          const old = this.density[n]!;
+          if (v > old) {
+            this.density[n] = v;
+            if (old < ISO) this.material[n] = materialIdx;
+            changed = true;
+          }
+        }
+    return changed ? { i0, j0, k0, i1, j1, k1 } : null;
+  }
+
+  /**
+   * Pęknięcie bez ubytku materiału: węzły w odległości `r` od odcinka tracą spójność (gęstość tuż poniżej ISO), ale masa
+   * zostaje, a powierzchnia sąsiednich węzłów dochodzi do samej szczeliny (szczelina ma ułamek komórki, nie komórkę
+   * jak po wycięciu). Kawałki po obu stronach nie są połączone (spójność liczymy po węzłach ≥ ISO).
+   */
+  fractureTube(ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, cohesive = false, onlyMaterial = 0): Bounds | null {
+    const c = this.cell;
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len2 = dx * dx + dy * dy + dz * dz || 1;
+    const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - r) / c)), i1 = Math.min(this.nx - 1, Math.ceil((Math.max(ax, bx) + r) / c));
+    const j0 = Math.max(0, Math.floor((Math.min(ay, by) - r) / c)), j1 = Math.min(this.ny - 1, Math.ceil((Math.max(ay, by) + r) / c));
+    const k0 = Math.max(0, Math.floor((Math.min(az, bz) - r) / c)), k1 = Math.min(this.nz - 1, Math.ceil((Math.max(az, bz) + r) / c));
+    const cracked = ISO - 0.04;
+    let changed = false;
+    for (let k = k0; k <= k1; k++)
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const n = this.idx(i, j, k);
+          if (this.density[n]! < (cohesive ? ISO : cracked)) continue;
+          if (onlyMaterial > 0 && this.material[n] !== onlyMaterial) continue; // pęknięcie nie przechodzi do ramy ani sąsiedniej tafli
+          const x = i * c, y = j * c, z = k * c;
+          const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2));
+          if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) > r) continue;
+          if (!cohesive) this.density[n] = cracked;
+          if (!this.damage) this.damage = new Uint8Array(this.density.length);
+          this.damage[n] = 255;
+          changed = true;
+        }
+    return changed ? { i0: i0 - 1, j0: j0 - 1, k0: k0 - 1, i1: i1 + 1, j1: j1 + 1, k1: k1 + 1 } : null;
+  }
+
+  private carve(
+    x0: number,
+    y0: number,
+    z0: number,
+    x1: number,
+    y1: number,
+    z1: number,
+    r: number,
+    dist: (x: number, y: number, z: number) => number,
+  ): Bounds | null {
+    const c = this.cell;
+    const pad = 1;
+    const i0 = Math.max(0, Math.floor(x0 / c) - pad);
+    const j0 = Math.max(0, Math.floor(y0 / c) - pad);
+    const k0 = Math.max(0, Math.floor(z0 / c) - pad);
+    const i1 = Math.min(this.nx - 1, Math.ceil(x1 / c) + pad);
+    const j1 = Math.min(this.ny - 1, Math.ceil(y1 / c) + pad);
+    const k1 = Math.min(this.nz - 1, Math.ceil(z1 / c) + pad);
+    if (i0 > i1 || j0 > j1 || k0 > k1) return null;
+    let changed = false;
+    for (let k = k0; k <= k1; k++)
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const n = this.idx(i, j, k);
+          const old = this.density[n]!;
+          if (old === 0) continue;
+          const d = dist(i * c, j * c, k * c);
+          const v = Math.min(1, Math.max(0, ISO + (d - r) / c));
+          if (v < old) {
+            this.density[n] = v;
+            changed = true;
+          }
+        }
+    return changed ? { i0, j0, k0, i1, j1, k1 } : null;
+  }
+}

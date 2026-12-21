@@ -1,0 +1,223 @@
+import type { Material } from "./types";
+
+/**
+ * Materiał w okolicy zniszczenia ma mikropęknięcia: wytrzymałość na rozciąganie spada tym bardziej, im bardziej kruchy jest materiał
+ * (`brittleness`): beton/cegła (0,7–0,8) tracą ok. 60%, drewno (0,5) 40%, stal (0,1) niemal nic.
+ */
+export const DAMAGE_LOSS = 0.8;
+
+/**
+ * Wspólny model wytrzymałości przekroju: jedno miejsce, z którego korzystają WSZYSTKIE konstrukcje w świecie
+ * (przewężenie wiszącej ściany, deska na podporach, wspornik, zawias kawałka): ta sama formuła naprężenia
+ * i ta sama wytrzymałość materiału zależna od słojów. Czyste funkcje (SI), bez zależności od renderowania.
+ */
+
+/** Siły działające na przekrój: osiowa (dodatnia = rozciąganie), poprzeczna (ścinanie) i moment zginający. */
+export interface SectionLoad {
+  axial: number;
+  shear: number;
+  moment: number;
+}
+
+/**
+ * Naprężenie zastępcze (Pa) w przekroju o NETTO polu `area` i wysokości `depth` w płaszczyźnie zginania (hipoteza Hubera).
+ * Moduł przekroju Z = A·h/6 jest dokładny dla prostokąta (b·h²/6) i jest rozsądnym szacunkiem dla przekroju z pustkami
+ * (pustak: pole netto mniejsze od brutto, więc Z też).
+ */
+export function sectionStress(area: number, depth: number, load: SectionLoad): number {
+  if (area <= 0) return Infinity;
+  const z = (area * Math.max(depth, 1e-4)) / 6;
+  const sigma = Math.max(0, load.axial / area + Math.abs(load.moment) / z);
+  const tau = Math.abs(load.shear) / area;
+  return Math.sqrt(sigma * sigma + 3 * tau * tau);
+}
+
+/**
+ * Współczynnik wytrzymałości od słojów: rozciąganie w poprzek włókien (normalna prostopadła do słojów) łatwo
+ * rozdziela drewno, a wzdłuż włókien trzyma w pełni. `crossGrain` to udział wytrzymałości w poprzek włókien.
+ */
+export function grainFactor(grain: number, normal: { x: number; y: number; z: number }, crossGrain: number): number {
+  if (grain === 0 || crossGrain >= 1) return 1;
+  if (grain === 4) return (1 + crossGrain) / 2; // sklejka: włókna w obu kierunkach płaszczyzny
+  const along = Math.abs(grain === 1 ? normal.x : grain === 2 ? normal.y : normal.z);
+  return crossGrain + (1 - crossGrain) * along;
+}
+
+/**
+ * Wytrzymałość materiału (Pa) na rozciąganie/zginanie w przekroju o danej normalnej: `flexMPa` wzdłuż włókien,
+ * `crossFlexMPa` w poprzek (pośrednio według kąta normalnej do słojów; sklejka: średnia), a gdy materiał ich nie ma, `holdMPa`.
+ */
+export function sectionStrengthPa(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
+  const flex = m?.flexMPa ?? m?.holdMPa ?? 1;
+  const cross = m?.crossFlexMPa ?? flex;
+  if (grain === 0) return flex * 1e6;
+  if (grain === 4) return ((flex + cross) / 2) * 1e6;
+  const along = Math.abs(grain === 1 ? normal.x : grain === 2 ? normal.y : normal.z);
+  return (cross + (flex - cross) * along) * 1e6;
+}
+
+/** Wytrzymałość przekroju w strefie zniszczenia (pęknięcia po trafieniu): `sectionStrengthPa` pomniejszona o utratę od kruchości. */
+export function damagedStrengthPa(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa" | "brittleness"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
+  return sectionStrengthPa(m, grain, normal) * (1 - DAMAGE_LOSS * (m?.brittleness ?? 0.5));
+}
+
+/** W strefie zniszczenia ściskanie traci mniej niż rozciąganie (spękany beton nadal dobrze znosi nacisk): udział `brittleness`. */
+export const COMP_DAMAGE_LOSS = 0.5;
+/** Domyślne tarcie powierzchni pęknięcia, gdy materiał go nie podaje. */
+export const DEFAULT_FRICTION = 0.6;
+
+/**
+ * Uszkodzenie z pola (średnie w przekroju, 0..1; pęknięcia od wybuchu) obniża wytrzymałość: rozciąganie i zginanie niemal do zera
+ * (pęknięty materiał nie niesie rozciągania), ściskanie mniej (pęknięcia zamykają się pod naciskiem).
+ */
+export const FIELD_DAMAGE_TENSION_LOSS = 0.95;
+export const FIELD_DAMAGE_COMP_LOSS = 0.7;
+
+/** Wytrzymałość na ściskanie (Pa): wzdłuż włókien `compMPa`, w poprzek `crossCompMPa` (mieszanie wg kąta normalnej do słojów jak w `sectionStrengthPa`). */
+export function sectionCompStrengthPa(m: Pick<Material, "compMPa" | "crossCompMPa" | "flexMPa" | "holdMPa"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
+  const comp = m?.compMPa ?? (m?.flexMPa ?? m?.holdMPa ?? 1) * 5;
+  const cross = m?.crossCompMPa ?? comp;
+  if (grain === 0) return comp * 1e6;
+  if (grain === 4) return ((comp + cross) / 2) * 1e6;
+  const along = Math.abs(grain === 1 ? normal.x : grain === 2 ? normal.y : normal.z);
+  return (cross + (comp - cross) * along) * 1e6;
+}
+
+/** Wytrzymałość na ściskanie w strefie zniszczenia. */
+export function damagedCompStrengthPa(m: Pick<Material, "compMPa" | "crossCompMPa" | "flexMPa" | "holdMPa" | "brittleness"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
+  return sectionCompStrengthPa(m, grain, normal) * (1 - COMP_DAMAGE_LOSS * (m?.brittleness ?? 0.5));
+}
+
+/** Naprężenia w przekroju: zastępcze na rozciąganie (z ścinaniem pomniejszonym o tarcie), skrajne ściskanie, ścinanie netto. */
+export interface SectionStresses {
+  /** Zastępcze naprężenie rozciągające (Huber: rozciągane włókno + ścinanie netto). */
+  tension: number;
+  /** Naprężenie na ściskanym włóknie (N/A ściskające + M/Z). */
+  compression: number;
+  /** Ścinanie po odjęciu tarcia μ·σ_n (poślizg), Pa. */
+  shear: number;
+}
+
+/**
+ * Wspólny rozkład naprężeń w przekroju (SI). Siła osiowa N/A (dodatnia = rozciąganie) i zginanie M/Z dają włókno rozciągane
+ * σ_t = N/A + M/Z (ściskanie je zmniejsza, więc ściana staje się stabilna, gdy ciężar leży nad podstawą: mimośród e < h/6)
+ * oraz włókno ściskane σ_c = −N/A + M/Z. Ścinanie V/A pomniejsza tarcie powierzchni pękniętej μ·σ_n (σ_n = ściskanie średnie),
+ * więc kawałek na skośnym przekroju zsuwa się dopiero, gdy tg(kąta) przekroczy μ.
+ */
+export function sectionStresses(area: number, depth: number, load: SectionLoad, friction = DEFAULT_FRICTION): SectionStresses {
+  if (area <= 0) return { tension: Infinity, compression: Infinity, shear: Infinity };
+  const z = (area * Math.max(depth, 1e-4)) / 6;
+  const sn = load.axial / area;
+  const bend = Math.abs(load.moment) / z;
+  const sigT = Math.max(0, sn + bend);
+  const sigC = Math.max(0, -sn + bend);
+  const tau = Math.max(0, Math.abs(load.shear) / area - friction * Math.max(0, -sn));
+  return { tension: Math.sqrt(sigT * sigT + 3 * tau * tau), compression: sigC, shear: tau };
+}
+
+export type SectionFailure = "tension" | "crush" | "slide" | "buckle";
+
+/**
+ * Naprężenie krytyczne wyboczenia (Pa) pręta o smukłości λ = K·L/r (r = √(I/A)): Euler σ_e = π²·E/λ², a gdy σ_e przekracza połowę
+ * wytrzymałości na ściskanie `fcPa` (pręt krępy, wyboczenie niesprężyste), parabola Johnsona σ = fc·(1 − fc/(4·σ_e)). Ciągła w σ_e = fc/2,
+ * a dla λ → 0 daje `fcPa`. Jedno prawo dla słupa, ściany, deski i pręta; smukłość z geometrii kawałka, nie z progu.
+ */
+export function bucklingStressPa(youngPa: number, fcPa: number, slenderness: number): number {
+  if (!(slenderness > 0) || !(youngPa > 0)) return fcPa;
+  const sigE = (Math.PI * Math.PI * youngPa) / (slenderness * slenderness);
+  return sigE >= fcPa / 2 ? fcPa * (1 - fcPa / (4 * sigE)) : sigE;
+}
+
+export interface SectionCheck {
+  /** Największy z ilorazów naprężenie/wytrzymałość (> 1: przekrój zawodzi). */
+  ratio: number;
+  mode: SectionFailure;
+  /** Naprężenie i wytrzymałość (Pa) rozstrzygającego kryterium. */
+  sigma: number;
+  strength: number;
+  stresses: SectionStresses;
+}
+
+/**
+ * Sprawdzenie przekroju w strefie zniszczenia: rozciąganie (zginanie + ścinanie), zgniatanie i poślizg to ta sama funkcja dla
+ * ścian, słupów, wsporników i zawiasów kawałków. `mode` mówi, które kryterium przesądziło (do diagnostyki i skutków).
+ * `compStrengthPa` (opcjonalnie): wytrzymałość na ściskanie przekroju złożonego, gdy materiał dominujący ją zaniża.
+ */
+export function sectionCheck(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa" | "brittleness" | "compMPa" | "crossCompMPa" | "friction"> | undefined, grain: number, normal: { x: number; y: number; z: number }, area: number, depth: number, load: SectionLoad, compStrengthPa?: number, damage = 0, tensStrengthPa?: number, bucklePa?: number): SectionCheck {
+  const st = sectionStresses(area, depth, load, m?.friction ?? DEFAULT_FRICTION);
+  const dmg = Math.min(1, Math.max(0, damage));
+  // `tensStrengthPa` (przekrój złożony, np. żelbet) już zawiera uszkodzenie liczone per materiał (`compositeTensionPa`).
+  const ft = tensStrengthPa ?? damagedStrengthPa(m, grain, normal) * (1 - FIELD_DAMAGE_TENSION_LOSS * dmg);
+  // Przekrój złożony (ściana szkieletowa: słupki, wełna, płyty) niesie ściskanie elementami równolegle: wytrzymałość ważona udziałem.
+  const fc = (compStrengthPa ?? damagedCompStrengthPa(m, grain, normal)) * (1 - FIELD_DAMAGE_COMP_LOSS * dmg);
+  const rT = st.tension / ft;
+  const rC = st.compression / fc;
+  // Wyboczenie: ściskanie osiowe N/A względem naprężenia krytycznego (zależnego od smukłości), plus zginanie M/Z względem fc (zależność liniowa).
+  // Dotyczy tylko ściskania osiowego: bez N (czyste zginanie, wspornik) wyboczenia nie ma.
+  const sn = load.axial / Math.max(area, 1e-12);
+  if (bucklePa !== undefined && sn < 0) {
+    const bend = Math.abs(load.moment) / ((area * Math.max(depth, 1e-4)) / 6);
+    const crit = bucklePa * (1 - FIELD_DAMAGE_COMP_LOSS * dmg); // `bucklePa` liczone z wytrzymałości bez uszkodzeń pola
+    const rB = -sn / crit + bend / fc;
+    if (rB > rC && rB > rT) {
+      // Wyboczenie sprężyste (Euler) to osobny tryb; krępy pręt (Johnson, σ_cr ≥ fc/2) zawodzi zgniataniem materiału.
+      const elastic = bucklePa < 0.5 * (compStrengthPa ?? damagedCompStrengthPa(m, grain, normal));
+      return { ratio: rB, mode: elastic ? "buckle" : "crush", sigma: -sn + bend, strength: elastic ? crit : fc, stresses: st };
+    }
+  }
+  if (rC > rT) return { ratio: rC, mode: "crush", sigma: st.compression, strength: fc, stresses: st };
+  // Rozciąganie przesądza „poślizg”, gdy ścinanie netto jest większą częścią naprężenia zastępczego niż zginanie.
+  const slide = 3 * st.shear * st.shear > st.tension * st.tension * 0.5;
+  return { ratio: rT, mode: slide ? "slide" : "tension", sigma: st.tension, strength: ft, stresses: st };
+}
+
+/** Materiał plastyczny (stal, tworzywa) nie ma mikropęknięć od wybuchu tak jak kruchy beton: uszkodzenie pola obniża jego rozciąganie proporcjonalnie do kruchości. */
+export const DUCTILE_BRITTLENESS = 0.3;
+
+/** Udział materiału w przekroju złożonym: `weight` = liczba węzłów, `m` = materiał (E z `joint.youngGPa`). */
+export interface SectionPart {
+  m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa" | "brittleness" | "joint"> | undefined;
+  weight: number;
+}
+
+/**
+ * Wytrzymałość na rozciąganie/zginanie przekroju ZŁOŻONEGO (Pa): elementy dzielą obciążenie proporcjonalnie do sztywności E·A (przekrój
+ * sprowadzony do jednego materiału), więc stal w betonie (E 200 vs 30 GPa) niesie wielokrotnie więcej rozciągania niż sam beton, a wełna
+ * w ścianie szkieletowej nic nie wnosi (E ≈ 0,01 GPa). Uszkodzenie z pola (`damage` 0..1) obniża każdy materiał osobno: kruchy pęka,
+ * plastyczny prawie nie. Dla jednego materiału wynik = `damagedStrengthPa · (1 − strata·uszkodzenie)`. `intact`: przekrój w zdrowym materiale
+ * (wnętrze elementu, nie okolica pęknięcia): bez założonej utraty strefy zniszczenia, tylko uszkodzenie z pola.
+ */
+export function compositeTensionPa(parts: SectionPart[], grain: number, normal: { x: number; y: number; z: number }, damage = 0, intact = false): number {
+  const dmg = Math.min(1, Math.max(0, damage));
+  let num = 0, den = 0;
+  for (const { m, weight } of parts) {
+    if (weight <= 0) continue;
+    const E = Math.max(1e-3, m?.joint?.youngGPa ?? 10);
+    const duct = Math.min(1, (m?.brittleness ?? 0.5) / DUCTILE_BRITTLENESS);
+    num += E * weight * (intact ? sectionStrengthPa(m, grain, normal) : damagedStrengthPa(m, grain, normal)) * (1 - FIELD_DAMAGE_TENSION_LOSS * dmg * duct);
+    den += E * weight;
+  }
+  return den > 0 ? num / den : 0;
+}
+
+/** Brak danych o wytrzymałości doraźnej: stosunek do granicy plastyczności. */
+export const DEFAULT_ULTIMATE_RATIO = 1.3;
+/** Współczynnik kształtu przekroju prostokątnego: M_p = 1,5 · M_y (cały przekrój płynie, nie tylko włókno skrajne). */
+export const RECT_SHAPE_FACTOR = 1.5;
+
+/**
+ * Wykorzystanie nośności plastycznej przekroju prostokątnego (materiał ciągliwy, bez umocnienia): M/M_p + (N/N_y)² ≤ 1,
+ * M_p = 1,5·f_y·Z, Z = A·h/6. Powyżej 1 tworzy się przegub plastyczny: przekrój obraca się, nie niosąc więcej (kawałek zwisa i zgina się),
+ * a pęka dopiero przy wytrzymałości doraźnej (`ductileRupture`) albo po dużym kącie (`maxBendRad`).
+ */
+export function plasticRatio(area: number, depth: number, axial: number, moment: number, yieldPa: number): number {
+  if (!(area > 0) || !(yieldPa > 0)) return 0;
+  const z = area * depth / 6;
+  const n = Math.abs(axial) / (area * yieldPa);
+  return Math.abs(moment) / (RECT_SHAPE_FACTOR * yieldPa * z) + n * n;
+}
+
+/** Zerwanie ciągliwego przekroju: rozciąganie osiowe ponad wytrzymałość doraźną (zginanie samo nie zrywa, tylko obraca przegub). */
+export function ductileRupture(area: number, axial: number, ultimatePa: number): number {
+  return area > 0 && axial > 0 && ultimatePa > 0 ? axial / (area * ultimatePa) : 0;
+}
