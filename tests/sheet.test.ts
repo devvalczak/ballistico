@@ -164,3 +164,28 @@ describe("blacha w edytorze: prefab (RLE) zachowuje grubość", () => {
     expect(hit!.thickness * 1000).toBeLessThan(2.3);
   });
 });
+
+describe("warp: cienka warstwa nie rozmywa się przy przesunięciu o ułamek komórki", () => {
+  const countSolid = (f: DensityField): number => { let n = 0; for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) n++; return n; };
+  for (const shift of [0.3, 0.6, 1.4]) {
+    it(`blacha 4 mm, przesunięcie ${shift} komórki: liczba węzłów powierzchni zachowana, grubość z promienia nadal 4 mm`, () => {
+      const f = new DensityField(40, 20, 40, C);
+      f.fillSheet(2, 8, 2, 38, 9, 38, 0.004, "steel");
+      const before = countSolid(f);
+      f.warp(20 * C, 8 * C, 20 * C, 0.3, 0, shift * C, 0);
+      expect(countSolid(f)).toBeGreaterThanOrEqual(before - 2);
+      const hit = new FieldWorld(f).raycast(v3(10 * C, 0.05, 10 * C), v3(0, 1, 0), 2) ?? new FieldWorld(f).raycast(v3(30 * C, 0.05, 30 * C), v3(0, 1, 0), 2);
+      expect(hit).not.toBeNull();
+      expect(hit!.thickness * 1000).toBeGreaterThan(3);
+      expect(hit!.thickness * 1000).toBeLessThan(5);
+    });
+  }
+  it("gruba bryła (3 komórki) nadal przesuwa się gładko (gęstość pośrednia na powierzchni)", () => {
+    const f = new DensityField(40, 20, 40, C);
+    f.fillBox(2, 6, 2, 38, 9, 38, "steel");
+    f.warp(20 * C, 7 * C, 20 * C, 0.3, 0, 0.4 * C, 0);
+    let frac = 0;
+    for (let j = 5; j < 12; j++) { const d = f.density[f.idx(20, j, 20)]!; if (d > 0.05 && d < 0.95) frac++; }
+    expect(frac).toBeGreaterThan(0);
+  });
+});

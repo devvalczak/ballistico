@@ -402,6 +402,26 @@ export class DensityField {
           const sx = x - ux * w;
           const sy = y - uy * w;
           const sz = z - uz * w;
+          // Warstwa cieńsza niż 2 węzły (w kierunku przesunięcia) nie ma jak przesunąć się o ułamek komórki: ponowne próbkowanie trójliniowe rozlałoby jej gęstość
+          // na dwa węzły poniżej ISO (dziura). Taka warstwa przesuwa się o całkowitą liczbę komórek (kopia węzła ze źródła), a grubsze bryły gładko, jak dotąd.
+          const ax = Math.abs(ux) >= Math.abs(uy) && Math.abs(ux) >= Math.abs(uz) ? 0 : Math.abs(uy) >= Math.abs(uz) ? 1 : 2;
+          const ri = Math.round(sx / c), rj = Math.round(sy / c), rk = Math.round(sz / c);
+          let run = 1;
+          for (const dir of [-1, 1]) for (let q = 1; q <= 3; q++) {
+            const gi = ri + (ax === 0 ? dir * q : 0), gj = rj + (ax === 1 ? dir * q : 0), gk = rk + (ax === 2 ? dir * q : 0);
+            if (this.get(gi, gj, gk) < ISO) break;
+            run++;
+          }
+          if (this.get(ri, rj, rk) >= ISO && run <= 2) {
+            const qi = i - Math.round((ux * w) / c), qj = j - Math.round((uy * w) / c), qk = k - Math.round((uz * w) / c);
+            const inside = this.inRange(qi, qj, qk);
+            nd[o] = inside ? this.density[this.idx(qi, qj, qk)]! : 0;
+            nm[o] = inside ? this.material[this.idx(qi, qj, qk)]! : this.material[n]!;
+            ng[o] = inside ? this.grain.get(this.idx(qi, qj, qk)) : this.grain.get(n);
+            if (nd[o]! < ISO && nd[o] !== 0) nm[o] = this.material[n]!;
+            if (Math.abs(nd[o]! - this.density[n]!) > 1e-4) changed = true;
+            continue;
+          }
           const v = this.sample(sx, sy, sz);
           nd[o] = v;
           nm[o] = this.material[n]!;
