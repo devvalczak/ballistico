@@ -10,8 +10,6 @@ import { SPALL_FACTOR } from "./collision";
 
 /** Ułamek energii głowicy przekazany otoczeniu jako udar (reszta: ciepło, światło, rozchodzenie w powietrzu). */
 export const BLAST_COUPLING = 0.7;
-/** Ułamek energii fali padającej na ciało, który zamienia się w jego energię kinetyczną (ciało jest „przezroczyste”, większość przepływa). */
-export const BODY_COUPLING = 0.05;
 /** Prędkość dźwięku w powietrzu (m/s): fala wybuchu niesie pęd = energia/c. */
 export const AIR_SOUND_SPEED = 343;
 export const BLAST_RAYS = 1500;
@@ -66,16 +64,42 @@ export function blastIncidentEnergy(blastEnergyJ: number, r: number, area: numbe
   return BLAST_COUPLING * blastEnergyJ * 0.5 * (1 - d / Math.hypot(d, R));
 }
 
-/** Prędkość (m/s), jaką fala nadaje swobodnemu ciału o masie `mass` i przekroju `area` na odległości r. */
+/**
+ * Impuls fali padającej (Pa·s) w odległości r: całka profilu Friedlandera (b = 1) z `airOverpressurePa` i `airPositiveDurationS`,
+ * i_s = P_s·t_d·∫₀¹(1−x)e^(−x)dx = P_s·t_d/e (AF15). Sprawdzenie: 1 kg TNT naziemnie, Z = 1 m/kg^(1/3): ok. 190 kPa·ms.
+ */
+export function blastIncidentImpulse(blastEnergyJ: number, r: number): number {
+  return (airOverpressurePa(blastEnergyJ, r) * airPositiveDurationS(blastEnergyJ, r)) / Math.E;
+}
+
+/** Prędkość frontu fali (m/s) przy nadciśnieniu P_s (Rankine–Hugoniot, γ = 1,4): U = c₀·√(1 + 6P_s/(7p₀)). */
+export const shockSpeedMs = (ps: number): number => AIR_SOUND_SPEED * Math.sqrt(1 + (6 * Math.max(0, ps)) / (7 * 101325));
+/** Prędkość gazu za frontem (m/s): u = 5P_s/(7p₀)·c₀/√(1 + 6P_s/(7p₀)). Ciało niesione falą nie przekroczy tej prędkości. */
+export const shockParticleSpeedMs = (ps: number): number => ((5 * Math.max(0, ps)) / (7 * 101325)) * AIR_SOUND_SPEED / Math.sqrt(1 + (6 * Math.max(0, ps)) / (7 * 101325));
+/** Szczytowe ciśnienie dynamiczne (Pa): q = 5P_s²/(2(P_s + 7p₀)). */
+export const dynamicPressurePa = (ps: number): number => (5 * ps * ps) / (2 * (ps + 7 * 101325));
+/** ∫₀¹(1−x)²e^(−2x)dx: kształt impulsu ciśnienia dynamicznego (zanika szybciej niż nadciśnienie). */
+const DYNAMIC_IMPULSE_SHAPE = 0.1903;
+
+/**
+ * Pęd (N·s), jaki fala nadaje swobodnemu ciału o przekroju `area` (m², widzianym od ładunku) w odległości r (AF15, zamiast E/c i 5% energii):
+ * nadwyżka odbita na przedniej ścianie (R − 1)·P_s działa do oczyszczenia t_c = 3S/U (S = połowa boku przekroju; UFC 3-340-02),
+ * tył i boki dostają ciśnienie padające, więc netto zostaje (R − 1)·P_s·min(t_c, t_d)/2 plus opór C_d·i_q (C_d = 1).
+ * Pole: kąt bryłowy tarczy Ω·r² (szeroka ściana blisko ładunku nie dostaje i·A, bo jej brzegi leżą dalej).
+ */
+export function blastBodyImpulse(blastEnergyJ: number, r: number, area: number): number {
+  const d = Math.max(r, 1e-3);
+  const ps = airOverpressurePa(blastEnergyJ, d), td = airPositiveDurationS(blastEnergyJ, d);
+  const R = Math.sqrt(area / Math.PI);
+  const aEff = 2 * Math.PI * (1 - d / Math.hypot(d, R)) * d * d;
+  const tc = (3 * 0.5 * Math.sqrt(area)) / shockSpeedMs(ps);
+  const perArea = ((reflectionFactor(ps) - 1) * ps * Math.min(tc, td)) / 2 + dynamicPressurePa(ps) * td * DYNAMIC_IMPULSE_SHAPE;
+  return perArea * aEff;
+}
+
+/** Prędkość (m/s), jaką fala nadaje swobodnemu ciału o masie `mass` i przekroju `area` na odległości r: pęd / masa, najwyżej prędkość gazu za frontem. */
 export function blastBodyVelocity(blastEnergyJ: number, r: number, area: number, mass: number): number {
-  const Einc = blastIncidentEnergy(blastEnergyJ, r, area);
-  const m = Math.max(mass, 1e-6);
-  // Energia: lekkie ciało porusza się razem z falą, ale bierze tylko ułamek jej energii.
-  const byEnergy = Math.sqrt((2 * BODY_COUPLING * Einc) / m);
-  // Pęd: fala o energii E niesie pęd E/c. Ciężka płyta, która ledwo drgnie, dostaje z fali tylko ten pęd (Ek = p²/2m jest mała),
-  // więc 700 kg nie dostaje prędkości 7 g.
-  const byMomentum = Einc / (AIR_SOUND_SPEED * m);
-  return Math.min(byEnergy, byMomentum);
+  return Math.min(blastBodyImpulse(blastEnergyJ, r, area) / Math.max(mass, 1e-6), shockParticleSpeedMs(airOverpressurePa(blastEnergyJ, Math.max(r, 1e-3))));
 }
 
 /** Promień (m), na którym pojedynczy promień o energii e₀ wyczerpuje się w jednorodnym materiale (półnieskończony ośrodek, krok → 0). */

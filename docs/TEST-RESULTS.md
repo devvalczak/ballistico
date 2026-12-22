@@ -325,3 +325,14 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Odrzut M16 (m_b·v₀ + m_c·1433 m/s) | ok. 4 ft·lbf ≈ 5,4 J | 5,5 J, 1,8 m/s | OK |
 | Odrzut śrutu 00 (9 kulek) | ≈ loftka | 4,83 m/s = loftka | OK (wcześniej 9× za słaby) |
 | L15: ostrzeżenie „próg powalenia to mechanika gry” | — | w panelu | OK |
+
+## AF15: pęd ciał od fali z impulsu, 2026-12-22
+
+| Punkt | Oczekiwane | Wynik | Status |
+|---|---|---|---|
+| i_s przy Z = 1 (1 kg TNT naziemnie) | 150–250 kPa·ms | 193 | OK |
+| Płyta 720 kg z 0,5 m (1,5 MJ) | < 4 m/s, ≤ R·i_s·A/m | 0,06 m/s | OK |
+| Odłamek 50 g z 0,5 m | > 30 m/s, ≤ u | ok. 150 m/s | OK |
+| Gra (Chrome) e2e L12 fala na panel | pęka z 8 m, stoi z 18 m | 1 / 0 | OK |
+| Gra (Chrome) e2e L11 krater (osobno) | krater = blastField | 7063 cm³ | OK (po L12 w tym samym przebiegu 0 cm³: zależność od kolejności, jak wcześniej) |
+| `tools/aftermathsim.ts` | brak ekstremów | brak | OK |

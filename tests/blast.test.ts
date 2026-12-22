@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { AIR_SOUND_SPEED, AMMO, BLAST_COUPLING, blastIncidentEnergy, WEAPONS, blastBodyVelocity, blastFluence, blastReach, blastStepCost, getWarhead, jetAmmo, materialMap } from "../src/core";
+import { AIR_SOUND_SPEED, AMMO, BLAST_COUPLING, blastIncidentEnergy, WEAPONS, blastBodyVelocity, blastBodyImpulse, blastIncidentImpulse, shockParticleSpeedMs, TNT_J_PER_KG, SURFACE_BURST_FACTOR, blastFluence, blastReach, blastStepCost, getWarhead, jetAmmo, materialMap } from "../src/core";
 import { FragmentSystem } from "../src/render/fragments";
 import { BlastJob, blastField, blastTransmission } from "../src/world/blast";
 import { fragmentFromField } from "../src/world/detach";
@@ -40,8 +40,8 @@ describe("wybuch: wzory", () => {
   it("ciężka płyta dostaje z fali pęd, a nie prędkość lekkiego odłamka (700 kg ≠ 700 g)", () => {
     const heavy = blastBodyVelocity(E, 0.5, 0.75, 720);
     expect(heavy).toBeLessThan(4);
-    // Nie więcej niż pęd fali F/c na przekroju podzielony przez masę.
-    expect(heavy).toBeLessThanOrEqual(blastIncidentEnergy(E, 0.5, 0.75) / (AIR_SOUND_SPEED * 720) + 1e-9);
+    // AF15: pęd = impuls netto na przekroju, nie więcej niż pełny impuls odbity R·i_s·A.
+    expect(heavy * 720).toBeLessThanOrEqual(reflectionFactor(airOverpressurePa(E, 0.5)) * blastIncidentImpulse(E, 0.5) * 0.75 + 1e-9);
     // Lekki odłamek nadal leci szybko (ogranicza go energia).
     expect(blastBodyVelocity(E, 0.5, 0.01, 0.05)).toBeGreaterThan(30);
   });
@@ -324,5 +324,14 @@ describe("fala w powietrzu", () => {
     expect(plateBeta(1, 2)).toBeCloseTo(0.6102, 4);
     expect(plateBeta(100, 1)).toBeGreaterThan(0.745);
     expect(plateFailurePa(40e6, 0.006, 0.7, plateBeta(0.7, 0.7)) / plateFailurePa(40e6, 0.006, 0.7)).toBeCloseTo(0.5 / 0.2874, 3);
+  });
+  it("AF15: impuls padający i_s = P_s·t_d/e, ok. 190 kPa·ms przy Z = 1 m/kg^(1/3) (1 kg TNT naziemnie); ciało nie szybsze niż gaz za frontem", () => {
+    const e1 = TNT_J_PER_KG / SURFACE_BURST_FACTOR; // W_naziemny = 1 kg
+    expect(blastIncidentImpulse(e1, 1)).toBeGreaterThan(150); // Pa·s = kPa·ms
+    expect(blastIncidentImpulse(e1, 1)).toBeLessThan(250);
+    // Odłamek 50 g blisko ładunku: ograniczony prędkością gazu u za frontem.
+    expect(blastBodyVelocity(E, 0.5, 0.01, 0.05)).toBeLessThanOrEqual(shockParticleSpeedMs(airOverpressurePa(E, 0.5)) + 1e-9);
+    // Pęd rośnie z impulsem: dwa razy dalej mniej niż połowa (i_s maleje szybciej niż 1/r w polu bliskim).
+    expect(blastBodyImpulse(E, 4, 0.05)).toBeLessThan(0.5 * blastBodyImpulse(E, 2, 0.05));
   });
 });

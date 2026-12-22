@@ -97,7 +97,7 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
   Zrobione 2026-12-22: `reflectionFactor`/`reflectedPressurePa` w `core/blast.ts`, używane przez szyby, panele i L12 (test w `blast.test.ts`). Test dachu w `connection.test.ts` przestawiony z 30 na 34 kg (patrz AF14).
 - [x] AF14. β(a/b) płyty według Roarka zamiast stałego 0,5 (panele kwadratowe pękają dziś przy ok. 1,7× za niskim ciśnieniu).
   Zrobione 2026-12-22: `plateBeta(a, b)` (Roark tab. 11.4, 1a) w szybach, panelach i L12. Ściana betonowa 40 cm 2,4×2,5 m pęka przy 272 kPa zamiast 167 kPa.
-- [ ] AF15. Pęd ciał od fali z impulsu i_s(Z) (Kinney–Graham / Kingery–Bulmash) zamiast E/c i 5% energii (`blastBodyVelocity`).
+- [x] AF15. Pęd ciał od fali z impulsu i_s(Z) (Kinney–Graham / Kingery–Bulmash) zamiast E/c i 5% energii (`blastBodyVelocity`). Zrobione 2026-12-22: `blastBodyImpulse` (i_s = P_s·t_d/e, odbicie do oczyszczenia t_c = 3S/U, opór, limit prędkością gazu u). Otwarte: stałe impulsu K–G nie potwierdzone w źródle (impuls z P_s i t_d, t_d ±30%), porównanie z tablicą Kingery–Bulmash do zrobienia, gdy będzie jej kopia.
 - [x] AF16. Energia PG-7: ok. 4 MJ (730 g OKFOL), `airBlastFraction` ok. 0,8 (dziś fala ok. 0,18 kg TNT, 3–5× za mało).
   Zrobione 2026-12-22: 4 MJ, 0,8. Testy mechanizmu krateru (`blast.test.ts`, `damage.test.ts`) mają teraz stały ładunek próbny 1,5 MJ zamiast energii PG-7. Front wybuchu PG-7 przy ścianie: 93 klatki zamiast 35 (koszt klatki bez zmian).
 - [ ] AF17. **Krater: kalibracja absolutna i skalowanie.** Przy 16× większym ładunku objętość rośnie: grunt ×6, beton ×62 (teoria ×16). Dane: kraterowanie w gruncie, UFC 3-340-02 (odprysk i wyrwa płyt). Zastępuje dawne „Kalibracja kraterów do realnych rozmiarów” i pkt 8 listy rozjazdów poziomów.

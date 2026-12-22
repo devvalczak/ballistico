@@ -62,7 +62,7 @@
 | Głowica: krater, strumień kumulacyjny, wybuch przyrostowy | `core/blast.ts`, `world/blast.ts` | `blast`, `warheads` | RPG-7, `tools/blast.ts` | ✅ |
 | Fala w powietrzu: szyby, osłanianie | `world/airblast.ts` | `airblast` | stoisko OKNO | ✅ (pęknięta tafla nie pęka ponownie, D7) |
 | Fala na panele ścian, stropów, dachów | `world/airload.ts` | `airload` | `tools/airpanels.ts` | 🟡 |
-| Pęd od fali dla lekkich ciał | `core/blast.ts` (`blastBodyVelocity`) | `blast` | WYBUCHY | ✅ |
+| Pęd od fali z impulsu i_s (Friedlander, odbicie do oczyszczenia, opór; AF15) | `core/blast.ts` (`blastBodyImpulse`, `blastBodyVelocity`) | `blast` (AF15) | WYBUCHY | ✅ |
 
 ## 5. Ogień
 | Funkcja | Kod | Testy | W grze / narzędzie | Status |
