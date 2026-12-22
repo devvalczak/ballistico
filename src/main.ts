@@ -188,15 +188,17 @@ const inWorld = (p: THREE.Vector3) => {
 const solidAt = (p: THREE.Vector3) => field.sample(p.x, p.y, p.z) >= ISO;
 const projectiles = new ProjectileSystem(scene, inWorld, solidAt);
 const debris = new DebrisSystem(scene, solidAt);
-// Oderwane fragmenty: po uspokojeniu wtapiają się w pole jako gruz, więc chunki wokół trzeba przemeshować.
+// Oderwane fragmenty: po uspokojeniu zasypiają jako ciała (bez wtapiania w pole); udar kruszy teren, więc chunki wokół trzeba przemeshować.
 const fragments = new FragmentSystem(scene, terrainMaterial, () => field, (b) => chunks.markBounds(b));
+fragments.viewer = camera.position; // limit ciał: najpierw znikają drobne uśpione kawałki daleko od gracza
+fragments.stepBudgetMs = 6; // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
 projectiles.bodyGroup = (id) => fragments.groupOf(id);
 fragments.onReleaseAttached = (o) => projectiles.release(o);
 const explosions = new ExplosionSystem(scene);
 const dust = new DustSystem(scene, solidAt);
-// Kawałek, który nie ma gdzie się bezpiecznie wtopić (za dużo ciał w locie), rozsypuje się w pył zamiast zawisnąć w świecie.
+// Przy limicie wszystkich ciał drobny uśpiony kawałek daleko od gracza rozsypuje się w pył (ciała w ruchu nie znikają).
 fragments.onDissolve = (at, mass, mi) => {
   const m = matByIdx(mi);
   const volume = mass / (m?.densityKgM3 ?? 2000);
@@ -977,7 +979,7 @@ function dropImpactPieces(): void {
 dropImpactPieces();
 
 // Stoisko GRUZ (N): cegły lecą łukiem wzdłuż linii strzału (rozrzut prędkości), żeby strzelać do nich w locie; po upadku zachowują się
-// jak każde inne ciało (leżą, wtapiają się podparte od dołu).
+// jak każde inne ciało (leżą, w spoczynku zasypiają).
 function throwBricks(): void {
   const o = GRUZ_LAUNCH();
   for (let i = 0; i < 6; i++) {
@@ -1035,8 +1037,8 @@ function targetStatusLine(): string {
   return `cele: powalone ${down}/${rep.length}  ${parts.join("  ")}${last ? "  ostatnie: " + last : ""}`;
 }
 
-// Stoisko STOS (P): 40 cegieł sypie się partiami z 2 m na jedno miejsce; ciała ponad limit są wtapiane/rozsypywane, a koszt solvera
-// widać w HUD (`solver`). Cegły spadają na siebie, więc tworzy się usypisko (wtapiane od dołu, gdy leżą stabilnie).
+// Stoisko STOS (P): 40 cegieł sypie się partiami z 2 m na jedno miejsce; koszt solvera widać w HUD (`solver`, ciała w ruchu).
+// Cegły spadają na siebie, więc tworzy się usypisko uśpionych ciał (bez wtapiania).
 const PILE_BRICKS = 40;
 let pileLeft = 0;
 let pileNext = 0;
@@ -1102,7 +1104,7 @@ spawnBeamStand();
 // Trafienie w oderwany kawałek: zniszczenia w jego polu, nowa siatka i pęd od pocisku.
 function hitFragment(e: Parameters<typeof fragments.localEvent>[0], ammo: Ammo): void {
   const local = fragments.localEvent(e);
-  if (!local) return; // kawałek zdążył się wtopić w teren
+  if (!local) return; // kawałek zdążył zniknąć (pył przy limicie ciał)
   if (applyImpact(local.field, local.event, materials) && !fragments.split(local.id, materials)) fragments.remesh(local.id);
   // Pęd przekazany kawałkowi: pęd wlotowy pocisku minus wylotowy (zatrzymany oddaje cały, przebijający część).
   const ip = projectileImpulse(ammo.massKg, e.result.energyDeposited, e.dir, e.result.velAfter);
@@ -1625,7 +1627,7 @@ function updateHud(): void {
     `amunicja [${ammoIdx + 1}/${AMMO.length}] ${ammo.name}  (${ammo.muzzleVelocityMs} m/s, ${(ammo.massKg * 1000).toFixed(1)} g)\n` +
     `magazynek ${magazines.get(currentWeapon().id)}/${currentWeapon().magazine}${reloadLeft > 0 ? `  PRZEŁADOWANIE ${reloadLeft.toFixed(1)} s` : ""}   [V] przeładuj\n` +
     `${targetStatusLine()}\n` +
-    `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count}\n` +
+    `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count} (w ruchu ${fragments.activeCount}${fragments.slowdown > 0.02 ? `, spowolnienie ${(fragments.slowdown * 100).toFixed(0)}%` : ""})\n` +
     `lot pocisku: ${VIS_SPEEDS[visIdx]} m/s${visIdx === 0 ? " (slow-mo)" : ""}   w locie ${projectiles.active}, w ścianach ${projectiles.restingCount}, odłamków ${debris.count}, pyłu ${dust.count}, oderwanych ${fragments.count} (szukanie ${lastDetachMs.toFixed(1)} ms)\n` +
     `strzały ${shots}   symulacja ${lastSim.toFixed(1)} ms   przebudowa ${lastRebuild.chunks} chunków / ${lastRebuild.ms.toFixed(1)} ms\n` +
     `ostatni: ${lastShot}`;
@@ -1712,6 +1714,21 @@ const e2eApi: E2EApi = {
   tempAt: (x, y, z) => fire.temperature(field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))),
   materialAt: (x, y, z) => { const m = field.material[field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))]!; return m ? materialIdFromIndex(m) : "air"; },
   clearFire() { fire.extinguish(); field.heat?.clear(); },
+  dropBrick(x, z) {
+    const c = field.cell, i = Math.round(x / c), k = Math.round(z / c);
+    let top = 0;
+    for (let j = field.ny - 1; j >= 0; j--) if (field.density[field.idx(i, j, k)]! >= ISO) { top = (j + 0.5) * c; break; }
+    const frag = fragmentFromField(buildBrickBody(), materials);
+    const cl = frag.comLocal;
+    frag.origin = { x: x - cl.x, y: top + 0.01 - 1.5 * c, z: z - cl.z }; // spód bryły leży 1,5 komórki nad początkiem pola cegły
+    fragments.add(frag);
+    const info = fragments.debugInfo().at(-1)!;
+    return { id: info.id, y: info.com.y, massKg: frag.mass };
+  },
+  body(id) {
+    const d = fragments.debugInfo().find((x) => x.id === id);
+    return d ? { x: d.com.x, y: d.com.y, z: d.com.z, asleep: d.asleep } : null;
+  },
   async level(levelId, sceneId, params) {
     const l = LEVELS.find((x) => x.id === levelId)!;
     const ev = l.evaluate(sceneId, params);
@@ -1754,7 +1771,7 @@ const e2eApi: E2EApi = {
   /** Diagnostyka: ostatnie okruszki dziennika gry. */
   notes: (count = 20) => recentNotes(count),
   /** Diagnostyka: ciała sztywne (rodzaj, masa, spoczynek, zakres wysokości, zgięcie). */
-  bodies: () => fragments.debugInfo().map((b) => `${b.kind} m=${b.mass.toFixed(0)} asleep=${b.asleep} y=${b.min.y.toFixed(2)}..${b.max.y.toFixed(2)} bend=${b.bend.toFixed(3)} ratio=${b.ratio.toFixed(2)}`),
+  bodies: () => fragments.debugInfo().map((b) => `${b.kind} m=${b.mass.toFixed(0)} asleep=${b.asleep} at=(${b.com.x.toFixed(2)}, ${b.com.z.toFixed(2)}) y=${b.min.y.toFixed(2)}..${b.max.y.toFixed(2)} bend=${b.bend.toFixed(3)} ratio=${b.ratio.toFixed(2)}`),
   /** Diagnostyka: bieżący układ ognia (pomiar czasu plastrów w konsoli). */
   fire: () => fire,
   /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */

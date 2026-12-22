@@ -40,6 +40,10 @@ export interface E2EApi {
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
   level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** objętość materiału usuniętego z pola od startu poziomu (cm³): krater, panel, który wyleciał */ lostCm3: number; /** ostatnie okruszki dziennika gry (np. „pęka N” paneli) */ notes: string[]; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
+  /** Luźna cegła (25×7,5×12,5 cm) jako ciało swobodne położona na powierzchni w (x, z); zwraca id ciała, wysokość środka masy i masę. */
+  dropBrick(x: number, z: number): { id: number; y: number; massKg: number };
+  /** Stan ciała: położenie środka masy, uśpienie (null = ciało zniknęło). */
+  body(id: number): { x: number; y: number; z: number; asleep: boolean } | null;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
   ignite(x: number, y: number, z: number, radius: number): void;
@@ -81,6 +85,28 @@ function penetration(id: string, source: string, ammoId: string, mat: string, x:
 }
 
 export const SCENARIOS: E2EScenario[] = [
+  {
+    // D1–D3 (docs/DEBRIS-ANALYSIS.md): luźna cegła jest ciałem (nie wtopioną częścią podłogi), więc trafienie ją przesuwa; drogę hamowania daje tarcie Coulomba.
+    id: "luźna cegła: 9 mm przesuwa ją o s = v²/(2μg)",
+    source: "zasada pędu (pocisk zatrzymany: v = m_p·v_p/M) i tarcie Coulomba μ = 0,7: s = v²/(2μg)",
+    expected: "cegła śpi jako ciało po upadku; po trafieniu przesunięcie w ±50% s (kruszenie zmienia masę i punkt przyłożenia)",
+    async run(api) {
+      const x = 39.4, z = 2.9; // stoisko STOS (pusta ziemia przed ścianą)
+      const b = api.dropBrick(x, z);
+      await api.sleep(2500);
+      const s0 = api.body(b.id);
+      if (!s0) return { measured: "cegła zniknęła po upadku", pass: false };
+      const ammo = AMMO.find((a) => a.id === "9x19_fmj")!;
+      const v = (ammo.massKg * ammo.muzzleVelocityMs) / b.massKg;
+      const theory = (v * v) / (2 * 0.7 * 9.81);
+      const hits = await api.shoot({ x: s0.x, y: s0.y, z: s0.z - 1.0 }, PI, 0, "9x19_fmj");
+      await api.sleep(1500);
+      const s1 = api.body(b.id);
+      if (!s1) return { measured: `ciało zniknęło po trafieniu (trafienia: ${hits.map((h) => h.materialId).join(", ")})`, pass: false };
+      const moved = Math.hypot(s1.x - s0.x, s1.z - s0.z);
+      return { measured: `uśpiona przed strzałem: ${s0.asleep}; przesunięcie ${cm(moved)} (teoria ${cm(theory)}, trafienia ${hits.map((h) => `${h.materialId} ${h.outcome}`).join(", ")})`, pass: s0.asleep && within(moved, 0.5 * theory, 1.5 * theory) };
+    },
+  },
   // Tablica „Kalibracja do danych z literatury” w docs/BALLISTICS.md (FM 90-10, Metropolis); zakres ±35% wartości z literatury.
   penetration("beton: 5.56 FMJ", "FM 90-10: 5,56 mm przebija ok. 5–5,5 cm betonu", "556_fmj", "concrete", 0.9, 1.3, 0.036, 0.074),
   penetration("beton: 7.62 FMJ", "docs/BALLISTICS.md: 7.62 ≈ 7 cm betonu", "762_fmj", "concrete", 1.4, 1.3, 0.045, 0.095),

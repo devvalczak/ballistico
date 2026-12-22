@@ -153,7 +153,7 @@ describe("wahadło: tarcza na łańcuchu", () => {
     expect(Math.abs(measured - theory) / theory).toBeLessThan(0.1);
   });
 
-  it("strzał w ogniwo karabinem przebija drut i zrywa łańcuch: tarcza spada, a po uspokojeniu wtapia się w teren", () => {
+  it("strzał w ogniwo karabinem przebija drut i zrywa łańcuch: tarcza spada, a po uspokojeniu śpi na gruncie jako ciało", () => {
     const { sys, world, a, field } = setup();
     const ammo = getAmmo("762_ap");
     const hits: boolean[] = [];
@@ -167,12 +167,12 @@ describe("wahadło: tarcza na łańcuchu", () => {
     const y0 = sys.poses()[0]!.pos.y;
     for (let i = 0; i < 30; i++) sys.update(1 / 60);
     expect(sys.poses()[0]?.pos.y ?? 0).toBeLessThan(y0 - 0.3); // spada
-    for (let t2 = 0; t2 < 14 && sys.count > 0; t2 += 1 / 60) sys.update(1 / 60);
-    expect(sys.count).toBe(0); // uspokojona i wtopiona
-    // kawałek leży na gruncie, nie w powietrzu
-    let low = true;
-    for (let k = 0; k < field.nz && low; k += 4) for (let i = 0; i < field.nx && low; i += 4) if (field.get(i, 30, k) >= ISO && Math.abs(i * CELL - a.x) < 0.4 && Math.abs(k * CELL - a.z) < 0.6) low = false;
-    expect(low).toBe(true);
+    for (let t2 = 0; t2 < 14; t2 += 1 / 60) sys.update(1 / 60);
+    // uspokojona: zostaje ciałem (D1, bez wtapiania) i śpi na gruncie, nie w powietrzu
+    expect(sys.count).toBe(1);
+    const info = sys.debugInfo()[0]!;
+    expect(info.asleep).toBe(true);
+    expect(info.min.y).toBeLessThan(30 * CELL);
   });
 
   it("pocisk słabszy (9 mm) nie przebija drutu, więc łańcuch zostaje cały", () => {

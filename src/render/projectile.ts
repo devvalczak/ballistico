@@ -237,7 +237,7 @@ export class ProjectileSystem {
     this.falling = [];
   }
 
-  /** Ciało zniknęło (wtopione, rozsypane): wbite w nie pociski wracają do sceny i spadają. */
+  /** Ciało zniknęło (rozsypane w pył, usunięte): wbite w nie pociski wracają do sceny i spadają. */
   release(mesh: THREE.Object3D): void {
     this.scene.attach(mesh);
     mesh.userData.embedded = false;

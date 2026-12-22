@@ -52,26 +52,28 @@ describe("sprzątanie sceny po zniszczeniu", () => {
     for (let i = 0; i < 18; i++) sys.add(brick(1 + i * 0.3, 6)); // 18 cegieł wysoko nad pustym polem: wszystkie w locie
     expect(baked.length).toBe(0); // żaden nie wtopiony w powietrzu
     expect(solid(f)).toBe(0);
-    expect(sys.count).toBe(18); // miękki limit 10 przekroczony, ale kawałki lecą dalej
+    expect(sys.count).toBe(18); // kawałki w locie nie znikają
   });
-  it("po przekroczeniu twardego limitu najstarszy kawałek w locie rozsypuje się w pył, a nie zostaje w świecie", () => {
+  it("45 kawałków w locie: żaden nie rozsypuje się w pył ani nie zostaje w świecie (D2: ciało w ruchu nie znika)", () => {
     const f = new DensityField(400, 300, 160, CELL);
     const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
     const dissolved: number[] = [];
     sys.onDissolve = (_at, mass) => dissolved.push(mass);
     for (let i = 0; i < 45; i++) sys.add(brick(0.5 + (i % 30) * 0.3, 6 + Math.floor(i / 30)));
-    expect(dissolved.length).toBeGreaterThan(0);
-    expect(sys.count).toBeLessThanOrEqual(20);
+    expect(dissolved.length).toBe(0);
+    expect(sys.count).toBe(45);
     expect(solid(f)).toBe(0);
   });
-  it("leżący, podparty kawałek nadal może się wtopić (limit nie blokuje porządkowania)", () => {
+  it("leżące kawałki zasypiają jako ciała i nie są wtapiane w pole (D1)", () => {
     const f = new DensityField(400, 300, 160, CELL);
     f.fillBox(0, 0, 0, 400, 20, 160, "soil");
     let baked = 0;
     const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => baked++);
     for (let i = 0; i < 6; i++) sys.add(brick(1 + i * 0.6, 20 * CELL + 0.05));
-    for (let i = 0; i < 12 * 240; i++) sys.update(1 / 60);
-    expect(baked).toBeGreaterThan(0);
+    for (let i = 0; i < 12 * 60; i++) sys.update(1 / 60);
+    expect(baked).toBe(0);
+    expect(sys.count).toBe(6);
+    expect(sys.activeCount).toBe(0);
   });
   it("odłamek leżący na materiale, który zniknął, znowu spada zamiast wisieć", () => {
     const f = new DensityField(200, 100, 200, CELL);
@@ -124,7 +126,7 @@ describe("kłęby pyłu i dymu a ściany", () => {
 });
 
 describe("duże kawałki", () => {
-  it("płyta oparta o ścianę (nie leży płasko) zostaje ciałem: nie znika po MAX_AGE i nie przykleja się do ściany", () => {
+  it("płyta oparta o ścianę (nie leży płasko) zostaje ciałem: nie znika i nie przykleja się do ściany", () => {
     const f = new DensityField(300, 200, 200, CELL);
     f.fillBox(0, 0, 0, 300, 20, 200, "soil");
     f.fillBox(100, 20, 0, 108, 100, 200, "concrete"); // ściana
@@ -146,7 +148,7 @@ describe("duże kawałki", () => {
       sys.update(1 / 60);
       if (i > 6 * 60 && sys.debugInfo()[0]?.asleep) asleepFrames++;
     }
-    expect(asleepFrames).toBeGreaterThan(0.5 * 24 * 60); // leżąca płyta śpi (budzi się tylko co 0,5 s na krótką kontrolę podpory)
+    expect(asleepFrames).toBeGreaterThan(0.5 * 24 * 60); // leżąca płyta śpi (co 0,1 s tania kontrola podpory, bez kroku fizyki)
     expect(dissolved).toBe(0);
     expect(baked).toBe(0); // trzyma ją tarcie i ściana, nie spoiwo: wtopiona wisiałaby przyspawana do ściany
     expect((sys as unknown as { bodies: unknown[] }).bodies.length).toBe(1);

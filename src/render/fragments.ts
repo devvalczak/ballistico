@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
 import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRotationCapacity, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
-import { MIN_FRAGMENT_POINTS, bakeFragment, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
+import { MIN_FRAGMENT_POINTS, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
@@ -22,25 +22,47 @@ const MAX_STEPS_PER_FRAME = 8;
 const GRAVITY = 9.81;
 const RESTITUTION = 0.12;
 const FRICTION = 0.7;
-const SETTLE_TIME = 0.6;
-const MAX_AGE = 12;
 /**
- * Miękki limit swobodnych kawałków (koszt solvera): nadmiar wtapia się w świat, ale tylko kawałki, które leżą podparte.
- * Kawałek w locie wtopiony na miejscu zamarzłby w powietrzu jako bryłka, więc ich limit jest twardy i dopiero po jego
- * przekroczeniu najlżejszy kawałek w locie rozsypuje się w pył (`onDissolve`; małe znikają mniej zauważalnie niż płyty) zamiast zostać w świecie.
+ * Kawałki nie są wtapiane w pole świata (D1): w spoczynku zasypiają i zostają osobnymi ciałami, więc trafienie albo fala je przesuwa.
+ * Limit ciał dotyczy wszystkich (pamięć, rysowanie): po jego przekroczeniu w pył (`onDissolve`) idą najpierw drobne uśpione kawałki
+ * daleko od gracza (`viewer`). Kawałek w ruchu nie znika nigdy (D2).
  */
-const MAX_BODIES = 10;
+const MAX_TOTAL_BODIES = 300;
+/**
+ * Aktywnych (nieuśpionych) ciał ponad tyle: kawałki dalej niż `FAR_SOLVER_M` od gracza liczą solver z połową iteracji (koszt solvera rośnie
+ * z liczbą ciał w ruchu; dalekiego ciała nie widać na tyle dokładnie, by rozróżnić 4 i 8 iteracji). Bliskie liczą się zawsze w pełni.
+ */
+const ACTIVE_BUDGET = 20;
+const FAR_SOLVER_M = 15;
+/**
+ * Opór toczenia: ramię (m), na którym siła normalna styku przeciwdziała obrotowi (moment = N·e). Rząd 1 mm odpowiada
+ * twardym materiałom budowlanym na twardym podłożu (współczynnik oporu toczenia e/R ≈ 0,001–0,01 dla brył rzędu 10 cm).
+ */
+const ROLLING_ARM_M = 0.001;
 /** Marsz promieni wybuchu w polu dużego ciała idzie w plastrach tej długości (ms). */
 const BODY_BLAST_SLICE_MS = 4;
 /** Pole kawałka większe niż tyle komórek (np. panel ściany 164×100×12) dostaje siatkę stopniowo; `MESH_SLICE_MS` na klatkę. */
 const DEFER_MESH_CELLS = 120_000;
 const MESH_SLICE_MS = 4;
-const HARD_MAX_BODIES = 20;
 const ITERATIONS = 8;
-/** Swobodny kawałek bez ruchu tak długo (s) zasypia (dłużej niż SETTLE_TIME, żeby podparty zdążył się wtopić). */
-const SLEEP_AFTER_S = 1.0;
-/** Uśpiony swobodny kawałek budzi się co tyle kroków sprawdzić podporę. */
-const WAKE_EVERY_STEPS = 120;
+/** Zbieżność solvera: zmiana prędkości ciała od kontaktu w iteracji poniżej tego (m/s, 0,1 mm/s) kończy iteracje. */
+const CONVERGED_DV = 1e-4;
+/** Swobodny kawałek bez ruchu tak długo (s) zasypia. */
+const SLEEP_AFTER_S = 0.5;
+/**
+ * Bezruch swobodnego kawałka: przez SLEEP_AFTER_S nie oddalił się od położenia z początku okna o więcej niż REST_DRIFT_M ani nie obrócił
+ * o więcej niż REST_TURN_RAD. Chwilowa prędkość nie jest dobrą miarą: solver kontaktów (krok 1/240 s) drga na poziomie g·dt ≈ 4 cm/s
+ * wokół stałego położenia, a powolne pełzanie (ślizg, przewracanie) przesuwa ciało dalej. Szybszy ruch niż CALM_SPEED / CALM_OMEGA
+ * od razu przerywa okno.
+ */
+const REST_DRIFT_M = 0.005;
+const REST_TURN_RAD = 0.02;
+const CALM_SPEED = 0.1;
+const CALM_OMEGA = 1.0;
+/** Uśpiony swobodny kawałek co tyle kroków (0,1 s) sprawdza (tanio, bez kroku fizyki), czy jego podpora jeszcze istnieje. */
+const WAKE_EVERY_STEPS = 24;
+/** Podpierające ciało przesunięte o tyle (m) od chwili zaśnięcia budzi kawałek, który na nim leży. */
+const SUPPORT_MOVE_M = 0.01;
 /** Maks. odległość punktu zawieszenia od powierzchni ciała (m), powyżej której zawias jest zwalniany. */
 const HINGE_MAX_OFFSET = 0.1;
 /** Granice bezpieczeństwa solvera (rad/s, m/s): wyżej to już błąd numeryczny, nie fizyka. */
@@ -255,21 +277,39 @@ interface Body {
   /** Kawałek na zawiasie w spoczynku: nie jest liczony, dopóki go coś nie obudzi (uderzenie, zniszczenie, utrata przekroju). */
   asleep: boolean;
   calm: number;
-  /** Kroki od uśpienia swobodnego kawałka (okresowe budzenie). */
+  /** Położenie i obrót z początku okna bezruchu (patrz REST_DRIFT_M). */
+  calmPos: THREE.Vector3;
+  calmQ: THREE.Quaternion;
+  /** Kroki od uśpienia swobodnego kawałka (okresowa kontrola podpory). */
   sleepTick: number;
-  /** Ciało trwałe (np. kostka na belce): nie wtapia się w teren, nie liczy się do limitu swobodnych kawałków. */
+  /**
+   * Podpora zapamiętana przy zaśnięciu: punkty styku z terenem (świat, x y z kolejno) i ciała, o które kawałek się opiera, z ich
+   * pozycją w tej chwili. Gdy materiału pod punktem już nie ma albo ciało-podpora się ruszyło lub zniknęło, kawałek się budzi.
+   */
+  restOn: { pts: Float32Array; bodies: Array<{ b: Body; x: number; y: number; z: number }> } | null;
+  /** Ciało trwałe (np. kostka na belce): nie zasypia i nigdy nie znika przy limicie ciał. */
   persistent: boolean;
   /** Czas symulacji ostatniego udaru (s). */
   lastImpact: number;
   samples: THREE.Vector3[];
+  /**
+   * Obwiednia węzłów bryły w polu kawałka (m, układ pola) poszerzona o komórkę: poza nią gęstość z interpolacji < ISO, więc próbki innego
+   * ciała można odrzucić bez próbkowania (`gatherBodies`). Liczona dla obiektu pola `boxOf`; materiał w polu kawałka tylko ubywa, więc
+   * obwiednia dawnego stanu jest zachowawcza.
+   */
+  box: Float64Array;
+  boxOf: DensityField | null;
+  /** Odwrotność tensora bezwładności w świecie (3×3, wierszami) dla obrotu `iwq`; liczona leniwie w `invInertia`. */
+  iw: Float64Array;
+  iwq: Float64Array;
   /** Próbki obrócone do świata w bieżącym kroku (bez alokacji). */
   world: THREE.Vector3[];
 }
 
 /**
  * Oderwane fragmenty świata jako bryły sztywne: grawitacja, kolizje punktów powierzchni z polem
- * gęstości (impulsy z tarciem), po uspokojeniu wtopienie z powrotem w pole jako gruz.
- * Kawałki nie zderzają się ze sobą ani z pociskami w locie; po wtopieniu są zwykłym terenem.
+ * gęstości i z innymi ciałami (impulsy z tarciem Coulomba, opór toczenia). Po uspokojeniu kawałek zasypia, ale zostaje ciałem
+ * (nie jest wtapiany w pole): trafienie, fala albo utrata podpory go budzą.
  */
 export class FragmentSystem {
   private bodies: Body[] = [];
@@ -319,7 +359,7 @@ export class FragmentSystem {
   }
 
   /**
-   * Dodaje ciało zawieszone na łańcuchu: wisi pod zaczepem, nie wtapia się w teren, a gdy zaczep zniknie
+   * Dodaje ciało zawieszone na łańcuchu: wisi pod zaczepem, a gdy zaczep zniknie
    * (zniszczony wysięgnik), łańcuch odpada i ciało spada jak zwykły kawałek.
    */
   addTethered(frag: Fragment, spec: TetherSpec): boolean {
@@ -348,7 +388,7 @@ export class FragmentSystem {
   clock = 0;
   contactSink: ((x: number, y: number, z: number, impulse: number) => void) | null = null;
 
-  /** Dodaje ciało trwałe: leży na świecie jak zwykły kawałek, ale nigdy się nie wtapia. Zwraca id albo null. */
+  /** Dodaje ciało trwałe: leży na świecie jak zwykły kawałek, ale nie zasypia i nie znika przy limicie. Zwraca id albo null. */
   addPersistent(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): number | null {
     const body = this.addBody(frag, v0);
     if (!body) return null;
@@ -532,75 +572,139 @@ export class FragmentSystem {
       joint: null,
       asleep: false,
       calm: 0,
+      calmPos: com.clone(),
+      calmQ: new THREE.Quaternion(),
       sleepTick: 0,
+      restOn: null,
       persistent: false,
       lastImpact: -1e9,
       samples,
+      box: new Float64Array(6),
+      boxOf: null,
+      iw: new Float64Array(9),
+      iwq: new Float64Array([NaN, 0, 0, 0, 0, 0, 0]),
       world: samples.map(() => new THREE.Vector3()),
       radius: samples.reduce((m, v) => Math.max(m, v.length()), 0),
     };
     this.bodies.push(body);
-    // Limit dotyczy swobodnych kawałków; zawieszone tarcze się nie liczą.
-    let free = this.bodies.filter((x) => !x.tether && !x.joint && !x.persistent);
-    while (free.length > MAX_BODIES) {
-      // Najstarszy kawałek, który leży podparty, może się wtopić; w locie nie (zawisłby w powietrzu).
-      const resting = free.find((x) => x !== body && x.rest > 0);
-      if (resting) this.settle(resting);
-      else if (free.length > HARD_MAX_BODIES) {
-        // Koszt solvera rośnie szybciej niż liniowo z liczbą ciał (36 kawałków ≈ 13 ms na klatkę), więc nadmiar rozsypujemy.
-        let victim = free[0]!;
-        for (const x of free) if (x !== body && (victim === body || x.frag.mass < victim.frag.mass)) victim = x;
-        this.dissolve(victim);
-      }
-      else break;
-      free = this.bodies.filter((x) => !x.tether && !x.joint && !x.persistent);
-    }
+    this.enforceTotalLimit();
     return body;
+  }
+
+  /** Budżet czasu kroków fizyki na klatkę (ms); Infinity = bez limitu (testy). Gra ustawia go w `main.ts`. */
+  stepBudgetMs = Infinity;
+  /** Ułamek czasu symulacji pominięty przez budżet (średnia krocząca; 0 = fizyka w czasie rzeczywistym). */
+  slowdown = 0;
+
+  /** Pozycja gracza (kamery): decyduje, które uśpione kawałki giną pierwsze przy limicie i które ciała w ruchu liczą solver taniej. */
+  viewer: { x: number; y: number; z: number } | null = null;
+
+  /**
+   * Limit wszystkich ciał (pamięć, rysowanie). Rozsypują się w pył tylko uśpione swobodne kawałki: najpierw drobne i daleko od gracza
+   * (największy stosunek odległości do rozmiaru, rozmiar ∝ ∛masa). Ciała w ruchu, na zawiasie, na linie i trwałe nie znikają.
+   */
+  private enforceTotalLimit(): void {
+    while (this.bodies.length > MAX_TOTAL_BODIES) {
+      const v = this.viewer;
+      let victim: Body | null = null, best = -Infinity;
+      for (const x of this.bodies) {
+        if (!x.asleep || x.joint || x.tether || x.persistent) continue;
+        const d = v ? Math.hypot(x.pos.x - v.x, x.pos.y - v.y, x.pos.z - v.z) : 1;
+        const score = (d + 1) / Math.cbrt(Math.max(x.frag.mass, 1e-3));
+        if (score > best) { best = score; victim = x; }
+      }
+      if (!victim) return;
+      this.dissolve(victim);
+    }
+  }
+
+  /** Liczba ciał w ruchu (nieuśpionych): koszt solvera; diagnostyka i testy. */
+  get activeCount(): number {
+    let n = 0;
+    for (const b of this.bodies) if (!b.asleep) n++;
+    return n;
+  }
+
+  /** Czy uśpiony swobodny kawałek stracił podporę (tanio: próbki pola w zapamiętanych punktach styku, położenie ciał-podpór). */
+  private supportLost(b: Body): boolean {
+    const r = b.restOn;
+    if (!r) return true;
+    const field = this.getField();
+    for (let i = 0; i < r.pts.length; i += 3) if (field.sample(r.pts[i]!, r.pts[i + 1]!, r.pts[i + 2]!) < ISO) return true;
+    for (const s of r.bodies) {
+      if (!this.bodies.includes(s.b)) return true;
+      const dx = s.b.pos.x - s.x, dy = s.b.pos.y - s.y, dz = s.b.pos.z - s.z;
+      if (dx * dx + dy * dy + dz * dz > SUPPORT_MOVE_M * SUPPORT_MOVE_M) return true;
+    }
+    return false;
+  }
+
+  /** Zapamiętuje podporę kawałka z kontaktów bieżącego kroku (`contacts[0..nc)`) i usypia go. */
+  private fallAsleep(b: Body, nc: number): void {
+    const pts: number[] = [];
+    const bodies: Array<{ b: Body; x: number; y: number; z: number }> = [];
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.other) {
+        if (!bodies.some((s) => s.b === ct.other)) bodies.push({ b: ct.other, x: ct.other.pos.x, y: ct.other.pos.y, z: ct.other.pos.z });
+      } else pts.push(ct.p.x, ct.p.y, ct.p.z);
+    }
+    b.restOn = { pts: Float32Array.from(pts), bodies };
+    b.asleep = true;
+    b.sleepTick = 0;
   }
 
   update(dt: number): void {
     this.stepMeshJobs();
     if (this.bodies.length === 0 && this.chains.length === 0) return;
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
+    const t0 = this.stepBudgetMs < Infinity ? performance.now() : 0;
+    let dropped = 0;
     while (this.acc >= STEP) {
+      // Budżet czasu solvera na klatkę: po jego przekroczeniu pozostały czas symulacji przepada (ciała zwalniają, gra nie staje).
+      // Każdy wykonany krok jest pełny i taki sam jak bez budżetu, więc wynik fizyczny się nie zmienia, tylko tempo.
+      if (t0 && performance.now() - t0 > this.stepBudgetMs) {
+        dropped = this.acc;
+        this.acc = 0;
+        break;
+      }
       this.acc -= STEP;
+      // Przy wielu ciałach w ruchu dalekie liczą solver z połową iteracji (patrz ACTIVE_BUDGET).
+      const cheapFar = this.activeCount > ACTIVE_BUDGET && this.viewer !== null;
       for (let n = this.bodies.length - 1; n >= 0; n--) {
         const b = this.bodies[n]!;
         if (b.asleep) {
           // Uśpiony zawias: tylko okresowa kontrola, czy przekrój jeszcze istnieje.
           const j = b.joint;
           if (!j) {
-            // Swobodny kawałek: co WAKE_EVERY_STEPS krótko się budzi (podpora mogła zniknąć) i wraca do snu, jeśli nadal się nie rusza.
-            b.age += STEP;
-            if (++b.sleepTick >= WAKE_EVERY_STEPS || b.age >= MAX_AGE) { b.asleep = false; b.calm = SLEEP_AFTER_S - 0.1; } // po MAX_AGE zwykła decyzja: zostaje, wtapia się albo rozsypuje
+            // Swobodny kawałek: co WAKE_EVERY_STEPS sprawdza podporę (punkty styku w polu, ciała-podpory); bez niej budzi się i spada.
+            if (++b.sleepTick >= WAKE_EVERY_STEPS) {
+              b.sleepTick = 0;
+              if (this.supportLost(b)) this.wake(b);
+            }
           } else if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) {
             b.asleep = false;
             this.releaseJoint(b);
           }
           continue;
         }
-        this.step(b, STEP);
+        let iters = ITERATIONS;
+        if (cheapFar) {
+          const v = this.viewer!;
+          if ((b.pos.x - v.x) ** 2 + (b.pos.y - v.y) ** 2 + (b.pos.z - v.z) ** 2 > FAR_SOLVER_M * FAR_SOLVER_M) iters = ITERATIONS >> 1;
+        }
+        this.step(b, STEP, iters);
         if (b.pos.y < -2) {
           this.remove(b);
           continue;
         }
-        if (b.tether || b.joint || b.persistent) {
-          b.rest = 0;
-          continue;
-        }
-        b.age += STEP;
-        // Wtapiamy tylko kawałek podparty od dołu: wtopiony w pole staje się częścią konstrukcji i jej nośność (przekrój, wytrzymałość
-        // materiału) go trzyma. Kawałek oparty o ścianę albo o inne kawałki trzymało tylko tarcie, więc po wtopieniu wisiałby przyspawany
-        // do ściany. Taki kawałek zostaje ciałem sztywnym (nie znika, nie skleja się), dopóki coś go nie poruszy.
-        if (b.rest >= SETTLE_TIME && b.supported) this.settle(b);
-        else if (b.age >= MAX_AGE) {
-          if (b.rest > 0) b.age = MAX_AGE / 2; // w spoczynku, ale niepodparty: zostaje jako ciało, sprawdzimy znów później
-          else this.dissolve(b); // kawałek w ruchu albo wiszący w powietrzu rozsypuje się w pył
-        }
+        if (b.tether || b.joint || b.persistent) b.rest = 0;
+        else b.age += STEP;
       }
       this.stepChains(STEP);
       this.clock += STEP;
     }
+    this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
     this.checkExtremes();
     if (this.impacts.length > 0) this.processImpacts();
     for (const b of this.bodies) {
@@ -748,10 +852,13 @@ export class FragmentSystem {
   debugInfo(): Array<{ id: number; mass: number; kind: "hinged" | "tethered" | "persistent" | "free"; asleep: boolean; min: THREE.Vector3; max: THREE.Vector3; pivot: THREE.Vector3 | null; ratio: number; bend: number; com: THREE.Vector3; force: THREE.Vector3 | null }> {
     return this.bodies.map((b) => {
       const min = new THREE.Vector3(Infinity, Infinity, Infinity), max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      // `world` to próbki obrócone do świata, ale względem środka masy: obwiednia w świecie wymaga dodania pozycji.
       for (const w of b.world) {
         min.min(w);
         max.max(w);
       }
+      min.add(b.pos);
+      max.add(b.pos);
       if (!Number.isFinite(min.x)) {
         min.copy(b.pos).addScalar(-0.05);
         max.copy(b.pos).addScalar(0.05);
@@ -789,7 +896,7 @@ export class FragmentSystem {
 
   /**
    * Zdarzenie trafienia w kawałek przeliczone do układu jego pola (żeby `applyImpact` wycięło zniszczenia
-   * w kawałku). Zwraca null, gdy kawałek już nie istnieje (wtopił się w teren, zanim pocisk dotarł).
+   * w kawałku). Zwraca null, gdy kawałek już nie istnieje (rozsypał się albo został usunięty, zanim pocisk dotarł).
    */
   localEvent(e: Extract<TraceEvent, { kind: "impact" }>): { id: number; field: Fragment["field"]; event: Extract<TraceEvent, { kind: "impact" }> } | null {
     const b = this.bodies.find((x) => x.id === e.hit.body);
@@ -1410,7 +1517,15 @@ export class FragmentSystem {
     b.calm = 0;
   }
 
-  private step(b: Body, dt: number): void {
+  /** Budzi uśpione ciało (utrata podpory, trafienie, fala). */
+  private wake(b: Body): void {
+    b.asleep = false;
+    b.calm = 0;
+    b.rest = 0;
+    b.restOn = null;
+  }
+
+  private step(b: Body, dt: number, iterations = ITERATIONS): void {
     const field = this.getField();
     b.v.y -= GRAVITY * dt;
     // Zawias musi być przy ciele: gdy po podziale (wybuch odciął część) punkt zawieszenia jest dalej od środka masy niż rozmiar kawałka,
@@ -1441,10 +1556,9 @@ export class FragmentSystem {
       }
       jt.acc.set(0, 0, 0);
     }
-    b.pos.addScaledVector(b.v, dt);
-    // Całkowanie obrotu: q += ½ dt (w ⊗ q).
-    this.tmpQ.set(b.w.x, b.w.y, b.w.z, 0).multiply(b.q);
-    b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
+    // Kolejność kroku (Euler półjawny): grawitacja → kontakty i więzy na prędkościach w bieżącej pozie → położenie z prędkości po solverze.
+    // Całkowanie położenia przed solverem (jak dawniej) wpychało leżące ciało co krok o g·dt² w podłoże, a korekta wypychała je wzdłuż
+    // skośnej normalnej styku: ciało oparte o pochyłość pełzło w bok ok. 4 cm/s (maskowało to sztuczne tłumienie przy kontakcie).
     for (let i = 0; i < b.samples.length; i++) b.world[i]!.copy(b.samples[i]!).applyQuaternion(b.q);
 
     // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście.
@@ -1453,10 +1567,15 @@ export class FragmentSystem {
     this.gatherBodies(b);
     const contacts = this.contacts;
     const nc = this.nContacts;
-    for (let it = 0; it < ITERATIONS; it++) {
+    // Iteracje kończą się wcześniej, gdy solver jest zbieżny: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV
+    // (impuls / masa). Ciało na zawiasie lub linie liczy zawsze pełną liczbę iteracji (więz położenia zbiega wolniej).
+    const tol = CONVERGED_DV / b.invMass;
+    for (let it = 0; it < iterations; it++) {
       if (b.tether) this.solveTether(b, b.tether);
       if (jt) this.solveJoint(b, jt);
-      for (let c = 0; c < nc; c++) this.solveContact(b, contacts[c]!);
+      let change = 0;
+      for (let c = 0; c < nc; c++) change = Math.max(change, this.solveContact(b, contacts[c]!));
+      if (!jt && !b.tether && it >= 1 && change < tol) break;
     }
     // Bezpiecznik numeryczny: żaden iteracyjny więz nie może dać ciału prędkości spoza fizycznego zakresu (zgłasza to `checkExtremes`).
     if (b.w.lengthSq() > MAX_OMEGA * MAX_OMEGA) b.w.setLength(MAX_OMEGA);
@@ -1465,7 +1584,7 @@ export class FragmentSystem {
     // z innym ciałem, każde z nich cofa się proporcjonalnie do swojej odwrotności masy (lekkie ustępuje, ciężkie prawie stoi).
     let cnt = 0;
     this.tmpC.set(0, 0, 0);
-    // Podparcie od dołu (do decyzji o wtopieniu): punkty styku z normalną skierowaną w górę i ich rozstaw w poziomie.
+    // Podparcie od dołu (diagnostyka `supported`): punkty styku z normalną skierowaną w górę i ich rozstaw w poziomie.
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
     for (let c = 0; c < nc; c++) {
       const ct = contacts[c]!;
@@ -1493,6 +1612,10 @@ export class FragmentSystem {
       if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
       b.pos.add(this.tmpC);
     }
+    b.pos.addScaledVector(b.v, dt);
+    // Całkowanie obrotu: q += ½ dt (w ⊗ q).
+    this.tmpQ.set(b.w.x, b.w.y, b.w.z, 0).multiply(b.q);
+    b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
     const touching = nc > 0;
     if (this.materials && nc > 0) this.detectImpact(b, nc);
     if (jt) {
@@ -1503,33 +1626,45 @@ export class FragmentSystem {
         if (b.calm > 0.4) b.asleep = true;
       } else b.calm = 0;
     }
-    else if (!b.tether && !b.persistent && nc > 0) {
-      // Swobodny kawałek, który leży niewtopiony (oparty o ścianę, o inne kawałki): po SLEEP_AFTER_S bez ruchu przestaje być liczony.
-      // Wtapiany (podparty od dołu) kawałek robi to wcześniej (SETTLE_TIME), więc tu trafiają tylko te, które zostają ciałami.
-      if (b.v.lengthSq() < 0.01 * 0.01 && b.w.lengthSq() < 0.04 * 0.04) {
-        b.calm += dt;
-        if (b.calm > SLEEP_AFTER_S) { b.asleep = true; b.sleepTick = 0; }
-      } else b.calm = 0;
-    }
     if (b.tether) {
       b.v.multiplyScalar(0.9994);
       b.w.multiplyScalar(0.998);
     }
-    if (touching) {
-      // Leżenie: tarcie toczne i tłumienie drgań. Wolny kawałek wytraca energię szybko, szybki prawie wcale.
-      const calm = b.v.lengthSq() < 0.5 * 0.5 && b.w.lengthSq() < 1.5 * 1.5;
-      b.v.multiplyScalar(calm ? 0.97 : 0.9995);
-      b.w.multiplyScalar(calm ? 0.93 : 0.995);
-    }
+    // Ślizg hamuje tarcie Coulomba w solverze kontaktów (μ·N), a toczenie i przewracanie opór toczenia: moment N·e przeciw obrotowi
+    // (e = ROLLING_ARM_M). Bez sztucznego mnożnika prędkości: kawałek na równi stromszej niż arctan μ zsuwa się do końca.
+    if (touching) this.rollingResistance(b, nc);
+    // Swobodny kawałek bez ruchu przez SLEEP_AFTER_S zasypia (zapamiętuje podporę); nie jest wtapiany w pole.
+    if (!jt && !b.tether && !b.persistent && nc > 0) {
+      const still = b.v.lengthSq() < CALM_SPEED * CALM_SPEED && b.w.lengthSq() < CALM_OMEGA * CALM_OMEGA;
+      if (still && b.calm > 0 && b.pos.distanceToSquared(b.calmPos) < REST_DRIFT_M * REST_DRIFT_M && b.q.angleTo(b.calmQ) < REST_TURN_RAD) {
+        b.calm += dt;
+        if (b.calm > SLEEP_AFTER_S) this.fallAsleep(b, nc);
+      } else {
+        // Nowe okno bezruchu od bieżącego położenia (albo ruch: okno czeka, aż ciało zwolni).
+        b.calm = still ? dt : 0;
+        b.calmPos.copy(b.pos);
+        b.calmQ.copy(b.q);
+      }
+    } else if (!jt) b.calm = 0;
     const slow = b.v.lengthSq() < 0.25 * 0.25 && b.w.lengthSq() < 0.8 * 0.8;
-    // Stabilne leżenie: kilka punktów podparcia od dołu, a środek masy nad ich obrysem. Kawałek oparty o ścianę, zawieszony
-    // na jednym narożniku albo balansujący na krawędzi jeszcze się przewróci, więc nie wtapiamy go w świat.
+    // Stabilne leżenie (diagnostyka): kilka punktów podparcia od dołu, a środek masy nad ich obrysem.
     const margin = field.cell * 0.5;
     b.supported = supN >= 3 && b.pos.x >= sx0 - margin && b.pos.x <= sx1 + margin && b.pos.z >= sz0 - margin && b.pos.z <= sz1 + margin;
-    // Spoczynek: styk w co najmniej dwóch punktach i brak ruchu. Kawałek oparty o ścianę albo o inny kawałek (nie tylko leżący
-    // na ziemi) też jest w równowadze, jeśli solver go nie porusza; kawałek, który się przewraca, przekracza próg `slow`.
     b.rest = nc >= 2 && slow ? b.rest + dt : 0;
     b.nc = nc;
+  }
+
+  /** Opór toczenia: impuls kątowy do N·e·dt przeciw prędkości kątowej (nie odwraca obrotu, najwyżej go zatrzymuje). */
+  private rollingResistance(b: Body, nc: number): void {
+    let n = 0;
+    for (let c = 0; c < nc; c++) n += this.contacts[c]!.accN; // impulsy normalne w tym kroku (N·s)
+    const wl = b.w.length();
+    if (n <= 0 || wl < 1e-9) return;
+    const axis = this.tmpA.copy(b.w).divideScalar(wl);
+    // Zmiana ω od jednostkowego impulsu kątowego wokół osi obrotu: (I⁻¹·axis)·axis.
+    const k = this.invInertia(b, axis, this.tmpB).dot(axis);
+    const dw = Math.min(wl, ROLLING_ARM_M * n * k);
+    b.w.addScaledVector(axis, -dw);
   }
 
   /** Nowy kontakt z puli (bez alokacji w kroku). */
@@ -1624,12 +1759,18 @@ export class FragmentSystem {
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
       const field = o.frag.field;
       const cl = o.frag.comLocal;
-      const inv = this.tmpQ2.copy(o.q).invert(); // osobny kwaternion: invInertia (w finishContact) używa tmpQ
+      const box = this.solidBox(o);
+      const inv = this.tmpQ2.copy(o.q).invert();
+      // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
+      const reach = o.radius + 2 * field.cell, reach2 = reach * reach;
       for (let i = 0; i < b.samples.length; i++) {
         const r = b.world[i]!;
+        const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
+        if (ex * ex + ey * ey + ez * ez > reach2) continue;
         const p = this.tmpP.copy(r).add(b.pos);
         const lp = this.tmpR.copy(p).sub(o.pos).applyQuaternion(inv);
         const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
+        if (fx < box[0]! || fy < box[1]! || fz < box[2]! || fx > box[3]! || fy > box[4]! || fz > box[5]!) continue; // poza bryłą: gęstość < ISO
         const d = field.sample(fx, fy, fz);
         if (d < ISO) continue;
         const g = field.gradient(fx, fy, fz);
@@ -1672,30 +1813,33 @@ export class FragmentSystem {
     }
   }
 
+  /** Prędkość względna punktu styku (ciało `b` względem `o`; bez domknięcia, bo to najgorętsza pętla solvera). */
+  private relVel(b: Body, o: Body | null, c: Contact): THREE.Vector3 {
+    const vp = this.pointVel(b, c.rA, this.tmpU);
+    if (o) vp.sub(this.pointVel(o, c.rB, this.tmpV));
+    return vp;
+  }
+
   /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */
-  private solveContact(b: Body, c: Contact): void {
+  private solveContact(b: Body, c: Contact): number {
     const o = c.other && !c.other.asleep ? c.other : null;
-    const rel = (): THREE.Vector3 => {
-      const vp = this.pointVel(b, c.rA, this.tmpU);
-      if (o) vp.sub(this.pointVel(o, c.rB, this.tmpV));
-      return vp;
-    };
-    const lam = (c.bounce - rel().dot(c.n)) / c.kN;
+    const lam = (c.bounce - this.relVel(b, o, c).dot(c.n)) / c.kN;
     const accN = Math.max(c.accN + lam, 0);
     const dn = accN - c.accN;
     c.accN = accN;
     if (dn !== 0) this.applyContact(b, c, this.tmpA.copy(c.n).multiplyScalar(dn));
     const lim = FRICTION * c.accN;
-    const lt1 = -rel().dot(c.t1) / c.kT1;
+    const lt1 = -this.relVel(b, o, c).dot(c.t1) / c.kT1;
     const a1 = Math.max(-lim, Math.min(lim, c.accT1 + lt1));
     const d1 = a1 - c.accT1;
     c.accT1 = a1;
     if (d1 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t1).multiplyScalar(d1));
-    const lt2 = -rel().dot(c.t2) / c.kT2;
+    const lt2 = -this.relVel(b, o, c).dot(c.t2) / c.kT2;
     const a2 = Math.max(-lim, Math.min(lim, c.accT2 + lt2));
     const d2 = a2 - c.accT2;
     c.accT2 = a2;
     if (d2 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t2).multiplyScalar(d2));
+    return Math.max(Math.abs(dn), Math.abs(d1), Math.abs(d2)); // największa zmiana impulsu w tej iteracji (N·s)
   }
 
   /** Naprężenie w przekroju zawiasu: pęknięcie, plastyczne wyginanie (stal) i sprawdzanie, czy przekrój jeszcze istnieje. */
@@ -1760,30 +1904,55 @@ export class FragmentSystem {
 
   /** I⁻¹ · vec w układzie świata (tensor diagonalny w układzie ciała). Wynik w `out`. */
   private invInertia(b: Body, vec: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
-    const inv = this.tmpQ.copy(b.q).invert();
-    out.copy(vec).applyQuaternion(inv);
-    out.set(out.x * b.invI.x, out.y * b.invI.y, out.z * b.invI.z);
-    return out.applyQuaternion(b.q);
+    const q = b.q, c = b.iwq, m = b.iw;
+    if (c[0] !== q.x || c[1] !== q.y || c[2] !== q.z || c[3] !== q.w || c[4] !== b.invI.x || c[5] !== b.invI.y || c[6] !== b.invI.z) {
+      // R·diag(I⁻¹)·Rᵀ dla bieżącego obrotu (macierz obrotu z kwaternionu); przeliczana tylko po zmianie obrotu lub bezwładności.
+      const x = q.x, y = q.y, z = q.z, w = q.w;
+      const r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - z * w), r02 = 2 * (x * z + y * w);
+      const r10 = 2 * (x * y + z * w), r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - x * w);
+      const r20 = 2 * (x * z - y * w), r21 = 2 * (y * z + x * w), r22 = 1 - 2 * (x * x + y * y);
+      const a = b.invI.x, bb = b.invI.y, cc = b.invI.z;
+      m[0] = r00 * r00 * a + r01 * r01 * bb + r02 * r02 * cc;
+      m[1] = r00 * r10 * a + r01 * r11 * bb + r02 * r12 * cc;
+      m[2] = r00 * r20 * a + r01 * r21 * bb + r02 * r22 * cc;
+      m[4] = r10 * r10 * a + r11 * r11 * bb + r12 * r12 * cc;
+      m[5] = r10 * r20 * a + r11 * r21 * bb + r12 * r22 * cc;
+      m[8] = r20 * r20 * a + r21 * r21 * bb + r22 * r22 * cc;
+      m[3] = m[1]; m[6] = m[2]; m[7] = m[5];
+      c[0] = q.x; c[1] = q.y; c[2] = q.z; c[3] = q.w; c[4] = a; c[5] = bb; c[6] = cc;
+    }
+    const vx = vec.x, vy = vec.y, vz = vec.z;
+    return out.set(m[0]! * vx + m[1]! * vy + m[2]! * vz, m[3]! * vx + m[4]! * vy + m[5]! * vz, m[6]! * vx + m[7]! * vy + m[8]! * vz);
   }
 
-  /** Wywoływane, gdy kawałek rozsypuje się w pył zamiast wtopić się w świat: środek (m), masa (kg), materiał (indeks). */
+  /** Obwiednia bryły w polu kawałka (patrz `Body.box`), liczona przy pierwszym użyciu dla danego obiektu pola. */
+  private solidBox(b: Body): Float64Array {
+    const f = b.frag.field;
+    if (b.boxOf === f) return b.box;
+    let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
+    const d = f.density;
+    for (let k = 0, n = 0; k < f.nz; k++)
+      for (let j = 0; j < f.ny; j++)
+        for (let i = 0; i < f.nx; i++, n++) {
+          if (d[n]! <= 0) continue;
+          if (i < i0) i0 = i; if (i > i1) i1 = i;
+          if (j < j0) j0 = j; if (j > j1) j1 = j;
+          if (k < k0) k0 = k; if (k > k1) k1 = k;
+        }
+    const c = f.cell, bx = b.box;
+    bx[0] = (i0 - 1) * c; bx[1] = (j0 - 1) * c; bx[2] = (k0 - 1) * c;
+    bx[3] = (i1 + 1) * c; bx[4] = (j1 + 1) * c; bx[5] = (k1 + 1) * c;
+    b.boxOf = f;
+    return bx;
+  }
+
+  /** Wywoływane, gdy kawałek rozsypuje się w pył (limit ciał): środek (m), masa (kg), materiał (indeks). */
   onDissolve: ((at: { x: number; y: number; z: number }, mass: number, materialIdx: number) => void) | null = null;
 
-  /** Kawałek znika bez śladu w polu (rozsypuje się w pył); używane, gdy nie ma gdzie go bezpiecznie wtopić. */
+  /** Kawałek znika bez śladu w polu (rozsypuje się w pył); tylko uśpione drobne kawałki przy limicie ciał (`enforceTotalLimit`). */
   private dissolve(b: Body): void {
     this.onDissolve?.({ x: b.pos.x, y: b.pos.y, z: b.pos.z }, b.frag.mass, b.frag.materialIdx);
     this.remove(b);
-  }
-
-  /** Uspokojony kawałek wtapia się w świat jako gruz. */
-  private settle(b: Body): void {
-    const field = this.getField();
-    this.tmpM.makeRotationFromQuaternion(b.q);
-    // Lekko w dół, żeby kawałek „wgryzł się” w podłoże i był z nim spójny.
-    const com = { x: b.pos.x, y: b.pos.y - 0.6 * field.cell, z: b.pos.z };
-    const bounds = bakeFragment(field, b.frag, com, this.tmpM.elements);
-    this.remove(b);
-    if (bounds) this.onBaked(bounds);
   }
 
   /** Scena ciała o danym id (do przyczepiania wbitych pocisków). */

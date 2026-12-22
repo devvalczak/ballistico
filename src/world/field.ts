@@ -240,11 +240,12 @@ export class DensityField {
       const a11 = d[o + sz + sy]! * (1 - tx) + d[o + sz + sy + 1]! * tx;
       return (a00 * (1 - ty) + a10 * ty) * (1 - tz) + (a01 * (1 - ty) + a11 * ty) * tz;
     }
-    const g = (a: number, b: number, d: number) => this.get(i + a, j + b, k + d);
-    const c00 = g(0, 0, 0) * (1 - tx) + g(1, 0, 0) * tx;
-    const c10 = g(0, 1, 0) * (1 - tx) + g(1, 1, 0) * tx;
-    const c01 = g(0, 0, 1) * (1 - tx) + g(1, 0, 1) * tx;
-    const c11 = g(0, 1, 1) * (1 - tx) + g(1, 1, 1) * tx;
+    // Sześcian całkiem poza siatką: pusto (częste przy kontaktach ciało–ciało, gdy próbki leżą poza małym polem kawałka).
+    if (i + 1 < 0 || j + 1 < 0 || k + 1 < 0 || i >= nx || j >= ny || k >= this.nz) return 0;
+    const c00 = this.get(i, j, k) * (1 - tx) + this.get(i + 1, j, k) * tx;
+    const c10 = this.get(i, j + 1, k) * (1 - tx) + this.get(i + 1, j + 1, k) * tx;
+    const c01 = this.get(i, j, k + 1) * (1 - tx) + this.get(i + 1, j, k + 1) * tx;
+    const c11 = this.get(i, j + 1, k + 1) * (1 - tx) + this.get(i + 1, j + 1, k + 1) * tx;
     const c0 = c00 * (1 - ty) + c10 * ty;
     const c1 = c01 * (1 - ty) + c11 * ty;
     return c0 * (1 - tz) + c1 * tz;

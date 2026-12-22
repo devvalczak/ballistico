@@ -110,25 +110,20 @@ describe("bryła sztywna oderwanego kawałka", () => {
     expect(sys.poses()[0]!.pos.y).toBeLessThan(y0);
   });
 
-  it("opada na podłoże, uspokaja się i wtapia w świat jako gruz (masa zachowana, kawałek nie wisi)", () => {
+  it("opada na podłoże, uspokaja się i zasypia jako ciało (D1: bez wtapiania; pole świata bez zmian, kawałek nie wisi)", () => {
     const { f, fr, sys, baked } = setup();
     const before = mass(f);
     sys.add(fr);
-    for (let t = 0; t < 14 && sys.count > 0; t += 1 / 60) sys.update(1 / 60);
-    expect(sys.count).toBe(0);
-    expect(baked).toHaveLength(1);
-    // `before` to świat już bez kawałka: po wtopieniu przybywa mniej więcej tyle masy, ile kawałek miał
-    // (rampa, ponowne próbkowanie po obrocie i zagłębienie w podłoże dają kilkanaście procent różnicy).
-    const added = mass(f) - before;
-    expect(added).toBeGreaterThan(0.7 * fr.points); // część zagłębia się w podłoże, gdzie gęstość już wynosi 1
-    expect(added).toBeLessThan(1.2 * fr.points);
-    // gruz leży na terenie (wysokość ≈ powierzchnia gruntu: 10 komórek), nie pod nim ani nie w powietrzu
-    let top = 0;
-    for (let j = 0; j < f.ny; j++) for (let k = 0; k < f.nz; k++) for (let i = 0; i < f.nx; i++) if (f.get(i, j, k) >= ISO && j >= 11) top = Math.max(top, j);
-    expect(top).toBeGreaterThanOrEqual(11); // coś leży na gruncie
-    expect(top).toBeLessThan(54); // niżej niż stał przed upadkiem
-    // i jest spójny z podłożem
-    expect(findFloating(f, all(f))).toHaveLength(0);
+    const y0 = sys.debugInfo()[0]!.min.y;
+    for (let t = 0; t < 14; t += 1 / 60) sys.update(1 / 60);
+    expect(sys.count).toBe(1);
+    expect(baked).toHaveLength(0);
+    expect(mass(f)).toBe(before); // materiał kawałka nie wraca do pola
+    const info = sys.debugInfo()[0]!;
+    expect(info.asleep).toBe(true);
+    // spadł (niżej niż przed upadkiem) i leży na podporze (uśpiony = ma kontakty), nie pod gruntem
+    expect(info.min.y).toBeLessThan(y0 - 0.1);
+    expect(info.min.y).toBeGreaterThan(10 * CELL - 0.05);
   });
 
   it("kawałek nie przenika przez grunt (środek masy zostaje nad powierzchnią)", () => {

@@ -101,15 +101,17 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kawałki znikają i pojawiają się po „sklejeniu”; leżąca luźna cegła po trafieniu tylko się kruszy, bez przesunięcia; opadający element przykleja się w trakcie osuwania.
 
 **Poprawki zachowania (teraz)**
-- [ ] D1. **Bez wtapiania swobodnych kawałków w pole** (`FragmentSystem.settle` → `bakeFragment`, obniżenie o 0,6 komórki). Kawałek w spoczynku zostaje uśpionym ciałem (`asleep`); trafienie (`kick`, `projectileImpulse`) go budzi i przesuwa, a kruszenie idzie w jego polu (`hitFragment`, `split`). Test: cegła 2,5 kg na podłodze po 10 s jest ciałem; po impulsie 5.56 przesuwa się o ok. 14 cm (s = v²/(2μg)). Zastępuje dawne „Czy gruz kolizyjny ma wpływ na pociski” w części dotyczącej gruzu z ciał.
-- [ ] D2. **Limit ciał liczy tylko ciała aktywne.**
+- [x] D1. **Bez wtapiania swobodnych kawałków w pole** (`FragmentSystem.settle` → `bakeFragment`, obniżenie o 0,6 komórki). Kawałek w spoczynku zostaje uśpionym ciałem (`asleep`); trafienie (`kick`, `projectileImpulse`) go budzi i przesuwa, a kruszenie idzie w jego polu (`hitFragment`, `split`). Test: cegła 2,5 kg na podłodze po 10 s jest ciałem; po impulsie 5.56 przesuwa się o ok. 14 cm (s = v²/(2μg)). Zastępuje dawne „Czy gruz kolizyjny ma wpływ na pociski” w części dotyczącej gruzu z ciał.
+- [x] D2. **Limit ciał liczy tylko ciała aktywne.**
   - Usunąć wymuszone wtapianie najstarszego kawałka z `rest > 0` w `addBody`, bo łapie kawałki w trakcie zsuwania.
   - Usunąć rozsypywanie najlżejszego kawałka w locie przy `HARD_MAX_BODIES`.
   - Ciało w ruchu nie znika nigdy, także po `MAX_AGE`.
   - Przy limicie wszystkich ciał (pamięć, rysowanie; ok. 300) w pył idą najpierw drobne uśpione kawałki daleko od gracza.
 
   Test: 30 ciał w locie, żadne nie znika ani nie zostaje wtopione.
-- [ ] D3. **Tłumienie przy kontakcie zamiast tarcia.** Mnożniki v·0,97 i ω·0,93 na krok 1/240 s gaszą ślizg w ok. 0,14 s. Zastąpić je tarciem Coulomba (solver już je ma) i oporem toczenia. Próg spoczynku (v < 0,25 m/s) liczyć tylko dla faktycznego bezruchu. Test: klocek na równi stromszej niż arctan μ zsuwa się do końca.
+
+  Zrobione 2026-12-22 (D1–D3): bez wtapiania, uśpienie z zapamiętaną podporą, limit 300 tylko dla uśpionych, Euler półjawny (usunięte pełzanie 4 cm/s na pochyłych stykach), tarcie + opór toczenia, zbieżność iteracji, budżet kroków 6 ms; testy `tests/debris.test.ts`, e2e „luźna cegła”. Stos 40 cegieł w grze: solver 3–4,6 ms (przed: 1–2,5 ms, ale nadmiar był wtapiany), klatki bez spowolnienia. Uśpienie stosu trwa 10–15 s (ciała na ciałach budzą się nawzajem, gdy podpora drgnie o 1 cm).
+- [x] D3. **Tłumienie przy kontakcie zamiast tarcia.** Mnożniki v·0,97 i ω·0,93 na krok 1/240 s gaszą ślizg w ok. 0,14 s. Zastąpić je tarciem Coulomba (solver już je ma) i oporem toczenia. Próg spoczynku (v < 0,25 m/s) liczyć tylko dla faktycznego bezruchu. Test: klocek na równi stromszej niż arctan μ zsuwa się do końca.
 - [ ] D4. **Wycięcie z pola i utworzenie ciała w jednym kroku.** Dziś `detachFloating` i `detachPointsGen` usuwają węzły od razu, a ciało powstaje w `spawnQueue` dopiero po wielu klatkach; przebudowa chunka w międzyczasie pokazuje dziurę bez kawałka. Do wyboru:
   - usunięcie z pola w zadaniu tworzenia ciała;
   - blokada przebudowy chunków z oczekującym wycięciem.

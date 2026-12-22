@@ -205,3 +205,13 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Pełny przebieg e2e poziomów w Chrome (L1–L17, 24 scenariusze) | wszystkie zgodne | wszystkie OK (2026-12-22) | OK |
 | L5 plastyczność (vitest + gra 2026-12-22): 0,5 t / 1,5 t wiszące, 2,5 t na belce | sprężyście / kąt 0,66 rad / załamanie | 0 / 0,57 rad, ciało `hinged` w grze / załamanie, brak `hinged` | OK; wykryty błąd: przegub zrywał się od sprężystego M/Z > compPa (naprawione) |
 | Styk w przekroju na poziomie komórek: pręt 5×5 cm w betonie | M/M_y 0,042 | 0,040 (wcześniej 5,37) | OK |
+
+## Gruz jako ciała, D1–D3 (2026-12-22)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Luźna cegła (e2e w grze): 9 mm FMJ zatrzymany w cegle | uśpiona przed strzałem; s = v²/(2μg) = 3,4 cm | uśpiona; 3,2 cm | OK |
+| Cegła 5.56 (vitest) | s = v²/(2μg) ± 35% | zgodne | OK |
+| Równia 45° / 25°, μ 0,7 (vitest) | zsuwa się / stoi | > 1,5 m / < 5 cm | OK |
+| STOS 40 cegieł (gra, Chrome) | bez regresu klatki | solver 3–4,6 ms (najgorsza 9,3), klatki p50 16,6 / p95 18,7 / max 32 ms; przed zmianą solver 1–2,5 ms, p95 18,6 / max 28 ms | OK (solver droższy, bo ciała nie są wtapiane) |
+| L14 wahadło, L6 upuszczanie (e2e w grze) | jak dotąd | OK | OK |
