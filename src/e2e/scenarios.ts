@@ -219,6 +219,10 @@ export const SCENARIOS: E2EScenario[] = [
     { mass: 300 },
     { mass: 1000 },
   ]),
+  levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
+    { mass: 5 },
+    { mass: 50 },
+  ]),
   levelScenario("L5 plastyczność stali: 0,5 t, 1,25 t i 2,6 t (M/M_y 0,66 / 1,58 / 3,3)", "M_y = f_y·Z, M_p = 1,5 M_y (docs/LEVELS.md L5); fizyczne następstwa (zgięcie trwałe, załamanie) to stoisko PLASTYCZNOŚĆ STALI", "l5", "hinge", [
     { mass: 500 },
     { mass: 1250 },
@@ -266,6 +270,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l7: { dir: "pull", mat: "wood", support: "concrete", wCm: 20, hCm: 20, mass: 5 },
   l6: { mat: "concrete", sideCm: 20, length: 3, drop: 2, target: "concrete" },
   l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1250 },
   l1: { kind: "rect", mat: "wood", wCm: 10, hCm: 10, tMm: 25, grain: "along", length: 1.2, height: 1, wall: "concrete", embedCm: 15, mass: 60 },
