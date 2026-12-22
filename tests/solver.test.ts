@@ -86,3 +86,20 @@ describe("wspólny solver kontaktów", () => {
     expect(inside).toBe(false);
   });
 });
+
+describe("udar ciężkiego ciała na podparte lekkie (plan 2, punkt 3)", () => {
+  it("płyta 1,9 t spada 0,3 m na cegłę leżącą na betonie: energia udaru z masy płyty, nie cegły; beton płyty (30 MPa) nie kruszy się o cegłę (12 MPa)", () => {
+    const s = world();
+    s.add(block(0.25, 0.075, 0.125, "brick", 2.375, GROUND, 2.4375)); // pod środkiem płyty
+    run(s, 1);
+    s.add(block(1.0, 0.8, 1.0, "concrete", 2, GROUND + 0.4, 2));
+    run(s, 0.6);
+    const log = (s as unknown as { impactLog: Array<{ energy: number; closing: number }> }).impactLog;
+    const first = log[0]!;
+    // Energia udaru ½·m·v²·(1 − e²) z masą płyty (cegła podparta betonem ma w kierunku uderzenia masę podłoża); z masą zredukowaną cegły było ok. 12 J.
+    const full = 0.5 * 1920 * first.closing ** 2 * (1 - 0.12 ** 2);
+    expect(first.energy).toBeGreaterThan(0.8 * full);
+    const slab = bodies(s).reduce((a, b) => (b.frag.mass > a.frag.mass ? b : a));
+    expect(slab.frag.mass).toBeGreaterThan(0.97 * 1920);
+  });
+});

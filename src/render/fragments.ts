@@ -7,7 +7,7 @@ import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
 import { scanSections, type Section } from "../world/structure";
-import { blastBodyVelocity, blastReach } from "../core/blast";
+import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { BlastJob } from "../world/blast";
@@ -51,6 +51,8 @@ const CONVERGED_DV = 1e-4;
 const WARM_START = 0.9;
 /** Prędkość (m/s) ruchomego ciała, od której budzi uśpione ciała w swoim zasięgu. */
 const WAKE_SPEED = 0.25;
+/** Składowa pionowa normalnej udaru, od której ciało uderzone z góry liczy się jako podparte (przenosi udar na podporę). */
+const SHOCK_UP = 0.5;
 /** Swobodny kawałek bez ruchu tak długo (s) zasypia. */
 const SLEEP_AFTER_S = 0.5;
 /**
@@ -1371,17 +1373,25 @@ export class FragmentSystem {
     const mid = new THREE.Vector3();
     for (const p of ev.points) mid.add(p);
     mid.divideScalar(Math.max(ev.points.length, 1));
-    const energy = collisionEnergy(reducedMass(A.frag.mass, B ? B.frag.mass : Infinity), ev.closing, RESTITUTION);
+    // Ciało B podparte od strony, w którą wciska je A (leży stabilnie albo śpi na podporze, a A uderza z góry), przenosi udar na swoją podporę:
+    // w kierunku uderzenia ma masę podłoża. Wcześniej płyta 1,9 t spadająca na cegłę leżącą na ziemi miała energię udaru z masy zredukowanej
+    // ok. 4,2 kg (12 J zamiast ok. 5,5 kJ): cegła się nie kruszyła, a ciężkie ciało zachowywało się wobec lekkiego jak lekkie.
+    const backed = B !== null && (B.asleep || B.supported) && ev.normal.y > SHOCK_UP;
+    const energy = collisionEnergy(reducedMass(A.frag.mass, B && !backed ? B.frag.mass : Infinity), ev.closing, RESTITUTION);
     const strengthAt = (idx: number) => mats.get(materialIdFromIndex(idx || 1))?.strengthJPerCm3 ?? 100;
     const matA = this.materialAtWorld(A, mid);
     const matB = B ? this.materialAtWorld(B, mid) : field.materialAt(mid.x - ev.normal.x * 0.5 * field.cell, mid.y - ev.normal.y * 0.5 * field.cell, mid.z - ev.normal.z * 0.5 * field.cell);
-    // Energia rozbijania dzieli się odwrotnie do wytrzymałości: miększa strona (grunt, drewno) kruszy się bardziej.
-    const wA = 1 / strengthAt(matA), wB = 1 / strengthAt(matB);
+    // Nacisk w styku nie przekracza wytrzymałości na ściskanie słabszej strony (ona ustępuje pierwsza), więc kruszy się tylko ta strona; obie, gdy są
+    // równie wytrzymałe (cegła o cegłę). Wcześniej energia dzieliła się odwrotnie do wytrzymałości, więc płyta betonowa (30 MPa) spadająca na cegłę
+    // (12 MPa) traciła 37% energii udaru na własne odpryski.
+    const compAt = (idx: number) => compressiveStrengthPa(mats.get(materialIdFromIndex(idx || 1)));
+    const cA = compAt(matA), cB = compAt(matB), cMin = Math.min(cA, cB);
+    const wA = cA <= cMin ? 1 : 0, wB = cB <= cMin ? 1 : 0;
     this.crush(A, mid, ev.normal, (energy * wA) / (wA + wB), strengthAt(matA));
     if (B) this.crush(B, mid, ev.normal.clone().negate(), (energy * wB) / (wA + wB), strengthAt(matB));
     else this.crushTerrain(mid, ev.normal, (energy * wB) / (wA + wB), strengthAt(matB));
-    this.impactBody(A, B, ev, matB, false, energy, mid);
-    if (B && this.bodies.includes(B)) this.impactBody(B, A, ev, matA, true, energy, mid);
+    this.impactBody(A, B, ev, matB, false, energy, mid, backed);
+    if (B && this.bodies.includes(B)) this.impactBody(B, A, ev, matA, true, energy, mid, false);
   }
 
   /**
@@ -1406,6 +1416,39 @@ export class FragmentSystem {
       if (i * dirLocal.x + j * dirLocal.y + k * dirLocal.z >= smax - 1) cnt++;
     }
     return maxSoilContactForce(soilBearingCapacityPa(m.compMPa * 1e6), cnt * c * c);
+  }
+
+  /**
+   * Górna granica siły styku z innym ciałem (N): wytrzymałość na ściskanie materiału drugiego ciała razy pole styku, czyli mniejsze z czół obu ciał
+   * w kierunku uderzenia (`frontArea`). Słabsze ciało kruszy się pod tym naciskiem, zanim przekaże więcej: płyta betonowa 1,9 t spadająca na cegłę
+   * nie dostaje siły hamowania większej niż 12 MPa × pole cegły (ok. 0,37 MN), więc jej przekroje nie pękają od cegły.
+   * `n` = normalna od drugiego ciała ku X (świat).
+   */
+  private bodyContactCap(X: Body, other: Body, otherMat: number, n: THREE.Vector3): number | undefined {
+    const m = this.materials?.get(materialIdFromIndex(otherMat || 1));
+    if (!m) return undefined;
+    const dX = n.clone().negate().applyQuaternion(new THREE.Quaternion().copy(X.q).invert());
+    const dO = n.clone().applyQuaternion(new THREE.Quaternion().copy(other.q).invert());
+    const area = Math.min(this.frontArea(X.frag.field, dX), this.frontArea(other.frag.field, dO));
+    return area > 0 ? compressiveStrengthPa(m) * area : undefined;
+  }
+
+  /** Pole (m²) warstwy czołowej bryły w kierunku `dirLocal` (węzły w odległości jednej komórki od najdalszego punktu w tym kierunku). */
+  private frontArea(f: DensityField, dirLocal: THREE.Vector3): number {
+    const { nx, ny, nz } = f, c = f.cell;
+    let smax = -Infinity;
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      const s0 = i * dirLocal.x + j * dirLocal.y + k * dirLocal.z;
+      if (s0 > smax) smax = s0;
+    }
+    if (smax === -Infinity) return 0;
+    let cnt = 0;
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (i * dirLocal.x + j * dirLocal.y + k * dirLocal.z >= smax - 1) cnt++;
+    }
+    return cnt * c * c;
   }
 
   /** Indeks materiału ciała w punkcie świata (0 gdy pusto). */
@@ -1457,7 +1500,7 @@ export class FragmentSystem {
    * Analiza przekrojów ciała `X` po udarze: podporą są bloki przy punktach styku, obciążeniem siła hamowania kawałków
    * (wsporniki o sztywności z materiału). Kruche przekroje (ratio > 1) łamią ciało, ciągliwe zginają się plastycznie.
    */
-  private impactBody(X: Body, other: Body | null, ev: PendingImpact, targetMat: number, flip: boolean, energy: number, mid: THREE.Vector3): void {
+  private impactBody(X: Body, other: Body | null, ev: PendingImpact, targetMat: number, flip: boolean, energy: number, mid: THREE.Vector3, otherBacked: boolean): void {
     const mats = this.materials;
     if (!mats || !this.bodies.includes(X)) return;
     const f = X.frag.field;
@@ -1468,7 +1511,7 @@ export class FragmentSystem {
     const dir = n.clone().negate().applyQuaternion(inv); // kierunek ruchu X względem przeszkody (układ pola)
     const secs = scanSections(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
       anchors: { points: ev.points.map(toLocal), radius: IMPACT_ANCHOR_RADIUS },
-      impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other ? other.frag.mass : Infinity, maxForceN: other ? undefined : this.terrainContactCap(targetMat, f, dir) },
+      impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other && !otherBacked ? other.frag.mass : Infinity, maxForceN: other ? this.bodyContactCap(X, other, targetMat, n) : this.terrainContactCap(targetMat, f, dir) },
     });
     const report: ImpactReport = { clock: this.clock, bodyId: X.id, otherId: other ? other.id : null, closing: ev.closing, energy, sections: [], point: { x: mid.x, y: mid.y, z: mid.z } };
     this.impactLog.push(report);
