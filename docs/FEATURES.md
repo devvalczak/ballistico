@@ -81,8 +81,8 @@ Jeden poziom = jeden test, z formularzem parametrów, startem/restartem, informa
 0. Szkielet poziomów (panel L, Enter/R, wykres, baza `levels`) ✅ · `render/levelpanel.ts`, `world/levels/*`, `core/levels/*`
 1. Grawitacja na wspornik ✅ (`world/levels/l1.ts`, `core/levels/cantilever.ts`, test `levels-l1`, e2e „L1 wspornik”)
 2. Rozciąganie ✅ (`l2.ts`, `core/levels/tension.ts`) · 3. Zginanie na dwóch podporach ✅ (`l3.ts`, `core/levels/beam.ts`) · 4. Ściskanie i wyboczenie ✅ (`l4.ts`, `core/levels/column.ts`) · 5. Plastyczność stali ✅ (`l5.ts`)
-6. Upuszczanie i udar ✅ (`l6.ts`) · 7. Połączenia ✅ (`l7.ts`; ścinanie = znany brak) · 8. Penetracja ✅ (`l8.ts`; strzał przy starcie: `BuiltLevel.shot`) · 9. Trajektoria i rozrzut ✅ (`l9.ts`, tor liczony poza polem) · 10. Szkło i szyby pancerne ⬜
-11. Wybuch ⬜ · 12. Fala na panele ⬜ · 13. Ogień ⬜ · 14. Wahadło i łańcuch ⬜ · 15. Cele ⬜ · 16. Łączność i odrywanie ⬜ · 17. Śrut ✅ (`l17.ts`)
+6. Upuszczanie i udar ✅ (`l6.ts`) · 7. Połączenia ✅ (`l7.ts`; ścinanie = znany brak) · 8. Penetracja ✅ (`l8.ts`; strzał przy starcie: `BuiltLevel.shot`) · 9. Trajektoria i rozrzut ✅ (`l9.ts`, tor liczony poza polem) · 10. Szkło i szyby pancerne ✅ (`l10.ts`)
+11. Wybuch ⬜ · 12. Fala na panele ⬜ · 13. Ogień ⬜ · 14. Wahadło i łańcuch ⬜ · 15. Cele ✅ (`l15.ts`) · 16. Łączność i odrywanie ⬜ · 17. Śrut ✅ (`l17.ts`)
 
 ## 10. Znane braki (skrót, pełna lista w TASKS.md)
 Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecionego słupa, nośność gruntu w udarze, udar pocisk–ciało, dach/strop na pierścieniu ścian jako rozpiętość, brak AI przeciwników, brak dźwięku i animacji broni.

@@ -194,3 +194,5 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L8 penetracja (gra): 5.56 w betonie 5 i 2,5 cm; 7.62 w drewnie 30 cm | v za tarczą 220 / 613 / 388 m/s | 212 / 608 / 386 m/s | OK (< 4%) |
 | L9 tor 5.56 FMJ, 300 m (vitest) | spadek RK4 z oporem | gra (Euler 1/240 s) w 3% | OK |
 | L17 śrut 12ga 00 Buck, 15 m (vitest + gra) | średni promień ⅔R = 13,9 cm; w grze 9 kulek, maks. promień 21 cm = R | 13,8 cm; 21 cm | OK |
+| L10 szyby (gra): pancerna + 5.56 zatrzymuje, + 7.62 przebija, zwykła + 9 mm przebija | EN 1063: pakiet 58 mm = BR5 | zgodne | OK |
+| L15 cele (gra): energia oddana strefie, 9 mm głowa/tułów, 5.56 noga z 1 m | 390 / 390 / 854 J | 390 / 390 / 876 J | OK (< 3%) |

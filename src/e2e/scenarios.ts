@@ -266,6 +266,40 @@ export const SCENARIOS: E2EScenario[] = [
       return { measured: `trafień ${pts.length}, największy promień od środka ${(rmax * 100).toFixed(0)} cm (wzór R = ${(R * 100).toFixed(0)} cm, granica 2R)`, pass: pts.length === 9 && rmax <= 2 * R };
     },
   },
+  {
+    id: "L10 szyby: pancerna zatrzymuje 5.56, przepuszcza 7.62 FMJ; zwykła szyba nie zatrzymuje 9 mm (strzał ze startu poziomu)",
+    source: "EN 1063 / UL 752 (docs/BALLISTICS.md), docs/LEVELS.md L10",
+    expected: "pancerna + 5.56: zatrzymany; pancerna + 7.62: przebija; zwykła + 9 mm: przebija",
+    async run(api) {
+      const cases: Array<[string, string, boolean]> = [["armor", "556_fmj", true], ["armor", "762_fmj", false], ["single", "9x19_fmj", false]];
+      const out: string[] = [];
+      let pass = true;
+      for (const [pack, ammo, stops] of cases) {
+        const r = await api.level("l10", "armor", { pack, ammo, shots: 1 });
+        const stopped = r.shot.some((i) => i.outcome === "stop");
+        if (stopped !== stops) pass = false;
+        out.push(`${pack}/${ammo}: ${stopped ? "zatrzymany" : "przebił"} (oczekiwano ${stops ? "zatrzymany" : "przebił"})`);
+      }
+      return { measured: out.join("; "), pass };
+    },
+  },
+  {
+    id: "L15 cele: 9 mm w głowę i tułów, 5.56 w nogę z 1 m (energia oddana w grze vs Poncelet)",
+    source: "core/targets.ts + Poncelet (docs/LEVELS.md L15)",
+    expected: "energia oddana strefie w grze w 25% (albo 25 J) od teorii",
+    async run(api) {
+      const out: string[] = [];
+      let pass = true;
+      for (const v of [{ zone: "head", ammo: "9x19_fmj" }, { zone: "torso", ammo: "9x19_fmj" }, { zone: "legL", ammo: "556_fmj" }]) {
+        const r = await api.level("l15", "head", { ...LEVEL_DEFAULTS.l15!, ...v });
+        const dep = r.shot.filter((i) => i.materialId === "wood" || i.materialId === "plywood").reduce((s, i) => s + i.energyBeforeJ - i.energyAfterJ, 0);
+        const ok = Math.abs(dep - r.theoryRatio) <= Math.max(0.25 * r.theoryRatio, 25);
+        if (!ok) pass = false;
+        out.push(`${v.zone}/${v.ammo}: teoria ${r.theoryRatio.toFixed(0)} J, gra ${dep.toFixed(0)} J`);
+      }
+      return { measured: out.join("; "), pass };
+    },
+  },
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -317,6 +351,8 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l15: { zone: "torso", ammo: "9x19_fmj", distance: 1 },
+  l10: { pack: "armor", ammo: "556_fmj", shots: 3 },
   l17: { ammo: "12ga_00buck", distance: 15 },
   l9: { ammo: "556_fmj", moa: 1, height: 1.5, distance: 300 },
   l8: { ammo: "556_fmj", mat: "concrete", tCm: 5, angle: 0 },

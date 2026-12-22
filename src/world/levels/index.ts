@@ -8,11 +8,13 @@ import { L6 } from "./l6";
 import { L7 } from "./l7";
 import { L8 } from "./l8";
 import { L9 } from "./l9";
+import { L10 } from "./l10";
+import { L15 } from "./l15";
 import { L17 } from "./l17";
 import type { BuiltLevel, LevelDef } from "./types";
 
 /** Rejestr poziomów testowych (docs/LEVELS.md). Nowy poziom dopisz do `LEVELS` i do docs/FEATURES.md. */
-export const LEVELS: LevelDef[] = [L1, L2, L3, L4, L5, L6, L7, L8, L9, L17];
+export const LEVELS: LevelDef[] = [L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L15, L17];
 export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id);
 
 /** Parametry startowe sceny: domyślne z formularza nadpisane predefiniowanymi wartościami sceny. */
