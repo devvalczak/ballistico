@@ -59,9 +59,9 @@ describe("dach i ściany: połączenia panelu z podporą (airload)", () => {
     f.fillBox(n(3.25), n(1), n(6), n(4.75), n(2.5), n(6.4), "glass");
     return f;
   };
-  const run = (f: DensityField, kg: number, window: boolean) => {
+  const run = (f: DensityField, kg: number, window: boolean, areaM2 = 2.25) => {
     const E = kg * TNT_J_PER_KG, c = { x: 4, y: 1, z: -8 };
-    const opening = { center: { x: 4, y: 1.75, z: 6.2 }, areaM2: 2.25, pressurePa: reflectedPressurePa(airOverpressurePa(E, 14), 1), distance: 14 };
+    const opening = { center: { x: 4, y: 1.75, z: 6.2 }, areaM2, pressurePa: reflectedPressurePa(airOverpressurePa(E, 14), 1), distance: 14 };
     const job = new AirPanelJob(f, mats, c, E, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500, openings: window ? [opening] : [] });
     while (!job.done) job.step(1000);
     return job;
@@ -82,14 +82,16 @@ describe("dach i ściany: połączenia panelu z podporą (airload)", () => {
   it("ciśnienie wewnątrz unosi dach: puszcza połączenie, a nie płyta; sam podmuch z zewnątrz (bez otworu) dachu nie unosi", () => {
     const f = house("wood");
     expect(run(f, 34, false).hits.filter((h) => h.axis === 1)).toHaveLength(0);
-    const hit = run(f, 34, true).hits.filter((h) => h.axis === 1);
+    // Otwór 7,5 m² (okno z drzwiami): przy samym oknie 2,25 m² przednia ściana 40 cm już nie wylatuje (pęka, ale stoi: za mały impuls do
+    // przewrócenia), więc nie dokłada otworu, a przez okno ciśnienie wewnątrz nie unosi dachu.
+    const hit = run(f, 34, true, 7.5).hits.filter((h) => h.axis === 1);
     expect(hit.length).toBe(1);
     expect(hit[0]!.mode).toBe("polaczenie");
     expect(hit[0]!.nodes()!.length).toBeGreaterThan(20000); // panel razem z zakładką nad koroną ściany
   });
 
   it("mocniejsze łączniki (dach betonowy na betonie) nie odrywają się od ścian przy tym samym obciążeniu: najwyżej pęka płyta, nie połączenie", () => {
-    expect(run(house("concrete"), 34, true).hits.filter((h) => h.axis === 1 && h.mode === "polaczenie")).toHaveLength(0);
+    expect(run(house("concrete"), 34, true, 7.5).hits.filter((h) => h.axis === 1 && h.mode === "polaczenie")).toHaveLength(0);
   });
 });
 

@@ -378,3 +378,12 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Sterta 30 cegieł + przewrócona ściana 2,25 t (12 s) | ściana przepchnięta do ziemi, wszystko śpi | ściana na cegłach, kołysze się (W2a) |
 | Płyta na uśpionej cegle (bez niszczenia) | cegła nie w płycie | cegła nie w płycie |
 | STOS, koszt klatki 1/120 s | mediana 0,07 ms, p95 0,77 ms | mediana 0,02 ms, p95 0,62 ms |
+
+## W4: PG-7 w domek, Chrome (port 5199, własny serwer), 2026-12-22
+| Pomiar | Przed W4 | Po W4 |
+|---|---|---|
+| Komórki usunięte przez wybuch (krater + fala powierzchniowa) | 3138 | bez zmian |
+| Panele zerwane falą w powietrzu | 6 (2 × cegła 20 cm, 2 × drewno 5 cm, 2 × cegła 20 cm w 3–4 m) | 2 (cegła 20 cm w 1,5 m, drzwi drewniane w 2,9 m) |
+| Ubytek komórek w polu łącznie | 191 496 | 98 756 |
+| Ciała po strzale | 58 | 25 |
+Powtórzenie po resecie: ten sam panel 2318 i 2279 kPa (pierwszy strzał w sesji przed zmianą: 196 kPa, różna droga fali, niewyjaśnione). Wyglądu nie oceniano (bez zrzutów); stosu i gruzu w tej sesji nie sprawdzano w Chrome (pokryte testami `solver`).

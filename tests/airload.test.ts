@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
+import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
 import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN } from "../src/world/field";
@@ -23,18 +23,22 @@ function run(f: DensityField, E: number, d: number, shield: number) {
   while (!job.done) job.step(1000);
   return job;
 }
+/** Największa odległość, z której panel jeszcze wylatuje (bisekcja do 0,25 m; zniszczenie maleje z odległością). */
 const maxFailDistance = (f: DensityField, E: number): number => {
-  let far = 0;
-  for (let d = 2; d <= 60; d += 2) if (hitsAt(f, E, d).hits.length > 0) far = d;
-  return far;
+  let lo = 0.5, hi = 60;
+  if (hitsAt(f, E, lo).hits.length === 0) return 0;
+  while (hi - lo > 0.25) { const mid = (lo + hi) / 2; if (hitsAt(f, E, mid).hits.length > 0) lo = mid; else hi = mid; }
+  return lo;
 };
+/** Próg zarysowania (Pa) panelu wykrytego z odległości d. */
+const failPaAt = (f: DensityField, E: number, d: number): number => hitsAt(f, E, d).trace[0]!.failPa;
 const solid = (build: (f: DensityField) => void) => setup(build);
 const E3 = 3 * TNT_J_PER_KG;
 
 describe("fala w powietrzu a panele ścienne", () => {
   it("mur z cegły na zaprawie (26 cm) pęka z bliska, a daleko stoi; próg z płyty swobodnie podpartej i współczynnika dynamicznego", () => {
     const f = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.26), false, false));
-    const near = hitsAt(f, E3, 6);
+    const near = hitsAt(f, E3, 2);
     expect(near.hits).toHaveLength(1);
     const h = near.hits[0]!;
     expect(h.thicknessM).toBeGreaterThan(0.2);
@@ -43,23 +47,26 @@ describe("fala w powietrzu a panele ścienne", () => {
     expect(h.failPa).toBeCloseTo(plateFailurePa(0.3e6, h.thicknessM, h.spanM, plateBeta(h.longM, h.spanM)), -2);
     expect(h.equivalentPa).toBeGreaterThanOrEqual(h.failPa);
     expect(hitsAt(f, E3, 80).hits).toHaveLength(0);
-    // Zgodność z tabelami TNO: częściowa rozbiórka domu przy 7 kPa (tu: pęka w zakresie 3–15 kPa nadciśnienia padającego).
-    const d = maxFailDistance(f, E3);
-    const pInc = airOverpressurePa(E3, d) / 1000;
-    expect(pInc).toBeGreaterThan(1.5);
-    expect(pInc).toBeLessThan(15);
+    // Z 6 m mur pęka od zginania (p·DLF > próg), ale zarysowany stoi: impuls fali jest mniejszy niż m·√(g·t) potrzebne do przewrócenia
+    // (rocking, Doherty i in. 2002). Tabele TNO (rozbiórka domu przy 7 kPa) dotyczą dużych ładunków o długiej fazie dodatniej, tu impuls jest krótki.
+    const mid = hitsAt(f, E3, 6);
+    expect(mid.hits).toHaveLength(0);
+    const tr = mid.trace[0]!;
+    expect(tr.equivalentPa).toBeGreaterThanOrEqual(tr.failPa);
+    const pr = reflectedPressurePa(airOverpressurePa(E3, tr.distance), 1);
+    expect(friedlanderImpulse(pr, airPositiveDurationS(E3, tr.distance))).toBeLessThan(rockingCollapseImpulse(1800 * tr.thicknessM, tr.thicknessM));
   });
 
   it("ten sam mur z samej cegły (bez słabych spoin) jest wielokrotnie mocniejszy: decyduje najsłabsze ogniwo", () => {
     const weak = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.26), false, false));
     const strong = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6) + n(0.26), "brick"));
-    expect(maxFailDistance(strong, E3)).toBeLessThan(maxFailDistance(weak, E3));
+    expect(failPaAt(strong, E3, 6)).toBeGreaterThan(3 * failPaAt(weak, E3, 6));
   });
 
   it("beton 20 cm znosi więcej niż cegła na zaprawie; masyw 1 m nie jest płytą i stoi", () => {
     const brick = solid((g) => buildBrickWall(g, n(2.5), n(0.2), n(6), n(3), n(2.5), n(0.2), false, false));
     const conc = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
-    expect(maxFailDistance(conc, E3)).toBeLessThan(maxFailDistance(brick, E3));
+    expect(failPaAt(conc, E3, 6)).toBeGreaterThan(failPaAt(brick, E3, 6));
     const massive = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(7), "concrete"));
     expect(hitsAt(massive, E3, 4).hits).toHaveLength(0);
   });
@@ -67,19 +74,21 @@ describe("fala w powietrzu a panele ścienne", () => {
   it("osłona (np. przeszkoda na drodze fali) zmniejsza zasięg, a uszkodzenia z pola obniżają próg", () => {
     const f = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
     const d0 = maxFailDistance(f, E3);
-    expect(hitsAt(f, E3, d0 - 3, 0.01).hits).toHaveLength(0);
+    expect(d0).toBeGreaterThan(1);
+    expect(hitsAt(f, E3, d0, 0.01).hits).toHaveLength(0);
     const g = solid((q) => q.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
     g.damage = new DamageStore();
     for (let q = 0; q < g.density.length; q++) g.damage.set(q, 200); // pęknięty beton
-    expect(maxFailDistance(g, E3)).toBeGreaterThan(d0);
+    expect(failPaAt(g, E3, 6)).toBeLessThan(failPaAt(f, E3, 6));
   });
 
   it("większy ładunek sięga dalej (skalowanie ok. ∛E), a ciśnienie zastępcze to p·DLF z odbiciem", () => {
     const f = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
     const d1 = maxFailDistance(f, E3), d8 = maxFailDistance(f, 8 * E3);
+    // Zasięg ograniczony impulsem rośnie szybciej niż ∛E (impuls blisko ładunku spada z odległością szybciej niż ciśnienie skalowane).
     expect(d8 / d1).toBeGreaterThan(1.4);
-    expect(d8 / d1).toBeLessThan(2.8);
-    const h = hitsAt(f, E3, 3).hits[0]!;
+    expect(d8 / d1).toBeLessThan(4.5);
+    const h = hitsAt(f, E3, 1.5).hits[0]!;
     expect(h.pressurePa).toBeLessThanOrEqual(reflectedPressurePa(airOverpressurePa(E3, h.distance), 1) * 1.001);
     expect(h.equivalentPa).toBeCloseTo(h.pressurePa * h.dlf, 0);
   });
@@ -210,7 +219,7 @@ describe("ciśnienie wewnątrz pomieszczenia (panele)", () => {
 describe("panel pod falą z prawdziwą drogą fali (osłanianie terenem)", () => {
   it("wolnostojąca ściana nie osłania sama siebie: droga fali liczy się do jej lica, więc ta sama ściana pęka z tą drogą co ze stałą przepuszczalnością", () => {
     const f = setup((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.1), "concrete"));
-    const c = { x: 4, y: 1, z: 2 };
+    const c = { x: 4, y: 1, z: 4.5 };
     const E = 1 * TNT_J_PER_KG;
     const real = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)), { maxRangeM: 60, minPa: 500 });
     while (!real.done) real.step(1000);
@@ -228,5 +237,13 @@ describe("panel pod falą z prawdziwą drogą fali (osłanianie terenem)", () =>
     while (!real.done) real.step(1000);
     const behind = real.trace.find((t) => t.distance > 3.5);
     expect(behind === undefined || behind.equivalentPa < behind.failPa).toBe(true);
+  });
+});
+
+describe("przewrócenie zarysowanej ściany (rocking, Doherty i in. 2002)", () => {
+  it("impuls do przewrócenia I = m·√(g·t): mur 20 cm (360 kg/m²) ok. 504 Pa·s, grubsza ściana wymaga więcej; impuls Friedlandera = P·t_d/e", () => {
+    expect(rockingCollapseImpulse(360, 0.2)).toBeCloseTo(504, -1);
+    expect(rockingCollapseImpulse(1800 * 0.4, 0.4)).toBeGreaterThan(2.5 * rockingCollapseImpulse(360, 0.2));
+    expect(friedlanderImpulse(100e3, 0.002)).toBeCloseTo(73.6, 0);
   });
 });

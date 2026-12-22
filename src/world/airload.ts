@@ -1,4 +1,4 @@
-import { plateBeta, reflectedPressurePa, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
+import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
 import { FIELD_DAMAGE_TENSION_LOSS, compositeTensionPa, sectionStrengthPa } from "../core/section";
 import { connectionSpec, releaseUnderLoad } from "../core/connection";
 import type { Material } from "../core";
@@ -430,7 +430,12 @@ export class AirPanelJob {
     const massKg = rho * thick * area;
     const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact };
     this.cands.push(cand);
-    if (p >= 0.2 * failPa && eq >= failPa) this.fail(cand, p, eq, dlf);
+    // Ściana niezbrojona z materiału kruchego (mur, beton bez stali) po zarysowaniu stoi dalej i przewraca się dopiero, gdy impuls fali
+    // przekroczy `rockingCollapseImpulse` (praca ciężaru na wychylenie o grubość). Bez tego zarysowanie (próg rzędu 10 kPa) odrywało całe ściany:
+    // jeden PG-7 przy domku zrywał ściany z cegły 20 cm w 3–4 m (161 kPa, impuls ok. 120 Pa·s wobec ok. 500 Pa·s potrzebnych do przewrócenia).
+    const brittleWall = axis !== 1 && !ductile && domMat.fracture === "crumble";
+    const standsCracked = brittleWall && friedlanderImpulse(p, dur) < rockingCollapseImpulse(rho * thick, thick);
+    if (p >= 0.2 * failPa && eq >= failPa && !standsCracked) this.fail(cand, p, eq, dlf);
     else if (p >= CONNECTION_MIN_PA) {
       const arr = dist / AIR_SOUND_SPEED;
       if (this.connectionFails(cand, (tt) => friedlanderPa(p, dur, tt - arr), arr + 5 * dur + 0.01)) this.fail(cand, p, p, 1, "polaczenie");

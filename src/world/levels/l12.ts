@@ -1,4 +1,4 @@
-import { plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../../core";
+import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { AirPanelJob } from "../airload";
 import { DensityField } from "../field";
@@ -40,10 +40,14 @@ function theory(p: P12, E: number, d: number) {
   const young = (m.joint?.youngGPa ?? 10) * 1e9, ft = (m.flexMPa ?? m.holdMPa ?? 1) * 1e6;
   const omega = plateNaturalOmega(young, m.densityKgM3, t, B, A);
   const dur = airPositiveDurationS(E, Math.max(d, 0.5));
-  const eq = reflectedPressurePa(airOverpressurePa(E, d), 1) * dynamicLoadFactor(omega, dur);
-  return { eq, failPa: plateFailurePa(ft, t, Math.min(A, B), plateBeta(A, B)), omega, dur };
+  const pr = reflectedPressurePa(airOverpressurePa(E, d), 1);
+  const eq = pr * dynamicLoadFactor(omega, dur);
+  // Ściana krucha (mur, beton bez zbrojenia) po zarysowaniu przewraca się dopiero, gdy impuls fali przekroczy m·√(g·t) (rocking, Doherty i in. 2002).
+  const impulse = friedlanderImpulse(pr, dur), needImpulse = m.fracture === "crumble" ? rockingCollapseImpulse(m.densityKgM3 * t, t) : 0;
+  const failPa = plateFailurePa(ft, t, Math.min(A, B), plateBeta(A, B));
+  return { eq, failPa, omega, dur, impulse, needImpulse, fails: eq >= failPa && impulse >= needImpulse };
 }
-const theoryFar = (p: P12, E: number): number => { let far = 0; for (let d = 1; d <= 80; d += 0.5) if (theory(p, E, d).eq >= theory(p, E, d).failPa) far = d; return far; };
+const theoryFar = (p: P12, E: number): number => { let far = 0; for (let d = 1; d <= 80; d += 0.5) if (theory(p, E, d).fails) far = d; return far; };
 
 /** Pomiar: analiza paneli w polu (ładunek poza polem, droga fali bez osłon). */
 function job(p: P12, E: number, d: number) {
@@ -72,24 +76,24 @@ function evaluate(_s: string, params: Params): LevelEval {
     makeCheck("rozpiętość panelu wykryta w polu", A, tr?.spanM ?? 0, "m", 0.03, 0.05),
     makeCheck("zasięg zniszczenia", farT[2]!, farM[2]!, "m", 0.1, 1.5),
   ];
-  const fails = th.eq >= th.failPa;
+  const fails = th.fails;
   const expected = [
     `${p.mat} ${p.tCm} cm (${A} × ${B} m, swobodnie podparta), ładunek ${p.kg} kg TNT w ${p.distance} m`,
-    `p_pad = ${(airOverpressurePa(E, p.distance) / 1000).toFixed(1)} kPa ×2 odbicie × DLF ${dynamicLoadFactor(th.omega, th.dur).toFixed(2)} = ${(th.eq / 1000).toFixed(1)} kPa; próg ${(th.failPa / 1000).toFixed(1)} kPa`,
-    `${fails ? "PANEL PĘKA (wylatuje)" : "PANEL STOI"}; zasięg zniszczenia ≈ ${farT[2]!.toFixed(0)} m`,
+    `p_pad = ${(airOverpressurePa(E, p.distance) / 1000).toFixed(1)} kPa ×2 odbicie × DLF ${dynamicLoadFactor(th.omega, th.dur).toFixed(2)} = ${(th.eq / 1000).toFixed(1)} kPa; próg ${(th.failPa / 1000).toFixed(1)} kPa; impuls ${th.impulse.toFixed(0)} Pa·s, do przewrócenia zarysowanej ściany ${th.needImpulse.toFixed(0)} Pa·s (m·√(g·t))`,
+    `${fails ? "PANEL PĘKA (wylatuje)" : th.eq >= th.failPa ? "PANEL PĘKA, ALE STOI (za mały impuls)" : "PANEL STOI"}; zasięg zniszczenia ≈ ${farT[2]!.toFixed(0)} m`,
   ];
   return { expected, warnings: [], charts, checks };
 }
 
 const SCENES: LevelScene[] = [
-  { id: "concrete", title: "Ściana betonowa 10 cm", hint: "1 kg TNT w 8 m: pęka; zasięg ≈ 14 m", preset: { mat: "concrete", tCm: 10, kg: 1, distance: 8 } },
-  { id: "brick", title: "Mur ceglany 20 cm", hint: "cegła na wolnym stanie, zasięg zależy od wytrzymałości na zginanie", preset: { mat: "brick", tCm: 20, kg: 0.5, distance: 4 } },
+  { id: "concrete", title: "Ściana betonowa 10 cm", hint: "1 kg TNT w 2 m: przewraca się; w 8 m pęka, ale stoi (impuls 51 < 238 Pa·s); zasięg ≈ 3 m", preset: { mat: "concrete", tCm: 10, kg: 1, distance: 2 } },
+  { id: "brick", title: "Mur ceglany 20 cm", hint: "0,5 kg TNT w 4 m: rysa od zginania, ale za mały impuls, by mur 20 cm się przewrócił", preset: { mat: "brick", tCm: 20, kg: 0.5, distance: 4 } },
   { id: "far", title: "Ściana betonowa poza zasięgiem", hint: "ten sam ładunek z 18 m: stoi", preset: { mat: "concrete", tCm: 10, kg: 1, distance: 18 } },
 ];
 export const L12: LevelDef = {
   id: "l12",
   title: "L12 Fala w powietrzu na panele",
-  what: "Fala uderzeniowa (Kinney–Graham) obciąża panel ściany jak płytę swobodnie podpartą: obciążenie dynamiczne (DLF z pulsacji płyty i czasu fazy dodatniej) wobec nośności na zginanie. Sprawdza wykrywanie panelu w polu i zasięg zniszczenia.",
+  what: "Fala uderzeniowa (Kinney–Graham) obciąża panel ściany jak płytę swobodnie podpartą: obciążenie dynamiczne (DLF z pulsacji płyty i czasu fazy dodatniej) wobec nośności na zginanie. Zarysowana ściana krucha przewraca się dopiero, gdy impuls fali przekroczy m·√(g·t) (rocking). Sprawdza wykrywanie panelu w polu i zasięg zniszczenia.",
   formula: "p_zast. = 2·p(Z)·DLF, DLF = min(2, ω·t_d/2);  p_kr = σ_zg·t²/(β·a²)",
   scenes: SCENES,
   params(): ParamSpec[] {

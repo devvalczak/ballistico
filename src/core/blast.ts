@@ -72,6 +72,21 @@ export function blastIncidentImpulse(blastEnergyJ: number, r: number): number {
   return (airOverpressurePa(blastEnergyJ, r) * airPositiveDurationS(blastEnergyJ, r)) / Math.E;
 }
 
+/**
+ * Impuls (Pa·s), od którego zarysowana ściana niezbrojona przewraca się z płaszczyzny (2026-12-22). Po zarysowaniu mur nie traci nośności do zera:
+ * pracuje jak sztywne bloki obracające się na rysach (rocking), a niestateczność następuje przy wychyleniu rzędu grubości ściany t
+ * (Doherty, Griffith, Lam, Wilson 2002, „Displacement-based seismic analysis for out-of-plane bending of unreinforced masonry walls”).
+ * Krótki impuls I nadaje ścianie o masie m na m² prędkość I/m i energię I²/(2m); praca ciężaru do wychylenia o t to ok. m·g·t/2.
+ * Przewrócenie, gdy I²/(2m) > m·g·t/2, czyli I > m·√(g·t). Bez nacisku z góry (ściana tylko z ciężarem własnym), więc to dolna granica.
+ */
+export function rockingCollapseImpulse(massPerAreaKgM2: number, thicknessM: number): number {
+  return massPerAreaKgM2 * Math.sqrt(9.81 * Math.max(thicknessM, 0));
+}
+/** Impuls fazy dodatniej (Pa·s) przebiegu Friedlandera o szczycie `peakPa` i czasie `durationS` (b = 1): P·t_d/e. */
+export function friedlanderImpulse(peakPa: number, durationS: number): number {
+  return (peakPa * durationS) / Math.E;
+}
+
 /** Prędkość frontu fali (m/s) przy nadciśnieniu P_s (Rankine–Hugoniot, γ = 1,4): U = c₀·√(1 + 6P_s/(7p₀)). */
 export const shockSpeedMs = (ps: number): number => AIR_SOUND_SPEED * Math.sqrt(1 + (6 * Math.max(0, ps)) / (7 * 101325));
 /** Prędkość gazu za frontem (m/s): u = 5P_s/(7p₀)·c₀/√(1 + 6P_s/(7p₀)). Ciało niesione falą nie przekroczy tej prędkości. */

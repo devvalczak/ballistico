@@ -164,6 +164,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 
 - [x] W3. **Udar ciężkiego ciała na podparte lekkie (plan 2, punkt 3, 2026-12-22).** Masa podłoża dla podpartego ciała uderzonego z góry, kruszenie tylko słabszej strony, siła hamowania ograniczona wytrzymałością drugiego ciała (docs/MATERIALS.md „Udar”). Płyta 1,9 t na cegłę: energia 13,8 J → ok. 5 kJ, płyta zachowuje > 97% masy. Otwarte: sztuczne udary od odłamków wyciskanych spod ciężkiego ciała (W2a).
 
+- [x] W4. **Przewrócenie zarysowanej ściany falą (plan 2, punkt 4, 2026-12-22).** Sesja w Chrome: po W1 sam wybuch PG-7 jest mały (3138 komórek), ale fala w powietrzu zrywała 6 paneli (191 tys. komórek). Ściana krucha bez zbrojenia przewraca się dopiero od impulsu m·√(g·t) (`rockingCollapseImpulse`, docs/BALLISTICS.md). Po zmianie: 2 panele (98 tys. komórek). Poziom L12 i testy airload/connection zaktualizowane (dach unosi się z otworem 7,5 m² zamiast 2,25 m²). Otwarte: (a) pierwszy strzał w sesji dał temu samemu panelowi 196 kPa, kolejne 2,3 MPa (inna droga fali, niewyjaśnione); (b) nacisk z góry (strop) zwiększa impuls przewrócenia, pominięty; (c) ściana 20 cm w 1,5 m od ładunku 0,7 kg wylatuje w całości, a w rzeczywistości raczej rozpada się na części.
+
 **Optymalizacja (później, na polecenie użytkownika)**
 - [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
   - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;
