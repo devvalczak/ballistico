@@ -176,3 +176,12 @@ Zmiana modelu w tej fazie: pulsacja zawiasu wg Rayleigha (wzrost ω o ok. 19%).
 | Wydajność po TBG-7V (Chrome, workery) | najgorsza klatka ≤ 9 ms | 122 ms (przed zmianą 135–197 ms) | **NIE osiągnięte** |
 
 Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 ms (1 zgłoszenie w 12 s po wybuchu); średni czas siatkowania w workerze 6,4 ms/chunk. Pozostałe zacięcia: solver ciał (do 131–193 ms) i tworzenie kawałków (56 ms). Wygląd (kolor `char`, pożar, szyba) ocenia użytkownik; nie oceniałem go.
+
+## Poziomy testowe (2026-12-22)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| L1 wspornik, drewno 10×10 cm, 60 kg, wbity 15 cm (vitest) | stosunek σ/f = 0,110; masa niszcząca 576 kg | 0,104; 537 kg | OK (tolerancja 30% / 40%) |
+| L1 e2e w grze: drewno 10×5 cm, 60 kg / 200 kg | teoria 0,42 trzyma / 1,39 pęka | trzyma / pęka | OK |
+| L1 przykręcony (styk na styk) | σ/f z `connections.json` | model nie ocenia styku | ZNANY BRAK (TASKS.md) |
+| L1 pręt okrągły i rura | wg teorii okrągłego przekroju | model zaniża σ o ok. 25% (Z = A·h/6) | ZNANY BRAK (oznaczony w UI) |

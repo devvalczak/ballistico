@@ -2,6 +2,7 @@ import type { DensityField } from "./field";
 import { BASE_IDS, replayOps, type BaseId, type MapFile } from "./mapedit";
 import { buildFlatLab, buildRangeLab, FLAT_SIZE } from "./scene";
 import { buildStreet, STREET_SIZE } from "./street";
+import { active, buildActiveLevel } from "./levels/active";
 
 /** Pozycja startowa kamery w bazie: metry, kąty (yaw = π patrzy w +z, 0 w −z). */
 export interface BaseInfo {
@@ -18,6 +19,10 @@ export const BASES: Record<BaseId, BaseInfo> = {
   range: { id: "range", name: "Poligon (stoiska)", build: buildRangeLab, size: { x: 0, y: 0, z: 0 }, start: { x: 17.1, y: 1.7, z: 0.8, yaw: Math.PI, pitch: 0 }, stands: true },
   flat: { id: "flat", name: "Pusta płaszczyzna 24×12 m", build: buildFlatLab, size: FLAT_SIZE, start: { x: 8, y: 2.4, z: 2, yaw: Math.PI, pitch: -0.2 }, stands: false },
   street: { id: "street", name: "Ulica z domami", build: buildStreet, size: STREET_SIZE, start: { x: 12, y: 1.8, z: 10.4, yaw: 0, pitch: 0.02 }, stands: false },
+  levels: {
+    id: "levels", name: "Poziomy testowe (L)", build: () => buildActiveLevel().field, size: { x: 0, y: 0, z: 0 }, stands: false,
+    get start() { return (active.built ?? buildActiveLevel()).start; },
+  },
 };
 export const BASE_LIST = BASE_IDS.map((id) => BASES[id]);
 

@@ -1,0 +1,17 @@
+import type { Params, ParamSpec } from "../../core/levels/types";
+import { L1 } from "./l1";
+import type { BuiltLevel, LevelDef } from "./types";
+
+/** Rejestr poziomów testowych (docs/LEVELS.md). Nowy poziom dopisz do `LEVELS` i do docs/FEATURES.md. */
+export const LEVELS: LevelDef[] = [L1];
+export const levelById = (id: string): LevelDef | undefined => LEVELS.find((l) => l.id === id);
+
+/** Parametry startowe sceny: domyślne z formularza nadpisane predefiniowanymi wartościami sceny. */
+export function sceneParams(level: LevelDef, sceneId: string): Params {
+  const out: Params = {};
+  for (const s of level.params(sceneId)) out[s.id] = s.def;
+  const sc = level.scenes.find((s) => s.id === sceneId);
+  if (sc?.preset) Object.assign(out, sc.preset);
+  return out;
+}
+export type { BuiltLevel, LevelDef, ParamSpec };

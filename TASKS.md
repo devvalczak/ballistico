@@ -210,8 +210,8 @@ Otwarte, w kolejności sugerowanej:
 
 ## Kolejka: poziomy testowe (docs/LEVELS.md, skill `level-task`; start po poleceniu „działaj do końca kolejki”)
 Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cienkościenne = przekrój zastępczy itd.): docs/LEVELS.md.
-- [ ] P0. Szkielet: `core/levels/types.ts`, baza `levels` w `maps.ts`, `world/levels/elements.ts`, panel `render/levelpanel.ts`, wykres `render/levelchart.ts`, skróty Enter/R/L, rejestr poziomów, test szkieletu
-- [ ] L1 Grawitacja na wspornik (wbity/przykręcony/przyspawany/zawias) + przekrój zastępczy rury
+- [x] P0. Szkielet (panel `render/levelpanel.ts`, rejestr `world/levels`, baza `levels`, L/Enter/R, wykres canvas, e2e `api.level`): `core/levels/types.ts`, baza `levels` w `maps.ts`, `world/levels/elements.ts`, panel `render/levelpanel.ts`, wykres `render/levelchart.ts`, skróty Enter/R/L, rejestr poziomów, test szkieletu
+- [x] L1 Grawitacja na wspornik (wbity / przykręcony / przyspawany do stali; rura jako pierścień ≥ 1 komórka). Znane braki modelu wykryte przez poziom: (a) styk na styk (embed 0) nie jest oceniany jako łącznik z `connections.json` (przekrój leży w pierwszej warstwie elementu); (b) `Z = A·h/6` zaniża naprężenie okrągłych przekrojów o ok. 25%; (c) normalna przekroju przy ścianie jest pochylona o ok. 27° (wpływ pionu ściany), więc słoje pionowe są osłabiane tylko częściowo; (d) rura ze ścianką < 2,5 cm ma w polu ściankę 2,5 cm.
 - [ ] L2 Rozciąganie · [ ] L3 Zginanie na dwóch podporach · [ ] L4 Ściskanie i wyboczenie · [ ] L5 Plastyczność stali
 - [ ] L6 Upuszczanie i udar · [ ] L7 Połączenia · [ ] L16 Łączność i odrywanie
 - [ ] L8 Penetracja · [ ] L9 Trajektoria i rozrzut · [ ] L17 Śrut · [ ] L10 Szkło i szyby pancerne · [ ] L15 Cele

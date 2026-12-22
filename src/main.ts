@@ -26,6 +26,9 @@ import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
 import { MapEditor, isTyping } from "./render/editor";
 import { BASES, BASE_LIST, buildMapField } from "./world/maps";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
+import { LevelPanel } from "./render/levelpanel";
+import { LEVELS, sceneParams } from "./world/levels";
+import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
 import { FieldWorld } from "./world/raycast";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
 
@@ -240,10 +243,13 @@ const help = document.getElementById("help")!;
 help.addEventListener("click", () => lockPointer());
 document.addEventListener("pointerlockchange", () => {
   locked = document.pointerLockElement === renderer.domElement;
-  help.style.display = locked || debug.enabled || editor.active ? "none" : "flex";
+  help.style.display = locked || uiFree() ? "none" : "flex";
 });
 // Tryb debugowania: kursor odblokowany; rozglądanie się przy wciśniętym prawym przycisku myszy.
 let rmb = false;
+/** Kursor odblokowany: devtools, edytor albo panel poziomów (L). */
+let levelPanel: LevelPanel | null = null;
+function uiFree(): boolean { return debug.enabled || editor.active || !!levelPanel?.open; }
 addEventListener("mousedown", (e) => {
   if (e.button === 2) rmb = true;
 });
@@ -251,10 +257,10 @@ addEventListener("mouseup", (e) => {
   if (e.button === 2) rmb = false;
 });
 addEventListener("contextmenu", (e) => {
-  if (debug.enabled || editor.active) e.preventDefault();
+  if (uiFree()) e.preventDefault();
 });
 document.addEventListener("mousemove", (e) => {
-  if (!locked && !((debug.enabled || editor.active) && rmb)) return;
+  if (!locked && !(uiFree() && rmb)) return;
   yaw -= e.movementX * 0.0022;
   pitch = Math.max(-1.55, Math.min(1.55, pitch - e.movementY * 0.0022));
 });
@@ -268,6 +274,11 @@ addEventListener("keydown", (e) => {
   if (e.code === "F3" || e.code === "Backquote") {
     e.preventDefault();
     debug.toggle();
+  }
+  if (e.code === "KeyL") { e.preventDefault(); levelPanel?.toggle(); return; }
+  if (mapFile.base === "levels" && !e.repeat) {
+    if (e.code === "Enter") { guard("poziom: start", startLevel); return; }
+    if (e.code === "KeyR") { guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyV") startReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
@@ -810,7 +821,7 @@ function toggleEditor(): void {
   const on = editor.toggle();
   document.getElementById("cross")!.style.display = on ? "none" : "";
   if (on) { document.exitPointerLock(); help.style.display = "none"; firing = false; }
-  else if (!debug.enabled) help.style.display = locked ? "none" : "flex";
+  else if (!debug.enabled && !levelPanel?.open) help.style.display = locked ? "none" : "flex";
 }
 
 function placeCamera(base: BaseId): void {
@@ -831,6 +842,43 @@ function switchScene(id: BaseId): void {
   });
 }
 
+// --- poziomy testowe (L): panel, start i restart (docs/LEVELS.md) ---
+let levelKey = "";
+function startLevel(): void {
+  if (mapFile.base !== "levels" || !activeLevel.built) { note("poziom: najpierw wybierz poziom (L)"); return; }
+  const now = performance.now();
+  for (const b of activeLevel.built.windows) {
+    const c = field.cell;
+    overloadQueue.push({ due: now, b, e: { dir: { x: 0, y: -1, z: 0 }, result: { energyDeposited: 0 }, hit: { point: { x: (b.i0 + b.i1) / 2 * c, y: (b.j0 + b.j1) / 2 * c, z: (b.k0 + b.k1) / 2 * c } } } as OverloadJob["e"] });
+  }
+  note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: start (analiza nośności w ${activeLevel.built.windows.length} oknach)`);
+}
+function restartLevel(): void {
+  if (mapFile.base !== "levels") return;
+  resetScene();
+  note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: restart`);
+}
+levelPanel = new LevelPanel({
+  levels: LEVELS,
+  defaults: sceneParams,
+  evaluate: (l, sc, p) => l.evaluate(sc, p),
+  apply: (levelId, sceneId, params) => guard("poziom: zmiana sceny", () => {
+    setActiveLevel(levelId, sceneId, params);
+    const key = `${levelId}/${sceneId}`;
+    if (mapFile.base !== "levels") switchScene("levels");
+    else { resetScene(); if (key !== levelKey) placeCamera("levels"); }
+    if (key !== levelKey && mapFile.base === "levels") placeCamera("levels");
+    levelKey = key;
+  }),
+  start: startLevel,
+  restart: restartLevel,
+  onOpenChange: (open) => {
+    document.getElementById("cross")!.style.display = open || editor.active ? "none" : "";
+    if (open) { document.exitPointerLock(); help.style.display = "none"; firing = false; }
+    else if (!debug.enabled && !editor.active) help.style.display = locked ? "none" : "flex";
+  },
+});
+
 // --- devtools: akcje i stoiska (dawne skróty klawiszowe) ---
 {
   const onRange = (name: string, fn: () => void) => () => {
@@ -841,6 +889,7 @@ function switchScene(id: BaseId): void {
   sceneSelect = debug.select("Scena (mapa i baza)", BASE_LIST.map((b) => [b.id, b.name] as [string, string]), mapFile.base, (v) => switchScene(v as BaseId));
   debug.button("Przeładuj scenę (baza + operacje edytora)", () => guard("reset sceny", resetScene), "dawniej klawisz R");
   debug.button("Edytor mapy (Tab)", () => guard("edytor: przycisk", toggleEditor));
+  debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (R), wykresy teoria vs pomiar");
   debug.fold("Stoiska i akcje (poligon)", true, true);
   debug.button("STOS: 40 cegieł", onRange("STOS", () => { pileLeft = PILE_BRICKS; }));
   debug.button("GRUZ: wyrzut cegieł", onRange("GRUZ: wyrzut cegieł", throwBricks));
@@ -1635,6 +1684,22 @@ const e2eApi: E2EApi = {
   tempAt: (x, y, z) => fire.temperature(field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))),
   materialAt: (x, y, z) => { const m = field.material[field.idx(Math.floor(x / field.cell), Math.floor(y / field.cell), Math.floor(z / field.cell))]!; return m ? materialIdFromIndex(m) : "air"; },
   clearFire() { fire.extinguish(); field.heat?.clear(); },
+  async level(levelId, sceneId, params) {
+    const l = LEVELS.find((x) => x.id === levelId)!;
+    const ev = l.evaluate(sceneId, params);
+    setActiveLevel(levelId, sceneId, params);
+    levelKey = `${levelId}/${sceneId}`;
+    if (mapFile.base !== "levels") switchScene("levels"); else resetScene();
+    await new Promise((r) => setTimeout(r, 1500));
+    startLevel();
+    await new Promise((r) => setTimeout(r, 4500));
+    // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
+    const w = activeLevel.built!.windows[0]!;
+    let tip = 0;
+    for (let k = w.k0; k < w.k1; k++) for (let j = w.j0; j < w.j1; j++) for (let i = w.i0; i < w.i1; i++) if (field.density[field.idx(i, j, k)]! > 0.5) tip++;
+    const kinds = fragments.debugInfo().map((b) => b.kind);
+    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged") };
+  },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };
 /** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */

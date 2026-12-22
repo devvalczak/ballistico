@@ -35,6 +35,8 @@ export interface E2EApi {
   glass(i: number): { center: { x: number; y: number; z: number }; solid: number };
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
+  /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
+  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean }>;
   errorCount(): number;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
@@ -205,7 +207,35 @@ export const SCENARIOS: E2EScenario[] = [
       return { measured: `3,75 cm: ${t38.toFixed(0)} °C, 8,75 cm: ${t88.toFixed(0)} °C`, pass: within(t38, 380, 520) && within(t88, 70, 170) };
     },
   },
+  levelScenario("L1 wspornik: drewno 10×5 cm trzyma 60 kg i pęka pod 200 kg", "teoria wspornika M/Z (docs/LEVELS.md L1): stosunek 0,42 → trzyma, 1,39 → pęka", "l1", "embedded", [
+    { mass: 60, hCm: 5 },
+    { mass: 200, hCm: 5 },
+  ]),
 ];
+
+/** Poziom testowy: dla każdego zestawu parametrów gra ma się zachować zgodnie z teorią (stosunek < 1 trzyma, ≥ 1 pęka: oderwany kawałek). */
+function levelScenario(id: string, source: string, levelId: string, sceneId: string, variants: Array<Record<string, number | string>>): E2EScenario {
+  return {
+    id,
+    source,
+    expected: "wynik w grze (trzyma / pęka) zgodny z teorią dla każdego wariantu",
+    async run(api) {
+      const out: string[] = [];
+      let pass = true;
+      for (const v of variants) {
+        const r = await api.level(levelId, sceneId, { ...LEVEL_DEFAULTS[levelId]!, ...v });
+        const theoryBreaks = r.theoryRatio >= 1, gameBreaks = !r.held;
+        out.push(`${JSON.stringify(v)}: teoria ${r.theoryRatio.toFixed(2)} (${theoryBreaks ? "pęka" : "trzyma"}), gra ${gameBreaks ? "pękło" : "trzyma"}`);
+        if (theoryBreaks !== gameBreaks) pass = false;
+      }
+      return { measured: out.join("; "), pass };
+    },
+  };
+}
+/** Domyślne parametry poziomów dla scenariuszy e2e (jak w formularzu, scena „wbity”). */
+const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
+  l1: { kind: "rect", mat: "wood", wCm: 10, hCm: 10, tMm: 25, grain: "along", length: 1.2, height: 1, wall: "concrete", embedCm: 15, mass: 60 },
+};
 
 /** Uruchamia scenariusze po kolei (opcjonalnie tylko te, których id zawiera `filter`); błąd w scenariuszu to niezaliczony wynik. */
 export async function runScenarios(api: E2EApi, filter?: string): Promise<E2EResult[]> {
