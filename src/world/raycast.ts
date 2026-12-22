@@ -4,6 +4,10 @@ import type { DensityField } from "./field";
 import { ISO, materialIdFromIndex } from "./field";
 
 const MAX_THICKNESS = 10;
+/** Gęstość, od której krok marszu zagęszczamy: blacha cieńsza niż krok ma na węźle ledwie ponad ISO, a próbka tuż obok niej kilkanaście procent poniżej. */
+const NEAR = 0.25;
+/** Podkroków na krok marszu przy zagęszczeniu (c/4 / 32 ≈ 0,2 mm przy komórce 2,5 cm). */
+const FINE = 32;
 
 /** Przecięcie promienia z AABB; zwraca [tEnter, tExit] albo null. */
 function clipRay(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3): [number, number] | null {
@@ -55,6 +59,13 @@ export class FieldWorld implements World {
       return (a + b) / 2;
     };
 
+    // Zagęszczony marsz po odcinku [a, b], na którego brzegach (lub w pobliżu) gęstość jest bliska ISO: pierwszy podkrok o stanie `inside` albo -1.
+    const fineScan = (a: number, b: number, inside: boolean): number => {
+      const h = (b - a) / FINE;
+      for (let n = 1; n <= FINE; n++) if (at(a + h * n) >= ISO === inside) return a + h * n;
+      return -1;
+    };
+
     // Start wewnątrz bryły oznacza, że pocisk właśnie wyszedł z sąsiedniej warstwy innego
     // materiału (po przebiciu pozycja jest tuż za granicą). To trafienie od t = 0.
     let entry = -1;
@@ -66,9 +77,15 @@ export class FieldWorld implements World {
       let t = tStart;
       while (t < tEnd) {
         const tn = Math.min(t + step, tEnd);
-        if (at(tn) >= ISO) {
+        const vn = at(tn);
+        if (vn >= ISO) {
           entry = bisect(t, tn);
           break;
+        }
+        // Blacha cieńsza niż krok: oba końce kroku poniżej ISO, ale gęstość blisko — szukamy drobniej.
+        if (vn >= NEAR || at(t) >= NEAR) {
+          const hit = fineScan(t, tn, true);
+          if (hit >= 0) { entry = bisect(Math.max(t, hit - (tn - t) / FINE), hit); break; }
         }
         t = tn;
       }
@@ -101,7 +118,9 @@ export class FieldWorld implements World {
     while (tt < limit + step) {
       const tn = Math.min(tt, limit);
       if (at(tn) < ISO) {
-        exit = bisect(Math.max(entry, tn - step), tn);
+        // Pierwszy podkrok poza bryłą (blacha cieńsza niż krok: wejście i wyjście mieszczą się w jednym kroku).
+        const a = Math.max(entry, tn - step), out = fineScan(a, tn, false);
+        exit = bisect(Math.max(a, out - (tn - a) / FINE), out >= 0 ? out : tn);
         break;
       }
       if (matChanged(tn)) {

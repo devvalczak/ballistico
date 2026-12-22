@@ -249,11 +249,11 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
 
   // Dane bloków: współrzędne, liczba pełnych punktów, masa.
   const bc = [new Int32Array(n), new Int32Array(n), new Int32Array(n)];
-  const cnt = new Uint8Array(n);
+  const cnt = new Float32Array(n); // ułamek wypełnienia bloku: suma `nodeFill` pełnych punktów (blacha cieńsza niż komórka liczy się ułamkiem)
   const bmass = new Float64Array(n);
   const bmat = new Uint8Array(n);
   const bmat2 = new Uint8Array(n); // drugi co do liczności materiał bloku (np. pręt stali w betonie): przekrój złożony widzi oba
-  const bcnt2 = new Uint8Array(n);
+  const bcnt2 = new Float32Array(n);
   const bgr = new Uint8Array(n);
   const bdmg = new Float32Array(n); // suma uszkodzeń pełnych punktów bloku (0..cnt)
   const bhot = new Float32Array(n); // suma ubytku wytrzymałości od temperatury (0..cnt)
@@ -275,16 +275,18 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           if (i >= nx || j >= ny || k >= nz) continue;
           const q = i + nx * (j + ny * k);
           if (dens[q]! >= ISO) {
-            cn++;
-            ms += cellMass(q);
-            if (dmgArr) dsum += dmgArr.get(q) / 255;
+            // Ułamek objętości komórki (1 dla pełnych węzłów; blacha 2 mm w komórce 2,5 cm ma 0,08): pole przekroju, masa i uszkodzenia liczą się z niego.
+            const fl = dens[q]! >= 1 ? 1 : f.nodeFill(i, j, k);
+            cn += fl;
+            ms += cellMass(q) * fl;
+            if (dmgArr) dsum += (dmgArr.get(q) / 255) * fl;
             const mq = mat[q]!;
-            if (heatMap) { const th = heatMap.get(q); if (th !== undefined) hsum += 1 - fireStrengthFactor(fireMat[mq], th); }
+            if (heatMap) { const th = heatMap.get(q); if (th !== undefined) hsum += (1 - fireStrengthFactor(fireMat[mq], th)) * fl; }
             if (!domM) {
               domM = mq;
               domG = grn.get(q);
             }
-            if (mq === u1 || !u1) { u1 = mq; c1++; } else if (mq === u2 || !u2) { u2 = mq; c2++; } else { u3 = mq; c3++; }
+            if (mq === u1 || !u1) { u1 = mq; c1 += fl; } else if (mq === u2 || !u2) { u2 = mq; c2 += fl; } else { u3 = mq; c3 += fl; }
           }
         }
     // Materiał główny bloku = najliczniejszy (przy remisie pierwszy); drugi najliczniejszy trafia do bmat2, trzeci doliczany do głównego.

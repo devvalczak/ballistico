@@ -12,6 +12,8 @@ export interface Bounds {
 }
 
 export const ISO = 0.5;
+/** Gęstość węzła pojedynczej warstwy blachy o grubości `t` w siatce o komórce `cell` (obie strony puste): powierzchnia ISO leży ±t/2 od węzła. */
+export const sheetNodeDensity = (t: number, cell: number): number => 1 / (2 - Math.min(1, Math.max(1e-6, t / cell)));
 
 /** Kierunek słojów/włókien: 0 brak, 1 = x, 2 = y, 3 = z, 4 = sklejka (warstwy krzyżowe w płaszczyźnie powierzchni). */
 export type Grain = 0 | 1 | 2 | 3 | 4;
@@ -148,6 +150,37 @@ export class DensityField {
 
   getMaterial(i: number, j: number, k: number): number {
     return this.inRange(i, j, k) ? this.material[this.idx(i, j, k)]! : 0;
+  }
+
+  /**
+   * Cienka blacha: jedna warstwa węzłów (zakres musi mieć długość 1 w jednej osi) o grubości `thicknessM` ≤ `cell`. Wartość węzła `v = 1/(2 − t/c)` przesuwa
+   * powierzchnię ISO na ±t/2 od warstwy (interpolacja trójliniowa), więc grubość mierzona promieniem i widoczna w siatce jest rzeczywista, np. 2 mm.
+   * Warstwa leży na siatce (położenie z dokładnością do pół komórki); grubsze elementy to zwykłe pełne warstwy (`fillBox`).
+   */
+  fillSheet(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, thicknessM: number, materialId: string, grain: Grain = 0): void {
+    if (Math.min(i1 - i0, j1 - j0, k1 - k0) !== 1) throw new Error("fillSheet: jedna z osi musi mieć jedną warstwę węzłów");
+    const v = sheetNodeDensity(thicknessM, this.cell);
+    const m = materialIndex(materialId);
+    for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)
+      for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++)
+        for (let i = Math.max(i0, 0); i < Math.min(i1, this.nx); i++) {
+          const n = this.idx(i, j, k);
+          this.density[n] = v;
+          this.material[n] = m;
+          this.grain.set(n, grain);
+        }
+  }
+
+  /**
+   * Ułamek objętości komórki węzła (i,j,k) wypełniony materiałem: dla każdej osi suma półodcinków od węzła do powierzchni ISO (do pół komórki, gdy sąsiad jest
+   * pełny), iloczyn po osiach. Węzeł o gęstości ≥ 1 ma 1; blacha (obie strony puste) ma t/c, powierzchnia litej bryły 0,5–1.
+   */
+  nodeFill(i: number, j: number, k: number): number {
+    const v = this.get(i, j, k);
+    if (v >= 1) return 1;
+    if (v < ISO) return 0;
+    const half = (n: number): number => (n >= ISO ? 0.5 : Math.min(0.5, (v - ISO) / (v - n)));
+    return (half(this.get(i + 1, j, k)) + half(this.get(i - 1, j, k))) * (half(this.get(i, j + 1, k)) + half(this.get(i, j - 1, k))) * (half(this.get(i, j, k + 1)) + half(this.get(i, j, k - 1)));
   }
 
   /** Wypełnia prostopadłościan punktów [i0,i1) × [j0,j1) × [k0,k1) bryłą materiału. */
