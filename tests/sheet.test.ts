@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { v3 } from "../src/core";
 import { DensityField } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
+import { materialMap } from "../src/core";
+import { scanSections } from "../src/world/structure";
 
 const C = 0.025;
 const sheetField = (tMm: number) => {
@@ -29,5 +31,23 @@ describe("cienka blacha: grubość mniejsza niż komórka", () => {
     f.density[f.idx(5, 5, 5)] = 0.75; // węzeł nad powierzchnią, pod nim pełny
     expect(f.nodeFill(5, 5, 5)).toBeGreaterThan(0.1);
     expect(f.nodeFill(5, 5, 5)).toBeLessThan(1);
+  });
+});
+
+describe("cienka blacha: przekrój wspornika (wspólna analiza)", () => {
+  const mats = materialMap();
+  const ratioFor = (tMm: number): number => {
+    const f = new DensityField(120, 80, 40, C);
+    f.fillBox(1, 1, 1, 119, 10, 39, "soil");
+    f.fillBox(5, 10, 5, 22, 60, 35, "concrete");
+    f.fillSheet(12, 40, 12, 55, 41, 28, tMm / 1000, "steel"); // wbita w ścianę, wspornik 0,8 m, szerokość 40 cm
+    f.fillBox(49, 41, 12, 55, 47, 28, "concrete"); // masa na końcu
+    const secs = scanSections(f, { i0: 5, j0: 35, k0: 5, i1: 70, j1: 55, k1: 35 }, mats, 1e-3, 1, 0) as Array<{ neck: { ratio: number } }>;
+    return Math.max(...secs.map((s) => s.neck.ratio));
+  };
+  it("naprężenie zginające rośnie jak 1/t² (Z = w·t²/6): blacha 2 mm vs 5 mm", () => {
+    const r2 = ratioFor(2), r5 = ratioFor(5);
+    expect(r2 / r5).toBeGreaterThan(6.25 * 0.8);
+    expect(r2 / r5).toBeLessThan(6.25 * 1.25);
   });
 });

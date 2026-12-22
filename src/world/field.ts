@@ -179,8 +179,14 @@ export class DensityField {
     const v = this.get(i, j, k);
     if (v >= 1) return 1;
     if (v < ISO) return 0;
+    return this.nodeExtent(i, j, k, v, 0) * this.nodeExtent(i, j, k, v, 1) * this.nodeExtent(i, j, k, v, 2);
+  }
+
+  /** Zasięg materiału węzła wzdłuż osi `axis` (0 x, 1 y, 2 z) w jednostkach komórki: półodcinki od węzła do ISO po obu stronach (do 0,5 przy pełnym sąsiedzie). */
+  nodeExtent(i: number, j: number, k: number, v: number, axis: number): number {
+    if (v >= 1) return 1;
     const half = (n: number): number => (n >= ISO ? 0.5 : Math.min(0.5, (v - ISO) / (v - n)));
-    return (half(this.get(i + 1, j, k)) + half(this.get(i - 1, j, k))) * (half(this.get(i, j + 1, k)) + half(this.get(i, j - 1, k))) * (half(this.get(i, j, k + 1)) + half(this.get(i, j, k - 1)));
+    return axis === 0 ? half(this.get(i + 1, j, k)) + half(this.get(i - 1, j, k)) : axis === 1 ? half(this.get(i, j + 1, k)) + half(this.get(i, j - 1, k)) : half(this.get(i, j, k + 1)) + half(this.get(i, j, k - 1));
   }
 
   /** Wypełnia prostopadłościan punktów [i0,i1) × [j0,j1) × [k0,k1) bryłą materiału. */

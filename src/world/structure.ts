@@ -477,6 +477,45 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     st.dmg += bdmg[bl]!;
     st.hot += bhot[bl]!;
   };
+  /**
+   * Współczynnik zmniejszający wysokość przekroju (do Z = A·h/6), gdy węzły przekroju są tylko częściowo wypełnione (blacha cieńsza niż komórka): iloraz
+   * h = 6·I/(e_max·A) policzonego z rzeczywistych ułamków i zasięgów węzłów (`nodeFill`, `nodeExtent` wzdłuż kierunku zginania `dx`) do tego samego h przy
+   * węzłach pełnych. Dla przekroju z samych pełnych węzłów dokładnie 1, więc obwiednia (geometria przekroju ukośnego, schodkowego) zostaje bez zmian.
+   */
+  const thinDepthFactor = (st: Stat, dx: number[]): number => {
+    let partial = false;
+    const ds: number[] = [], as: number[] = [], es: number[] = [];
+    for (const bl of st.blocks) {
+      const bi = bc[0]![bl]!, bj = bc[1]![bl]!, bk = bc[2]![bl]!;
+      for (let dk = 0; dk < BS; dk++)
+        for (let dj = 0; dj < BS; dj++)
+          for (let di = 0; di < BS; di++) {
+            const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
+            if (i >= nx || j >= ny || k >= nz) continue;
+            const v = dens[k * nx * ny + j * nx + i]!;
+            if (v < ISO) continue;
+            if (v < 1) partial = true;
+            ds.push(i * dx[0]! + j * dx[1]! + k * dx[2]!);
+            as.push(v >= 1 ? 1 : f.nodeFill(i, j, k));
+            es.push(v >= 1 ? 1 : Math.max(1e-3, Math.abs(dx[0]!) * f.nodeExtent(i, j, k, v, 0) + Math.abs(dx[1]!) * f.nodeExtent(i, j, k, v, 1) + Math.abs(dx[2]!) * f.nodeExtent(i, j, k, v, 2)));
+          }
+    }
+    if (!partial) return 1;
+    const height = (useFill: boolean): number => {
+      let sa = 0, sd = 0;
+      for (let x = 0; x < ds.length; x++) { const w = useFill ? as[x]! : 1; sa += w; sd += w * ds[x]!; }
+      const mean = sd / sa;
+      let inertia = 0, eMax = 0;
+      for (let x = 0; x < ds.length; x++) {
+        const w = useFill ? as[x]! : 1, e = useFill ? es[x]! : 1, off = ds[x]! - mean;
+        inertia += w * (off * off + (e * e) / 12);
+        eMax = Math.max(eMax, Math.abs(off) + e / 2);
+      }
+      return (6 * inertia) / Math.max(eMax * sa, 1e-9);
+    };
+    const full = height(false);
+    return full > 0 ? Math.min(1, Math.max(0.01, height(true) / full)) : 1;
+  };
   /** Sprawdzenie przekroju: siły (reakcja `fr` reszty na kawałek, moment `mv` wokół środka przekroju) → naprężenia, wytrzymałość, iloraz. Wspólne dla frontów i przekrojów rozpiętości. */
   const cutCheck = (st: Stat, nrm: number[], fr: number[], mv: number[], area: number, r: number, d: number) => {
     // Nietknięty materiał (przekrój poza strefą zniszczenia wokół okna analizy): pełna wytrzymałość, bez założonej utraty od pęknięć.
@@ -497,6 +536,9 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       depth += Math.abs(dx[a]!) * ext;
       wid += Math.abs(mx[a]!) * ext;
     }
+    // Wysokość zastępcza do modułu zginania: z rzeczywistego rozkładu węzłów przekroju (moment bezwładności I wokół osi obojętnej, Z = I/e_max), a nie z obwiedni
+    // prostokąta: cienka blacha (grubość < komórka), rura i pręt okrągły dają właściwe Z. Dla pełnego prostokąta jest to ta sama wysokość co obwiednia.
+    depth *= thinDepthFactor(st, dx);
     let dominant = 0, best = -1;
     for (const [m, w] of st.mats) if (w > best) { best = w; dominant = m; }
     let grain = 0;
