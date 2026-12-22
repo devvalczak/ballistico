@@ -587,7 +587,7 @@
     "name": "Płyta gipsowo-kartonowa",
     "densityKgM3": 700,
     "strengthJPerCm3": 30,
-    "penResistMPa": 0.5,
+    "penResistMPa": 1.0,
     "hardness": 0.05,
     "brittleness": 1.0,
     "ricochetAngleDeg": 3,
@@ -606,7 +606,8 @@
     "crossCompMPa": 5,
     "friction": 0.45,
     "flexMPa": 5.2,
-    "crossFlexMPa": 1.8
+    "crossFlexMPa": 1.8,
+    "typicalThicknessM": 0.0125
   },
   {
     "id": "insulation",

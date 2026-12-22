@@ -295,3 +295,11 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | 5.56 w betonie 2″ z < 50 m | zatrzymuje | przebija (płyta 5 cm w siatce, głębokość 5,5 cm) | znany rozjazd (AF4) |
 | 5.56 / 7.62 w stali 3/8″ | przebija | zatrzymuje | znany rozjazd (AF8) |
 | 7.62 M80 v/v0 na 100/200/300/500 jd | 0,923 / 0,849 / 0,778 / 0,650 | 0,927 / 0,852 / 0,784 / 0,666 | OK (±5%) |
+
+## AF10 (g-k) i próba AF7/AF8, 2026-12-22
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Płyta g-k w ścianie USA (promień) | 12,5 mm | 17,9 mm (przy wełnie; wcześniej 25 mm) | częściowo (ograniczenie blachy przy pełnym sąsiedzie) |
+| 9 mm / 5.56 w litym gipsie (`npm run lab`) | — | 62 / 114 cm (wcześniej 73 / 128) | opór ×2 |
+| AF7: dopasowanie deformacji do FM 3-06.11 | ±30% | 16 punktów FMJ w ±30% | niewdrożone: AP 7.62 w betonie 28 cm (dziś 9), 9 mm w sklejce 109 cm (43); TASKS AF7 |

@@ -71,6 +71,9 @@ Fala w powietrzu: wzór Kinneya–Grahama (1985) ze współczynnikiem 1,8 dla wy
 
 Czego nie udało się zweryfikować: liczb penetracji z prezentacji ARDEC (wykresy w grafice), tabel CALL (strona zwraca 403), karty PG-7V, dokładnej liczby i prędkości odłamków OG-7V, ekwiwalentu TNT dla TBG-7V (przyjęty z RShG-1 o tej samej masie paliwa), głębokości kraterów od głowic (szukanie wzorów na ładunki burzące do ścian zostało odrzucone przez wyszukiwarkę, więc krater jest dostrojony do logów z gry, a nie do danych).
 
+## Płyta g-k (AF10, 2026-12-22)
+Płyta gipsowo-kartonowa ma `typicalThicknessM` 12,5 mm i w ścianie USA jest blachą (`fillPane`); podwójna płyta ŚCIANY SZKIELETOWEJ to jedna komórka 2,5 cm. `penResistMPa` 1,0 (wcześniej 0,5 pod komórkę 2,5 cm przy płycie 12,5 mm). Blacha przylegająca do pełnego materiału (wełna) ma w promieniu ok. 18 mm, bo strona przy sąsiedzie liczy się do pół komórki.
+
 ## Głowica i wybuch (RPG-7, `core/blast.ts`, `world/blast.ts`)
 Amunicja z polem `warhead` (id z `data/warheads.json`) detonuje przy pierwszym trafieniu; tor jest ucinany w tym punkcie (bez przebicia i rykoszetu kinetycznego). Detonacja ma dwa człony, oba liczone tym samym modelem materiałów co reszta gry:
 - **Strumień kumulacyjny** (`jet` w głowicy): wąski rdzeń (35 g, 12 mm, 8000 m/s) lecący dalej po osi pocisku. To zwykły pocisk w `simulateShot`: ten sam model penetracji, w tym warstwowe ściany. Liczony przed wybuchem, więc nie korzysta z krateru. PG-7 przebija wszystkie ściany range lab (`tools/jet.ts`) i jest dopasowany do danych producenta (patrz „Kalibracja do danych”).

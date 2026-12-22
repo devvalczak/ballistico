@@ -389,13 +389,13 @@ export function buildSteelCube(sizeM = 0.25): DensityField {
 /**
  * Amerykańska ściana szkieletowa (komórki; ix,iy,iz = narożnik przedni-dolny, W=80 × H=100 × 6):
  * sklejka (poszycie) 1 | rama 4: słupki 2x4 co ~40 cm + płyty (podwójna górna) + wełna | płyta g-k 1.
- * Grubości warstw są zaokrąglone do komórki 2,5 cm; cienkie warstwy (poszycie, płyta) mają
- * w danych materiałów obniżoną wytrzymałość, by odpowiadały realnym 12–13 mm.
+ * Grubości warstw są zaokrąglone do komórki 2,5 cm; poszycie ma w danych obniżoną wytrzymałość (realne 12 mm), płyta g-k jest blachą
+ * 12,5 mm (`fillPane`, `typicalThicknessM`; AF10).
  */
 export function buildUsWall(f: DensityField, ix: number, iy: number, iz: number, W = 80, H = 100): void {
   f.fillBox(ix, iy, iz, ix + W, iy + H, iz + 1, "plywood", GRAIN.cross);
   f.fillBox(ix, iy, iz + 1, ix + W, iy + H, iz + 5, "insulation");
-  f.fillBox(ix, iy, iz + 5, ix + W, iy + H, iz + 6, "gypsum");
+  f.fillPane(ix, iy, iz + 5, ix + W, iy + H, iz + 6, "gypsum"); // płyta g-k 12,5 mm jako blacha (AF10)
   // Płyta dolna i podwójna płyta górna.
   f.fillBox(ix, iy, iz + 1, ix + W, iy + 2, iz + 5, "wood", GRAIN.x); // płyty: słoje poziome
   f.fillBox(ix, iy + H - 4, iz + 1, ix + W, iy + H, iz + 5, "wood", GRAIN.x);

@@ -99,8 +99,7 @@ export function buildFrameWall(f: DensityField, ix: number, iy: number, iz: numb
   fill(0, 0, 0, W, H, 1, "wood", GRAIN.y); // elewacja: deski pionowe
   fill(0, 0, 1, W, H, 2, "plywood", GRAIN.cross); // OSB
   fill(0, 0, 2, W, H, 8, "insulation"); // wełna 15 cm
-  fill(0, 0, 8, W, H, 9, "gypsum");
-  fill(0, 0, 9, W, H, 10, "gypsum"); // podwójna płyta g-k
+  fill(0, 0, 8, W, H, 9, "gypsum"); // podwójna płyta g-k: 2 × 12,5 mm = jedna komórka 2,5 cm (AF10; wcześniej dwie komórki = 5 cm)
   fill(0, 0, 2, W, 2, 8, "wood", GRAIN.x); // podwalina
   fill(0, H - 4, 2, W, H, 8, "wood", GRAIN.x); // podwójna oczepowa
   for (let x = 0; x < W - 2; x += 16) fill(x, 0, 2, x + 2, H, 8, "wood", GRAIN.y); // słupki 5 × 15 cm

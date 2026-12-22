@@ -55,7 +55,9 @@ describe("ściana amerykańska (sklejka + słupki + wełna + płyta g-k)", () =>
     expect([a, b, c].map((e) => e!.hit.materialId)).toEqual(["plywood", "insulation", "gypsum"]);
     expect(a!.hit.thickness).toBeCloseTo(CELL, 2);
     expect(b!.hit.thickness).toBeCloseTo(4 * CELL, 2);
-    expect(c!.hit.thickness).toBeCloseTo(CELL, 2);
+    // Płyta g-k 12,5 mm jest blachą (AF10); przylega do wełny, więc strona przy pełnym sąsiedzie liczy się do pół komórki: 17,9 mm (dawniej 25).
+    expect(c!.hit.thickness).toBeGreaterThan(0.0125);
+    expect(c!.hit.thickness).toBeLessThan(0.02);
     expect(b!.hit.entryInterface).toBe(true);
   });
 
