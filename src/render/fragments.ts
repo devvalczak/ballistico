@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
-import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
+import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRotationCapacity, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
 import { MIN_FRAGMENT_POINTS, bakeFragment, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
@@ -1728,7 +1728,8 @@ export class FragmentSystem {
         j.q0.rotateTowards(b.q, step);
         j.wP = step / dt;
       }
-      if (j.q0.angleTo(j.q00) > j.maxBend) return this.releaseJoint(b);
+      // Zdolność obrotu maleje z rozciąganiem osiowym (`ductileRotationCapacity`): przegub pęka, gdy obrót plastyczny przekroczy to, co zostało po rozciąganiu.
+      if (j.q0.angleTo(j.q00) > ductileRotationCapacity(j.maxBend, ductileRupture(j.area, tension, j.ultimatePa))) return this.releaseJoint(b);
       // Zginanie ponad granicę sprężystości to płynięcie (rozproszone w przegubie przez M_cap), a nie zgniecenie: naprężenie sprężyste M/Z nie jest tu miarą
       // wytrzymałości. Zrywa tylko rozciąganie osiowe ponad wytrzymałość doraźną i osiowe ściskanie ponad wytrzymałość na ściskanie.
       j.ratio = Math.max(ductileRupture(j.area, tension, j.ultimatePa), Math.max(0, -tension) / Math.max(j.area, 1e-9) / j.compPa);

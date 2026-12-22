@@ -124,3 +124,14 @@ describe("umocnienie stali w przegubie plastycznym", () => {
     expect(stopAngle(heavy, (rot) => mp * hardeningFactor(250e6, 400e6, rot))).toBeGreaterThan(2 * hard);
   });
 });
+
+import { ductileRotationCapacity } from "../src/core/section";
+describe("zdolność obrotu przegubu a rozciąganie osiowe", () => {
+  it("bez rozciągania pełna zdolność, przy połowie wytrzymałości doraźnej połowa, przy zerwaniu zero", () => {
+    expect(ductileRotationCapacity(1.3, 0)).toBe(1.3);
+    expect(ductileRotationCapacity(1.3, 0.5)).toBeCloseTo(0.65, 9);
+    expect(ductileRotationCapacity(1.3, 1)).toBe(0);
+    expect(ductileRotationCapacity(1.3, 3)).toBe(0);
+    expect(ductileRotationCapacity(1.3, -1)).toBe(1.3);
+  });
+});

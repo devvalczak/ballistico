@@ -233,6 +233,14 @@ export function ductileRupture(area: number, axial: number, ultimatePa: number):
   return area > 0 && axial > 0 && ultimatePa > 0 ? axial / (area * ultimatePa) : 0;
 }
 
+/**
+ * Zdolność obrotu przegubu plastycznego maleje z osiowym rozciąganiem: część odkształcenia granicznego zużywa już rozciąganie, więc na zginanie zostaje
+ * (1 − N/N_u) · `maxBendRad` (N/N_u = `ductileRupture`, 0 bez rozciągania, 1 przy zerwaniu). Przegub pęka, gdy obrót plastyczny przekroczy tę wartość.
+ */
+export function ductileRotationCapacity(maxBendRad: number, tensionUtilization: number): number {
+  return maxBendRad * Math.max(0, 1 - Math.min(1, Math.max(0, tensionUtilization)));
+}
+
 /** Stosunek bezwładności zastępczej pierwszego modu giętnego wspornika (masa zastępcza 33/140·m wg Rayleigha, ramię L) do sztywnego obrotu wokół zawiasu (m·L²/3). */
 export const RAYLEIGH_INERTIA = (33 / 140) * 3;
 
