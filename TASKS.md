@@ -219,9 +219,9 @@ Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cie
 - [x] L11 Wybuch (tylko skalowanie V ∝ W w granicach ±55% nachylenia i wykres fali; brak kalibracji absolutnej krateru do literatury) · [x] L12 Fala na panele (znaleziony i naprawiony błąd: panel osłaniał sam siebie, bo droga fali liczyła się do jego środka; teraz do lica) · [x] L13 Ogień (stal i drewno; beton pominięty, bo model skupiony jest dla niego błędny; zwęglenie drewna ma rozdzielczość 2,5 cm = knownGap; w grze sprawdzany tylko stan początkowy, przebieg pożaru to stoisko; obliczenie wykresu trwa 4–10 s i blokuje wątek gry: do przeniesienia do workera) · [x] L14 Wahadło i łańcuch (okres i amplituda w 1–5%)
 - [x] K. Kontrola końcowa: typecheck, 413 testów, `vite build` OK; FEATURES/LEVELS/TEST-RESULTS aktualne; lista rozjazdów poniżej
 - [ ] **Rozjazdy teoria–model wykryte przez poziomy testowe (lista z kontroli końcowej K):**
-  1. Styk na styk (przykręcony element, ścinanie pionowego styku płyty przy ścianie): przekrój analizy leży w pierwszej warstwie elementu, więc `connectionSpec` nie jest stosowany (L1 „przykręcony”, L7 „ścinanie”).
+  1. ~~Styk na styk~~ **naprawione**: styk liczony na poziomie komórek (szereg/równoległość, docs/MATERIALS.md „Styk w przekroju”), więc pręt 5×5 cm w betonie i element przykręcony są oceniane tak samo jak szerokie. Zostaje ścinanie pionowego styku (L7 „ścinanie”).
   2. Z = A·h/6 dla każdego kształtu: przekroje okrągłe i rury mają naprężenie zaniżone o ok. 25% (L1 koło/rura).
-  3. Przekroje szersze niż rozdzielczość: styk węższy niż 10 cm ma pole zawyżone przez bloki 5 cm (L2); cienkie ścianki rur ≥ 2,5 cm (L1).
+  3. **Do zrobienia (krok 2):** elementy cienkie (blachy 1–20 mm, rury, szyby): pole i Z liczone z liczby komórek 2,5 cm, więc grubość < 2,5 cm jest zaokrąglana; potrzebna grubość efektywna (ułamek wypełnienia komórek). Pole przekroju przy elemencie węższym niż blok 5 cm jest wciąż zawyżone (L2).
   4. Strefa zniszczenia okna analizy (30 cm) osłabia przekroje blisko okna: poziomy mierzą dalej (minimalne wysokości w L2, L4).
   5. `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3: dwa klocki z odstępem ≥ 6 komórek).
   6. Normalna przekroju przy ścianie jest odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1 „w poprzek” zamiast „pionowo”).

@@ -398,8 +398,63 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     }
     return (Math.max(len, 1) + 1) * BS * c; // + warstwa przekroju (i korzeń pod nim): pręt zaczyna się od podpory
   };
+  /** Para materiałów → nośność styku (Pa), z pamięcią podręczną: styk liczony na poziomie komórek. */
+  const jointPaCache = new Map<number, number>();
+  const jointPa = (a: number, b: number): number => {
+    const key = a * 256 + b;
+    let v = jointPaCache.get(key);
+    if (v === undefined) { v = connectionSpec(materials.get(materialIdFromIndex(a || 1)), materials.get(materialIdFromIndex(b || 1))).tensionPa; jointPaCache.set(key, v); jointPaCache.set(b * 256 + a, v); }
+    return v;
+  };
+  /**
+   * Lico przekroju (blok `bl`) przy bloku kawałka `m` w kierunku `e`: zapamiętuje pary komórek (przekrój, kawałek) po obu stronach lica, w których jest materiał.
+   * Klasyfikacja (`classifyFace`) odbywa się przy sprawdzaniu przekroju, gdy znany jest jego kształt.
+   */
+  const faceCells = (st: Stat, bl: number, e: number): void => {
+    const di = DI[e]!, dj = DJ[e]!, dk = DK[e]!;
+    const bi = bc[0]![bl]!, bj = bc[1]![bl]!, bk = bc[2]![bl]!;
+    for (let w = 0; w < BS; w++)
+      for (let u = 0; u < BS; u++) {
+        const ci = di !== 0 ? (di > 0 ? BS - 1 : 0) : u, cj = dj !== 0 ? (dj > 0 ? BS - 1 : 0) : (di !== 0 ? u : w), ck = dk !== 0 ? (dk > 0 ? BS - 1 : 0) : w;
+        const i = bi * BS + ci, j = bj * BS + cj, k = bk * BS + ck;
+        const i2 = i + di, j2 = j + dj, k2 = k + dk;
+        if (i >= nx || j >= ny || k >= nz || i2 < 0 || j2 < 0 || k2 < 0 || i2 >= nx || j2 >= ny || k2 >= nz) continue;
+        const q = i + nx * (j + ny * k), q2 = i2 + nx * (j2 + ny * k2);
+        if (dens[q]! < ISO || dens[q2]! < ISO) continue;
+        st.faces.push(q, e);
+      }
+  };
+  /**
+   * Klasyfikacja kolumn komórek na licu przekroju wzdłuż kierunku `e` (od przekroju ku kawałkowi). Pierwsza zmiana materiału w kolumnie, w głąb przekroju lub
+   * kawałka na odcinku `depth` komórek (grubość schodkowego/ukośnego frontu + blok), to styk w szeregu (rządzi najsłabsze ogniwo: nośność łączników);
+   * kolumna z ciągłym materiałem kawałka to układ równoległy (pręt w ścianie). Ciągły materiał reszty nie jest drogą obciążenia kawałka i nie liczy się.
+   */
+  const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number } => {
+    const di = DI[e]!, dj = DJ[e]!, dk = DK[e]!;
+    let same = 0, joint = 0, jointPaSum = 0;
+    for (let x = 0; x < st.faces.length; x += 2) {
+      if (st.faces[x + 1] !== e) continue;
+      const q = st.faces[x]!;
+      const i = q % nx, j = Math.floor(q / nx) % ny, k = Math.floor(q / (nx * ny));
+      const ref = mat[q]!;
+      let pa = Infinity;
+      const scan = (i0: number, j0: number, k0: number, sg: number): void => {
+        for (let t = 0; t < depth; t++) {
+          const a = i0 + sg * t * di, b = j0 + sg * t * dj, cc = k0 + sg * t * dk;
+          if (a < 0 || b < 0 || cc < 0 || a >= nx || b >= ny || cc >= nz) return;
+          const qq = a + nx * (b + ny * cc);
+          if (dens[qq]! < ISO) return;
+          if (mat[qq] !== ref) { pa = Math.min(pa, jointPa(ref, mat[qq]!)); return; }
+        }
+      };
+      scan(i, j, k, -1);
+      scan(i + di, j + dj, k + dk, 1);
+      if (pa === Infinity) { if (ref === fragMat) same++; } else { joint++; jointPaSum += pa; }
+    }
+    return { same, joint, jointPa: jointPaSum };
+  };
   const added = new Uint8Array(n);
-  interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number> }
+  interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number>; /** lica przekroju przy kawałku na poziomie komórek (2,5 cm): pary (indeks komórki przekroju, kierunek) */ faces: number[] }
   interface Cand { seed: number; d: number; ratio: number; neck: Neck; mass: number }
   const cands: Cand[] = [];
   /** Dołącza blok przekroju do statystyk przekroju (pole, środek, obwiednia, materiały, słoje, uszkodzenie). */
@@ -455,11 +510,30 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     fcSum *= keep;
     let tens = compositeTensionPa(parts, grain, normal, st.dmg / st.cnt, intact) * keep;
     // Styk dwóch różnych materiałów (dach na murze, mur na płycie, tynk na cegle) trzyma się łącznikami, nie wytrzymałością materiału: `data/connections.json`.
-    let fragDom = 0, fragBest = -1;
-    for (const [mi, w] of st.frag) if (w > fragBest) { fragBest = w; fragDom = mi; }
-    if (fragDom !== 0 && dominant !== 0 && fragDom !== dominant) {
-      const spec = connectionSpec(m, materials.get(materialIdFromIndex(fragDom)));
-      tens = Math.min(tens, spec.tensionPa * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt)));
+    // Tylko lica poprzeczne do przekroju (kierunek drogi obciążenia): lica boczne nie przenoszą siły osiowej. Kolumny z ciągłym materiałem niosą siłę kawałka
+    // tylko wtedy, gdy to materiał samego kawałka (pręt w ścianie); ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą jego obciążenia.
+    let fragDom0 = 0, fragBest0 = -1;
+    for (const [mi, w] of st.frag) if (w > fragBest0) { fragBest0 = w; fragDom0 = mi; }
+    // Kolumny biegną wzdłuż osi najbliższej normalnej przekroju (przekrój ukośny: kolumny przecinają styk wzdłuż tej osi).
+    let ax = 0;
+    for (let a = 1; a < 3; a++) if (Math.abs(nrm[a]!) > Math.abs(nrm[ax]!)) ax = a;
+    const eFace = ax * 2 + (nrm[ax]! > 0 ? 1 : 0);
+    const depthCells = Math.ceil(st.hi[ax]! - st.lo[ax]!) + BS;
+    const fc = classifyFace(st, eFace, fragDom0, depthCells);
+    const fsame = fc.same, fjoint = fc.joint, fjointPa = fc.jointPa;
+    if (fsame + fjoint > 0) {
+      // Styk na poziomie komórek lica: komórki z ciągłym materiałem niosą wytrzymałością materiału, komórki ze stykiem różnych materiałów nośnością łączników.
+      if (fjoint > 0) {
+        const lossK = 1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt);
+        tens = Math.min(tens, (fsame * tens + fjointPa * lossK) / (fsame + fjoint));
+      }
+    } else {
+      let fragDom = 0, fragBest = -1;
+      for (const [mi, w] of st.frag) if (w > fragBest) { fragBest = w; fragDom = mi; }
+      if (fragDom !== 0 && dominant !== 0 && fragDom !== dominant) {
+        const spec = connectionSpec(m, materials.get(materialIdFromIndex(fragDom)));
+        tens = Math.min(tens, spec.tensionPa * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt)));
+      }
     }
     // Wyboczenie: smukłość λ = L/r z geometrii kawałka (długość wzdłuż normalnej przekroju, r = √(I/A) najsłabszej osi przekroju, końce przegubowe K = 1),
     // E z najsztywniejszego materiału o istotnym udziale; wytrzymałość bez uszkodzeń pola (te doliczamy w `sectionCheck`).
@@ -655,7 +729,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       const share = fc.sideB.length / Math.max(1, faceTotal[a]!);
       const Wa = rm[a]! * G, Ra = R[a - 1]!;
       // Przekrój na granicy: bloki obszaru b przy obszarze a (strona „reszty” dla ciała swobodnego a).
-      const sec: Stat = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: fc.nx, ny: fc.ny, nz: fc.nz, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: -1, nb: 0, blocks: [], frag: new Map() };
+      const sec: Stat = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: fc.nx, ny: fc.ny, nz: fc.nz, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: -1, nb: 0, blocks: [], frag: new Map(), faces: [] };
       for (const bl of fc.sideB) addSectionBlock(sec, bl);
       for (let e = 0; e < 6 && sec.seed < 0; e++) { const M = nbr[fc.sideB[0]! * 6 + e]!; if (M >= 0 && lab[M] === a) sec.seed = M; }
       if (sec.cnt === 0 || sec.seed < 0) continue;
@@ -704,10 +778,11 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         const r = find(m);
         let st = stats.get(r);
         if (!st) {
-          st = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: 0, ny: 0, nz: 0, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: m, nb: 0, blocks: [], frag: new Map() };
+          st = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: 0, ny: 0, nz: 0, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: m, nb: 0, blocks: [], frag: new Map(), faces: [] };
           stats.set(r, st);
         }
         st.frag.set(bmat[m]!, (st.frag.get(bmat[m]!) ?? 0) + 1);
+        faceCells(st, bl, e);
         st.nx -= DI[e]!; st.ny -= DJ[e]!; st.nz -= DK[e]!; // od bloku kawałka (m) ku przekrojowi (bl) i dalej ku reszcie
         if (st.last === bl) continue;
         if (st.last === bl) continue;

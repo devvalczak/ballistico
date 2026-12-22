@@ -22,3 +22,15 @@ describe("L5 plastyczność stali", () => {
     expect(new Set(regs).size).toBe(3);
   });
 });
+
+describe("L5: element węższy niż blok analizy (5 cm) wbity w ścianę", () => {
+  it("pręt stalowy 5×5 cm w betonie: pomiar zgodny z M/Z (±25%), a styk stal–beton nie jest wąskim gardłem (materiał pręta jest ciągły przez lico ściany)", () => {
+    const L = levelById("l5")!;
+    for (const mass of [0, 100]) {
+      const ev = L.evaluate("hinge", { ...sceneParams(L, "hinge"), wCm: 5, hCm: 5, mass });
+      const c = ev.checks[0]!;
+      expect(c.measured / c.theory, `masa ${mass} kg`).toBeGreaterThan(0.75);
+      expect(c.measured / c.theory, `masa ${mass} kg`).toBeLessThan(1.25);
+    }
+  });
+});

@@ -86,3 +86,5 @@ Jeden poziom = jeden test, z formularzem parametrów, startem/restartem, informa
 
 ## 10. Znane braki (skrót, pełna lista w TASKS.md)
 Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecionego słupa, nośność gruntu w udarze, udar pocisk–ciało, dach/strop na pierścieniu ścian jako rozpiętość, brak AI przeciwników, brak dźwięku i animacji broni.
+
+| Styk w przekroju: szereg/równoległość na poziomie komórek | `world/structure.ts` (`faceCells`, `classifyFace`) | `tests/levels-l5.test.ts` (pręt 5×5 cm), L7, stoisko ROZCIĄGANIE I STYKI | każdy przekrój z `scanSections` | ✅ |

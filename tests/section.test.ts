@@ -59,7 +59,7 @@ describe("jedna analiza nośności dla wszystkiego, co jest w polu", () => {
       const f = new DensityField(160, 80, 80, CELL);
       f.fillBox(1, 1, 1, 159, 10, 79, "soil");
       f.fillBox(20, 10, 30, 40, 70, 50, "concrete"); // masyw
-      f.fillBox(40, 40, 36, 120, 44, 44, "wood", grain); // wspornik 2 m × 10 cm × 20 cm
+      f.fillBox(30, 40, 36, 120, 44, 44, "wood", grain); // wspornik 2,25 m (25 cm wbite w masyw, bez wbicia styk drewno–beton to tylko łączniki: 10 kPa) × 10 cm × 20 cm
       const res = detachOverloaded(f, { i0: 30, j0: 30, k0: 30, i1: 60, j1: 55, k1: 50 }, mats).filter((r) => r.kind === "fragment");
       const r = res[0];
       return r && r.kind === "fragment" && r.neck ? r.neck.ratio : r && r.kind === "fragment" ? Infinity : 0;

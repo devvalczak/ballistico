@@ -215,3 +215,10 @@ SZYBA PANCERNA, kalibracja (2026-12-21, sesja testowa): `polycarbonate.penResist
 
 ## Fala w powietrzu a panel: droga do lica (poprawka z poziomu L12)
 `AirPanelJob` liczy osłonięcie drogi fali (`route`) do lica panelu od strony ładunku (środek panelu przesunięty o pół grubości + 1,5 komórki ku ładunkowi), a nie do środka panelu. Wcześniej marsz do środka przechodził przez własny materiał panelu, który jest zbyt wytrzymały dla promienia wybuchu, więc panel całkowicie osłaniał sam siebie i w grze (z prawdziwą drogą `airRoute` + `blastTransmission`) wolnostojące ściany nigdy nie pękały od fali, choć testy ze stałą przepuszczalnością tego nie wykrywały. Odległość (`distance`) i kąt padania także liczą się do lica. Test: `tests/airload.test.ts` „panel pod falą z prawdziwą drogą fali”.
+
+## Styk w przekroju: szereg i równoległość na poziomie komórek (poprawka z poziomu L5)
+Blok analizy ma 5 cm (2×2×2 komórki), więc element węższy lub niewyrównany do siatki dzieli bloki z otoczeniem (pręt stalowy 5×5 cm w betonie). Wcześniej `scanSections` decydował o styku materiałów po *dominującym* materiale bloku: blok stal+beton przy lico ściany wygrywał betonem, więc model uznawał, że pręt urywa się na styku stal–beton (1 MPa zamiast 250 MPa) i pokazywał M/M_y = 5,4 zamiast 0,04. Teraz styk jest liczony na poziomie komórek (2,5 cm) po stronie lica przekroju, wzdłuż osi najbliższej normalnej (`faceCells`, `JOINT_SCAN_BLOCKS` = 3 bloki):
+- kolumna komórek, w której na odcinku do 15 cm od lica materiał zmienia się (płyta drewniana pod betonowym sufitem), to **szereg**: rządzi najsłabsze ogniwo, czyli nośność łączników z `connections.json`;
+- kolumna z ciągłym materiałem kawałka (pręt w ścianie) to **układ równoległy**: niesie siłę wytrzymałością materiału; ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą obciążenia kawałka i się nie liczy;
+- nośność przekroju = średnia po kolumnach (suma nośności kolumn / liczba kolumn).
+Brak danych na licu (analiza pól granicznych `faces`) zostawia dawną regułę dominującego materiału. Test: `tests/levels-l5.test.ts` (pręt 5×5 cm), stoisko ROZCIĄGANIE I STYKI i L7 pilnują styków w szeregu.
