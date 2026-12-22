@@ -196,3 +196,4 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L17 śrut 12ga 00 Buck, 15 m (vitest + gra) | średni promień ⅔R = 13,9 cm; w grze 9 kulek, maks. promień 21 cm = R | 13,8 cm; 21 cm | OK |
 | L10 szyby (gra): pancerna + 5.56 zatrzymuje, + 7.62 przebija, zwykła + 9 mm przebija | EN 1063: pakiet 58 mm = BR5 | zgodne | OK |
 | L15 cele (gra): energia oddana strefie, 9 mm głowa/tułów, 5.56 noga z 1 m | 390 / 390 / 854 J | 390 / 390 / 876 J | OK (< 3%) |
+| L16 szyjka pod płytą (vitest): gips 20 cm / cegła 30 cm / beton 30 cm | stosunek 1,13 / 0,20 / 0,29 | 1,17 / 0,20 / 0,29 | OK (< 3%) |

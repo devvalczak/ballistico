@@ -300,6 +300,10 @@ export const SCENARIOS: E2EScenario[] = [
       return { measured: out.join("; "), pass };
     },
   },
+  levelScenario("L16 szyjka: płyta gipsowa na szyjce 20 cm (stosunek 1,1) i ceglana na 30 cm (0,2)", "σ = N/A ± M/Z (docs/LEVELS.md L16); analiza w grze identyczna z bezgłową", "l16", "gypsum", [
+    { mat: "gypsum", neckCm: 20, mass: 0 },
+    { mat: "brick", neckCm: 30, mass: 100 },
+  ]),
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -351,6 +355,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l16: { mat: "gypsum", neckCm: 20, panelCm: 100, panelH: 0.6, mass: 0 },
   l15: { zone: "torso", ammo: "9x19_fmj", distance: 1 },
   l10: { pack: "armor", ammo: "556_fmj", shots: 3 },
   l17: { ammo: "12ga_00buck", distance: 15 },
