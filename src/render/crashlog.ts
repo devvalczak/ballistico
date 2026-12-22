@@ -55,6 +55,8 @@ export function setSnapshot(fn: () => unknown): void {
 }
 
 /** Okruszek: krótki opis zdarzenia (strzał, wybuch, koniec wybuchu), dołączany do zgłoszeń i zawieszeń. */
+/** Ostatnie okruszki (diagnostyka testów w grze). */
+export const recentNotes = (count = 20): string[] => notes.slice(-count);
 export function note(msg: string): void {
   const line = `${(performance.now() / 1000).toFixed(2)}s ${msg}`;
   notes.push(line);

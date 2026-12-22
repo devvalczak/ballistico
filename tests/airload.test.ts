@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AIR_REFLECTION, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
+import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN } from "../src/world/field";
 import { buildBrickWall } from "../src/world/builders";
 
@@ -203,5 +204,29 @@ describe("ciśnienie wewnątrz pomieszczenia (panele)", () => {
     expect(room.volumeM3).toBeLessThan(25);
     expect(room.peakPa).toBeGreaterThan(5e3);
     expect(open.hits.filter((h) => h.center.z > 8.9).length).toBeGreaterThan(0);
+  });
+});
+
+describe("panel pod falą z prawdziwą drogą fali (osłanianie terenem)", () => {
+  it("wolnostojąca ściana nie osłania sama siebie: droga fali liczy się do jej lica, więc ta sama ściana pęka z tą drogą co ze stałą przepuszczalnością", () => {
+    const f = setup((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.1), "concrete"));
+    const c = { x: 4, y: 1, z: 2 };
+    const E = 1 * TNT_J_PER_KG;
+    const real = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)), { maxRangeM: 60, minPa: 500 });
+    while (!real.done) real.step(1000);
+    const flat = new AirPanelJob(f, mats, c, E, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
+    while (!flat.done) flat.step(1000);
+    expect(flat.hits).toHaveLength(1);
+    expect(real.hits).toHaveLength(1);
+    expect(real.hits[0]!.equivalentPa).toBeCloseTo(flat.hits[0]!.equivalentPa, -2);
+  });
+  it("ściana za inną ścianą (osłona) nadal jest osłonięta", () => {
+    const f = setup((g) => { g.fillBox(n(0), n(0.2), n(4), n(8), n(3.5), n(4.3), "concrete"); g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.1), "concrete"); });
+    const c = { x: 4, y: 1, z: 2 };
+    const E = 1 * TNT_J_PER_KG;
+    const real = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)), { maxRangeM: 60, minPa: 500 });
+    while (!real.done) real.step(1000);
+    const behind = real.trace.find((t) => t.distance > 3.5);
+    expect(behind === undefined || behind.equivalentPa < behind.failPa).toBe(true);
   });
 });

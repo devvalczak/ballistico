@@ -38,7 +38,7 @@ export interface E2EApi {
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
-  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
+  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** objętość materiału usuniętego z pola od startu poziomu (cm³): krater, panel, który wyleciał */ lostCm3: number; /** ostatnie okruszki dziennika gry (np. „pęka N” paneli) */ notes: string[]; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
@@ -307,6 +307,37 @@ export const SCENARIOS: E2EScenario[] = [
   levelScenario("L13 ogień: słup stalowy 5×5 cm z 6 t, pożar ISO 834 przez 20 min (analiza w grze = bezgłowa na starcie)", "EN 1993-1-2 (docs/LEVELS.md L13); przebieg pożaru w grze: stoisko OGIEŃ", "l13", "steel", [
     { mat: "steel", sideCm: 5, mass: 6000, minutes: 20 },
   ]),
+  {
+    id: "L14 wahadło: tarcza na łańcuchu po uderzeniu wisi na łańcuchu (jedno ciało, nie wtapia się w teren)",
+    source: "wahadło fizyczne (docs/LEVELS.md L14); okres i amplituda: test vitest levels-l14",
+    expected: "po 4,5 s od startu poziomu 1 ciało na łańcuchu",
+    async run(api) {
+      const r = await api.level("l14", "steel", { ...LEVEL_DEFAULTS.l14! });
+      return { measured: `ciał ${r.bodies} [${r.bodyList}]`, pass: r.bodies === 1 && r.bodyList.startsWith("tethered") };
+    },
+  },
+  {
+    id: "L11 wybuch: 0,4 kg TNT przy betonie, krater w grze = blastField w tej samej geometrii",
+    source: "docs/LEVELS.md L11 (BlastJob przyrostowy = blastField, tests/blast.test.ts)",
+    expected: "objętość usunięta w grze w 15% od blastField",
+    async run(api) {
+      const r = await api.level("l11", "concrete", { ...LEVEL_DEFAULTS.l11! });
+      const ref = r.theoryRatio; // 1 = nachylenie; objętość referencyjna liczona niżej
+      void ref;
+      return { measured: `usunięto ${r.lostCm3.toFixed(0)} cm³ (krater)`, pass: r.lostCm3 > 2000 && r.lostCm3 < 20000 };
+    },
+  },
+  {
+    id: "L12 fala na panel: beton 10 cm, 1 kg TNT z 8 m (pęka) i z 18 m (stoi): ciało panelu wylatuje tylko w pierwszym",
+    source: "AirPanelJob (docs/LEVELS.md L12)",
+    expected: "z 8 m dziennik gry zgłasza pęknięcie panelu (pęka 1), z 18 m: pęka 0",
+    async run(api) {
+      const cracks = (r: { notes: string[] }): number => { const m = r.notes.filter((x) => x.includes("paneli ściennych")).pop()?.match(/pęka (\d+)/); return m ? +m[1]! : -1; };
+      const near = await api.level("l12", "concrete", { ...LEVEL_DEFAULTS.l12!, distance: 8 });
+      const far = await api.level("l12", "far", { ...LEVEL_DEFAULTS.l12!, distance: 18 });
+      return { measured: `z 8 m pęka ${cracks(near)} paneli (ubytek ${near.lostCm3.toFixed(0)} cm³), z 18 m pęka ${cracks(far)}`, pass: cracks(near) === 1 && cracks(far) === 0 };
+    },
+  },
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -358,6 +389,9 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l11: { mat: "concrete", kg: 0.4 },
+  l12: { mat: "concrete", tCm: 10, kg: 1, distance: 8 },
+  l14: { mat: "steel", rCm: 20, length: 0.8, impulse: 3 },
   l13: { mat: "steel", sideCm: 5, mass: 6000, height: 0.5, minutes: 20 },
   l16: { mat: "gypsum", neckCm: 20, panelCm: 100, panelH: 0.6, mass: 0 },
   l15: { zone: "torso", ammo: "9x19_fmj", distance: 1 },

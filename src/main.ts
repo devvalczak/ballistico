@@ -1,5 +1,5 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, setSnapshot, visibleChange } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
 import * as THREE from "three";
 import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material } from "./core";
@@ -855,7 +855,20 @@ function startLevel(): void {
   for (const sp of activeLevel.built.spawn ?? []) {
     const frag = fragmentFromField(sp.mini, materials);
     frag.origin = { ...sp.origin };
-    fragments.add(frag, new THREE.Vector3(sp.velocity?.x ?? 0, sp.velocity?.y ?? 0, sp.velocity?.z ?? 0));
+    if (sp.tether) {
+      const a = sp.tether.anchor;
+      fragments.addTethered(frag, { anchor: a, length: sp.tether.length, attach: sp.tether.attach, held: () => field.sample(a.x, a.y + field.cell / 2, a.z) >= ISO });
+      const k = sp.tether.kick, id = fragments.debugInfo().at(-1)?.id;
+      if (k && id !== undefined) fragments.kick(id, new THREE.Vector3(k.at.x, k.at.y, k.at.z), new THREE.Vector3(k.dir.x, k.dir.y, k.dir.z), k.impulse);
+    } else fragments.add(frag, new THREE.Vector3(sp.velocity?.x ?? 0, sp.velocity?.y ?? 0, sp.velocity?.z ?? 0));
+  }
+  const bl = activeLevel.built.blast;
+  if (bl) {
+    const c = new THREE.Vector3(bl.pos.x, bl.pos.y, bl.pos.z);
+    note(`poziom: wybuch ${(bl.energyJ / 4.184e6).toFixed(2)} kg TNT w (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)})`);
+    if (bl.crater) blasts.push({ job: new BlastJob(field, materials, c.x, c.y, c.z, bl.energyJ), normal: { ...bl.normal }, hit: { x: c.x, y: c.y, z: c.z }, energy: bl.energyJ, center: { x: c.x, y: c.y, z: c.z }, pendingRemoved: null, nextAudit: 0, field });
+    if (bl.air) queueAirBlast(c, bl.energyJ);
+    explosions.spawn(c, 1);
   }
   const sh = activeLevel.built.shot;
   if (sh) {
@@ -1714,8 +1727,16 @@ const e2eApi: E2EApi = {
     let headlessRatio = 0;
     for (const w of fresh.windows) for (const sec of scanSections(fresh.field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) headlessRatio = Math.max(headlessRatio, sec.neck.ratio);
     fragments.impactLog.length = 0;
+    const solidCount = (): number => { let c = 0; for (let i = 0; i < field.density.length; i++) if (field.density[i]! >= ISO) c++; return c; };
+    const solid0 = solidCount();
     startLevel();
-    await new Promise((r) => setTimeout(r, 4500));
+    const lastPanelNote = (): string | undefined => recentNotes(200).filter((x) => x.includes("paneli ściennych")).pop();
+    const panel0 = lastPanelNote();
+    await new Promise((r) => setTimeout(r, activeLevel.built?.blast ? 6000 : 4500));
+    // Analiza paneli pod falą idzie w tle (kolejka z budżetem klatki): czekamy na jej wynik w dzienniku, do 40 s.
+    if (activeLevel.built?.blast?.air) for (let w = 0; w < 80 && lastPanelNote() === panel0; w++) await new Promise((r) => setTimeout(r, 500));
+    if (activeLevel.built?.blast?.air) await new Promise((r) => setTimeout(r, 2500));
+    const lostCm3 = (solid0 - solidCount()) * field.cell ** 3 * 1e6;
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
     const w = activeLevel.built!.windows[0] ?? { i0: 0, j0: 0, k0: 0, i1: 0, j1: 0, k1: 0 };
     let tip = 0;
@@ -1723,13 +1744,15 @@ const e2eApi: E2EApi = {
     const info = fragments.debugInfo();
     const kinds = info.map((b) => b.kind);
     const bend = Math.max(0, ...info.filter((b) => b.kind === "hinged").map((b) => b.bend));
-    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, shot: lastImpacts, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
+    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, lostCm3, notes: recentNotes(40), shot: lastImpacts, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };
 /** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */
 (window as unknown as Record<string, unknown>).__e2e = {
   api: e2eApi,
+  /** Diagnostyka: ostatnie okruszki dziennika gry. */
+  notes: (count = 20) => recentNotes(count),
   /** Diagnostyka: ciała sztywne (rodzaj, masa, spoczynek, zakres wysokości, zgięcie). */
   bodies: () => fragments.debugInfo().map((b) => `${b.kind} m=${b.mass.toFixed(0)} asleep=${b.asleep} y=${b.min.y.toFixed(2)}..${b.max.y.toFixed(2)} bend=${b.bend.toFixed(3)} ratio=${b.ratio.toFixed(2)}`),
   /** Diagnostyka: bieżący układ ognia (pomiar czasu plastrów w konsoli). */

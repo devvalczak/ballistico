@@ -198,3 +198,8 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L15 cele (gra): energia oddana strefie, 9 mm głowa/tułów, 5.56 noga z 1 m | 390 / 390 / 854 J | 390 / 390 / 876 J | OK (< 3%) |
 | L16 szyjka pod płytą (vitest): gips 20 cm / cegła 30 cm / beton 30 cm | stosunek 1,13 / 0,20 / 0,29 | 1,17 / 0,20 / 0,29 | OK (< 3%) |
 | L13 ogień (vitest): słup stalowy 5×5 cm, 6 t, 20 min ISO 834 | T stali 642 °C (model skupiony), stosunek 0,257 | 624 °C, 0,260 | OK (3% / 1%) |
+| L11 wybuch (gra): 0,4 kg TNT przy betonie | krater = blastField w tej samej geometrii | 7063 cm³ = 7063 cm³ | OK; skalowanie V ∝ W: nachylenie 1,49 (beton), 1,19 (cegła), 0,65 (grunt) przy teorii 1 (± 0,55): słabe |
+| L12 fala na panel (vitest + gra): beton 10 cm, 1 kg TNT z 8 m | próg 9,6 kPa; zasięg 14,5 m | 9,6 kPa; 14 m; w grze pęka z 8 m, z 18 m stoi | OK; **błąd wykryty przez poziom**: w grze panel (droga fali do środka panelu) osłaniał sam siebie i nigdy nie pękał — naprawione (droga do lica), test w tests/airload.test.ts |
+| L13 ogień (gra): słup stalowy 5×5 cm | analiza w grze = bezgłowa | 0,12 = 0,12 | OK |
+| L14 wahadło (vitest + gra): tarcza stalowa R 20 cm, łańcuch 0,8 m | T = 2,016 s; θ₀ 0,039 rad | 2,017 s; 0,038 rad; w grze 1 ciało na łańcuchu | OK |
+| Pełny przebieg e2e poziomów w Chrome (L1–L17, 24 scenariusze) | wszystkie zgodne | wszystkie OK (2026-12-22) | OK |

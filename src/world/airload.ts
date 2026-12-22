@@ -298,9 +298,16 @@ export class AirPanelJob {
     const mean = [0, 0, 0];
     mean[axis] = ((sumA / n) * SA + (SA >> 1)) * c; mean[uAxis] = ((sumU / n) * s + half) * c; mean[vAxis] = ((sumV / n) * s + half) * c;
     const ctr = { x: mean[0]!, y: mean[1]!, z: mean[2]! };
-    const to = { x: ctr.x - center.x, y: ctr.y - center.y, z: ctr.z - center.z };
+    // Fala dochodzi do lica panelu od strony ładunku (nie do środka): droga i odległość liczą się do lica, bo marsz do środka przechodziłby przez własny
+    // materiał panelu, który (jako zbyt wytrzymały dla promienia wybuchu) osłaniałby sam siebie całkowicie.
+    const toCtr = { x: ctr.x - center.x, y: ctr.y - center.y, z: ctr.z - center.z };
+    const faceSign = Math.sign(axis === 0 ? toCtr.x : axis === 1 ? toCtr.y : toCtr.z) || 1;
+    const face = { ...ctr };
+    const faceKey = axis === 0 ? "x" : axis === 1 ? "y" : "z";
+    face[faceKey] = ctr[faceKey] - faceSign * (thick / 2 + 1.5 * c);
+    const to = { x: face.x - center.x, y: face.y - center.y, z: face.z - center.z };
     const dist = Math.hypot(to.x, to.y, to.z);
-    const rt = this.route(ctr);
+    const rt = this.route(face);
     const t = typeof rt === "number" ? rt : rt.t;
     const len = typeof rt === "number" ? dist : rt.length;
     const cosInc = Math.abs((axis === 0 ? to.x : axis === 1 ? to.y : to.z) / Math.max(dist, 1e-6));
