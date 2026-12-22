@@ -156,6 +156,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
   - diagnostyka: notatki przy rozsypaniu ciała przez limit 300 i przy wygaśnięciu blokady, migawka z `chunksHeld` i `meshQueue`; e2e zaczyna scenariusze poza poziomami od świeżego poligonu (`freshRange`).
   Pomiar w grze (8 strzałów PG-7 z pozycji z logu): wygaśnięcia blokad 2 → 0. Otwarte: opóźnienie detonacja → ciało 1,4–3,6 s (D8/D9), limit 300 ciał (w logu 299; rozsypania teraz notowane), sterta.
 
+- [ ] AF6b. **Osadzony pręt szerszy niż 10 cm (L2 „embedded”, stal 15×10 i 20×20: pomiar ok. 3× teoria).** Scena L2 z osadzeniem (parametr `embedCm`) zgadza się z teorią (czoło + τ_b·obwód·L_e)/A dla 10×10 (0,308/0,316 przy 10 cm, 0,162/0,164 przy 20 cm) i dla drewna i PVC. Dla szerszych prętów najgorszy jest przekrój na nieplaskim froncie odległości przy wejściu w nadproże: część kolumn bocznych kończy osadzenie przed czołem (`classifyFace`), więc przyczepność wchodzi z części obwodu. Próba „kolumna wewnętrzna też idzie dalej” pogorszyła wynik (0,81 zamiast 0,08: kolumny wolnego pręta docierały do czoła). Do zrobienia: liczyć nośność zakotwienia raz dla całego osadzonego elementu (obwód × L_e z pola), a nie per kolumna przekroju.
+
 **Optymalizacja (później, na polecenie użytkownika)**
 - [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
   - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;

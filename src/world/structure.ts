@@ -482,19 +482,19 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
    * kawałka na odcinku `depth` komórek (grubość schodkowego/ukośnego frontu + blok), to styk w szeregu (rządzi najsłabsze ogniwo: nośność łączników);
    * kolumna z ciągłym materiałem kawałka to układ równoległy (pręt w ścianie). Ciągły materiał reszty nie jest drogą obciążenia kawałka i nie liczy się.
    */
-  const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number; pullPa: number; pullCols: number } => {
+  const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number; pullPa: number; pullCols: number; pullFacePa: number } => {
     const di = DI[e]!, dj = DJ[e]!, dk = DK[e]!;
-    let same = 0, joint = 0, jointPaSum = 0, pullPaSum = 0, pullCols = 0;
+    let same = 0, joint = 0, jointPaSum = 0, pullPaSum = 0, pullCols = 0, pullFaceSum = 0;
     for (let x = 0; x < st.faces.length; x += 2) {
       if (st.faces[x + 1] !== e) continue;
       const q = st.faces[x]!;
       const i = q % nx, j = Math.floor(q / nx) % ny, k = Math.floor(q / (nx * ny));
       const ref = mat[q]!;
-      let pa = Infinity, pull = Infinity;
+      let pa = Infinity, pull = Infinity, pullFace = 0;
       const scan = (i0: number, j0: number, k0: number, sg: number): void => {
         // AF6: element osadzony w innym materiale (pręt w betonie) trzyma się też przyczepnością na bocznych licach kolumny aż do styku czołowego:
         // τ_b · c² na każde boczne lico z materiałem o `bondPa` > 0, przeliczone na pole lica przekroju (c²), więc suma po kolumnach = τ_b · obwód · długość.
-        // Poza `depth` kolumna idzie dalej tylko, dopóki jest osadzona (ma boczne lico z takim materiałem): pręt wpuszczony głęboko w beton.
+        // Poza `depth` kolumna idzie dalej tylko, dopóki jest osadzona (ma boczne lico z innym materiałem): pręt wpuszczony głęboko w beton.
         let bond = 0, embedded = true;
         for (let t = 0; t < MAX_EMBED_CELLS; t++) {
           if (t >= depth && !embedded) return; // poprzednia komórka nie miała bocznego lica z innym materiałem: koniec osadzenia
@@ -506,10 +506,11 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             // Styk w zasięgu lica (do `depth`): połączenie przekroju jak dotąd. Dalej, w osadzeniu: osobne kryterium wyrwania (tylko siła osiowa),
             // bo moment pręta wbitego w ścianę przenosi docisk do betonu, a nie przyczepność.
             if (t < depth) pa = Math.min(pa, jointPa(ref, mat[qq]!) + bond);
-            else if (sg < 0 && ref === fragMat) pull = Math.min(pull, jointPa(ref, mat[qq]!) + bond); // osadzony materiał kawałka, po stronie podpory
+            else if (sg < 0 && ref === fragMat) { pull = Math.min(pull, jointPa(ref, mat[qq]!) + bond); pullFace = jointPa(ref, mat[qq]!); } // osadzony materiał kawałka, po stronie podpory
             return;
           }
-          const bond0 = bond;
+          // Osadzenie: boczne lico z innym materiałem (przyczepność z `bondMPa`, dla par bez danych 0: wtedy trzyma samo czoło).
+          embedded = false;
           for (let s2 = 0; s2 < 6; s2++) {
             if (DI[s2]! * di + DJ[s2]! * dj + DK[s2]! * dk !== 0) continue; // tylko lica boczne
             const la = a + DI[s2]!, lb = b + DJ[s2]!, lc = cc + DK[s2]!;
@@ -517,16 +518,16 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             const lq = la + nx * (lb + ny * lc);
             if (dens[lq]! < ISO || mat[lq] === ref) continue;
             bond += bondPa(ref, mat[lq]!);
+            embedded = true;
           }
-          embedded = bond > bond0;
         }
       };
       scan(i, j, k, -1);
       scan(i + di, j + dj, k + dk, 1);
       if (pa === Infinity) { if (ref === fragMat) same++; } else { joint++; jointPaSum += pa; }
-      if (pull !== Infinity) { pullCols++; pullPaSum += pull; }
+      if (pull !== Infinity) { pullCols++; pullPaSum += pull; pullFaceSum += pullFace; }
     }
-    return { same, joint, jointPa: jointPaSum, pullPa: pullPaSum, pullCols };
+    return { same, joint, jointPa: jointPaSum, pullPa: pullPaSum, pullCols, pullFacePa: pullFaceSum };
   };
   const added = new Uint8Array(n);
   interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; hotE: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number>; /** lica przekroju przy kawałku na poziomie komórek (2,5 cm): pary (indeks komórki przekroju, kierunek) */ faces: number[] }
@@ -669,8 +670,11 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     }
     const chk = sectionCheck(m, grain, normal, area, depth, { axial, shear, moment }, fcSum / st.cnt, st.dmg / st.cnt, tens, buckle);
     // AF6: wyrwanie elementu osadzonego (pręt w betonie): N ≤ Σ (czoło + τ_b·obwód·L_e) kolumn osadzonych; nośność w Pa na lico kolumny (c²).
-    if (axial > 0 && fc.pullCols > 0 && fc.pullCols >= 0.5 * (fsame + fjoint)) {
-      const pullN = fc.pullPa * c * c * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt));
+    // Kolumny wewnątrz osadzonego elementu nie mają bocznego styku z otoczeniem (nie trafiają do `pullCols`), ale też kończą się czołem: liczymy je
+    // ze średnią nośnością czoła kolumn osadzonych.
+    if (axial > 0 && fc.pullCols > 0) {
+      const inner = Math.max(0, fsame + fjoint - fc.pullCols);
+      const pullN = (fc.pullPa + inner * (fc.pullFacePa / fc.pullCols)) * c * c * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt));
       const r = axial / Math.max(pullN, 1e-9);
       if (r > chk.ratio) { chk.ratio = r; chk.mode = "tension"; chk.sigma = axial / area; chk.strength = (pullN / area); }
     }

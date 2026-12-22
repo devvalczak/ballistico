@@ -44,6 +44,7 @@ Wzory: E modułu Younga i I momentu bezwładności z `data/materials.json`; g = 
 Sceny: wbity w ścianę, przykręcony, przyspawany (stal–stal), na zawiasie, na wysokości X. Parametry: profil, materiał, długość, wysokość X, materiał ściany, głębokość osadzenia, słoje, masa na końcu. Teoria: δ = (q·L⁴/8 + P·L³/3)/(E·I), σ = M/Z przy utwierdzeniu, ocena przekroju wg wytrzymałości. Wykres: ugięcie końca w czasie (sprężyste, tłumienie), σ vs wytrzymałość.
 
 ### L2 Rozciąganie
+Osadzenie (AF6, 2026-12-22): parametr `embedCm` (0–25 cm) wpuszcza pręt w nadproże; nośność styku = czoło + f_bd·obwód·L_e/A (`bondMPa` z `connections.json`, EC2 8.4.2). Scena „Pręt stalowy osadzony w nadprożu na 20 cm”: 10×10 cm zgodne z teorią; szersze pręty: AF6b.
 Sceny: pręt pod nadprożem, zawieszenie na linie/łańcuchu, kotwa w ścianie. Parametry: przekrój, materiał, masa ciężarka (rampa), styk. Teoria: σ = F/A, ΔL = F·L/(E·A), zerwanie przy F = R·A (lub nośność styku z `connections.json`). Wykres: F vs ΔL do zerwania.
 
 ### L3 Zginanie na dwóch podporach

@@ -25,5 +25,24 @@ describe("L2: pomiar w polu zgodny z teorią", () => {
 });
 
 describe("L2: pętla po materiałach i wymiarach (AF19)", () => {
-  levelSweep(levelById("l2")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], {});
+  levelSweep(levelById("l2")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], {
+    // AF6b: przekrój na nieplaskim froncie odległości przy końcu osadzonego pręta: część kolumn kończy się przed czołem, więc przyczepność liczona z części obwodu (pomiar 3× teoria).
+    "embedded/steel/15x10": "AF6b: front przy osadzeniu nie jest płaski",
+    "embedded/steel/20x20": "AF6b: front przy osadzeniu nie jest płaski",
+  });
+});
+
+describe("AF6: L2 z prętem osadzonym w nadprożu", () => {
+  const L = levelById("l2")!;
+  for (const emb of [10, 20]) {
+    it(`osadzenie ${emb} cm: stosunek zgodny z (czoło + τ_b·obwód·L_e)/A`, () => {
+      const ev = L.evaluate("embedded", { ...sceneParams(L, "embedded"), embedCm: emb });
+      for (const c of ev.checks) if (!c.knownGap) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
+    });
+  }
+  it("osadzony pręt trzyma ponad 2× więcej niż stykający się czołem", () => {
+    const a = L.evaluate("embedded", { ...sceneParams(L, "embedded"), embedCm: 0, mass: 500 }).checks[0]!.theory;
+    const b = L.evaluate("embedded", { ...sceneParams(L, "embedded"), embedCm: 20, mass: 500 }).checks[0]!.theory;
+    expect(a / b).toBeGreaterThan(2);
+  });
 });

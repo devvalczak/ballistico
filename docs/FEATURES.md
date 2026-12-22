@@ -39,7 +39,7 @@
 | Tarcie kontaktów ciał z materiałów (√(μ₁·μ₂), AF21) | `render/fragments.ts` (`pairFriction`) | `debris` (AF21) | GRUZ, STOS | ✅ |
 | Odrzut z masy prochu (m_b·v₀ + m_c·v_g, AF11) | `core/weapon.ts` (`shotMomentum`), `ammo.json: chargeMassKg` | `weapon` | każda broń | ✅ |
 | L15: próg powalenia opisany jako mechanika gry (AF20) | `world/levels/l15.ts` | — | L15 | ✅ |
-| Wyrwanie pręta osadzonego w betonie (τ_b·obwód·L_e, AF6) | `world/structure.ts` (`classifyFace`, `MAX_EMBED_CELLS`), `connections.json: bondMPa` | `connection` (AF6) | ROZCIĄGANIE I STYKI (pręty bez osadzenia), mapa | ✅ |
+| Wyrwanie pręta osadzonego w betonie (τ_b·obwód·L_e, AF6) | `world/structure.ts` (`classifyFace`, `MAX_EMBED_CELLS`), `connections.json: bondMPa` | `connection` (AF6), `levels-l2` (AF6) | poziom L2, scena „Pręt stalowy osadzony” (parametr „osadzenie”), mapa | ✅ (pręty szersze niż 10 cm: AF6b) |
 | Cd(M) z krzywej G7 dla pocisków karabinowych (AF9) | `core/ballistics.ts` (`g7Cd`, `dragCoefficientAt`, `speedAtRange`), `ammo.json: g7FormFactor` | `levels-l9` (AF9) | L8, L9, L15, każdy strzał | ✅ |
 | Uśpiony gruz nadal obciąża belkę (`restOn` → `contactSink`, D6) | `render/fragments.ts` | `beams` (D6) | BELKI, deski | ✅ (stos i strop: otwarte) |
 | Strefa spękań wokół tunelu pocisku (rozszerzanie wnęki, d = 1 − (r/c)²) | `core/crackzone.ts`, `world/damage.ts` | `crackzone` | każdy strzał w beton, cegłę, drewno | ✅ |
