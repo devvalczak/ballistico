@@ -80,3 +80,53 @@ describe("cienka blacha: łączność i nośność mostka", () => {
     for (const r of res) if (r.kind === "fragment") expect((r.failed ?? r.neck)!.ratio).toBeLessThan(1);
   });
 });
+
+import { meshChunk } from "../src/world/surfaceNets";
+describe("cienka blacha: siatka", () => {
+  for (const [mat, tMm] of [["steel", 2], ["steel", 10], ["glass", 4]] as const) {
+    it(`${mat} ${tMm} mm: dwie powierzchnie w odległości t, zamknięta siatka z trójkątami po obu stronach`, () => {
+      const f = new DensityField(20, 12, 20, C);
+      f.fillSheet(2, 6, 2, 18, 7, 18, tMm / 1000, mat);
+      const m = meshChunk(f, 0, 0, 0)!;
+      expect(m).not.toBeNull();
+      const pos = m.positions;
+      const ys = new Set<number>();
+      for (let i = 1; i < pos.length; i += 3) ys.add(+pos[i]!.toFixed(4));
+      const lo = Math.min(...ys), hi = Math.max(...ys);
+      expect((hi - lo) * 1000).toBeGreaterThan(tMm * 0.7);
+      expect((hi - lo) * 1000).toBeLessThan(tMm * 1.3 + 0.5);
+      const tris = (mat === "glass" ? m.glassIndices.length : m.indices.length) / 3;
+      expect(tris).toBeGreaterThan(2 * 14 * 14); // górna i dolna ściana
+      // normalne górnej i dolnej powierzchni przeciwne
+      let up = 0, down = 0;
+      for (let i = 1; i < m.normals.length; i += 3) { if (m.normals[i]! > 0.9) up++; if (m.normals[i]! < -0.9) down++; }
+      expect(up).toBeGreaterThan(100);
+      expect(down).toBeGreaterThan(100);
+    });
+  }
+});
+
+import { blastTransmission } from "../src/world/blast";
+describe("cienka blacha: ogień i wybuch", () => {
+  it("promień przez blachę 4 mm płaci za 4 mm, nie za całą komórkę (nodeExtentAlong)", () => {
+    const f = sheetField(4);
+    expect(f.nodeExtentAlong(10, 6, 10, 0, 1, 0)).toBeCloseTo(0.16, 2); // prostopadle do blachy
+    expect(f.nodeExtentAlong(10, 6, 10, 1, 0, 0)).toBe(1); // w płaszczyźnie blachy
+    expect(f.nodeExtentAlong(10, 6, 10, 0.6, 0.8, 0)).toBeGreaterThan(0.5);
+  });
+});
+
+import { blastTransmission } from "../src/world/blast";
+describe("cienka blacha: przepuszczanie fali wybuchu", () => {
+  it("fala przechodzi przez blachę 4 mm z mniejszą stratą niż przez pełną warstwę 2,5 cm tego samego materiału", () => {
+    const thin = sheetField(4), thick = new DensityField(20, 12, 20, C);
+    thick.fillBox(2, 6, 2, 18, 7, 18, "concrete");
+    const thinC = new DensityField(20, 12, 20, C);
+    thinC.fillSheet(2, 6, 2, 18, 7, 18, 0.004, "concrete");
+    const from = { x: 10 * C, y: 2 * C, z: 10 * C }, to = { x: 10 * C, y: 10 * C, z: 10 * C };
+    const t1 = blastTransmission(thinC, mats3, from, to, 2e6), t2 = blastTransmission(thick, mats3, from, to, 2e6);
+    expect(t1).toBeGreaterThan(t2);
+    void thin;
+  });
+});
+const mats3 = materialMap();

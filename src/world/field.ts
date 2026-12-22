@@ -189,6 +189,14 @@ export class DensityField {
     return this.nodeExtent(i, j, k, v, 0) * this.nodeExtent(i, j, k, v, 1) * this.nodeExtent(i, j, k, v, 2);
   }
 
+  /** Ułamek kroku promienia (kierunek jednostkowy dx,dy,dz) w komórce węzła, który leży w materiale: 1 dla pełnego węzła, grubość/komórka dla blachy prostopadłej do promienia, 1 dla promienia w płaszczyźnie blachy. */
+  nodeExtentAlong(i: number, j: number, k: number, dx: number, dy: number, dz: number): number {
+    const v = this.get(i, j, k);
+    if (v >= 1) return 1;
+    if (v < ISO) return 0;
+    return Math.min(1, Math.abs(dx) * this.nodeExtent(i, j, k, v, 0) + Math.abs(dy) * this.nodeExtent(i, j, k, v, 1) + Math.abs(dz) * this.nodeExtent(i, j, k, v, 2));
+  }
+
   /** Zasięg materiału węzła wzdłuż osi `axis` (0 x, 1 y, 2 z) w jednostkach komórki: półodcinki od węzła do ISO po obu stronach (do 0,5 przy pełnym sąsiedzie). */
   nodeExtent(i: number, j: number, k: number, v: number, axis: number): number {
     if (v >= 1) return 1;

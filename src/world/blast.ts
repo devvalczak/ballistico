@@ -176,7 +176,7 @@ export class BlastJob {
           }
           continue;
         }
-        const cost = blastStepCost(this.strengthOf(f.material[n]!), Math.hypot(r, this.sourceRadiusM), this.stepLen, this.rays) * Math.min(dens, 1);
+        const cost = blastStepCost(this.strengthOf(f.material[n]!), Math.hypot(r, this.sourceRadiusM), this.stepLen, this.rays) * f.nodeExtentAlong(i, j, k, dx, dy, dz);
         if (phase === 0) {
           if (cost <= e) {
             e -= cost;
@@ -531,7 +531,7 @@ export function blastTransmission(f: DensityField, materials: Map<string, Materi
     if (dens < ISO) continue;
     const mi = f.material[n]!;
     const strength = (mi === 0 ? undefined : materials.get(materialIdFromIndex(mi)))?.strengthJPerCm3 ?? 100;
-    e -= blastStepCost(strength, r, stepLen, rays) * Math.min(dens, 1);
+    e -= blastStepCost(strength, r, stepLen, rays) * f.nodeExtentAlong(i, j, k, dx / dist, dy / dist, dz / dist);
     if (e <= 0) return 0;
   }
   return e / e0;

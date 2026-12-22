@@ -153,7 +153,8 @@ export class FireField {
       const q = ids[l]!, pq = this.props[f.material[q]!];
       T0[l] = T[l] = heat.get(q) ?? AMBIENT_C;
       if (!pq) { cap[l] = 1e30; continue; }
-      cap[l] = (this.rho[f.material[q]!]! * pq.c * V) / dt;
+      // Pojemność cieplna z objętości materiału w komórce (ułamek wypełnienia: blacha 2 mm w komórce 2,5 cm ma 8% pełnej pojemności).
+      cap[l] = (this.rho[f.material[q]!]! * pq.c * V * f.nodeFill(q % nx, Math.floor(q / nx) % ny, Math.floor(q / (nx * ny)))) / dt;
     }
     for (let l = 0; l < n; l++) {
       if (++work >= SLICE_WORK / 30) { work = 0; yield; }
@@ -168,7 +169,8 @@ export class FireField {
         if (f.density[qn]! >= ISO && f.material[qn]! !== 0) {
           const pn = this.props[f.material[qn]!];
           if (!pn) continue;
-          const G = ((2 * pq.k * pn.k) / (pq.k + pn.k)) * c; // przewodność harmoniczna na styku (k·A/Δx)
+          // Pole przekroju przewodzenia to ułamek wypełnienia węzłów po obu stronach (blacha przewodzi w płaszczyźnie przez swoją grubość).
+          const G = ((2 * pq.k * pn.k) / (pq.k + pn.k)) * c * Math.min(f.nodeFill(i, j, k), f.nodeFill(a, b, d)); // przewodność harmoniczna na styku (k·A/Δx)
           const ln = local.get(qn);
           if (ln === undefined) { num += G * AMBIENT_C; den += G; } else { nb[l * 6 + e] = ln; gk[l * 6 + e] = G; den += G; }
         } else {
