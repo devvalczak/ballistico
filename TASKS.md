@@ -49,7 +49,8 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 
   Test: słup przesunięty o 1 komórkę ma to samo σ_kr co wyrównany; L4 dla stali, drewna i PVC w 5, 10 i 15 cm.
 - [ ] AF2. **Strefa zniszczenia bez uszkodzenia (§1.2).** `DAMAGE_ZONE_BLOCKS` = 6 i strata 0,8·kruchość osłabiają nietknięty materiał przy oknie analizy: beton w L3 2,25×, drewno 1,3–1,67×. Zastąpić rzeczywistym polem `damage` (pocisk zapisuje uszkodzenie wokół tunelu jak wybuch) i przekrojem netto. Test: L3 dla betonu i drewna w tolerancji ≤ 15%. Zamyka też pkt 4 listy rozjazdów poziomów i stałą `DAMAGE_ZONE_BLOCKS` z „Niezweryfikowanych stałych”.
-- [ ] AF3. **`evenCells`: 7,5 cm → 5 cm (§1.1).** Błąd zmiennoprzecinkowy (0,075/0,025 = 2,9999…) zaokrągla w dół; dodać epsilon w `world/levels/kit.ts`.
+- [x] AF3. **`evenCells`: 7,5 cm → 5 cm (§1.1).** Błąd zmiennoprzecinkowy (0,075/0,025 = 2,9999…) zaokrągla w dół; dodać epsilon w `world/levels/kit.ts`.
+  Zrobione 2026-12-22 (`tests/levels-kit.test.ts`).
 - [ ] AF4. **Elementy cieńsze niż komórka: pręty, deski, kantówki 1–25 mm (§1.1, §7.4).** Dziś każdy przekrój < 5 cm to blok 5×5 cm (pręt stalowy 1×1 cm jako wspornik 144× za mocny, 2×2 cm 17×). Reprezentacja jak blacha (`fillSheet`/`nodeFill`) w dwóch osiach (pręt = węzeł z ułamkiem t₁·t₂/c²), A, I i Z z ułamków; formularze L1–L4 od 1 mm. Zawiera dawne „Rozdzielczość analizy poniżej 5 cm” i „elementy < 10×5 cm to nitka (`STRONG_SOLID_COUNT`)”.
 - [ ] AF5. **Moduł Z blachy bezwzględnie (§1.5).** Wspornik z blachy 10 i 20 mm ma w polu σ o połowę mniejsze niż M/(w·t²/6) (pole przekroju się zgadza). `tests/sheet.test.ts` sprawdza tylko stosunek 2/5 mm; dodać test wartości bezwzględnej i poprawić `thinDepthFactor`.
 - [ ] AF6. **Kotwy i pręty w betonie (§1.4, §5).** `connections.json` smuguje nośność na pole czoła (stal–beton 1 MPa). Przyczepność działa na obwodzie × długość zakotwienia (EC2 f_bd ≈ 2–3 MPa): pręt Ø12 na 40 cm to ok. 30–40 kN, a w modelu ok. 0,1 kN. Dotyczy kotew, prętów pod nadprożem i żelbetu.
@@ -124,7 +125,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 - [ ] D6. **Gruz i luźne przedmioty:**
   - uśpione ciała przenoszą nacisk na konstrukcję przez kontakty (`contactSink`, belki); sprawdzić stos gruzu na stropie;
   - przedmioty „luźne” z edytora i scen (cegła na podłodze) powstają jako uśpione ciała, a nie jako pole.
-- [ ] D7. **Błąd: szyby od fali OG-7V z DLF = NaN i progiem 0 kPa** (log 2026-12-22 11:17, 11 tafli), więc pękają niezależnie od ciśnienia. Przyczyna nieznana; podejrzenie: zerowa grubość lub rozpiętość tafli z `fillPane` w `airBlastPlates` (`world/airblast.ts`).
+- [x] D7. **Błąd: szyby od fali OG-7V z DLF = NaN i progiem 0 kPa** (log 2026-12-22 11:17, 11 tafli), więc pękają niezależnie od ciśnienia. Przyczyna nieznana; podejrzenie: zerowa grubość lub rozpiętość tafli z `fillPane` w `airBlastPlates` (`world/airblast.ts`).
+  Zrobione 2026-12-22: przyczyna to tafla, której wszystkie węzły już pękły (gęstość 0,46 < ISO, `nodeFill` = 0): grubość 0, próg 0 Pa, pulsacja 0/0. Grubość liczona z nietkniętych węzłów, tafla bez nich jest pominięta (już rozbita), DLF spoza [0, 2] idzie do `extreme`. Test w `tests/airblast.test.ts`.
 
 **Optymalizacja (później, na polecenie użytkownika)**
 - [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):

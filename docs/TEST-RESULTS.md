@@ -224,3 +224,13 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Panel z siatką w plastrach (vitest) | stoi do odbioru siatki, potem spada | zgodne | OK |
 | L12 i L11 e2e w grze | jak dotąd | OK | OK |
 | OG-7V w ścianę poligonu (gra) | ciało bez dziury przed nim | blokady zdjęte po utworzeniu ciał; opóźnienie detonacja → ciało 1,5 s | OK; opóźnienie do skrócenia (D8) |
+
+## D7 i AF3 (2026-12-22)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Tafla całkiem pęknięta a fala (vitest) | brak ponownego pęknięcia, DLF skończone | brak trafień | OK (wcześniej próg 0 Pa, DLF NaN) |
+| Tafla pęknięta w 1/3 węzłów (vitest) | próg jak dla całej szyby | zgodny | OK |
+| `evenCells(0,075)` (vitest) | 4 komórki (10 cm) | 4 | OK (wcześniej 2) |
+| e2e szyby w grze (pancerna, od fali, L10) | jak dotąd | OK | OK |
+| e2e „trzy trafienia w trójkącie” | stop ×3 | świeża scena: stop ×3; po scenariuszu „pancerna zatrzymuje 5.56” w tej samej sesji: trzeci strzał w przestrzelinę | OK na świeżej scenie; scenariusz zależy od kolejności |

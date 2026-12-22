@@ -1,6 +1,7 @@
 import { AIR_REFLECTION, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../core/blast";
 import type { Material } from "../core";
 import { shatterPlate } from "./damage";
+import { extreme } from "../core/extremes";
 import { ISO, materialIdFromIndex, type Bounds, type DensityField } from "./field";
 
 export interface PlateHit {
@@ -61,12 +62,14 @@ export function airBlastPlates(
     // Zalewanie 6-sąsiedztwem po węzłach szkła.
     const stack = [i0, j0, k0];
     seen.add(start);
-    let nNodes = 0, sx = 0, sy = 0, sz = 0, fillSum = 0;
+    let nNodes = 0, sx = 0, sy = 0, sz = 0, fillSum = 0, intact = 0;
     let lo = [i0, j0, k0], hi = [i0, j0, k0];
     while (stack.length > 0 && nNodes < MAX_PLATE_NODES) {
       const k = stack.pop()!, j = stack.pop()!, i = stack.pop()!;
       nNodes++;
-      fillSum += f.nodeFill(i, j, k);
+      const fill = f.nodeFill(i, j, k);
+      fillSum += fill;
+      if (fill > 0) intact++;
       sx += i; sy += j; sz += k;
       if (i < lo[0]!) lo[0] = i; if (j < lo[1]!) lo[1] = j; if (k < lo[2]!) lo[2] = k;
       if (i > hi[0]!) hi[0] = i; if (j > hi[1]!) hi[1] = j; if (k > hi[2]!) hi[2] = k;
@@ -84,7 +87,12 @@ export function airBlastPlates(
     const order = [0, 1, 2].sort((a, b) => dims[a]! - dims[b]!);
     const tAxis = order[0]!, thick = dims[tAxis]!, span = dims[order[1]!]!;
     const area = (nNodes * c ** 3) / thick;
-    const realThick = (fillSum * c ** 3) / area; // rzeczywista grubość tafli z ułamków wypełnienia (szyba 4 mm w komórce 2,5 cm)
+    // Tafla, której wszystkie węzły już pękły (gęstość 0,46 < ISO), jest rozbita: nie pęka drugi raz. Wcześniej jej grubość wychodziła 0,
+    // próg 0 Pa i DLF = NaN (0/0 w pulsacji płyty), więc „pękała” od każdej fali (D7, log 2026-12-22 11:17).
+    if (intact === 0) continue;
+    // Rzeczywista grubość z ułamków wypełnienia nietkniętych węzłów (szyba 4 mm w komórce 2,5 cm); pęknięte węzły zmniejszają nośność
+    // przez rozpiętość i obszar, a nie przez uśrednienie grubości z zerami.
+    const realThick = (fillSum / intact) * thick;
     const cx = (sx / nNodes) * c, cy = (sy / nNodes) * c, cz = (sz / nNodes) * c;
     const mat = materials.get(materialIdFromIndex(f.material[start]!));
     if (!mat) continue;
@@ -109,6 +117,7 @@ export function airBlastPlates(
     const longSide = dims[order[2]!]!;
     const omega = plateNaturalOmega((mat.joint?.youngGPa ?? 70) * 1e9, mat.densityKgM3, realThick, longSide, span);
     const dlf = dynamicLoadFactor(omega, airPositiveDurationS(blastEnergyJ, Math.max(pathLen, 0.5)));
+    if (extreme("fala na szybę: DLF", dlf, 0, 2, () => ({ realThickMm: +(realThick * 1000).toFixed(2), spanM: +span.toFixed(2), omega, intact, nNodes }))) continue;
     const eq = p * dlf;
     if (eq < failPa) continue;
     const over = eq / failPa;

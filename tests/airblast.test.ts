@@ -142,3 +142,31 @@ describe("punkty startowe z siatki", () => {
     }
   });
 });
+
+describe("D7: tafla już pęknięta (gęstość 0,46) a fala w powietrzu", () => {
+  const crack = (f: ReturnType<typeof buildRangeLab>, g: ReturnType<typeof glassPanes>[number], every: number) => {
+    let n = 0;
+    for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) {
+      const q = f.idx(i, j, k);
+      if (f.density[q]! >= 0.5 && n++ % every === 0) f.density[q] = 0.46; // pęknięty węzeł zostaje w tafli, ale nie ma już materiału (< ISO)
+    }
+  };
+  it("całkiem pęknięta tafla nie „pęka” ponownie z progiem 0 i DLF = NaN (log 2026-12-22 11:17)", () => {
+    const { f, mid, seeds } = setup();
+    crack(f, glassPanes()[1]!, 1);
+    const hits = airBlastPlates(f, mats, { x: mid.x, y: mid.y, z: mid.z - 10.8 }, 1.5e6, [seeds[1]!], () => 1);
+    for (const h of hits) {
+      expect(Number.isFinite(h.dlf)).toBe(true);
+      expect(h.failPa).toBeGreaterThan(0);
+    }
+    expect(hits).toHaveLength(0);
+  });
+  it("częściowo pęknięta tafla ma grubość z nietkniętych węzłów (próg i DLF skończone, jak dla całej szyby)", () => {
+    const { f, mid, seeds } = setup();
+    const whole = airBlastPlates(f, mats, { x: mid.x, y: mid.y, z: mid.z - 5 }, 1.5e6, [seeds[1]!], () => 1)[0]!;
+    crack(f, glassPanes()[1]!, 3);
+    const part = airBlastPlates(f, mats, { x: mid.x, y: mid.y, z: mid.z - 5 }, 1.5e6, [seeds[1]!], () => 1)[0]!;
+    expect(Number.isFinite(part.dlf)).toBe(true);
+    expect(part.failPa).toBeCloseTo(whole.failPa, 0);
+  });
+});

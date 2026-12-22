@@ -23,7 +23,8 @@ export function newField(xm: number, ym: number, zm: number): DensityField {
   return f;
 }
 
-export const evenCells = (m: number, min = 2): number => Math.max(min, 2 * Math.round(m / C / 2));
+/** Liczba komórek (parzysta, bloki 5 cm) dla wymiaru `m`; połowy bloku (7,5; 12,5 cm) w górę. Epsilon: 0,075/0,025/2 = 1,4999999… (AF3). */
+export const evenCells = (m: number, min = 2): number => Math.max(min, 2 * Math.round(m / C / 2 + 1e-9));
 
 export interface ProfileCells {
   /** Komórki przekroju (j = wysokość, k = szerokość) względem lewego dolnego rogu obwiedni. */
