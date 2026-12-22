@@ -501,7 +501,7 @@ function processAirPanels(): void {
           if (alive.length < 0.4 * all.length) return;
           // Płyta zniszczona zginaniem rozpada się wzdłuż linii załomów (dwa trapezy i dwa trójkąty, `yieldLinePieces`); panel zerwany na połączeniu
           // odchodzi w całości. Części wycinamy po kolei, a odrywanie pozostałości i audyt spójności dopiero po ostatniej.
-          const pieces: Int32Array[] = h.mode === "plyta" ? yieldLinePieces(field, alive, h.axis).map((p) => Int32Array.from(p)) : [alive];
+          const pieces: Int32Array[] = h.mode === "plyta" ? yieldLinePieces(field, alive, h.axis, materials).map((p) => Int32Array.from(p)) : [alive];
           note(`fala w powietrzu: panel ${h.materialId} wylatuje w ${pieces.length} częściach (${pieces.map((p) => p.length).join(", ")} węzłów)`);
           const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
           let union: Bounds | null = null;

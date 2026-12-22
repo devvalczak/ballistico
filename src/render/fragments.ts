@@ -656,7 +656,11 @@ export class FragmentSystem {
       calmQ: new THREE.Quaternion(),
       sleepTick: 0,
       restOn: null,
-      meshPending: deferred,
+      // Siatka w plastrach (bez workerów) dochodzi jak z workerów: ciało jest symulowane od razu (`meshArriving`). Dawniej czekało zamrożone
+      // (`meshPending`) tyle klatek, ile trwało budowanie siatki, więc wynik fizyki zależał od szybkości procesora (test łańcucha PG-7 raz
+      // przechodził, raz nie), a reszta gruzu wpadała w nieruchome ciało, które miało już pęd od fali.
+      meshPending: false,
+      meshArriving: deferred || undefined,
       onMeshed: [],
       persistent: false,
       lastImpact: -1e9,
@@ -1078,7 +1082,7 @@ export class FragmentSystem {
         this.meshJobs.shift();
         job.done?.();
         const b = this.bodies.find((x) => x.group === job.group);
-        if (b?.meshPending) this.meshed(b);
+        if (b?.meshPending || b?.meshArriving) this.meshed(b);
       }
     }
   }

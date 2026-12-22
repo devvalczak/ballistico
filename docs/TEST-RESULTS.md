@@ -412,3 +412,13 @@ Logi od 18:00: prędkości ciał do 6e20 m/s i 9,4e20 rad/s (port 5199, moje ses
 | podpora nieruchoma tylko w spoczynku | 34,7 m/s | 167 rad/s |
 | + warm start 90% z limitem | 7,9 m/s | 51 rad/s |
 Przyczyny i poprawka: docs/MATERIALS.md „Solver kontaktów”. Ściana 2,25 t na 4 i 9 cegłach dalej zasypia po 0,52 s. Nowy test zawodzi na wersji z błędem (214 m/s) i przechodzi po poprawce. Dalej: „materiał bez połączenia z gruntem” do 47 785 węzłów to dach, który odrywanie po panelach wycinało kilka klatek po audycie (audyt stał w kolejce przed plastrami odrywania); audyt po panelach rusza teraz po ostatnim plastrze, a audyty frontu wybuchu (zwykła droga odrywania) nie zgłaszają ekstremum. Sterta JS > 1500 MB: od rana przy każdym wczytaniu poligonu (1,65–1,95 GB, skoki do 2,7 GB), nie regresja; otwarte w „Wydajność i pamięć”. e2e: scenariusz z nowym ekstremum prędkości ciała jest teraz oblany (`extremeCount`).
+
+## PG-7 w linię ścian poligonu (2026-12-22, wieczór; bez grafiki, `tests/house-blast.test.ts`)
+Zgłoszenie: strzał w ścianę USA łamał ścianę EU obok i lite drewno 5 m dalej, stal pękała „w kopertę”.
+| Strzał PG-7 w | Przed (pęka) | Po (pęka) |
+|---|---|---|
+| ścianę USA | USA, EU (3 panele 14–42 kPa przy 75–243 kPa), lite drewno (22,8 wobec 15,8 kPa), beton 10 cm 4 m za linią, blacha 9 m | USA, beton 10 cm 4 m za linią (45 kPa wobec 22) |
+| lite drewno 10 cm | drewno | drewno (138 wobec 81 kPa; pasy wzdłuż włókien) |
+| płytę stalową 5 cm | stal (4 części), drewno obok | nic (stal ugina się, nie odrywa) |
+| domek (ujęcie z W4) | beton 20 cm, mur 20 cm, deski | nic (mur pęka, za mały impuls do przewrócenia) |
+Model: docs/BALLISTICS.md „Obciążenie panelu z obu lic”. W grze (Chrome) niesprawdzone. Test łańcucha solvera używa teraz 3× PG-7 (12 ciał), żeby gruz nadal się zderzał; na starym solverze z błędem W5 zawodzi (136 m/s). Deterministyczność: ciało z siatką w plastrach (bez workerów) rusza od razu (`meshArriving`), dawniej stało zamrożone tyle klatek, ile trwało budowanie siatki, więc ten sam test raz przechodził, raz nie.

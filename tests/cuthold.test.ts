@@ -31,7 +31,7 @@ describe("wycięcie atomowe (D4) i ciało zawsze z siatką (D5)", () => {
     expect(chunks.triangles).toBeLessThan(before); // po utworzeniu ciała chunk pokazuje dziurę
   });
 
-  it("ciało o dużym polu (siatka w plastrach) stoi w miejscu do odbioru siatki, potem spada; whenMeshed woła się po siatce", () => {
+  it("ciało o dużym polu (siatka w plastrach) rusza od razu, jak z workerów (wynik fizyki nie zależy od szybkości procesora); whenMeshed woła się po siatce", () => {
     const f = new DensityField(200, 120, 60, CELL);
     f.fillBox(1, 1, 1, 199, 10, 59, "concrete");
     const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
@@ -44,13 +44,10 @@ describe("wycięcie atomowe (D4) i ciało zawsze z siatką (D5)", () => {
     let meshed = false;
     sys.whenMeshed(id, () => { meshed = true; });
     const y0 = sys.debugInfo()[0]!.com.y;
-    sys.update(1 / 60);
-    if (!meshed) expect(sys.debugInfo()[0]!.com.y).toBe(y0); // czeka na siatkę w miejscu materiału
+    for (let i = 0; i < 10; i++) sys.update(1 / 60);
+    expect(sys.debugInfo()[0]!.com.y).toBeLessThan(y0 - 0.01); // spada od razu (dawniej stał zamrożony do odbioru siatki, ile klatek trwało jej budowanie)
     for (let i = 0; i < 600 && !meshed; i++) sys.update(1 / 60);
-    expect(meshed).toBe(true);
-    const yMeshed = sys.debugInfo()[0]!.com.y;
-    for (let i = 0; i < 20; i++) sys.update(1 / 60);
-    expect(sys.debugInfo()[0]!.com.y).toBeLessThan(yMeshed - 0.01); // po odbiorze siatki spada
+    expect(meshed).toBe(true); // blokada chunków (`whenMeshed`) zdejmowana dopiero po siatce
   });
 
   it("ciało usunięte przed odbiorem siatki zdejmuje blokadę (whenMeshed woła się przy usunięciu)", () => {

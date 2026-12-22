@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { airRoute, blastTransmission } from "../src/world/blast";
-import { DamageStore, DensityField, GRAIN } from "../src/world/field";
+import { DamageStore, DensityField, GRAIN, materialIdFromIndex } from "../src/world/field";
+const materialIdOf = (f: DensityField, q: number): string => materialIdFromIndex(f.material[q]! || 1);
 import { buildBrickWall } from "../src/world/builders";
 
 const mats = materialMap();
@@ -116,7 +117,8 @@ describe("stropy i dachy pod falą (panele poziome)", () => {
     const t = horizontal[0]!;
     expect(t.spanM).toBeGreaterThan(2.5);
     expect(t.spanM).toBeLessThan(3.2);
-    expect(t.failPa).toBeCloseTo(plateFailurePa(3e6, t.thicknessM, t.spanM, plateBeta(t.longM, t.spanM)), -2);
+    // Oparta na dwóch ścianach (dwie krawędzie wolne): pas jednokierunkowy, β = 0,75 (Roark, płyta nieskończenie długa), nie płyta na obwodzie.
+    expect(t.failPa).toBeCloseTo(plateFailurePa(3e6, t.thicknessM, t.spanM, 0.75), -2);
   });
 
   it("płyta leżąca na gruncie (fundament, jezdnia) jest podparta ciągle i nie jest panelem", () => {
@@ -227,7 +229,8 @@ describe("panel pod falą z prawdziwą drogą fali (osłanianie terenem)", () =>
     while (!flat.done) flat.step(1000);
     expect(flat.hits).toHaveLength(1);
     expect(real.hits).toHaveLength(1);
-    expect(real.hits[0]!.equivalentPa).toBeCloseTo(flat.hits[0]!.equivalentPa, -2);
+    // Lico tylne dostaje falę objazdem krawędzi z osłonięciem wg drogi, więc obie wersje różnią się o ok. 1%.
+    expect(Math.abs(real.hits[0]!.equivalentPa / flat.hits[0]!.equivalentPa - 1)).toBeLessThan(0.02);
   });
   it("ściana za inną ścianą (osłona) nadal jest osłonięta", () => {
     const f = setup((g) => { g.fillBox(n(0), n(0.2), n(4), n(8), n(3.5), n(4.3), "concrete"); g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.1), "concrete"); });
@@ -254,12 +257,67 @@ describe("zerwany panel rozpada się wzdłuż linii załomów (Johansen)", () =>
     const h = hitsAt(f, E3, 1).hits[0]!;
     expect(h.mode).toBe("plyta");
     const nodes = h.nodes()!;
-    const parts = yieldLinePieces(f, nodes, h.axis).map((p) => p.length / nodes.length).sort((a, b) => a - b);
+    const parts = yieldLinePieces(f, nodes, h.axis, mats).map((p) => p.length / nodes.length).sort((a, b) => a - b);
     expect(parts).toHaveLength(4);
     const tri = 2.5 ** 2 / 4 / 7.5, trap = (7.5 / 2 - 2.5 ** 2 / 4) / 7.5;
     expect(parts[0]!).toBeCloseTo(tri, 1);
     expect(parts[1]!).toBeCloseTo(tri, 1);
     expect(parts[2]!).toBeCloseTo(trap, 1);
     expect(parts[3]!).toBeCloseTo(trap, 1);
+  });
+});
+
+describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)", () => {
+  // Panel 3 × 2,5 m w płaszczyźnie xy (normalna z), węzły = cały prostopadłościan.
+  const panel = (build: (f: DensityField) => void): { f: DensityField; nodes: number[] } => {
+    const f = new DensityField(n(4), n(3), n(1), CELL);
+    build(f);
+    const nodes: number[] = [];
+    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    return { f, nodes };
+  };
+  it("stal (ciągliwa): linie załomów to przeguby plastyczne, płyta zostaje jednym kawałkiem (Menkes i Opat 1973: ugięcie albo oderwanie od podpór w całości)", () => {
+    const { f, nodes } = panel((g) => g.fillBox(n(0.5), n(0.25), 0, n(3.5), n(2.75), 1, "steel"));
+    const parts = yieldLinePieces(f, nodes, 2, mats);
+    expect(parts).toHaveLength(1);
+    expect(parts[0]!.length).toBe(nodes.length);
+  });
+  it("drewno ze słojami pionowo (ortotropia, twierdzenie afiniczne Johansena): grzbiet wzdłuż włókien, dwa długie pasy po ok. połowie, końcówki małe", () => {
+    const { f, nodes } = panel((g) => g.fillBox(n(0.5), n(0.25), 0, n(3.5), n(2.75), 2, "wood", GRAIN.y));
+    const parts = yieldLinePieces(f, nodes, 2, mats).map((p) => p.length / nodes.length).sort((a, b) => b - a);
+    // Pęknięcie pionowe (w poprzek x) ma nośność poprzeczną 2,5 MPa, poziome 45 MPa: izotropowy odpowiednik 3·√(2,5/45) = 0,71 m × 2,5 m.
+    // Grzbiet pionowy; trójkąty przy dolnej i górnej krawędzi po b'/(4·h) = 0,71/10 ≈ 7%, dwa pasy razem ok. 86% (izotropowo: trapezy 58%).
+    expect(parts[0]! + parts[1]!).toBeCloseTo(0.86, 1);
+    expect(parts[1]!).toBeGreaterThan(0.4);
+    // Każdy z dwóch dużych kawałków to pas pionowy: rozciąga się na prawie całą wysokość, a szeroki na ok. połowę.
+    for (const p of yieldLinePieces(f, nodes, 2, mats).sort((a, b) => b.length - a.length).slice(0, 2)) {
+      let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+      for (const q of p) { const j = Math.floor(q / f.nx) % f.ny, i = q % f.nx; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+      expect((j1 - j0 + 1) * CELL).toBeGreaterThan(2.3);
+      expect((i1 - i0 + 1) * CELL).toBeLessThan(1.7);
+    }
+  });
+  it("mur z cegieł na zaprawie: pęknięcia idą spoinami (schodkowo, EN 1996-1-1), żadna cegła nie jest przecięta", () => {
+    const f = new DensityField(n(4), n(3), n(1), CELL);
+    buildBrickWall(f, n(0.5), n(0.25), 0, n(3), n(2.5), n(0.2), false, false);
+    const nodes: number[] = [];
+    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    const parts = yieldLinePieces(f, nodes, 2, mats);
+    expect(parts.length).toBe(4);
+    const pieceOf = new Map<number, number>();
+    parts.forEach((p, i) => { for (const q of p) pieceOf.set(q, i); });
+    // Sąsiednie węzły cegły (ten sam materiał „brick”) zawsze w tej samej części.
+    let cut = 0, pairs = 0;
+    for (const q of nodes) {
+      if (materialIdOf(f, q) !== "brick") continue;
+      for (const st of [1, f.nx, f.nx * f.ny]) {
+        const r = q + st;
+        if (!pieceOf.has(r) || materialIdOf(f, r) !== "brick") continue;
+        pairs++;
+        if (pieceOf.get(q) !== pieceOf.get(r)) cut++;
+      }
+    }
+    expect(pairs).toBeGreaterThan(1000);
+    expect(cut).toBe(0);
   });
 });

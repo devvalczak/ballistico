@@ -22,7 +22,9 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     const wh = getWarhead("pg7");
     const f = buildRangeLab();
     const c = { x: 29.62, y: 1.36, z: 1.59 };
-    const E = wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1);
+    // Ładunek 3× PG-7 (ok. 2,3 kg TNT): jeden PG-7 po modelu obu lic (2026-12-22) już domku nie burzy, a test ma mieć dużo stykających się
+    // kawałków (ściana z cegły, płyta betonowa, deski) w ruchu naraz.
+    const E = 3 * wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1);
     const bj = new BlastJob(f, mats, c.x, c.y, c.z, E, undefined, undefined, wh.sourceRadiusM ?? 0);
     while (!bj.done) bj.step(1000);
     const br = bj.result();
@@ -37,13 +39,13 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     for (const r of crumbs) if (r.kind === "fragment") sys.addFromBlast(r.fragment, at, E, shield);
     for (const h of job.hits) {
       const alive = h.nodes()!.filter((q) => f.density[q]! >= ISO);
-      for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis) : [alive]) {
+      for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [alive]) {
         const res = detachPoints(f, Int32Array.from(p), mats);
         if (res.kind === "fragment") sys.addFromBlast(res.fragment, at, E, shield);
       }
     }
     const bodies = (sys as unknown as { bodies: Array<{ v: THREE.Vector3; w: THREE.Vector3; radius: number }> }).bodies;
-    expect(bodies.length).toBeGreaterThan(4);
+    expect(bodies.length).toBeGreaterThan(8);
     const v0 = Math.max(...bodies.map((b) => b.v.length()));
     let vMax = 0, rimMax = 0;
     for (let t = 0; t < 3; t += 1 / 60) {
@@ -54,5 +56,29 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     expect(vMax).toBeLessThan(v0 + 8);
     expect(rimMax).toBeLessThan(v0 + 8);
     expect(extremes).toEqual([]);
+  });
+});
+
+describe("PG-7 w linię ścian poligonu: fala biegnąca wzdłuż ścian nie łamie sąsiednich (UFC 3-340-02, 2-15: oba lica, przebieg fali)", () => {
+  const shot = (slot: number) => {
+    const f = buildRangeLab();
+    const wh = getWarhead("pg7");
+    const c = { x: 0.6 + slot * 2.5 + 1.0, y: 1.7, z: 3.45 }; // na licu ściany ze stanowiska `slot`, na wysokości 1,3 m
+    const E = wh.blastEnergyJ * (wh.airBlastFraction ?? 1);
+    const job = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)));
+    while (!job.done) job.step(1e5);
+    // Ściany stanowisk stoją w jednej linii (z = 3,5–3,8 m), 2 m szerokie co 2,5 m; panel „należy” do stanowiska, nad którym leży jego środek.
+    return job.hits.filter((h) => h.center.z < 4.2).map((h) => ({ slot: Math.floor((h.center.x - 0.6) / 2.5), mat: h.materialId }));
+  };
+  it("strzał w ścianę USA: pęka tylko ona (dawniej także ściana EU 1,7–3 m i lite drewno 5 m dalej)", () => {
+    const hit = shot(4);
+    expect(hit.length).toBeGreaterThan(0);
+    expect(hit.every((h) => h.slot === 4)).toBe(true);
+  });
+  it("strzał w lite drewno 10 cm: pęka ono, stal i ściana USA obok stoją; strzał w płytę stalową: stal się nie odrywa (ugina się trwale), drewno obok stoi", () => {
+    const wood = shot(2);
+    expect(wood.some((h) => h.slot === 2 && h.mat === "wood")).toBe(true);
+    expect(wood.every((h) => h.slot === 2)).toBe(true);
+    expect(shot(3)).toEqual([]);
   });
 });

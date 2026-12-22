@@ -340,15 +340,21 @@ export function interiorPressureSeries(volumeM3: number, openings: InteriorOpeni
  * zwraca największe obciążenie statyczne równoważne ugięciu (= ρ·t·ω²·|x|max, w Pa). Ogólny przypadek `dynamicLoadFactor`.
  */
 export function plateEquivalentPa(omega: number, load: (t: number) => number, endS: number): number {
+  return plateResponse(omega, load, endS).peakPa;
+}
+
+/** Jak `plateEquivalentPa`, a dodatkowo pierwsza chwila (s), w której obciążenie równoważne ugięciu osiąga `failPa` (Infinity, gdy nie osiąga). */
+export function plateResponse(omega: number, load: (t: number) => number, endS: number, failPa = Infinity): { peakPa: number; failS: number } {
   const dt = Math.min(endS / 400, 0.05 / omega);
   const steps = Math.min(20000, Math.ceil(endS / dt));
   const h = endS / steps;
-  let x = 0, v = 0, peak = 0;
+  let x = 0, v = 0, peak = 0, failS = Infinity;
   // x'' = p(t) − ω²·x (po podzieleniu przez masę powierzchniową; x w jednostkach „Pa/ω²”): sympleksyczny Euler.
   for (let i = 0; i < steps; i++) {
     v += (load(i * h) - omega * omega * x) * h;
     x += v * h;
     peak = Math.max(peak, Math.abs(omega * omega * x));
+    if (failS === Infinity && peak >= failPa) failS = (i + 1) * h;
   }
-  return peak;
+  return { peakPa: peak, failS };
 }
