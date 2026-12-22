@@ -304,6 +304,9 @@ export const SCENARIOS: E2EScenario[] = [
     { mat: "gypsum", neckCm: 20, mass: 0 },
     { mat: "brick", neckCm: 30, mass: 100 },
   ]),
+  levelScenario("L13 ogień: słup stalowy 5×5 cm z 6 t, pożar ISO 834 przez 20 min (analiza w grze = bezgłowa na starcie)", "EN 1993-1-2 (docs/LEVELS.md L13); przebieg pożaru w grze: stoisko OGIEŃ", "l13", "steel", [
+    { mat: "steel", sideCm: 5, mass: 6000, minutes: 20 },
+  ]),
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -355,6 +358,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l13: { mat: "steel", sideCm: 5, mass: 6000, height: 0.5, minutes: 20 },
   l16: { mat: "gypsum", neckCm: 20, panelCm: 100, panelH: 0.6, mass: 0 },
   l15: { zone: "torso", ammo: "9x19_fmj", distance: 1 },
   l10: { pack: "armor", ammo: "556_fmj", shots: 3 },
