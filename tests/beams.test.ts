@@ -107,3 +107,18 @@ describe("belki: deski na podporach", () => {
     expect(after.sag).toBeGreaterThan(before.sag); // i mniejsza sztywność
   });
 });
+
+describe("D6: uśpiony gruz nadal obciąża belkę", () => {
+  it("swobodna kostka stalowa zasypia na desce, a belka dalej mierzy jej ciężar m·g (±20%)", () => {
+    const { sys, beams, run } = setup();
+    const fr = beamCube(BEAMS[0]!, 0.004, mats);
+    sys.add(fr);
+    run(8);
+    const b = (sys as unknown as { bodies: Array<{ asleep: boolean }> }).bodies[0]!;
+    expect(b.asleep).toBe(true);
+    const load = beams.info()[0]!.load;
+    expect(load / (fr.mass * 9.81)).toBeGreaterThan(0.8);
+    expect(load / (fr.mass * 9.81)).toBeLessThan(1.2);
+  });
+});
+

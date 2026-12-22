@@ -144,6 +144,7 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 - [ ] D6. **Gruz i luźne przedmioty:**
   - uśpione ciała przenoszą nacisk na konstrukcję przez kontakty (`contactSink`, belki); sprawdzić stos gruzu na stropie;
   - przedmioty „luźne” z edytora i scen (cegła na podłodze) powstają jako uśpione ciała, a nie jako pole.
+  Częściowo zrobione 2026-12-22: uśpiony kawałek leżący na polu oddaje ciężar m·g przez zapamiętane punkty podparcia (`restOn.pts` → `contactSink`), więc belka nie „traci” gruzu, który na niej zasnął (test `beams.test.ts` D6: bez poprawki 38% ciężaru, z nią ok. 100%). Otwarte: ciężar przez stos (kawałek na kawałku) nie schodzi niżej; analiza nośności świata (`scanSections`) nie widzi ciężaru gruzu na stropie (tylko belki z `contactSink`); luźne przedmioty z edytora: katalog nie ma takiej kategorii, trzeba zdecydować, które elementy mają być luźne.
 - [x] D7. **Błąd: szyby od fali OG-7V z DLF = NaN i progiem 0 kPa** (log 2026-12-22 11:17, 11 tafli), więc pękają niezależnie od ciśnienia. Przyczyna nieznana; podejrzenie: zerowa grubość lub rozpiętość tafli z `fillPane` w `airBlastPlates` (`world/airblast.ts`).
   Zrobione 2026-12-22: przyczyna to tafla, której wszystkie węzły już pękły (gęstość 0,46 < ISO, `nodeFill` = 0): grubość 0, próg 0 Pa, pulsacja 0/0. Grubość liczona z nietkniętych węzłów, tafla bez nich jest pominięta (już rozbita), DLF spoza [0, 2] idzie do `extreme`. Test w `tests/airblast.test.ts`.
 

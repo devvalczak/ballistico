@@ -713,6 +713,13 @@ export class FragmentSystem {
               b.sleepTick = 0;
               if (this.supportLost(b)) this.wake(b);
             }
+            // D6: uśpiony kawałek nadal waży: ciężar m·g przechodzi przez zapamiętane punkty podparcia w polu (belki mierzą go jak przy kontakcie).
+            // Kawałek leżący na innych ciałach oddaje ciężar im (łańcuch przez stos nie jest jeszcze liczony: TASKS D6).
+            const ro = b.restOn;
+            if (!b.asleep) { /* obudzony wyżej */ } else if (this.contactSink && ro && ro.pts.length > 0 && ro.bodies.length === 0) {
+              const np = ro.pts.length / 3, imp = (b.frag.mass * GRAVITY * STEP) / np;
+              for (let q = 0; q < np; q++) this.contactSink(ro.pts[q * 3]!, ro.pts[q * 3 + 1]!, ro.pts[q * 3 + 2]!, imp);
+            }
           } else if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) {
             b.asleep = false;
             this.releaseJoint(b);

@@ -352,3 +352,9 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | M80 v/v0, 100 / 200 / 300 / 500 jd | 0,922 / 0,849 / 0,779 / 0,650 | 0,924 / 0,852 / 0,783 / 0,649 | OK (±2%) |
 | Gra (Chrome) e2e L9 trajektoria | bez błędów | OK | OK |
 | Gra (Chrome) e2e beton 5.56 FMJ (osobno) | 3,6–7,4 cm | 5,5 cm | OK |
+
+## D6 (część): uśpiony gruz na belce, 2026-12-22
+
+| Punkt | Oczekiwane | Wynik | Status |
+|---|---|---|---|
+| Kostka stalowa zasypia na desce, obciążenie belki (vitest) | m·g ±20% | ok. 1,0·m·g (bez poprawki 0,38) | OK |

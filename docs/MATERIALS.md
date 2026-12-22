@@ -104,6 +104,8 @@ Decale otworów, pył (beton, cegła), drzazgi (drewno), iskry (stal), odłamki 
 - Ograniczenia: łańcuch nie przenosi obciążenia (ciężar niesie lina), ogniwa nie obracają się niezależnie i nie zaczepiają o siebie. Model penetracji zostawia 9 mm i slug 12 ga bez zerwania drutu 6 mm (5.56 i 7.62 zrywają), co wymaga kalibracji.
 
 ## Belki: deski na podporach (`render/beams.ts`, stoisko „BELKI”)
+Obciążenie belki to suma impulsów normalnych z kontaktów ciał (`contactSink`). Uśpiony kawałek nie liczy kontaktów, więc oddaje ciężar m·g przez punkty podparcia zapamiętane przy zaśnięciu (D6, 2026-12-22). Ciężar kawałka leżącego na innym kawałku na razie nie schodzi niżej przez stos.
+
 - Stoisko: dwie niskie ściany betonowe (0,5 m) w odstępie 1,4 m, na nich dwie deski 30 cm × 2,5 cm × 1,7 m: jedna ze słojami wzdłuż rozpiętości, druga w poprzek, a na każdej stalowa kostka 25 cm (~120 kg, osobne ciało trwałe). Klawisz K dokłada kolejne kostki (spadają z góry), żeby sprawdzić, kiedy belka pęknie.
 - Deska to belka swobodnie podparta. Obciążenie `P` mierzymy z rzeczywistych impulsów styku ciał z deską (suma impulsów normalnych / czas symulacji, wygładzona), a nie zakładamy z góry. Ugięcie w środku δ = P·L³/(48·E·I) + 5·w·L⁴/(384·E·I) (E z `joint.youngGPa`, I = b·t³/12), moment M = P·L/4 + w·L²/8, naprężenie σ = M/Z (Z = b·t²/6).
 - Deska wygina się naprawdę: pole gęstości jest przesuwane w dół o krzywą ugięcia belki (interpolacja w pionie, maks. w połowie rozpiętości), więc kostka obniża się razem z nią. Na stoisku kostka 120 kg daje ugięcie ok. 17 mm (zgodnie ze wzorem), 6 kostek już ponad 50 mm.
