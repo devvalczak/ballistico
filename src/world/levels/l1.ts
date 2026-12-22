@@ -21,7 +21,7 @@ export function parse(p: Params): P1 {
 }
 const grainCode = (g: string): Grain => (g === "along" ? GRAIN.x : GRAIN.z);
 
-export interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number; /** wymiary bloku obciążającego (m) i jego położenie względem osi elementu: dla teorii energetycznej przegubu (L5) */ block?: { side: number; heightM: number; below: boolean; beamHalfM: number } }
+export interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number; /** wysokość ściany nad spodem elementu (m): jej ciężar ściska przekrój ściany pod elementem */ wallAboveM: number; /** wymiary bloku obciążającego (m) i jego położenie względem osi elementu: dla teorii energetycznej przegubu (L5) */ block?: { side: number; heightM: number; below: boolean; beamHalfM: number } }
 /** Opcje budowy: masa wisi pod elementem (stabilny układ: ramię maleje przy obrocie) zamiast leżeć na nim; szerokość bloku w komórkach. */
 export interface BuildOpts { below?: boolean; side?: number; /** podnieś mocowanie tak, by element mógł obrócić się swobodnie o 90° (L5: przegub plastyczny) */ clearance?: boolean }
 
@@ -62,7 +62,7 @@ export function buildGeometry(p: P1, massOverride?: number, opts: BuildOpts = {}
   const massKg = hb > 0 ? blockKg(p.mat, BLOCK, hb) : 0;
   const notes = [...pc.warnings];
   const built: BuiltLevel = { field: f, windows: [win], start: { x: xm / 2, y: GROUND_M + heightCells * C + 0.4, z: 3.9, yaw: 0, pitch: -0.05 }, notes };
-  return { built, massKg, leverM, props: pc, faceI: face, block: hb > 0 ? { side: BLOCK * C, heightM: hb * C, below, beamHalfM: (pc.hCells * C) / 2 } : undefined };
+  return { built, massKg, leverM, props: pc, faceI: face, wallAboveM: (wallTop - X) * C, block: hb > 0 ? { side: BLOCK * C, heightM: hb * C, below, beamHalfM: (pc.hCells * C) / 2 } : undefined };
 }
 
 function nominal(p: P1): Profile {
@@ -86,6 +86,30 @@ export function theoryFor(p: P1, g: Geometry, massKg: number) {
   return { ...r, strength, connNote, E };
 }
 
+/**
+ * Przekrój ściany tuż pod elementem (AF19): ściana to wspornik z gruntu, a ciężar na elemencie zgina ją momentem P·e (e od osi ściany),
+ * ciężar ściany nad przekrojem i obciążenie ją ściskają. σ = M/Z − N/A wobec wytrzymałości materiału ściany. Analiza pola znajduje ten
+ * przekrój, gdy jest słabszy niż element (np. stal 10×10 cm w ścianie betonowej 25 cm: 0,71 MPa przy 950 kg), więc teoria poziomu też go liczy.
+ */
+export function wallTheory(p: P1, g: Geometry, massKg: number) {
+  const w = matOf(p.wall), m = matOf(p.mat);
+  const A = WALL_W * WALL_T, Z = (WALL_W * WALL_T ** 2) / 6, half = WALL_T / 2;
+  const elemKg = m.densityKgM3 * g.props.area * p.length;
+  const wallKg = w.densityKgM3 * A * g.wallAboveM;
+  const f = bendingStrengthPa(w, true);
+  const per = (lever: number) => (lever + half) / Z - 1 / A; // σ na kg·g ciężaru o danym ramieniu od lica
+  const sigma = G * (massKg * per(g.leverM) + elemKg * per(p.length / 2) - wallKg / A);
+  const failMassKg = per(g.leverM) > 0 ? Math.max(0, (f / G - elemKg * per(p.length / 2) + wallKg / A) / per(g.leverM)) : Infinity;
+  return { sigmaPa: sigma, ratio: Math.max(0, sigma) / f, failMassKg, strength: f };
+}
+
+/** Teoria nominalna (AF19): ten sam wspornik na prawdziwym przekroju z formularza, nie na zaokrąglonym do komórek pola. Rozjazd nominalna–siatkowa to błąd reprezentacji, siatkowa–pomiar to błąd analizy. */
+export function nominalTheory(p: P1, g: Geometry, massKg: number) {
+  const m = matOf(p.mat);
+  const t = theoryFor(p, g, massKg);
+  return cantilever({ profile: nominal(p), densityKgM3: m.densityKgM3, youngPa: t.E, lengthM: p.length, leverM: g.leverM, massKg, strengthPa: t.strength });
+}
+
 function cantileverOnProps(p: P1, g: Geometry, massKg: number, E: number, strength: number) {
   const pc = g.props;
   // Właściwości z komórek: podajemy je przez „profil zastępczy” o tym samym A, I i Z (wzory wspornika korzystają tylko z nich).
@@ -102,32 +126,38 @@ function cantileverOnProps(p: P1, g: Geometry, massKg: number, E: number, streng
   return { momentNm, sigmaPa, ratio: sigmaPa / strength, tipDeflM, failMassKg };
 }
 
-/** Pomiar: najgorszy stosunek naprężenia do wytrzymałości w przekrojach od licowania ściany do końca (analiza nośności pola). */
+/** Pomiar: najgorszy stosunek naprężenia do wytrzymałości w przekrojach elementu i ściany (analiza nośności pola). */
 export function measure(p: P1, massOverride?: number, opts: BuildOpts = {}): { ratio: number; massKg: number; leverM: number; geom: Geometry } {
   const g = buildGeometry(p, massOverride, opts);
   const secs = worstSections(g.built.field, g.built.windows[0]!);
-  const faceX = g.faceI * C;
-  const ok = secs.filter((s) => s.neck.center.x >= faceX - 1.5 * C);
-  return { ratio: ok[0]?.neck.ratio ?? 0, massKg: g.massKg, leverM: g.leverM, geom: g };
+  // Najgorszy przekrój: w elemencie przy licu albo w ścianie pod elementem (teoria liczy oba: `theoryFor`, `wallTheory`).
+  return { ratio: secs[0]?.neck.ratio ?? 0, massKg: g.massKg, leverM: g.leverM, geom: g };
 }
 
 function evaluate(_scene: string, params: Params): LevelEval {
   const p = parse(params);
   const base = measure(p);
-  const th0 = theoryFor(p, base.geom, base.massKg);
+  const el0 = theoryFor(p, base.geom, base.massKg);
+  const wall0 = wallTheory(p, base.geom, base.massKg);
+  // Rządzi słabszy z przekroju elementu przy ścianie i przekroju ściany pod elementem (ta sama analiza w polu zwraca najgorszy).
+  const th0 = wall0.ratio > el0.ratio ? { ...el0, ratio: wall0.ratio, failMassKg: Math.min(el0.failMassKg, wall0.failMassKg) } : { ...el0, failMassKg: Math.min(el0.failMassKg, wall0.failMassKg) };
+  const wallGoverns = wall0.ratio > el0.ratio;
   const warnings = [...base.geom.props.warnings];
   const failTh = th0.failMassKg;
   const top = sweepTop(failTh, p.mass);
   const masses = linspace(0, top, 6);
-  const measured: Array<[number, number]> = [], theory: Array<[number, number]> = [], defl: Array<[number, number]> = [];
+  const measured: Array<[number, number]> = [], theory: Array<[number, number]> = [], nominalPts: Array<[number, number]> = [], defl: Array<[number, number]> = [];
   for (const mm of masses) {
     const me = measure(p, mm);
     measured.push([me.massKg, me.ratio]);
     const t = theoryFor(p, me.geom, me.massKg);
-    theory.push([me.massKg, t.ratio]);
+    theory.push([me.massKg, Math.max(t.ratio, wallTheory(p, me.geom, me.massKg).ratio)]);
+    nominalPts.push([me.massKg, Math.max(nominalTheory(p, me.geom, me.massKg).ratio, wallTheory(p, me.geom, me.massKg).ratio)]);
     defl.push([me.massKg, t.tipDeflM * 1000]);
   }
   theory.sort((x, y) => x[0] - y[0]);
+  nominalPts.sort((x, y) => x[0] - y[0]);
+  const nom0 = nominalTheory(p, base.geom, base.massKg);
   // Pomiar masy zniszczenia: interpolacja liniowa między punktami sąsiadującymi z ratio = 1 (naprężenie rośnie liniowo z masą).
   let failMeasured = Infinity;
   for (let i = 1; i < measured.length; i++) {
@@ -135,7 +165,7 @@ function evaluate(_scene: string, params: Params): LevelEval {
     if (r0 < 1 && r1 >= 1) { failMeasured = m0 + ((1 - r0) / (r1 - r0)) * (m1 - m0); break; }
   }
   const charts: ChartSpec[] = [
-    { title: "Stosunek naprężenia do wytrzymałości w utwierdzeniu", xLabel: "masa na końcu [kg]", yLabel: "σ / wytrzymałość", curves: [{ label: "teoria (σ = M/Z)", kind: "theory", points: theory }, { label: "pomiar w polu", kind: "measured", points: measured }], hMarks: [{ y: 1, label: "zniszczenie" }], vMarks: Number.isFinite(failTh) && failTh > 0 ? [{ x: failTh, label: "masa niszcząca (teoria)" }] : [] },
+    { title: "Stosunek naprężenia do wytrzymałości w utwierdzeniu", xLabel: "masa na końcu [kg]", yLabel: "σ / wytrzymałość", curves: [{ label: "teoria (σ = M/Z, przekrój w polu)", kind: "theory", points: theory }, { label: "teoria nominalna (wymiar z formularza)", kind: "theory", points: nominalPts }, { label: "pomiar w polu", kind: "measured", points: measured }], hMarks: [{ y: 1, label: "zniszczenie" }], vMarks: Number.isFinite(failTh) && failTh > 0 ? [{ x: failTh, label: "masa niszcząca (teoria)" }] : [] },
     { title: "Ugięcie końca wspornika (tylko teoria)", xLabel: "masa na końcu [kg]", yLabel: "δ [mm]", curves: [{ label: "δ = P·a²(3L−a)/6EI + qL⁴/8EI", kind: "theory", points: defl }] },
   ];
   const checks = [makeCheck("stosunek naprężenia do wytrzymałości", th0.ratio, base.ratio, "", 0.3, 0.03)];
@@ -153,7 +183,9 @@ function evaluate(_scene: string, params: Params): LevelEval {
   const expected = [
     `${p.mat} ${dim}, L = ${p.length} m na wysokości ${p.height} m, masa ${base.massKg.toFixed(1)} kg w odległości ${base.leverM.toFixed(2)} m od ściany`,
     `M = ${th0.momentNm.toFixed(0)} N·m, σ = ${(th0.sigmaPa / 1e6).toFixed(2)} MPa, wytrzymałość ${(th0.strength / 1e6).toFixed(2)} MPa${th0.connNote ? ` (rządzi ${th0.connNote})` : ""}`,
-    `stosunek ${th0.ratio.toFixed(2)} → ${th0.ratio >= 1 ? "PĘKA przy ścianie" : "TRZYMA"}; ugięcie końca ${(th0.tipDeflM * 1000).toFixed(1)} mm; masa niszcząca ${failTh.toFixed(0)} kg`,
+    `przekrój ściany pod elementem (${p.wall} ${WALL_W * 100}×${WALL_T * 100} cm): σ = M/Z − N/A = ${(wall0.sigmaPa / 1e6).toFixed(2)} MPa, stosunek ${wall0.ratio.toFixed(2)}${wallGoverns ? " (RZĄDZI ŚCIANA)" : ""}`,
+    `stosunek ${th0.ratio.toFixed(2)} → ${th0.ratio >= 1 ? (wallGoverns ? "PĘKA ŚCIANA" : "PĘKA przy ścianie") : "TRZYMA"}; ugięcie końca ${(th0.tipDeflM * 1000).toFixed(1)} mm; masa niszcząca ${failTh.toFixed(0)} kg`,
+    `teoria nominalna (wymiar z formularza): stosunek ${nom0.ratio.toFixed(2)}, masa niszcząca ${nom0.failMassKg.toFixed(0)} kg${Math.abs(nom0.ratio - th0.ratio) > 0.02 * th0.ratio ? ` (różnica ${((th0.ratio / Math.max(nom0.ratio, 1e-9) - 1) * 100).toFixed(0)}% to zaokrąglenie przekroju do siatki)` : " (przekrój w polu = nominalny)"}`,
   ];
   return { expected, warnings, charts, checks };
 }

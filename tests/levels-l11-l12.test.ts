@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { levelById, sceneParams } from "../src/world/levels";
+import { levelSweep } from "./levelsweep";
 
 describe("L11 wybuch: skalowanie krateru", () => {
   const L = levelById("l11")!;
-  for (const sc of L.scenes) {
-    it(`scena „${sc.title}”: objętość krateru rośnie z masą ładunku (nachylenie log–log w granicach)`, () => {
-      const ev = L.evaluate(sc.id, sceneParams(L, sc.id));
-      for (const c of ev.checks) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
-    });
-  }
+  // Nachylenie log–log V(W) = 1 ± 0,2 dla każdego materiału formularza (AF19); beton i grunt to znany rozjazd AF17.
+  levelSweep(L, [{ kg: 0.4 }], {
+    "concrete/concrete/0.4": "AF17: krater w betonie rośnie ×62 przy ładunku ×16 (nachylenie 1,5)",
+    "concrete/soil/0.4": "AF17: krater w gruncie rośnie ×6 przy ładunku ×16 (nachylenie 0,65)",
+  }, { scenes: ["concrete"] });
   it("fala: nadciśnienie maleje z odległością, a 7 kPa dla 0,4 kg TNT jest w pojedynczych metrach", () => {
     const ev = L.evaluate("concrete", sceneParams(L, "concrete"));
     const pts = ev.charts[1]!.curves[0]!.points;

@@ -31,6 +31,10 @@ function theory(p: P4, g: ReturnType<typeof buildGeometry>, mass: number) {
   const fc = (p.mat === "wood" ? m.compMPa : m.compMPa ?? m.holdMPa)! * 1e6;
   return column({ wM: g.wM, dM: g.dM, heightM: g.heightM, densityKgM3: m.densityKgM3, youngPa: (m.joint?.youngGPa ?? 10) * 1e9, compPa: fc, massKg: mass });
 }
+/** Teoria nominalna (AF19): wymiary słupa z formularza zamiast zaokrąglonych do komórek pola. */
+function nominalTheory(p: P4, mass: number) {
+  return theory(p, { wM: p.wCm / 100, dM: p.dCm / 100, heightM: p.height } as ReturnType<typeof buildGeometry>, mass);
+}
 function measure(p: P4, mass: number) {
   const g = buildGeometry(p, mass);
   const s = worstSections(g.built.field, g.built.windows[0]!)[0];
@@ -41,14 +45,17 @@ function evaluate(_s: string, params: Params): LevelEval {
   const p = parse(params);
   const base = measure(p, p.mass);
   const th = theory(p, base.g, base.g.massKg);
-  const sw = sweepMass((mm) => { const me = measure(p, mm); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass, 50));
+  const nomPts: Array<[number, number]> = [];
+  const sw = sweepMass((mm) => { const me = measure(p, mm); nomPts.push([me.g.massKg, nominalTheory(p, me.g.massKg).ratio]); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass, 50));
+  nomPts.sort((a, b) => a[0] - b[0]);
+  const nom = nominalTheory(p, base.g.massKg);
   const m = matOf(p.mat);
   const E = (m.joint?.youngGPa ?? 10) * 1e9, fc = (m.compMPa ?? m.holdMPa ?? 1) * 1e6;
   const rmin = Math.min(base.g.wM, base.g.dM) / Math.sqrt(12);
   const lamMax = Math.max(th.slenderness * 1.6, 120);
   const lams = linspace(10, lamMax, 40);
   const charts: ChartSpec[] = [
-    { title: "Stosunek obciążenia do nośności słupa", xLabel: "masa na szczycie [kg]", yLabel: "σ / min(f_c, σ_kr)", curves: [{ label: "teoria", kind: "theory", points: sw.theory }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "utrata nośności" }], vMarks: th.failMassKg > 0 ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
+    { title: "Stosunek obciążenia do nośności słupa", xLabel: "masa na szczycie [kg]", yLabel: "σ / min(f_c, σ_kr)", curves: [{ label: "teoria (przekrój w polu)", kind: "theory", points: sw.theory }, { label: "teoria nominalna (wymiar z formularza)", kind: "theory", points: nomPts }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "utrata nośności" }], vMarks: th.failMassKg > 0 ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
     { title: "Naprężenie krytyczne vs smukłość (ten materiał)", xLabel: "smukłość λ = L/r", yLabel: "σ_kr [MPa]", curves: [{ label: "Euler / Johnson", kind: "theory", points: lams.map((l) => [l, Math.min(fc, criticalStressPa(E, fc, l)) / 1e6] as [number, number]) }], vMarks: [{ x: th.slenderness, label: `λ = ${th.slenderness.toFixed(0)}` }] },
   ];
   void rmin;
@@ -58,6 +65,7 @@ function evaluate(_s: string, params: Params): LevelEval {
     `${p.mat} ${p.wCm}×${p.dCm} cm, H = ${base.g.heightM.toFixed(2)} m, masa ${base.g.massKg.toFixed(0)} kg na szczycie`,
     `λ = ${th.slenderness.toFixed(0)}, σ_kr = ${(th.sigmaCrPa / 1e6).toFixed(1)} MPa, f_c = ${(fc / 1e6).toFixed(1)} MPa, σ = ${(th.sigmaPa / 1e6).toFixed(2)} MPa`,
     `stosunek ${th.ratio.toFixed(2)} → ${th.ratio >= 1 ? (th.mode === "buckle" ? "WYBOCZENIE" : "ZGNIECENIE") : "TRZYMA"}; masa niszcząca ${th.failMassKg.toFixed(0)} kg`,
+    `teoria nominalna (${p.wCm}×${p.dCm} cm, H = ${p.height} m): stosunek ${nom.ratio.toFixed(2)}, masa niszcząca ${nom.failMassKg.toFixed(0)} kg`,
   ];
   return { expected, warnings: [], charts, checks };
 }

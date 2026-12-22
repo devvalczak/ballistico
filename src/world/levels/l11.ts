@@ -9,7 +9,7 @@ import type { BuiltLevel, LevelDef, LevelScene } from "./types";
 /**
  * L11: wybuch. Ładunek przy ścianie (masywie) z jednego materiału. Teoria (skalowanie Hopkinsona–Cranza): objętość krateru jest proporcjonalna do energii ładunku
  * (promień ∝ W^(1/3)), a nadciśnienie fali zależy od Z = R/W^(1/3) (Kinney–Graham, `airOverpressurePa`). Pomiar: `blastField` na polu gęstości, objętość usunięta dla ładunków
- * W i 4W; nachylenie log–log objętości względem masy ma wynosić 1 (± tolerancja: odprysk od tyłu i próg kruszenia zniekształcają to w betonie).
+ * W/4 i 4W; nachylenie log–log objętości względem masy ma wynosić 1 ± 0,2 (beton 1,5 i grunt 0,65 są dziś poza tolerancją: AF17).
  * Brak kalibracji absolutnej krateru do danych z literatury (docs/BALLISTICS.md: krater dostrojony do rzędu wielkości) — ten poziom pilnuje skalowania, nie liczby.
  */
 void materialMap;
@@ -48,7 +48,8 @@ function evaluate(_s: string, params: Params): LevelEval {
     { title: "Objętość krateru vs masa ładunku (skalowanie V ∝ W)", xLabel: "ładunek [kg TNT]", yLabel: "V [cm³]", curves: [{ label: "teoria V ∝ W (od środka)", kind: "theory", points: kgs.map((k) => [k, (vRef * k) / p.kg] as [number, number]) }, { label: "blastField", kind: "measured", points: kgs.map((k, i) => [k, vols[i]!] as [number, number]) }] },
     { title: "Nadciśnienie fali w powietrzu (Kinney–Graham, wybuch naziemny)", xLabel: "odległość [m]", yLabel: "p [kPa]", curves: [{ label: `${p.kg} kg TNT`, kind: "theory", points: rs.map((r) => [r, airOverpressurePa(E, r) / 1000] as [number, number]) }], hMarks: [{ y: 7, label: "7 kPa: częściowa rozbiórka domu (TNO)" }, { y: 1, label: "1 kPa: szyby" }] },
   ];
-  const checks = [makeCheck("nachylenie log–log objętości względem masy", 1, slope, "", 0.55, 0.3)];
+  // Tolerancja ±0,2 (AF19; wcześniej ±0,55 przepuszczała grunt 0,65 i beton 1,5). Grunt i beton są poza nią: AF17 (kalibracja krateru).
+  const checks = [makeCheck("nachylenie log–log objętości względem masy", 1, slope, "", 0.2)];
   const dur = airPositiveDurationS(E, 5);
   const expected = [
     `${p.kg} kg TNT przy powierzchni (${p.mat}): krater ${(vRef).toFixed(0)} cm³ (promień zastępczy ${(Math.cbrt((3 * vRef) / (4 * Math.PI * 1e6) * 1e6) * 1).toFixed(1)} cm)`,

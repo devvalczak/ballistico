@@ -80,6 +80,7 @@ OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z 
 Jeden poziom = jeden test, z formularzem parametrów, startem/restartem, informacją „co testujemy” i wykresem teoretycznym vs pomiar.
 0. Szkielet poziomów (panel L, Enter/R, wykres, baza `levels`) ✅ · `render/levelpanel.ts`, `world/levels/*`, `core/levels/*`
 1. Grawitacja na wspornik ✅ (`world/levels/l1.ts`, `core/levels/cantilever.ts`, test `levels-l1`, e2e „L1 wspornik”)
+L1–L4: krzywa teorii nominalnej obok siatkowej i testy w pętli po materiałach i wymiarach z listą znanych rozjazdów (`tests/levelsweep.ts`, AF19) ✅
 2. Rozciąganie ✅ (`l2.ts`, `core/levels/tension.ts`) · 3. Zginanie na dwóch podporach ✅ (`l3.ts`, `core/levels/beam.ts`) · 4. Ściskanie i wyboczenie ✅ (`l4.ts`, `core/levels/column.ts`) · 5. Plastyczność stali ✅ (`l5.ts`)
 6. Upuszczanie i udar ✅ (`l6.ts`) · 7. Połączenia ✅ (`l7.ts`; ścinanie = znany brak) · 8. Penetracja ✅ (`l8.ts`; strzał przy starcie: `BuiltLevel.shot`) · 9. Trajektoria i rozrzut ✅ (`l9.ts`, tor liczony poza polem) · 10. Szkło i szyby pancerne ✅ (`l10.ts`)
 11. Wybuch ✅ (`l11.ts`; skalowanie krateru, bez kalibracji absolutnej) · 12. Fala na panele ✅ (`l12.ts`) · 13. Ogień ✅ (`l13.ts`; beton: brak, model skupiony nie dotyczy) · 14. Wahadło i łańcuch ✅ (`l14.ts`) · 15. Cele ✅ (`l15.ts`) · 16. Łączność i odrywanie ✅ (`l16.ts`; wynik fizyczny „odpada” nie sprawdzany w grze) · 17. Śrut ✅ (`l17.ts`)

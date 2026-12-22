@@ -234,3 +234,15 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | `evenCells(0,075)` (vitest) | 4 komórki (10 cm) | 4 | OK (wcześniej 2) |
 | e2e szyby w grze (pancerna, od fali, L10) | jak dotąd | OK | OK |
 | e2e „trzy trafienia w trójkącie” | stop ×3 | świeża scena: stop ×3; po scenariuszu „pancerna zatrzymuje 5.56” w tej samej sesji: trzeci strzał w przestrzelinę | OK na świeżej scenie; scenariusz zależy od kolejności |
+
+## AF19: poziomy L1–L4 i L11 w pętli po materiałach (2026-12-22)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| L1 (3 sceny × 6 materiałów × 3 wymiary) | teoria = pomiar | 44 z 52 w tolerancji; 8 znanych (5×5 cm drewno/szkło/PVC, 15×20 cm beton/cegła ×2 sceny, PVC 15×20 przy dużej masie) | OK z listą znanych |
+| L1 stal 10×10 cm w betonie | rządzi słabszy z elementu i ściany | ściana: σ = M/Z − N/A = 0,71 MPa przy 954 kg, pole 0,243, teoria 0,243 | OK (wcześniej pomiar 0: przekrój ściany odfiltrowany) |
+| L2 (3 sceny × 6 × 3) | teoria = pomiar | wszystkie w tolerancji | OK (masa niszcząca z klockiem; wcześniej 4 rozjazdy 3–5×) |
+| L3 (2 × 6 × 3) | teoria = pomiar | 25 z 36; 11 znanych: beton, cegła, szkło (AF2) | OK z listą znanych |
+| L4 (2 × 6 × 3) | teoria = pomiar | 30 z 36; 6 znanych: smukłe drewno, PVC, wełna, PVC 15×10 (AF1) | OK z listą znanych |
+| L11 (4 materiały, nachylenie 1 ± 0,2) | 1 | cegła 1,19, drewno 0,95; beton 1,49, grunt 0,65 (AF17) | OK z listą znanych |
+| Panel poziomu w grze (L1) | krzywa i linia teorii nominalnej | linia „teoria nominalna (wymiar z formularza)” w opisie, 2 wykresy; e2e „L1 wspornik” OK | OK (wygląd linii przerywanej do oceny przez użytkownika) |

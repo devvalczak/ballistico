@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { column, criticalStressPa, eulerStressPa } from "../src/core/levels/column";
 import { levelById, sceneParams } from "../src/world/levels";
+import { levelSweep } from "./levelsweep";
 
 describe("L4 słup: wzory", () => {
   it("Euler: PVC 10×5 cm, L = 2,2 m, E = 3 GPa → F_kr = π²EI/L² ≈ 6,4 kN (jak w stoisku)", () => {
@@ -32,4 +33,10 @@ describe("L4: pomiar w polu zgodny z teorią", () => {
     expect(slender.measured).toBeGreaterThan(1);
     expect(short.measured).toBeLessThan(0.4);
   });
+});
+
+describe("L4: pętla po materiałach i wymiarach (AF19)", () => {
+  levelSweep(levelById("l4")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], Object.fromEntries([
+    "short/pvc/15x10", "slender/wood/10x10", "slender/wood/15x10", "slender/pvc/10x10", "slender/pvc/15x10", "slender/insulation/15x10",
+  ].map((k) => [k, "AF1: wyboczenie z r_min = area/max(bbox) i memberLength z frontu (słup niewyrównany do bloków 5 cm lub smukły)"])));
 });

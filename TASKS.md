@@ -94,7 +94,8 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 
 **Metodyka poziomów (§6)**
 - [ ] AF18. L8 i L9 porównują grę z tym samym wzorem, który jest w grze. Dodać krzywe z literatury: L8 punkty z tab. 7-2, 7-3 i 7-5 FM 3-06.11 oraz blachy, L9 tablice G7.
-- [ ] AF19. L1–L4: krzywa teorii nominalnej (prawdziwy wymiar) obok teorii siatkowej; testy w pętli po materiałach formularza (dziś np. L3 tylko drewno) i 2–3 wymiarach; tolerancja nachylenia L11 (dziś ±0,55) ciaśniej.
+- [x] AF19. L1–L4: krzywa teorii nominalnej (prawdziwy wymiar) obok teorii siatkowej; testy w pętli po materiałach formularza (dziś np. L3 tylko drewno) i 2–3 wymiarach; tolerancja nachylenia L11 (dziś ±0,55) ciaśniej.
+  Zrobione 2026-12-22 (część testowa): krzywa nominalna (przerywana) w L1–L4, testy macierzowe `tests/levelsweep.ts` (L1 3 sceny × 6 materiałów × 3 wymiary, L2–L4 podobnie, L11 4 materiały), L11 ±0,2. Przy okazji poprawione dwie teorie poziomów: L1 liczy przekrój ściany (stal 10×10 cm: rządzi ściana, pole miało rację), L2 masę niszczącą ze stykiem klocek–pręt (była zawyżona 3–5×). Znane rozjazdy (miara dla kolejnych kroków): L3 beton, cegła, szkło (masa niszcząca 2–6× za mała) → AF2; L4 smukłe drewno, PVC, wełna i PVC 15×10 → AF1; L1 elementy 5×5 cm z drewna, szkła, PVC i 15×20 cm z betonu i cegły → rozjazdy L1 niżej; L11 beton i grunt → AF17. Formularze od 1 mm to AF4.
 - [ ] AF20. L15: opisać próg powalenia manekina z energii jako mechanikę gry, nie fizykę.
 - [ ] AF21. Tarcie w kontaktach ciał z `friction` materiałów (dziś 0,7 dla wszystkich par).
 
@@ -162,7 +163,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 ### Poziomy testowe: rozjazdy z kontroli końcowej K (otwarte)
 Pozostałe punkty listy K są w AF2, AF4, AF17 i AF19 albo zostały naprawione.
 - [ ] `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3 używa dwóch klocków z odstępem ≥ 6 komórek).
-- [ ] Normalna przekroju przy ścianie odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1).
+- [ ] Normalna przekroju przy ścianie odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1). Ten sam front przy licu: dla elementu 15×20 cm z betonu i cegły normalna odchylona o 37°, pomiar 0,65× teorii; dla elementu 5×5 cm (drewno, szkło, PVC) front obejmuje beton kieszeni ściany, pomiar 1,3–3,8× teorii (`tests/levels-l1.test.ts`, lista znanych).
+- [ ] L1: przemiatanie mas klockiem z materiału elementu: dla PVC 1,3–4 t to wieża wysoka na metry (pomiar nie dotyczy już wspornika). Klocek stalowy jak w L3/L4 (sprawdzić styk klocek–element przy masie wiszącej z L5).
 - [ ] Zwęglenie drewna ma rozdzielczość 2,5 cm ≈ 38 min (L13).
 - [ ] Ścinanie pionowego styku: brak analizy (L7 „ścinanie”).
 - [ ] Obliczenie wykresów poziomów jest synchroniczne (L12 ok. 3 s, L13 4–10 s): przenieść do workera.

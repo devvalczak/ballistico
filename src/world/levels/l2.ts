@@ -42,6 +42,10 @@ function theory(p: P2, g: ReturnType<typeof buildGeometry>, mass: number) {
   const spec = top && bottom ? (top.tensionPa <= bottom.tensionPa ? top : bottom) : top ?? bottom;
   return { ...rod({ areaM2: g.areaM2, lengthM: g.lengthM, densityKgM3: m.densityKgM3, youngPa: (m.joint?.youngGPa ?? 10) * 1e9, tensilePa: tens, jointPa: spec ? spec.tensionPa : Infinity, massKg: mass }), kind: spec?.kind };
 }
+/** Teoria nominalna (AF19): pole przekroju i długość z formularza zamiast zaokrąglonych do komórek. */
+function nominalTheory(p: P2, g: ReturnType<typeof buildGeometry>, mass: number) {
+  return theory(p, { ...g, areaM2: (p.wCm * p.dCm) / 1e4, lengthM: p.length }, mass);
+}
 function measure(p: P2, mass: number) {
   const g = buildGeometry(p, mass);
   // Przekroje w strefie zniszczenia okna nasiania (≤ 6 bloków = 30 cm) mają osłabioną wytrzymałość (z założenia): mierzymy poza nią.
@@ -53,11 +57,16 @@ function measure(p: P2, mass: number) {
 function evaluate(_s: string, params: Params): LevelEval {
   const p = parse(params);
   const base = measure(p, p.mass);
-  const th = theory(p, base.g, base.g.massKg);
-  const sw = sweepMass((mm) => { const me = measure(p, mm); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass, 50));
+  const th0 = theory(p, base.g, base.g.massKg);
+  // Masa niszcząca dotyczy pręta z klockiem: wtedy niesie też styk klocek–pręt (scena bez klocka go nie ma, a masa niszcząca bez niego była zawyżona 3–5×, AF19).
+  const th = base.g.hasBlock ? th0 : { ...th0, failMassKg: theory(p, { ...base.g, hasBlock: true }, base.g.massKg).failMassKg };
+  const nomPts: Array<[number, number]> = [];
+  const sw = sweepMass((mm) => { const me = measure(p, mm); nomPts.push([me.g.massKg, nominalTheory(p, me.g, me.g.massKg).ratio]); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass, 50));
+  nomPts.sort((a, b) => a[0] - b[0]);
+  const nom = nominalTheory(p, base.g, base.g.massKg);
   const xs = linspace(0, Math.min(MAX_SWEEP_KG, Math.max(th.failMassKg * 1.4, p.mass * 1.2, 50)), 20);
   const charts: ChartSpec[] = [
-    { title: "Stosunek naprężenia do nośności (pręt lub styk)", xLabel: "masa zawieszona [kg]", yLabel: "σ / nośność", curves: [{ label: "teoria (F/A)", kind: "theory", points: sw.theory }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "zerwanie / odpadnięcie" }], vMarks: failReachable(th.failMassKg) ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
+    { title: "Stosunek naprężenia do nośności (pręt lub styk)", xLabel: "masa zawieszona [kg]", yLabel: "σ / nośność", curves: [{ label: "teoria (F/A, przekrój w polu)", kind: "theory", points: sw.theory }, { label: "teoria nominalna (wymiar z formularza)", kind: "theory", points: nomPts }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "zerwanie / odpadnięcie" }], vMarks: failReachable(th.failMassKg) ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
     { title: "Wydłużenie pręta (tylko teoria)", xLabel: "masa zawieszona [kg]", yLabel: "ΔL [mm]", curves: [{ label: "ΔL = F·L/(E·A)", kind: "theory", points: xs.map((x) => [x, rod({ areaM2: base.g.areaM2, lengthM: base.g.lengthM, densityKgM3: matOf(p.mat).densityKgM3, youngPa: (matOf(p.mat).joint?.youngGPa ?? 10) * 1e9, tensilePa: 1e12, jointPa: 1e12, massKg: x }).elongationM * 1000] as [number, number]) }] },
   ];
   const checks = [makeCheck("stosunek naprężenia do nośności", th.ratio, base.ratio, "", 0.3, 0.04)];
@@ -66,6 +75,7 @@ function evaluate(_s: string, params: Params): LevelEval {
     `${p.mat} ${p.wCm}×${p.dCm} cm, L = ${base.g.lengthM.toFixed(2)} m, wisi ${base.g.massKg.toFixed(0)} kg`,
     `σ = ${(th.sigmaPa / 1e6).toFixed(3)} MPa, nośność ${(th.capacityPa / 1e6).toFixed(3)} MPa (rządzi ${th.governs === "styk" ? `styk: ${th.kind}` : "materiał pręta"}; wisi na dwóch stykach (nadproże, klocek))`,
     `stosunek ${th.ratio.toFixed(2)} → ${th.ratio >= 1 ? (th.governs === "styk" ? "ODPADA od nadproża" : "ZRYWA SIĘ") : "TRZYMA"}; ΔL = ${(th.elongationM * 1000).toFixed(2)} mm; masa niszcząca ${th.failMassKg.toFixed(0)} kg`,
+    `teoria nominalna (${p.wCm}×${p.dCm} cm, L = ${p.length} m): stosunek ${nom.ratio.toFixed(2)}, masa niszcząca ${nom.failMassKg.toFixed(0)} kg`,
   ];
   return { expected, warnings: [], charts, checks };
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cantilever } from "../src/core/levels/cantilever";
 import { sceneParams, levelById } from "../src/world/levels";
+import { levelSweep } from "./levelsweep";
 
 describe("L1 wspornik: wzory", () => {
   it("δ = PL³/3EI i M = P·L dla stalowego pręta bez ciężaru własnego (wartości z podręcznika)", () => {
@@ -33,4 +34,17 @@ describe("L1 wspornik: pomiar w polu zgodny z teorią (ta sama analiza przekroj�
     const across = L1.evaluate("embedded", { ...p, grain: "across" });
     expect(across.checks[0]!.measured).toBeGreaterThan(8 * along.checks[0]!.measured);
   });
+});
+
+describe("L1: pętla po materiałach i wymiarach (AF19)", () => {
+  levelSweep(levelById("l1")!, [{ wCm: 5, hCm: 5 }, { wCm: 10, hCm: 10 }, { wCm: 15, hCm: 20 }], {
+    "embedded/wood/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
+    "embedded/glass/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
+    "embedded/pvc/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
+    "embedded/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
+    "embedded/brick/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
+    "bolted/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
+    "bolted/brick/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
+    "embedded/pvc/15x20": "klocek z materiału elementu (PVC) przy 1,3–4 t to wieża wysoka na metry: przemiatanie L1 do zmiany na klocek stalowy (TASKS: rozjazdy poziomów)",
+  }, { skip: (sc, mat) => sc === "welded" && mat !== "steel" });
 });

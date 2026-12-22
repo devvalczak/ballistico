@@ -1,5 +1,5 @@
 import { bendingStrengthPa } from "../../core/levels/cantilever";
-import { simpleBeamOnProps } from "../../core/levels/beam";
+import { simpleBeam, simpleBeamOnProps } from "../../core/levels/beam";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { GRAIN } from "../field";
 import { C, blockHeightFor, blockKg, fillAlongX, matOf, n, newField, profileCells, sweepMass, worstSections, GROUND_M, sweepTop, failReachable } from "./kit";
@@ -59,6 +59,13 @@ function theory(p: P3, g: ReturnType<typeof buildGeometry>, massKg: number) {
   return { ...r, strength };
 }
 
+/** Teoria nominalna (AF19): prawdziwy przekrój i rozpiętość z formularza zamiast zaokrąglonych do komórek pola. */
+function nominalTheory(p: P3, g: ReturnType<typeof buildGeometry>, massKg: number) {
+  const m = matOf(p.mat);
+  const along = p.mat !== "wood" || p.grain === "along";
+  return simpleBeam({ profile: { kind: "rect", w: p.wCm / 100, h: p.hCm / 100 }, densityKgM3: m.densityKgM3, youngPa: (m.joint?.youngGPa ?? 10) * 1e9, spanM: p.span, massKg, aM: Math.min(g.aM, p.span / 2), strengthPa: bendingStrengthPa(m, along) });
+}
+
 function measure(p: P3, mass: number) {
   const g = buildGeometry(p, mass);
   let worst = 0;
@@ -73,9 +80,12 @@ function evaluate(_s: string, params: Params): LevelEval {
   const p = parse(params);
   const base = measure(p, p.mass);
   const th = theory(p, base.g, base.g.massKg);
-  const sw = sweepMass((mm) => { const me = measure(p, mm); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass));
+  const nomPts: Array<[number, number]> = [];
+  const sw = sweepMass((mm) => { const me = measure(p, mm); nomPts.push([me.g.massKg, nominalTheory(p, me.g, me.g.massKg).ratio]); return { massKg: me.g.massKg, measured: me.ratio, theory: theory(p, me.g, me.g.massKg).ratio }; }, sweepTop(th.failMassKg, p.mass));
+  nomPts.sort((a, b) => a[0] - b[0]);
+  const nom = nominalTheory(p, base.g, base.g.massKg);
   const charts: ChartSpec[] = [
-    { title: "Stosunek naprężenia do wytrzymałości w środku rozpiętości", xLabel: "masa łączna [kg]", yLabel: "σ / wytrzymałość", curves: [{ label: "teoria (σ = M/Z)", kind: "theory", points: sw.theory }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "zniszczenie" }], vMarks: th.failMassKg > 0 ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
+    { title: "Stosunek naprężenia do wytrzymałości w środku rozpiętości", xLabel: "masa łączna [kg]", yLabel: "σ / wytrzymałość", curves: [{ label: "teoria (σ = M/Z, przekrój w polu)", kind: "theory", points: sw.theory }, { label: "teoria nominalna (wymiar z formularza)", kind: "theory", points: nomPts }, { label: "pomiar w polu", kind: "measured", points: sw.measured }], hMarks: [{ y: 1, label: "zniszczenie" }], vMarks: th.failMassKg > 0 ? [{ x: th.failMassKg, label: "masa niszcząca (teoria)" }] : [] },
   ];
   const checks = [makeCheck("stosunek naprężenia do wytrzymałości", th.ratio, base.ratio, "", 0.35, 0.04)];
   if (Number.isFinite(sw.failMeasured) && failReachable(th.failMassKg)) checks.push(makeCheck("masa niszcząca", th.failMassKg, sw.failMeasured, "kg", 0.45, 3));
@@ -83,6 +93,7 @@ function evaluate(_s: string, params: Params): LevelEval {
     `${p.mat} ${p.wCm}×${p.hCm} cm, rozpiętość w świetle ${base.g.spanM.toFixed(2)} m, ${p.load === "mid" ? "obciążenie przy środku" : "dwie siły w 1/4 i 3/4"} (a = ${base.g.aM.toFixed(2)} m od podpór), masa ${base.g.massKg.toFixed(0)} kg`,
     `M = ${th.momentNm.toFixed(0)} N·m, σ = ${(th.sigmaPa / 1e6).toFixed(2)} MPa, wytrzymałość ${(th.strength / 1e6).toFixed(2)} MPa`,
     `stosunek ${th.ratio.toFixed(2)} → ${th.ratio >= 1 ? "PĘKA w środku rozpiętości" : "TRZYMA"}; ugięcie ${(th.deflM * 1000).toFixed(1)} mm; masa niszcząca ${th.failMassKg.toFixed(0)} kg`,
+    `teoria nominalna (${p.wCm}×${p.hCm} cm, rozpiętość ${p.span} m): stosunek ${nom.ratio.toFixed(2)}, masa niszcząca ${nom.failMassKg.toFixed(0)} kg`,
   ];
   return { expected, warnings: [...base.g.built.notes], charts, checks };
 }

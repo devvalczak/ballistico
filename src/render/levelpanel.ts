@@ -219,15 +219,19 @@ export function drawChart(ch: ChartSpec): HTMLElement {
   for (const m of ch.hMarks ?? []) { ctx.beginPath(); ctx.moveTo(L, py(m.y)); ctx.lineTo(W - R, py(m.y)); ctx.stroke(); ctx.fillText(m.label, W - R - 6 * m.label.length, py(m.y) - 3); }
   for (const m of ch.vMarks ?? []) { ctx.beginPath(); ctx.moveTo(px(m.x), T); ctx.lineTo(px(m.x), H - B); ctx.stroke(); ctx.fillText(m.label, Math.min(px(m.x) + 3, W - R - 6 * m.label.length), T + 10); }
   ctx.setLineDash([]);
-  let ly = 0;
+  let ly = 0, theories = 0;
   for (const c of ch.curves) {
     const col = c.kind === "theory" ? COLORS.theory : COLORS.measured;
+    // Druga i kolejna krzywa teorii (np. teoria nominalna obok siatkowej, AF19): ten sam kolor, linia przerywana.
+    const dashed = c.kind === "theory" && theories++ > 0;
     ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = c.kind === "theory" ? 1.5 : 2.5;
+    ctx.setLineDash(dashed ? [6, 4] : []);
     ctx.beginPath();
     c.points.forEach(([x, y], i) => (i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
     ctx.stroke();
+    ctx.setLineDash([]);
     if (c.kind === "measured") for (const [x, y] of c.points) { ctx.beginPath(); ctx.arc(px(x), py(y), 3, 0, Math.PI * 2); ctx.fill(); }
-    ctx.fillText(`${c.kind === "theory" ? "—" : "●"} ${c.label}`, L + 6, T + 10 + ly); ly += 12;
+    ctx.fillText(`${c.kind === "theory" ? (dashed ? "--" : "—") : "●"} ${c.label}`, L + 6, T + 10 + ly); ly += 12;
   }
   return wrap;
 }

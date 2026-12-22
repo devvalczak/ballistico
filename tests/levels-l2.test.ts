@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { rod } from "../src/core/levels/tension";
 import { levelById, sceneParams } from "../src/world/levels";
+import { levelSweep } from "./levelsweep";
 
 describe("L2 pręt rozciągany: wzory", () => {
   it("stal 5×5 cm, L = 0,4 m, 2000 kg: σ = F/A = 7,85 MPa, ΔL = F·L/(E·A) ≈ 0,016 mm", () => {
@@ -21,4 +22,8 @@ describe("L2: pomiar w polu zgodny z teorią", () => {
       for (const c of ev.checks) if (!c.knownGap) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
     });
   }
+});
+
+describe("L2: pętla po materiałach i wymiarach (AF19)", () => {
+  levelSweep(levelById("l2")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], {});
 });
