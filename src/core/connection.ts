@@ -12,9 +12,14 @@ export interface ConnectionSpec {
   /** Przemieszczenie (m), po którym łącznik puszcza. */
   slipM: number;
   kind: string;
+  /**
+   * Przyczepność na bocznej powierzchni elementu osadzonego w drugim materiale (Pa, AF6): pręt w betonie trzyma się na obwodzie × długość
+   * zakotwienia (EC2 8.4.2: f_bd = 2,25·η₁·η₂·f_ctd), a nie na polu czoła. 0 = brak (para bez danych).
+   */
+  bondPa: number;
 }
 
-interface Pair { a: string; b: string; kind: string; tensionMPa: number; shearMPa: number; slipM: number }
+interface Pair { a: string; b: string; kind: string; tensionMPa: number; shearMPa: number; slipM: number; bondMPa?: number }
 const PAIRS = (connectionsJson as { pairs: Pair[] }).pairs;
 const TABLE = new Map<string, Pair>();
 for (const p of PAIRS) TABLE.set(p.a < p.b ? `${p.a}|${p.b}` : `${p.b}|${p.a}`, p);
@@ -26,9 +31,9 @@ const DEFAULT_SLIP_M = 0.002;
 export function connectionSpec(a: Pick<Material, "id" | "holdMPa"> | undefined, b: Pick<Material, "id" | "holdMPa"> | undefined): ConnectionSpec {
   const ia = a?.id ?? "?", ib = b?.id ?? "?";
   const p = TABLE.get(ia < ib ? `${ia}|${ib}` : `${ib}|${ia}`);
-  if (p) return { tensionPa: p.tensionMPa * 1e6, shearPa: p.shearMPa * 1e6, slipM: p.slipM, kind: p.kind };
+  if (p) return { tensionPa: p.tensionMPa * 1e6, shearPa: p.shearMPa * 1e6, slipM: p.slipM, kind: p.kind, bondPa: (p.bondMPa ?? 0) * 1e6 };
   const hold = Math.min(a?.holdMPa ?? 0.3, b?.holdMPa ?? 0.3) * 1e6;
-  return { tensionPa: hold, shearPa: hold * DEFAULT_SHEAR_FACTOR, slipM: DEFAULT_SLIP_M, kind: "przyczepność (domyślnie)" };
+  return { tensionPa: hold, shearPa: hold * DEFAULT_SHEAR_FACTOR, slipM: DEFAULT_SLIP_M, kind: "przyczepność (domyślnie)", bondPa: 0 };
 }
 
 /**

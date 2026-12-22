@@ -46,6 +46,8 @@ const G = 9.81;
 export const SWAY_IMPULSE = 8;
 const SWAY_MIN_AMPLITUDE = 0.005;
 const SWAY_MAX_MASS = 1500;
+/** Najdłuższe osadzenie (komórki) śledzone wzdłuż kolumny styku (AF6): 2 m. */
+const MAX_EMBED_CELLS = 80;
 const DI = [1, -1, 0, 0, 0, 0];
 const DJ = [0, 0, 1, -1, 0, 0];
 const DK = [0, 0, 0, 0, 1, -1];
@@ -449,6 +451,14 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     if (v === undefined) { v = connectionSpec(materials.get(materialIdFromIndex(a || 1)), materials.get(materialIdFromIndex(b || 1))).tensionPa; jointPaCache.set(key, v); jointPaCache.set(b * 256 + a, v); }
     return v;
   };
+  /** Para materiałów → przyczepność na bocznej powierzchni osadzenia (Pa, `bondPa`, AF6). */
+  const bondPaCache = new Map<number, number>();
+  const bondPa = (a: number, b: number): number => {
+    const key = a * 256 + b;
+    let v = bondPaCache.get(key);
+    if (v === undefined) { v = connectionSpec(materials.get(materialIdFromIndex(a || 1)), materials.get(materialIdFromIndex(b || 1))).bondPa; bondPaCache.set(key, v); bondPaCache.set(b * 256 + a, v); }
+    return v;
+  };
   /**
    * Lico przekroju (blok `bl`) przy bloku kawałka `m` w kierunku `e`: zapamiętuje pary komórek (przekrój, kawałek) po obu stronach lica, w których jest materiał.
    * Klasyfikacja (`classifyFace`) odbywa się przy sprawdzaniu przekroju, gdy znany jest jego kształt.
@@ -472,29 +482,51 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
    * kawałka na odcinku `depth` komórek (grubość schodkowego/ukośnego frontu + blok), to styk w szeregu (rządzi najsłabsze ogniwo: nośność łączników);
    * kolumna z ciągłym materiałem kawałka to układ równoległy (pręt w ścianie). Ciągły materiał reszty nie jest drogą obciążenia kawałka i nie liczy się.
    */
-  const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number } => {
+  const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number; pullPa: number; pullCols: number } => {
     const di = DI[e]!, dj = DJ[e]!, dk = DK[e]!;
-    let same = 0, joint = 0, jointPaSum = 0;
+    let same = 0, joint = 0, jointPaSum = 0, pullPaSum = 0, pullCols = 0;
     for (let x = 0; x < st.faces.length; x += 2) {
       if (st.faces[x + 1] !== e) continue;
       const q = st.faces[x]!;
       const i = q % nx, j = Math.floor(q / nx) % ny, k = Math.floor(q / (nx * ny));
       const ref = mat[q]!;
-      let pa = Infinity;
+      let pa = Infinity, pull = Infinity;
       const scan = (i0: number, j0: number, k0: number, sg: number): void => {
-        for (let t = 0; t < depth; t++) {
+        // AF6: element osadzony w innym materiale (pręt w betonie) trzyma się też przyczepnością na bocznych licach kolumny aż do styku czołowego:
+        // τ_b · c² na każde boczne lico z materiałem o `bondPa` > 0, przeliczone na pole lica przekroju (c²), więc suma po kolumnach = τ_b · obwód · długość.
+        // Poza `depth` kolumna idzie dalej tylko, dopóki jest osadzona (ma boczne lico z takim materiałem): pręt wpuszczony głęboko w beton.
+        let bond = 0, embedded = true;
+        for (let t = 0; t < MAX_EMBED_CELLS; t++) {
+          if (t >= depth && !embedded) return; // poprzednia komórka nie miała bocznego lica z innym materiałem: koniec osadzenia
           const a = i0 + sg * t * di, b = j0 + sg * t * dj, cc = k0 + sg * t * dk;
           if (a < 0 || b < 0 || cc < 0 || a >= nx || b >= ny || cc >= nz) return;
           const qq = a + nx * (b + ny * cc);
           if (dens[qq]! < ISO) return;
-          if (mat[qq] !== ref) { pa = Math.min(pa, jointPa(ref, mat[qq]!)); return; }
+          if (mat[qq] !== ref) {
+            // Styk w zasięgu lica (do `depth`): połączenie przekroju jak dotąd. Dalej, w osadzeniu: osobne kryterium wyrwania (tylko siła osiowa),
+            // bo moment pręta wbitego w ścianę przenosi docisk do betonu, a nie przyczepność.
+            if (t < depth) pa = Math.min(pa, jointPa(ref, mat[qq]!) + bond);
+            else if (sg < 0 && ref === fragMat) pull = Math.min(pull, jointPa(ref, mat[qq]!) + bond); // osadzony materiał kawałka, po stronie podpory
+            return;
+          }
+          const bond0 = bond;
+          for (let s2 = 0; s2 < 6; s2++) {
+            if (DI[s2]! * di + DJ[s2]! * dj + DK[s2]! * dk !== 0) continue; // tylko lica boczne
+            const la = a + DI[s2]!, lb = b + DJ[s2]!, lc = cc + DK[s2]!;
+            if (la < 0 || lb < 0 || lc < 0 || la >= nx || lb >= ny || lc >= nz) continue;
+            const lq = la + nx * (lb + ny * lc);
+            if (dens[lq]! < ISO || mat[lq] === ref) continue;
+            bond += bondPa(ref, mat[lq]!);
+          }
+          embedded = bond > bond0;
         }
       };
       scan(i, j, k, -1);
       scan(i + di, j + dj, k + dk, 1);
       if (pa === Infinity) { if (ref === fragMat) same++; } else { joint++; jointPaSum += pa; }
+      if (pull !== Infinity) { pullCols++; pullPaSum += pull; }
     }
-    return { same, joint, jointPa: jointPaSum };
+    return { same, joint, jointPa: jointPaSum, pullPa: pullPaSum, pullCols };
   };
   const added = new Uint8Array(n);
   interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; hotE: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number>; /** lica przekroju przy kawałku na poziomie komórek (2,5 cm): pary (indeks komórki przekroju, kierunek) */ faces: number[] }
@@ -636,6 +668,12 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       buckle = bucklingStressPa(Eb, fc0, Lm / Math.max(rmin, BS * c * 0.14));
     }
     const chk = sectionCheck(m, grain, normal, area, depth, { axial, shear, moment }, fcSum / st.cnt, st.dmg / st.cnt, tens, buckle);
+    // AF6: wyrwanie elementu osadzonego (pręt w betonie): N ≤ Σ (czoło + τ_b·obwód·L_e) kolumn osadzonych; nośność w Pa na lico kolumny (c²).
+    if (axial > 0 && fc.pullCols > 0 && fc.pullCols >= 0.5 * (fsame + fjoint)) {
+      const pullN = fc.pullPa * c * c * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, st.dmg / st.cnt));
+      const r = axial / Math.max(pullN, 1e-9);
+      if (r > chk.ratio) { chk.ratio = r; chk.mode = "tension"; chk.sigma = axial / area; chk.strength = (pullN / area); }
+    }
     return { axial, shear, moment, depth, wid, dominant, grain, normal, m, chk, mb, damage: st.dmg / st.cnt };
   };
   // Rozpiętość: kawałek oparty w kilku oddzielnych miejscach przekroju (belka na dwóch podporach, nadproże, dach na dwóch murach) ma maksymalny

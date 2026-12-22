@@ -336,3 +336,11 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Gra (Chrome) e2e L12 fala na panel | pęka z 8 m, stoi z 18 m | 1 / 0 | OK |
 | Gra (Chrome) e2e L11 krater (osobno) | krater = blastField | 7063 cm³ | OK (po L12 w tym samym przebiegu 0 cm³: zależność od kolejności, jak wcześniej) |
 | `tools/aftermathsim.ts` | brak ekstremów | brak | OK |
+
+## AF6: wyrwanie pręta osadzonego w betonie, 2026-12-22
+
+| Punkt | Teoria | Pole | Status |
+|---|---|---|---|
+| Pręt 5×5 cm, L_e 10 cm, 377 kg | nośność 47,5 kN, stosunek 0,078 | 0,080 | OK |
+| Pręt 5×5 cm, L_e 20 cm | 92,5 kN, 0,040 | 0,041 | OK |
+| L1 osadzony stal (zginanie, bez zmian) | 17,2 / 2,20 | 16,8 / 2,15 | OK |

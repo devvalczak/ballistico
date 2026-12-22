@@ -39,6 +39,7 @@
 | Tarcie kontaktów ciał z materiałów (√(μ₁·μ₂), AF21) | `render/fragments.ts` (`pairFriction`) | `debris` (AF21) | GRUZ, STOS | ✅ |
 | Odrzut z masy prochu (m_b·v₀ + m_c·v_g, AF11) | `core/weapon.ts` (`shotMomentum`), `ammo.json: chargeMassKg` | `weapon` | każda broń | ✅ |
 | L15: próg powalenia opisany jako mechanika gry (AF20) | `world/levels/l15.ts` | — | L15 | ✅ |
+| Wyrwanie pręta osadzonego w betonie (τ_b·obwód·L_e, AF6) | `world/structure.ts` (`classifyFace`, `MAX_EMBED_CELLS`), `connections.json: bondMPa` | `connection` (AF6) | ROZCIĄGANIE I STYKI (pręty bez osadzenia), mapa | ✅ |
 | Strefa spękań wokół tunelu pocisku (rozszerzanie wnęki, d = 1 − (r/c)²) | `core/crackzone.ts`, `world/damage.ts` | `crackzone` | każdy strzał w beton, cegłę, drewno | ✅ |
 | Wyboczenie: r_min z momentu bezwładności węzłów, długość członka w obie strony (AF1) | `world/structure.ts` (`minRadius`, `memberLength`) | `levels-l4` (AF1), `buckling` | ŚCISK I WYBOCZENIE, L4 | ✅ |
 | Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |

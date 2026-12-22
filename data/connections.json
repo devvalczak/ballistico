@@ -152,7 +152,8 @@
       "tensionMPa": 1,
       "shearMPa": 1.5,
       "slipM": 0.005,
-      "source": "szacunek: kotwy wklejane co 30 cm"
+      "bondMPa": 2.25,
+      "source": "czoło: szacunek (kotwy wklejane co 30 cm); bondMPa: EC2 8.4.2 f_bd = 2,25·η₁·η₂·f_ctd, pręt żebrowany w dobrych warunkach, C20/25 (f_ctd = 1,0 MPa)"
     },
     {
       "a": "steel",

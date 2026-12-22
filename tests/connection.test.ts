@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TNT_J_PER_KG, airOverpressurePa, connectionSpec, materialMap, reflectedPressurePa, releaseUnderLoad } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
 import { DensityField } from "../src/world/field";
+import { scanSections } from "../src/world/structure";
 
 const mats = materialMap();
 const CELL = 0.025;
@@ -99,5 +100,36 @@ describe("AF12: styki z literatury", () => {
     const seam = connectionSpec(mats.get("concrete"), mats.get("concrete")).tensionPa;
     expect(seam).toBeCloseTo(0.6e6, -3);
     expect(seam).toBeLessThan(mats.get("concrete")!.flexMPa! * 1e6 * 0.5);
+  });
+});
+
+describe("AF6: pręt osadzony w betonie trzyma się przyczepnością na obwodzie × długość zakotwienia", () => {
+  // Nadproże betonowe na dwóch słupach, pręt stalowy 5×5 cm wpuszczony w nadproże na L_e, pod nim klocek stalowy.
+  const C = 0.025;
+  const pull = (embedCells: number, massKg: number) => {
+    const f = new DensityField(80, 120, 40, C);
+    f.fillBox(1, 1, 1, 79, 10, 39, "soil");
+    f.fillBox(5, 10, 12, 13, 110, 28, "concrete");
+    f.fillBox(67, 10, 12, 75, 110, 28, "concrete");
+    f.fillBox(5, 90, 12, 75, 110, 28, "concrete");
+    // Pręt: wycięcie w nadprożu wypełnione stalą (osadzenie), poniżej 0,6 m wolnej długości.
+    f.fillBox(39, 66, 19, 41, 90 + embedCells, 21, "steel");
+    const side = 16, hb = Math.max(2, Math.round(massKg / (7850 * C ** 3 * side * side)));
+    f.fillBox(40 - side / 2, 66 - hb, 20 - side / 2, 40 + side / 2, 66, 20 + side / 2, "steel");
+    const mats = materialMap();
+    const realKg = 7850 * C ** 3 * side * side * hb;
+    const secs = scanSections(f, { i0: 36, j0: 66 - hb, k0: 16, i1: 44, j1: 66 - hb + 2, k1: 24 }, mats, 1e-3, 1, 0, { spanMinRatio: 1e-3 })
+      .filter((s) => s.neck.center.y > 80 * C && s.neck.center.y < 95 * C).sort((a, b) => b.neck.ratio - a.neck.ratio);
+    return { ratio: secs[0]?.neck.ratio ?? 0, realKg };
+  };
+  it("L_e 10 cm: nośność ≈ τ_bd·obwód·L_e + czoło (EC2 f_bd 2,25 MPa), ±30%; dwa razy dłuższe osadzenie trzyma ok. dwa razy więcej", () => {
+    const spec = connectionSpec(materialMap().get("steel"), materialMap().get("concrete"));
+    const a = pull(4, 1500), b = pull(8, 1500);
+    const cap = (Le: number) => spec.bondPa * 4 * 0.05 * Le + spec.tensionPa * 0.05 * 0.05;
+    const theory = (kg: number, Le: number) => (kg * 9.81) / cap(Le);
+    expect(a.ratio / theory(a.realKg, 0.1)).toBeGreaterThan(0.7);
+    expect(a.ratio / theory(a.realKg, 0.1)).toBeLessThan(1.3);
+    expect(b.ratio / theory(b.realKg, 0.2)).toBeGreaterThan(0.7);
+    expect(b.ratio / theory(b.realKg, 0.2)).toBeLessThan(1.3);
   });
 });
