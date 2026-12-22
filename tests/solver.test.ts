@@ -103,3 +103,17 @@ describe("udar ciężkiego ciała na podparte lekkie (plan 2, punkt 3)", () => {
     expect(slab.frag.mass).toBeGreaterThan(0.97 * 1920);
   });
 });
+
+describe("ciężkie ciało na lekkich (W5: sprzężenie jednostronne)", () => {
+  it("ściana 2,25 t leżąca na czterech cegłach zasypia w 1 s, nie drży i nie wyciska cegieł", () => {
+    const s = world(false);
+    for (const [x, z] of [[2.2, 2.2], [3.6, 2.2], [2.2, 4.1], [3.6, 4.1]]) s.add(block(0.25, 0.075, 0.125, "brick", x!, GROUND, z!));
+    run(s, 0.5);
+    const p0 = bodies(s).map((b) => b.pos.clone());
+    s.add(block(2.0, 0.25, 2.5, "brick", 2.0, GROUND + 0.0771, 2.0));
+    run(s, 1.5);
+    const all = bodies(s);
+    expect(all.every((b) => b.asleep)).toBe(true);
+    for (let i = 0; i < 4; i++) expect(all[i]!.pos.distanceTo(p0[i]!)).toBeLessThan(0.005);
+  });
+});

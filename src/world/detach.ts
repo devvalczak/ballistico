@@ -597,16 +597,22 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
     ixx += pm * (dy * dy + dz * dz);
     iyy += pm * (dx * dx + dz * dz);
     izz += pm * (dx * dx + dy * dy);
-    let exposed: boolean;
+    // Puste sąsiedztwo w 6 kierunkach; próbka przesunięta o pół komórki na zewnątrz leży na powierzchni (ISO), jak w `surfaceSamples`.
+    // Bez przesunięcia kawałek wycięty ze świata wnikał w teren i inne ciała o ok. 1,2 cm.
+    let px: boolean, mx: boolean, py: boolean, my: boolean, pz: boolean, mz: boolean;
     if (i > 0 && j > 0 && k > 0 && i < fnx - 1 && j < fny - 1 && k < fnz - 1) {
       const n = i + fnx * j + fnxy * k;
-      exposed = dens[n + 1]! < ISO || dens[n - 1]! < ISO || dens[n + fnx]! < ISO || dens[n - fnx]! < ISO || dens[n + fnxy]! < ISO || dens[n - fnxy]! < ISO;
+      px = dens[n + 1]! < ISO; mx = dens[n - 1]! < ISO; py = dens[n + fnx]! < ISO; my = dens[n - fnx]! < ISO; pz = dens[n + fnxy]! < ISO; mz = dens[n - fnxy]! < ISO;
     } else {
-      exposed =
-        f.get(i + 1, j, k) < ISO || f.get(i - 1, j, k) < ISO || f.get(i, j + 1, k) < ISO ||
-        f.get(i, j - 1, k) < ISO || f.get(i, j, k + 1) < ISO || f.get(i, j, k - 1) < ISO;
+      px = f.get(i + 1, j, k) < ISO; mx = f.get(i - 1, j, k) < ISO; py = f.get(i, j + 1, k) < ISO;
+      my = f.get(i, j - 1, k) < ISO; pz = f.get(i, j, k + 1) < ISO; mz = f.get(i, j, k - 1) < ISO;
     }
-    if (exposed) surface.push(dx, dy, dz);
+    if (px || mx || py || my || pz || mz) {
+      const ex = (px ? 1 : 0) - (mx ? 1 : 0), ey = (py ? 1 : 0) - (my ? 1 : 0), ez = (pz ? 1 : 0) - (mz ? 1 : 0);
+      const el = Math.hypot(ex, ey, ez);
+      const off = el > 0 ? (0.5 * c) / el : 0;
+      surface.push(dx + ex * off, dy + ey * off, dz + ez * off);
+    }
   }
   // Zwykły pojedynczy punkt nie ma momentu: zabezpieczenie przed dzieleniem przez zero.
   const floor = mass * c * c;
