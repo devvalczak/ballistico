@@ -449,8 +449,10 @@ export interface Neck {
   /** Najczęstszy materiał kawałka (indeks) i kierunek jego słojów (0 brak, 1–3 oś, 4 sklejka). */
   materialIdx: number;
   grain: number;
-  /** Stosunek statycznego naprężenia (ciężar) do wytrzymałości osłabionego materiału; > 1 = pęka od razu. */
+  /** Stosunek statycznego naprężenia (ciężar) do wytrzymałości materiału (z uszkodzeniem z pola); > 1 = pęka od razu. */
   ratio: number;
+  /** Średnie uszkodzenie z pola w przekroju (0..1): wytrzymałość zawiasu (`fieldStrengthPa`). */
+  damage?: number;
   /** Obciążenie przekroju (diagnostyka, tryb debugowania): środek masy kawałka (m), masa, siły i naprężenie. */
   load?: { com: { x: number; y: number; z: number }; mass: number; axial: number; shear: number; moment: number; sigma: number; strength: number;
     /** Które kryterium przesądziło: rozciąganie/zginanie, zgniatanie albo poślizg (ścinanie z tarciem). */

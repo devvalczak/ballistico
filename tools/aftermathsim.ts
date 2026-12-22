@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { setExtremeSink } from "../src/core/extremes";
 import { AMMO, createBullet, createRng, getWarhead, jetAmmo, materialMap, simulateShot } from "../src/core";
-import { damagedCompStrengthPa, damagedStrengthPa } from "../src/core/section";
+import { fieldCompStrengthPa, fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { BlastJob, blastTransmission } from "../src/world/blast";
 import { crumbleThin, detachFloating, detachOverloaded, hangingComponents } from "../src/world/detach";
@@ -35,7 +35,7 @@ const hinge = (r: Extract<Res, { kind: "fragment" }>): void => {
   sys.addHinged(r.fragment, {
     neck, mode: joint.mode, omega: joint.omega, damping: (joint as { damping?: number }).damping,
     youngPa: (joint as { youngGPa?: number }).youngGPa ? ((joint as { youngGPa?: number }).youngGPa as number) * 1e9 : undefined,
-    holdPa: damagedStrengthPa(mat, neck.grain, neck.normal), compPa: damagedCompStrengthPa(mat, neck.grain, neck.normal),
+    holdPa: fieldStrengthPa(mat, neck.grain, neck.normal, neck.damage), compPa: fieldCompStrengthPa(mat, neck.grain, neck.normal, neck.damage),
     friction: mat?.friction, yieldPa: (joint.yieldMPa ?? holdMPa * 0.3) * 1e6, maxBend: joint.maxBendRad ?? 0.6,
     held: () => { let c = 0; for (let dk = -3; dk <= 3; dk++) for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) if (f.sample(pv.x + di * CELL, pv.y + dj * CELL, pv.z + dk * CELL) >= ISO) c++; return c >= 3; },
   });

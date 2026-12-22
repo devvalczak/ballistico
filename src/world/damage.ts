@@ -1,7 +1,8 @@
 import type { Material, TraceEvent, Vec3 } from "../core";
 import { createRng } from "../core/rng";
 import type { Bounds, CarveOptions, DensityField, Grain } from "./field";
-import { materialIdFromIndex } from "./field";
+import { ISO, materialIdFromIndex, materialIndex } from "./field";
+import { crackZoneDamage, crackZoneRadiusM, crackZoneStrengths } from "../core/crackzone";
 
 export interface DamageParams {
   /** Mnożnik promienia tunelu względem fizycznego (kula 5.56 ma 3 mm, siatka 2,5 cm). */
@@ -425,6 +426,9 @@ export function applyImpact(
       dirty = union(dirty, f.carveTube(p.x, p.y, p.z, p.x + dir.x * L, p.y + dir.y * L, p.z + dir.z * L, tunnelR, false, true));
   }
 
+  // Strefa spękań wokół tunelu (AF2): uszkodzenie z rozszerzania wnęki zapisane w polu; analiza nośności widzi tylko je.
+  if (fracture !== "shatter") dirty = union(dirty, crackZone(f, hit.materialId, mat, p, dir, Math.max(r.tunnelDepth, 0), r.tunnelRadius));
+
   const back: Vec3 = { x: p.x + dir.x * T, y: p.y + dir.y * T, z: p.z + dir.z * T };
 
   if (r.outcome === "penetrate") {
@@ -451,6 +455,37 @@ export function applyImpact(
   const dS = Math.min(s * params.spallMaxFraction * Tn, params.craterDepthRatio * aS, 0.8 * (T - r.tunnelDepth) * cosInc);
   if (dS >= 0.3 * c) dirty = union(dirty, crater(ctx, fracture, grain, back, bIn, aS, dS));
   return dirty;
+}
+
+/**
+ * Strefa spękań wokół tunelu długości `L` od punktu `p` wzdłuż `dir` (AF2, `core/crackzone.ts`): węzły tego samego materiału w odległości r < c
+ * od osi dostają uszkodzenie 1 − (r/c)² (tylko podnoszone, nigdy zmniejszane). Zwraca zakres zmienionych węzłów (cieniowanie spękań w siatce).
+ */
+export function crackZone(f: DensityField, materialId: string, mat: Material, p: Vec3, dir: Vec3, L: number, tunnelRadiusM: number): Bounds | null {
+  const { cavityPa, tensilePa } = crackZoneStrengths(mat);
+  const cz = crackZoneRadiusM(tunnelRadiusM, cavityPa, tensilePa);
+  const c = f.cell;
+  if (cz < 0.5 * c) return null; // strefa węższa niż pół komórki nie obejmuje żadnego węzła poza tunelem
+  const mi = materialIndex(materialId);
+  const ex = p.x + dir.x * L, ey = p.y + dir.y * L, ez = p.z + dir.z * L;
+  const i0 = Math.max(0, Math.floor((Math.min(p.x, ex) - cz) / c)), i1 = Math.min(f.nx - 1, Math.ceil((Math.max(p.x, ex) + cz) / c));
+  const j0 = Math.max(0, Math.floor((Math.min(p.y, ey) - cz) / c)), j1 = Math.min(f.ny - 1, Math.ceil((Math.max(p.y, ey) + cz) / c));
+  const k0 = Math.max(0, Math.floor((Math.min(p.z, ez) - cz) / c)), k1 = Math.min(f.nz - 1, Math.ceil((Math.max(p.z, ez) + cz) / c));
+  let b: Bounds | null = null;
+  for (let k = k0; k <= k1; k++)
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const n = f.idx(i, j, k);
+        if (f.material[n] !== mi || f.density[n]! < ISO) continue;
+        const wx = i * c - p.x, wy = j * c - p.y, wz = k * c - p.z;
+        const t = Math.min(L, Math.max(0, wx * dir.x + wy * dir.y + wz * dir.z));
+        const r = Math.hypot(wx - dir.x * t, wy - dir.y * t, wz - dir.z * t);
+        const d = crackZoneDamage(r, cz);
+        if (d < 0.02 || d <= f.getDamage(n) + 0.01) continue;
+        f.raiseDamage(n, d);
+        b = union(b, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
+      }
+  return b;
 }
 
 /**

@@ -196,10 +196,12 @@ describe("STROP ŻELBETOWY", () => {
     for (const x of [9, 10, 11, 12, 13, 14]) shoot(f, "slab", "762_fmj", x, 60); // i sześć trafień w nasadę płyty przy lewej podporze
     return [...detachFloating(f, bounds("slab"), mats), ...detachOverloaded(f, bounds("slab"), mats)].filter((r) => r.kind === "fragment");
   };
-  it("po wysadzeniu jednej podpory i ostrzale nasady płyta zbrojona jest nietknięta jak balkon, a z samego betonu wisi na granicy wytrzymałości", () => {
+  it("po wysadzeniu jednej podpory i ostrzale nasady płyta zbrojona jest nietknięta jak balkon, a z samego betonu wisi na zawiasie przy ok. 30% wytrzymałości", () => {
     const rc = pieces(true), plain = pieces(false);
     expect(rc).toHaveLength(0); // żelbet: obciążenie poniżej 5% wytrzymałości, nawet nie wisi na zawiasie
-    expect(plain.some((r) => r.kind === "fragment" && (!r.neck || r.neck.ratio >= 0.5))).toBe(true); // beton: płyta wisi na zawiasie przy ponad połowie wytrzymałości
+    // Beton bez zbrojenia: wspornik z ciężarem własnym, σ = M/Z wobec 3 MPa ok. 0,3 (pełna wytrzymałość; strefa spękań 6 trafień 7.62
+    // obniża średnio przekrój o kilka procent). Do AF2 analiza zakładała osłabienie 2,3× przy oknie i dawała 0,69.
+    expect(plain.some((r) => r.kind === "fragment" && (!r.neck || r.neck.ratio >= 0.2))).toBe(true);
   });
 });
 

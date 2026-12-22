@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { FragmentSystem } from "../src/render/fragments";
 import { materialIdFromIndex } from "../src/world/field";
-import { damagedStrengthPa, materialMap, sectionStrengthPa, sectionStress } from "../src/core";
-import { COMP_DAMAGE_LOSS, damagedCompStrengthPa, sectionCheck, sectionCompStrengthPa, sectionStresses } from "../src/core/section";
+import { materialMap, sectionStrengthPa, sectionStress } from "../src/core";
+import { FIELD_DAMAGE_COMP_LOSS, fieldCompStrengthPa, fieldStrengthPa, sectionCheck, sectionCompStrengthPa, sectionStresses } from "../src/core/section";
 import { detachOverloaded } from "../src/world/detach";
 import { DensityField } from "../src/world/field";
 import { CELL, buildRangeLab } from "../src/world/scene";
@@ -99,7 +99,7 @@ describe("cienkie pionowe deski (stoisko DESKI PIONOWE)", () => {
       if (r.kind !== "fragment" || !r.neck) throw new Error("oczekiwano deski na zawiasie");
       const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
       const m = mats.get(materialIdFromIndex(r.neck.materialIdx))!, j = m.joint!;
-      sys.addHinged(r.fragment, { neck: r.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: damagedStrengthPa(m, r.neck.grain, r.neck.normal), yieldPa: 1e6, maxBend: 1, held: () => true });
+      sys.addHinged(r.fragment, { neck: r.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: fieldStrengthPa(m, r.neck.grain, r.neck.normal, r.neck.damage), yieldPa: 1e6, maxBend: 1, held: () => true });
       for (let t = 0; t < 1; t += 1 / 60) sys.update(1 / 60);
       const p0 = sys.poses()[0]!;
       sys.kick(1, new THREE.Vector3(p0.pos.x, p0.pos.y + 0.3, p0.pos.z - 0.03), new THREE.Vector3(0, 0, 1), 7.8); // pocisk karabinowy
@@ -125,10 +125,11 @@ describe("stabilność oparcia: ściskanie, mimośród (przewracanie), poślizg"
   const m = materialMap();
   const concrete = m.get("concrete")!;
 
-  it("zgniatanie: słup betonowy zawodzi, gdy N/A przekroczy wytrzymałość na ściskanie osłabionego betonu", () => {
+  it("zgniatanie: słup betonowy zawodzi, gdy N/A przekroczy wytrzymałość betonu na ściskanie (bez uszkodzeń pola: pełne 30 MPa, AF2)", () => {
     const A = 0.01; // 10 × 10 cm
-    const fc = damagedCompStrengthPa(concrete, 0, { x: 0, y: 1, z: 0 });
-    expect(fc).toBeCloseTo(30e6 * (1 - COMP_DAMAGE_LOSS * 0.7), -3); // beton 30 MPa, strefa zniszczenia traci 35%
+    const fc = fieldCompStrengthPa(concrete, 0, { x: 0, y: 1, z: 0 });
+    expect(fc).toBeCloseTo(30e6, -3);
+    expect(fieldCompStrengthPa(concrete, 0, { x: 0, y: 1, z: 0 }, 0.5)).toBeCloseTo(30e6 * (1 - FIELD_DAMAGE_COMP_LOSS * 0.5), -3); // pęknięcia z pola
     for (const k of [0.5, 0.99, 1.01, 2]) {
       const chk = sectionCheck(concrete, 0, { x: 0, y: -1, z: 0 }, A, 0.1, { axial: -k * fc * A, shear: 0, moment: 0 });
       expect(chk.ratio).toBeCloseTo(k, 6);

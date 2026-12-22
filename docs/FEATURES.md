@@ -29,7 +29,9 @@
 ## 3. Nośność i mechanika (jeden wspólny model)
 | Funkcja | Kod | Testy | W grze / narzędzie | Status |
 |---|---|---|---|---|
-| Naprężenia w przekroju (N/A ± M/Z, ścinanie z tarciem), słoje, strefa zniszczenia | `core/section.ts` | `section`, `support` | devtools: inspektor | ✅ |
+| Naprężenia w przekroju (N/A ± M/Z, ścinanie z tarciem), słoje, osłabienie uszkodzeniem z pola (AF2) | `core/section.ts` | `section`, `support` | devtools: inspektor | ✅ |
+| Strefa spękań wokół tunelu pocisku (rozszerzanie wnęki, d = 1 − (r/c)²) | `core/crackzone.ts`, `world/damage.ts` | `crackzone` | każdy strzał w beton, cegłę, drewno | ✅ |
+| Wyboczenie: r_min z momentu bezwładności węzłów, długość członka w obie strony (AF1) | `world/structure.ts` (`minRadius`, `memberLength`) | `levels-l4` (AF1), `buckling` | ŚCISK I WYBOCZENIE, L4 | ✅ |
 | Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |
 | Belka na dwóch podporach (`evalSpan`) | `world/structure.ts` | `spans` | ZGINANIE NA DWÓCH PODPORACH | ✅ |
 | Wyboczenie (Euler/Johnson) | `core/section.ts` | `buckling` | ŚCISK I WYBOCZENIE | ✅ |

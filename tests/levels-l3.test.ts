@@ -32,8 +32,13 @@ describe("L3: pomiar w polu zgodny z teorią (evalSpan)", () => {
 });
 
 describe("L3: pętla po materiałach i wymiarach (AF19)", () => {
-  levelSweep(levelById("l3")!, [{ wCm: 10, hCm: 5 }, { wCm: 5, hCm: 10 }, { wCm: 15, hCm: 15 }], Object.fromEntries([
-    "three/concrete/10x5", "three/concrete/5x10", "three/brick/10x5", "three/brick/5x10", "three/brick/15x15", "three/glass/10x5",
-    "four/concrete/10x5", "four/concrete/5x10", "four/brick/10x5", "four/brick/5x10", "four/glass/10x5",
-  ].map((k) => [k, "AF2: strefa zniszczenia przy oknie analizy osłabia nietknięty materiał (małe masy: okno w środku belki)"])));
+  // AF2: bez założonej strefy zniszczenia przy oknie analizy beton, cegła i szkło zgadzają się z teorią (wcześniej masa niszcząca 2–6× za mała).
+  levelSweep(levelById("l3")!, [{ wCm: 10, hCm: 5 }, { wCm: 5, hCm: 10 }, { wCm: 15, hCm: 15 }], {});
+  it("AF2: beton i drewno 10×5 cm w obu scenach: stosunek i masa niszcząca w ±15%", () => {
+    const L = levelById("l3")!;
+    for (const sc of ["three", "four"]) for (const mat of ["concrete", "wood"]) {
+      const ev = L.evaluate(sc, { ...sceneParams(L, sc), mat, wCm: 10, hCm: 5 });
+      for (const c of ev.checks) expect(Math.abs(c.measured - c.theory), `${sc}/${mat} ${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBeLessThanOrEqual(Math.max(0.15 * Math.abs(c.theory), c.absTol ?? 0));
+    }
+  });
 });

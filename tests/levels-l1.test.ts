@@ -39,7 +39,6 @@ describe("L1 wspornik: pomiar w polu zgodny z teorią (ta sama analiza przekroj�
 describe("L1: pętla po materiałach i wymiarach (AF19)", () => {
   levelSweep(levelById("l1")!, [{ wCm: 5, hCm: 5 }, { wCm: 10, hCm: 10 }, { wCm: 15, hCm: 20 }], {
     "embedded/wood/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
-    "embedded/glass/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/pvc/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
     "embedded/brick/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",

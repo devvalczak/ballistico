@@ -246,3 +246,17 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L4 (2 × 6 × 3) | teoria = pomiar | 30 z 36; 6 znanych: smukłe drewno, PVC, wełna, PVC 15×10 (AF1) | OK z listą znanych |
 | L11 (4 materiały, nachylenie 1 ± 0,2) | 1 | cegła 1,19, drewno 0,95; beton 1,49, grunt 0,65 (AF17) | OK z listą znanych |
 | Panel poziomu w grze (L1) | krzywa i linia teorii nominalnej | linia „teoria nominalna (wymiar z formularza)” w opisie, 2 wykresy; e2e „L1 wspornik” OK | OK (wygląd linii przerywanej do oceny przez użytkownika) |
+
+## AF1 (wyboczenie) i AF2 (uszkodzenie tylko z pola), 2026-12-22
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| L4 macierz (36) i AF1 (stal, drewno, PVC × 5/10/15 cm × 1/2,2 m) | Euler/Johnson ±15% | wszystkie w tolerancji; drewno 10×10, 2,2 m: σ_kr 16,99 MPa (teoria 17,0), stosunek 0,077 = teoria | OK (wcześniej 6 rozjazdów, stal 5×5 6×) |
+| Stoisko ŚCISK I WYBOCZENIE | drewno 0,5 m trzyma, PVC 2,2 m wybacza się | drewno 0,06 (Johnson 31,5 MPa), PVC σ_kr 1,27 MPa (Euler 1,28), 1,57 | OK |
+| L3 macierz (36) | teoria = pomiar, beton/drewno ≤ 15% | wszystkie w tolerancji | OK (wcześniej 11 rozjazdów, beton 2,25×) |
+| Strefa spękań 5.56 w betonie (vitest) | d = 1 − (r/c)², c = a·√(p/f_t) | zgodne ±0,05; drewno ma < 50% sumy uszkodzeń betonu | OK |
+| Wspornik betonowy po 3 trafieniach przy utwierdzeniu | stosunek rośnie | ≥ 1,2× | OK |
+| Koszt analizy stoisk (mediana, ms) | bez pogorszenia | kolumny 3,5→3,5, belki 31→32, wsporniki 20→21, pręty 87→78, plastyczność 44→47 | OK (w szumie) |
+| Koszt strzału (`tools/bench.ts`, wygryzanie) | bez pogorszenia | beton 3,7→3,7 ms, mur 2,2→2,8 ms; te same chunki | OK |
+| e2e pełny przebieg w grze | wszystkie | 28/31; trzy porażki (szyba pancerna w trójkącie, drewno w ogniu, L6) przechodzą każda osobno na świeżej scenie | zależność od kolejności scenariuszy (TASKS: izolacja e2e) |
+| Stoisko DACH (dach na jednej ścianie) | pęka | 0,68: trzyma | znany rozjazd: deski jako lity materiał (TASKS, `it.fails`) |

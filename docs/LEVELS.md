@@ -28,7 +28,7 @@ Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel
 6. Bez progów i wyjątków w kodzie fizyki; braki modelu zapisz w TASKS.md.
 
 ## Wnioski z implementacji (2026-12-22)
-- **Okno nasiania i strefa zniszczenia:** analiza traktuje materiał do 6 bloków (30 cm) od okna nasiania jako uszkodzony (osłabiony). Poziomy ustawiają okno na obciążeniu (klocku) i mierzą przekroje dalej niż 30 cm albo styki; minimalne wymiary (wysokość słupa ≥ 0,4 m, pręt ≥ 0,5 m) wynikają z tego.
+- **Okno nasiania i strefa zniszczenia:** do AF2 (2026-12-22) analiza traktowała materiał do 30 cm od okna nasiania jako osłabiony; teraz osłabia tylko pole uszkodzeń (pociski zapisują strefę spękań wokół tunelu), więc okno może leżeć w dowolnym miejscu. Minimalne wymiary formularzy (słup ≥ 0,4 m, pręt ≥ 0,5 m) i filtry przekrojów w L2 zostały z tamtego okresu.
 - **Rozdzielczość:** przekroje liczą się w blokach 5 cm; styk węższy niż 10 cm ma zawyżone pole, a okrągły przekrój zaniżone naprężenie (Z = A·h/6). Poziomy oznaczają takie porównania jako „znany brak” (⚠), test ich nie wymaga.
 - **Rury:** pierścień z komórek (ścianka ≥ 25 mm), cieńsze ścianki są zaokrąglane w górę z ostrzeżeniem; przekroju zastępczego o tej samej sztywności nie zrobiono (wspólny model bez wyjątków).
 - **Mocowanie przykręcone:** styk na styk nie jest oceniany jako łącznik (przekrój analizy leży w pierwszej warstwie elementu): znany brak, TASKS.md.

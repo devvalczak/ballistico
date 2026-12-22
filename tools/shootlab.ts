@@ -1,6 +1,7 @@
 // Strzelanie w ściany poligonu pełnym torem jak w grze (bez renderu): szukamy wyjątków, zawieszeń i NaN.
 import * as THREE from "three";
-import { createBullet, createRng, damagedStrengthPa, getAmmo, materialMap, simulateShot, v3 } from "../src/core";
+import { createBullet, createRng, getAmmo, materialMap, simulateShot, v3 } from "../src/core";
+import { fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { applyImpact } from "../src/world/damage";
 import { CompositeWorld } from "../src/world/composite";
@@ -31,7 +32,7 @@ function run(ammoId: string, seed: number, shots: number) {
         const mat = mats.get(materialIdFromIndex(r.neck.materialIdx));
         const j = mat?.joint ?? { mode: "brittle" as const, omega: 50 };
         const pv = r.neck.center;
-        sys.addHinged(fr, { neck: r.neck, mode: j.mode, omega: j.omega, holdPa: damagedStrengthPa(mat!, r.neck.grain, r.neck.normal), yieldPa: ((j as any).yieldMPa ?? 0.3 * (mat?.holdMPa ?? 0.3)) * 1e6, maxBend: (j as any).maxBendRad ?? 0.6, held: () => { let n = 0; for (let k = -3; k <= 3; k++) for (let b = -3; b <= 3; b++) for (let i = -3; i <= 3; i++) if (field.sample(pv.x + i * CELL, pv.y + b * CELL, pv.z + k * CELL) >= ISO) n++; return n >= 3; } });
+        sys.addHinged(fr, { neck: r.neck, mode: j.mode, omega: j.omega, holdPa: fieldStrengthPa(mat!, r.neck.grain, r.neck.normal, r.neck.damage), yieldPa: ((j as any).yieldMPa ?? 0.3 * (mat?.holdMPa ?? 0.3)) * 1e6, maxBend: (j as any).maxBendRad ?? 0.6, held: () => { let n = 0; for (let k = -3; k <= 3; k++) for (let b = -3; b <= 3; b++) for (let i = -3; i <= 3; i++) if (field.sample(pv.x + i * CELL, pv.y + b * CELL, pv.z + k * CELL) >= ISO) n++; return n >= 3; } });
       } else sys.add(fr, new THREE.Vector3(0, 0, 1));
     }
   };

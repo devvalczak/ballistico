@@ -17,7 +17,7 @@ import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./wor
 import { airBlastPlates } from "./world/airblast";
 import { AirPanelJob } from "./world/airload";
 import { CompositeWorld } from "./world/composite";
-import { DEFAULT_ULTIMATE_RATIO, damagedCompStrengthPa, damagedStrengthPa } from "./core/section";
+import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
 import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, warmDetach } from "./world/detach";
 import { ISO, materialIdFromIndex, materialIndex } from "./world/field";
 import { colorOf } from "./world/palette";
@@ -1379,8 +1379,8 @@ function hingeFragment(frag: Parameters<typeof fragments.add>[0], neck: NonNulla
     omega: joint.omega,
     damping: (joint as { damping?: number }).damping,
     youngPa: (joint as { youngGPa?: number }).youngGPa ? ((joint as { youngGPa?: number }).youngGPa as number) * 1e9 : undefined,
-    holdPa: damagedStrengthPa(mat, neck.grain, neck.normal),
-    compPa: damagedCompStrengthPa(mat, neck.grain, neck.normal),
+    holdPa: fieldStrengthPa(mat, neck.grain, neck.normal, neck.damage),
+    compPa: fieldCompStrengthPa(mat, neck.grain, neck.normal, neck.damage),
     friction: mat?.friction,
     yieldPa: (joint.yieldMPa ?? holdMPa * 0.3) * 1e6,
     ultimatePa: ((joint as { ultimateMPa?: number }).ultimateMPa ?? (joint.yieldMPa ?? holdMPa * 0.3) * DEFAULT_ULTIMATE_RATIO) * 1e6,

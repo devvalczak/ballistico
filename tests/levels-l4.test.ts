@@ -36,7 +36,17 @@ describe("L4: pomiar w polu zgodny z teorią", () => {
 });
 
 describe("L4: pętla po materiałach i wymiarach (AF19)", () => {
-  levelSweep(levelById("l4")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], Object.fromEntries([
-    "short/pvc/15x10", "slender/wood/10x10", "slender/wood/15x10", "slender/pvc/10x10", "slender/pvc/15x10", "slender/insulation/15x10",
-  ].map((k) => [k, "AF1: wyboczenie z r_min = area/max(bbox) i memberLength z frontu (słup niewyrównany do bloków 5 cm lub smukły)"])));
+  levelSweep(levelById("l4")!, [{ wCm: 10, dCm: 10 }, { wCm: 15, dCm: 10 }, { wCm: 20, dCm: 20 }], {});
+});
+
+describe("AF1: wyboczenie z momentu bezwładności komórek i długości członka", () => {
+  const L = levelById("l4")!;
+  // Audyt §1.3: przed poprawką pole dawało stal 5×5 cm 6×, drewno 3,5×, PVC 10×10 2,9× teorii (r z obwiedni bloków, długość z obwiedni z klockiem).
+  for (const mat of ["steel", "wood", "pvc"]) for (const w of [5, 10, 15]) for (const height of [1.0, 2.2]) {
+    it(`${mat} ${w}×${w} cm, H = ${height} m: stosunek w polu = Euler/Johnson ±15%`, () => {
+      const ev = L.evaluate("slender", { ...sceneParams(L, "slender"), mat, wCm: w, dCm: w, height, mass: 1000 });
+      const c = ev.checks[0]!;
+      expect(Math.abs(c.measured - c.theory), `teoria ${c.theory}, pomiar ${c.measured}`).toBeLessThanOrEqual(Math.max(0.15 * c.theory, 0.01));
+    });
+  }
 });

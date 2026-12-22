@@ -3,7 +3,7 @@ import { AXIAL_MASS_FACTOR, BEND_MASS_FACTOR, axialStiffness, cantileverBendStif
 import { extreme } from "../core/extremes";
 import { connectionSpec } from "../core/connection";
 import { fireStrengthFactor } from "../core/fire";
-import { FIELD_DAMAGE_TENSION_LOSS, bucklingStressPa, compositeTensionPa, damagedCompStrengthPa, sectionCheck, sectionCompStrengthPa } from "../core/section";
+import { FIELD_DAMAGE_TENSION_LOSS, bucklingStressPa, compositeTensionPa, sectionCheck, sectionCompStrengthPa } from "../core/section";
 import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./field";
 import type { Neck } from "./detach";
 
@@ -36,11 +36,6 @@ const MEMBER_END_AREA_RATIO = 2;
 const SPAN_BUDGET = 400_000;
 const SPAN_MAX_PIECE = 40_000;
 const MAX_PATCHES = 8;
-/**
- * Strefa zniszczenia wokół okna analizy (bloki 5 cm): tylko tam materiał ma mikropęknięcia po trafieniu (`damagedStrengthPa`, `DAMAGE_LOSS`).
- * Przekroje dalej, w nietkniętym materiale (słup, belka, wspornik z dala od trafienia), mają pełną wytrzymałość materiału.
- */
-const DAMAGE_ZONE_BLOCKS = 6;
 const G = 9.81;
 /**
  * Kołysanie wspornika: wolno stojący kawałek zakotwiczony na korzeniu rozkołysze się, jeśli uderzenie o pędzie `impulse`
@@ -370,35 +365,79 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     for (let k = 0; k < 3; k++) { clo[k]![a] = Math.min(clo[k]![a]!, clo[k]![b2]!); chi[k]![a] = Math.max(chi[k]![a]!, chi[k]![b2]!); }
   };
   /**
-   * Długość członka ściskanego (m): od przekroju wzdłuż osi normalnej, dopóki liczba bloków w warstwie kawałka nie przekroczy
-   * `MEMBER_END_AREA_RATIO`× liczby bloków przekroju. Dalej jest nasadka, płyta albo węzeł (to obciążenie, nie wyboczający się pręt).
-   * Tylko dla normalnych zbliżonych do osi siatki; dla ukośnych zwraca null (wołający używa długości z obwiedni).
+   * Długość członka ściskanego (m), AF1: od przekroju warstwami bloków wzdłuż osi normalnej w obie strony (w głąb kawałka i w głąb reszty), dopóki
+   * warstwa ma materiał i liczba węzłów w niej nie przekracza `MEMBER_END_AREA_RATIO`× węzłów przekroju. Dalej jest nasadka, płyta, węzeł
+   * albo podpora: końce członka (przegubowe, K = 1). Warstwę zbieramy od bloków poprzedniej warstwy przez sąsiada wzdłuż osi i dalej bocznie
+   * w tej samej warstwie (żeby nasadkę szerszą od pręta było widać). Tylko dla normalnych zbliżonych do osi siatki; dla ukośnych null.
    */
-  const memberLength = (seed: number, d: number, nrm: number[], secPos: number[], nSec: number): number | null => {
+  // Znaczniki przejść warstw (numer przejścia zamiast zbioru): jedna tablica na skan.
+  const walkMark = new Int32Array(n);
+  let walkGen = 0;
+  const memberLength = (st: Stat, nrm: number[]): number | null => {
     let ax = 0;
     for (let a = 1; a < 3; a++) if (Math.abs(nrm[a]!) > Math.abs(nrm[ax]!)) ax = a;
     if (Math.abs(nrm[ax]!) < 0.9) return null;
-    const sg = nrm[ax]! >= 0 ? 1 : -1;
-    const layers = new Map<number, number>();
-    const seenB = new Set<number>([seed]);
-    const stack = [seed];
-    while (stack.length > 0) {
-      const L = stack.pop()!;
-      const t = Math.round((secPos[ax]! - bc[ax]![L]!) * sg);
-      layers.set(t, (layers.get(t) ?? 0) + 1);
-      for (let e = 0; e < 6; e++) {
-        const M = nbr[L * 6 + e]!;
-        if (M >= 0 && dist[M]! > d && !seenB.has(M)) { seenB.add(M); stack.push(M); }
+    const limit = MEMBER_END_AREA_RATIO * st.cnt;
+    const walk = (e: number): number => {
+      let frontier = st.blocks;
+      const g = ++walkGen;
+      for (const L of st.blocks) walkMark[L] = g;
+      let len = 0;
+      while (len < 2000) {
+        const next: number[] = [];
+        let cells = 0;
+        for (const L of frontier) {
+          const M = nbr[L * 6 + e]!;
+          if (M >= 0 && walkMark[M] !== g) { walkMark[M] = g; next.push(M); cells += cnt[M]!; }
+        }
+        // Boczne poszerzenie warstwy (nasadka, płyta): do przekroczenia limitu.
+        for (let x = 0; x < next.length && cells <= limit; x++) {
+          const L = next[x]!;
+          for (let e2 = 0; e2 < 6 && cells <= limit; e2++) {
+            if (e2 >> 1 === ax) continue;
+            const M = nbr[L * 6 + e2]!;
+            if (M >= 0 && walkMark[M] !== g) { walkMark[M] = g; next.push(M); cells += cnt[M]!; }
+          }
+        }
+        if (next.length === 0 || cells > limit) break;
+        len++;
+        frontier = next;
       }
-      if (seenB.size > 40000) return null;
+      return len;
+    };
+    return (walk(ax * 2) + walk(ax * 2 + 1) + 1) * BS * c;
+  };
+  /**
+   * Najmniejszy promień bezwładności przekroju (m), AF1: r_min = √(λ_min(I)/A) z rozkładu węzłów przekroju w płaszczyźnie prostopadłej do normalnej
+   * (węzły częściowe ważone ułamkiem wypełnienia), plus własny moment komórki c²/12. Nie z obwiedni bloków: słup 5×5 cm na granicy bloków zajmuje
+   * 2×2 bloki, a obwiednia dawała r o połowę za małe (σ_E 4× za małe).
+   */
+  const minRadius = (st: Stat, nrm: number[]): number => {
+    const a = Math.abs(nrm[0]!) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = [nrm[1]! * a[2]! - nrm[2]! * a[1]!, nrm[2]! * a[0]! - nrm[0]! * a[2]!, nrm[0]! * a[1]! - nrm[1]! * a[0]!];
+    const un = Math.hypot(u[0]!, u[1]!, u[2]!) || 1;
+    u[0] = u[0]! / un; u[1] = u[1]! / un; u[2] = u[2]! / un;
+    const v = [nrm[1]! * u[2]! - nrm[2]! * u[1]!, nrm[2]! * u[0]! - nrm[0]! * u[2]!, nrm[0]! * u[1]! - nrm[1]! * u[0]!];
+    let sw = 0, su = 0, sv = 0, suu = 0, svv = 0, suv = 0;
+    for (const bl of st.blocks) {
+      const bi = bc[0]![bl]!, bj = bc[1]![bl]!, bk = bc[2]![bl]!;
+      for (let dk = 0; dk < BS; dk++)
+        for (let dj = 0; dj < BS; dj++)
+          for (let di = 0; di < BS; di++) {
+            const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
+            if (i >= nx || j >= ny || k >= nz) continue;
+            const q = k * nx * ny + j * nx + i, dv = dens[q]!;
+            if (dv < ISO) continue;
+            const w = dv >= 1 ? 1 : f.nodeFill(i, j, k);
+            const pu = (i * u[0]! + j * u[1]! + k * u[2]!) * c, pv = (i * v[0]! + j * v[1]! + k * v[2]!) * c;
+            sw += w; su += w * pu; sv += w * pv; suu += w * pu * pu; svv += w * pv * pv; suv += w * pu * pv;
+          }
     }
-    let len = 0;
-    for (let t = 1; ; t++) {
-      const k = layers.get(t) ?? layers.get(t + 1) ?? 0; // pierwsza warstwa może leżeć o pół bloku dalej (środek przekroju)
-      if (k === 0 || k > MEMBER_END_AREA_RATIO * nSec) break;
-      len++;
-    }
-    return (Math.max(len, 1) + 1) * BS * c; // + warstwa przekroju (i korzeń pod nim): pręt zaczyna się od podpory
+    if (sw <= 0) return BS * c * 0.14;
+    const mu = su / sw, mv = sv / sw;
+    const cuu = suu / sw - mu * mu, cvv = svv / sw - mv * mv, cuv = suv / sw - mu * mv;
+    const lmin = (cuu + cvv) / 2 - Math.sqrt(((cuu - cvv) / 2) ** 2 + cuv * cuv);
+    return Math.sqrt(Math.max(0, lmin) + (c * c) / 12);
   };
   /** Para materiałów → nośność styku (Pa), z pamięcią podręczną: styk liczony na poziomie komórek. */
   const jointPaCache = new Map<number, number>();
@@ -518,9 +557,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
   };
   /** Sprawdzenie przekroju: siły (reakcja `fr` reszty na kawałek, moment `mv` wokół środka przekroju) → naprężenia, wytrzymałość, iloraz. Wspólne dla frontów i przekrojów rozpiętości. */
   const cutCheck = (st: Stat, nrm: number[], fr: number[], mv: number[], area: number, r: number, d: number) => {
-    // Nietknięty materiał (przekrój poza strefą zniszczenia wokół okna analizy): pełna wytrzymałość, bez założonej utraty od pęknięć.
-    const cb = [st.sx / st.cnt / BS, st.sy / st.cnt / BS, st.sz / st.cnt / BS];
-    const intact = cb[0]! < bi0 - DAMAGE_ZONE_BLOCKS || cb[0]! > bi1 + 1 + DAMAGE_ZONE_BLOCKS || cb[1]! < bj0 - DAMAGE_ZONE_BLOCKS || cb[1]! > bj1 + 1 + DAMAGE_ZONE_BLOCKS || cb[2]! < bk0 - DAMAGE_ZONE_BLOCKS || cb[2]! > bk1 + 1 + DAMAGE_ZONE_BLOCKS;
+    // Wytrzymałość: materiał nietknięty, osłabiony tylko uszkodzeniem z pola (`st.dmg`: wybuch, spękania wokół tunelu pocisku), AF2.
     const axial = fr[0]! * nrm[0]! + fr[1]! * nrm[1]! + fr[2]! * nrm[2]!; // rozciąga, gdy reakcja ma składową wzdłuż n (ku reszcie)
     const shear = Math.hypot(fr[0]! - axial * nrm[0]!, fr[1]! - axial * nrm[1]!, fr[2]! - axial * nrm[2]!);
     const mn = mv[0]! * nrm[0]! + mv[1]! * nrm[1]! + mv[2]! * nrm[2]!;
@@ -547,12 +584,12 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     const m = materials.get(materialIdFromIndex(dominant || 1));
     // Rozciąganie/zginanie, zgniatanie i poślizg: jedno sprawdzenie przekroju (core/section.ts).
     let fcSum = 0;
-    for (const [mi, w] of st.mats) fcSum += w * (intact ? sectionCompStrengthPa : damagedCompStrengthPa)(materials.get(materialIdFromIndex(mi || 1)), grain, normal);
+    for (const [mi, w] of st.mats) fcSum += w * sectionCompStrengthPa(materials.get(materialIdFromIndex(mi || 1)), grain, normal);
     const parts = [...st.mats].map(([mi, w]) => ({ m: materials.get(materialIdFromIndex(mi || 1)), weight: w }));
     // Temperatura: średni ubytek wytrzymałości w przekroju (stal 600 °C traci 53%, beton 500 °C 40%) obniża rozciąganie, ściskanie i wyboczenie.
     const keep = 1 - Math.min(1, st.hot / st.cnt);
     fcSum *= keep;
-    let tens = compositeTensionPa(parts, grain, normal, st.dmg / st.cnt, intact) * keep;
+    let tens = compositeTensionPa(parts, grain, normal, st.dmg / st.cnt) * keep;
     // Styk dwóch różnych materiałów (dach na murze, mur na płycie, tynk na cegle) trzyma się łącznikami, nie wytrzymałością materiału: `data/connections.json`.
     // Tylko lica poprzeczne do przekroju (kierunek drogi obciążenia): lica boczne nie przenoszą siły osiowej. Kolumny z ciągłym materiałem niosą siłę kawałka
     // tylko wtedy, gdy to materiał samego kawałka (pręt w ścianie); ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą jego obciążenia.
@@ -585,21 +622,19 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     if (axial < 0) {
       let Lax = 0;
       for (let a = 0; a < 3; a++) Lax += Math.abs(nrm[a]!) * (chi[a]![r]! - clo[a]![r]! + 1) * BS * c;
-      const thinDim = Math.min(depth, wid, area / Math.max(depth, wid, 1e-9));
       let Eb = 0;
       for (const [mi, w] of st.mats) if (w >= 0.1 * st.cnt) Eb = Math.max(Eb, (materials.get(materialIdFromIndex(mi || 1))?.joint?.youngGPa ?? 10) * 1e9);
       if (Eb === 0) Eb = (m?.joint?.youngGPa ?? 10) * 1e9;
       Eb *= keep; // moduł sprężystości też spada z temperaturą (stal 600 °C: 31%; przybliżenie tym samym współczynnikiem co wytrzymałość)
       const fc0 = fcSum / st.cnt;
-      const rmin = thinDim / Math.sqrt(12);
-      const crit0 = bucklingStressPa(Eb, fc0, Lax / Math.max(rmin, BS * c * 0.14));
-      // Obwiednia kawałka daje górne oszacowanie długości (nasadka, płyta na słupie). Dokładną długość członka liczymy tylko wtedy, gdy ściskanie jest istotne wobec σ_cr.
-      let Lm = Lax;
-      if (-axial / area > 0.3 * crit0) Lm = memberLength(st.seed, d, nrm, [(st.sx / st.cnt) / BS, (st.sy / st.cnt) / BS, (st.sz / st.cnt) / BS], st.nb) ?? Lax;
+      const rmin = minRadius(st, nrm);
+      // Długość członka zawsze przy ściskaniu (AF1; wcześniej tylko powyżej 0,3·σ_kr z długości obwiedni, więc wynik zależał od materiału).
+      // Obwiednia kawałka (z nasadką, klockiem) to tylko zapas dla przekroju ukośnego.
+      const Lm = memberLength(st, nrm) ?? Lax;
       buckle = bucklingStressPa(Eb, fc0, Lm / Math.max(rmin, BS * c * 0.14));
     }
     const chk = sectionCheck(m, grain, normal, area, depth, { axial, shear, moment }, fcSum / st.cnt, st.dmg / st.cnt, tens, buckle);
-    return { axial, shear, moment, depth, wid, dominant, grain, normal, m, chk, mb };
+    return { axial, shear, moment, depth, wid, dominant, grain, normal, m, chk, mb, damage: st.dmg / st.cnt };
   };
   // Rozpiętość: kawałek oparty w kilku oddzielnych miejscach przekroju (belka na dwóch podporach, nadproże, dach na dwóch murach) ma maksymalny
   // moment wewnątrz siebie, nie w przekroju przy podporze. Dzielimy kawałek na obszary najbliższe poszczególnym podporom (fala od płatów przekroju
@@ -795,7 +830,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         seed: r, d, ratio: cc.chk.ratio, mass: mTot,
         neck: {
           area, width: Math.max(cc.depth, cc.wid), thickness: Math.min(Math.min(cc.depth, cc.wid), area / Math.max(cc.depth, cc.wid)),
-          center: { x: cen[0]!, y: cen[1]!, z: cen[2]! }, normal: cc.normal, materialIdx: cc.dominant, grain: cc.grain, ratio: cc.chk.ratio,
+          center: { x: cen[0]!, y: cen[1]!, z: cen[2]! }, normal: cc.normal, materialIdx: cc.dominant, grain: cc.grain, ratio: cc.chk.ratio, damage: cc.damage,
           load: { com: { x: (rx[a]! / rm[a]!) * c, y: (ry[a]! / rm[a]!) * c, z: (rz[a]! / rm[a]!) * c }, mass: rm[a]!, axial: cc.axial, shear: cc.shear, moment: cc.moment, sigma: cc.chk.sigma, strength: cc.chk.strength, mode: cc.chk.mode, ke: 0, axis: undefined },
         } as Neck,
       });
@@ -877,7 +912,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         }
       }
       const mv = [-(rv[1]! * fr[2]! - rv[2]! * fr[1]!), -(rv[2]! * fr[0]! - rv[0]! * fr[2]!), -(rv[0]! * fr[1]! - rv[1]! * fr[0]!)]; // r × (−F)
-      const { axial, shear, moment, depth, wid, dominant, grain, normal, m, chk, mb } = cutCheck(st, nrm, fr, mv, area, r, d);
+      const { axial, shear, moment, depth, wid, dominant, grain, normal, m, chk, mb, damage } = cutCheck(st, nrm, fr, mv, area, r, d);
       const sigma = chk.sigma;
       const ratio = chk.ratio;
       extreme("nośność: naprężenie / wytrzymałość przekroju", ratio, 0, 1e7, () => ({ mass: +mass.toFixed(1), area, depth, sigma, axial, shear, moment, d }));
@@ -899,7 +934,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         seed: r, d, ratio, mass,
         neck: {
           area, width: Math.max(depth, wid), thickness: Math.min(Math.min(depth, wid), area / Math.max(depth, wid)),
-          center: { x: cen[0]!, y: cen[1]!, z: cen[2]! }, normal, materialIdx: dominant, grain, ratio,
+          center: { x: cen[0]!, y: cen[1]!, z: cen[2]! }, normal, materialIdx: dominant, grain, ratio, damage,
           load: { com: { x: com[0]!, y: com[1]!, z: com[2]! }, mass, axial, shear, moment, sigma, strength: chk.strength, mode: chk.mode, ke: impactKe, axis: impactAxis ? { x: impactAxis[0], y: impactAxis[1], z: impactAxis[2] } : undefined },
         },
       });

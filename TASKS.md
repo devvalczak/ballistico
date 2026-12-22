@@ -43,12 +43,14 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdziały w nawiasach).
 
 **Nośność i przekroje**
-- [ ] AF1. **Wyboczenie: błąd r_min i długości członka (§1.3).** Słup niewyrównany do bloków 5 cm dostaje `thinDim = area/max(bbox)`, czyli połowę grubości: σ_kr jest 4× za małe (stal 5×5 cm, 1 m: 36 zamiast 212 MPa; drewno 3,5×, PVC 10×10 cm 2,9×). `memberLength` zwraca 0,1–0,2 m albo nie jest wołane (próg `-axial/area > 0,3·crit0`). Poprawka w `structure.ts: cutCheck`:
+- [x] AF1. **Wyboczenie: błąd r_min i długości członka (§1.3).** Słup niewyrównany do bloków 5 cm dostaje `thinDim = area/max(bbox)`, czyli połowę grubości: σ_kr jest 4× za małe (stal 5×5 cm, 1 m: 36 zamiast 212 MPa; drewno 3,5×, PVC 10×10 cm 2,9×). `memberLength` zwraca 0,1–0,2 m albo nie jest wołane (próg `-axial/area > 0,3·crit0`). Poprawka w `structure.ts: cutCheck`:
   - r_min z momentu bezwładności komórek przekroju;
   - `memberLength` liczona na komórkach i zawsze przy ściskaniu.
 
   Test: słup przesunięty o 1 komórkę ma to samo σ_kr co wyrównany; L4 dla stali, drewna i PVC w 5, 10 i 15 cm.
-- [ ] AF2. **Strefa zniszczenia bez uszkodzenia (§1.2).** `DAMAGE_ZONE_BLOCKS` = 6 i strata 0,8·kruchość osłabiają nietknięty materiał przy oknie analizy: beton w L3 2,25×, drewno 1,3–1,67×. Zastąpić rzeczywistym polem `damage` (pocisk zapisuje uszkodzenie wokół tunelu jak wybuch) i przekrojem netto. Test: L3 dla betonu i drewna w tolerancji ≤ 15%. Zamyka też pkt 4 listy rozjazdów poziomów i stałą `DAMAGE_ZONE_BLOCKS` z „Niezweryfikowanych stałych”.
+  Zrobione 2026-12-22: `minRadius` (I_min/A z węzłów) i `memberLength` w obie strony od przekroju, zawsze przy ściskaniu. Przyczyna główna: długość z obwiedni obejmowała klocek na słupie (3,15 m zamiast 2,2 m), a `memberLength` nie była wołana. L4: wszystkie 36 kombinacji macierzy i 18 przypadków stal/drewno/PVC × 5/10/15 cm × 1/2,2 m w ±15%. Stoisko ŚCISK: drewno 0,5 m 0,06 (Johnson 31,5 MPa), PVC 2,2 m σ_kr 1,27 MPa (Euler 1,28). Koszt analizy bez zmian (znaczniki zamiast zbiorów).
+- [x] AF2. **Strefa zniszczenia bez uszkodzenia (§1.2).** `DAMAGE_ZONE_BLOCKS` = 6 i strata 0,8·kruchość osłabiają nietknięty materiał przy oknie analizy: beton w L3 2,25×, drewno 1,3–1,67×. Zastąpić rzeczywistym polem `damage` (pocisk zapisuje uszkodzenie wokół tunelu jak wybuch) i przekrojem netto. Test: L3 dla betonu i drewna w tolerancji ≤ 15%. Zamyka też pkt 4 listy rozjazdów poziomów i stałą `DAMAGE_ZONE_BLOCKS` z „Niezweryfikowanych stałych”.
+  Zrobione 2026-12-22: `fieldStrengthPa`/`fieldCompStrengthPa` zamiast `damagedStrengthPa`; pocisk zapisuje strefę spękań wokół tunelu (`core/crackzone.ts`: c = a·√(p/f_t), d = 1 − (r/c)²). L3: wszystkie 36 kombinacji w tolerancji, beton i drewno ≤ 15%. Skutki uboczne opisane w testach: zawias drewniany w `detach.test.ts` wymaga dłuższego kawałka (szyjka 2,5 cm pod kostką 20 cm ma 3% nośności), płyta betonowa STROP ŻELBETOWY wisi przy 0,3 zamiast 0,69, a dach z desek na jednej ścianie (stoisko DACH) już nie pęka: nowy punkt „Dach z desek jako lity materiał”.
 - [x] AF3. **`evenCells`: 7,5 cm → 5 cm (§1.1).** Błąd zmiennoprzecinkowy (0,075/0,025 = 2,9999…) zaokrągla w dół; dodać epsilon w `world/levels/kit.ts`.
   Zrobione 2026-12-22 (`tests/levels-kit.test.ts`).
 - [ ] AF4. **Elementy cieńsze niż komórka: pręty, deski, kantówki 1–25 mm (§1.1, §7.4).** Dziś każdy przekrój < 5 cm to blok 5×5 cm (pręt stalowy 1×1 cm jako wspornik 144× za mocny, 2×2 cm 17×). Reprezentacja jak blacha (`fillSheet`/`nodeFill`) w dwóch osiach (pręt = węzeł z ułamkiem t₁·t₂/c²), A, I i Z z ułamków; formularze L1–L4 od 1 mm. Zawiera dawne „Rozdzielczość analizy poniżej 5 cm” i „elementy < 10×5 cm to nitka (`STRONG_SOLID_COUNT`)”.
@@ -144,7 +146,7 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 - [ ] Rury i pręty okrągłe: Z z rzeczywistego momentu bezwładności (dziś Z = A·h/6, naprężenie zaniżone o ok. 25%). Dwie próby wycofane, bo fronty odległości (metryka Manhattan) tną smukłe elementy ukośnie. Potrzebne: front przekroju wzdłuż osi elementu i moduł liczony osobno dla spójnych składowych przekroju; czynnik kształtu: rura ≈ 1,5, pręt ≈ 0,75 względem A·h/6.
 - [ ] Zerwanie przegubu stali przy f_u dopiero po wyczerpaniu rotacji (dziś `maxBendRad`), pęknięcie szyjki (patrz też AF12).
 - [ ] Dowolne powierzchnie cięcia zamiast jednego frontu odległości.
-- [ ] Niezweryfikowane stałe: `K = 1` (wyboczenie), `MEMBER_END_AREA_RATIO = 2` (patrz AF1), `DAMAGE_ZONE_BLOCKS = 6` (patrz AF2).
+- [ ] Niezweryfikowane stałe: `K = 1` (wyboczenie), `MEMBER_END_AREA_RATIO = 2` (koniec członka; L4 zgodne z teorią dla klocka 40 cm na słupie 5–15 cm). `DAMAGE_ZONE_BLOCKS` usunięta w AF2.
 - [ ] `beams.ts` (deska na podporach) kontra wspólny model: belka deski liczona osobno; obciążenie od kostki leżącej na kostce, belki spoza sceny, obciążenie rozłożone.
 - [ ] Kalibracja zawiasów (omega, holdMPa, yieldMPa) na wrażenie z gry; zawias ciągliwy bez testu wizualnego.
 - [ ] Łańcuch: przenoszenie obciążenia i obracające się ogniwa (dziś ciężar niesie lina).
@@ -164,6 +166,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 Pozostałe punkty listy K są w AF2, AF4, AF17 i AF19 albo zostały naprawione.
 - [ ] `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3 używa dwóch klocków z odstępem ≥ 6 komórek).
 - [ ] Normalna przekroju przy ścianie odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1). Ten sam front przy licu: dla elementu 15×20 cm z betonu i cegły normalna odchylona o 37°, pomiar 0,65× teorii; dla elementu 5×5 cm (drewno, szkło, PVC) front obejmuje beton kieszeni ściany, pomiar 1,3–3,8× teorii (`tests/levels-l1.test.ts`, lista znanych).
+- [ ] **Izolacja scenariuszy e2e:** pełny `window.__e2e.run()` po 2026-12-22 daje 28/31; „szyba pancerna: trzy trafienia”, „drewno w ogniu” i „L6 upuszczanie” przechodzą osobno na świeżej scenie, a w przebiegu zależą od stanu po poprzednich (przestrzeliny w tej samej tafli, ciała, kolejki). Każdy scenariusz powinien zaczynać od resetu swojej sceny.
+- [ ] **Dach z desek jako lity materiał** (stoisko DACH, `tests/roof.test.ts` `it.fails`): deski 5 cm wysunięte 4 m w poprzek włókien w rzeczywistości nie mają ciągłości (osobne deski) i dach odpada; w polu to lity materiał z rozciąganiem w poprzek włókien 2,5 MPa (stosunek 0,68). Potrzebna reprezentacja styku deska–deska (np. `connections.json` między pasami desek albo słoje „deskowanie”). Do AF2 test przechodził dzięki założonemu osłabieniu.
 - [ ] L1: przemiatanie mas klockiem z materiału elementu: dla PVC 1,3–4 t to wieża wysoka na metry (pomiar nie dotyczy już wspornika). Klocek stalowy jak w L3/L4 (sprawdzić styk klocek–element przy masie wiszącej z L5).
 - [ ] Zwęglenie drewna ma rozdzielczość 2,5 cm ≈ 38 min (L13).
 - [ ] Ścinanie pionowego styku: brak analizy (L7 „ścinanie”).

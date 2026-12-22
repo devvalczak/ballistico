@@ -1,10 +1,5 @@
 import type { Material } from "./types";
 
-/**
- * Materiał w okolicy zniszczenia ma mikropęknięcia: wytrzymałość na rozciąganie spada tym bardziej, im bardziej kruchy jest materiał
- * (`brittleness`): beton/cegła (0,7–0,8) tracą ok. 60%, drewno (0,5) 40%, stal (0,1) niemal nic.
- */
-export const DAMAGE_LOSS = 0.8;
 
 /**
  * Wspólny model wytrzymałości przekroju: jedno miejsce, z którego korzystają WSZYSTKIE konstrukcje w świecie
@@ -56,13 +51,6 @@ export function sectionStrengthPa(m: Pick<Material, "flexMPa" | "crossFlexMPa" |
   return (cross + (flex - cross) * along) * 1e6;
 }
 
-/** Wytrzymałość przekroju w strefie zniszczenia (pęknięcia po trafieniu): `sectionStrengthPa` pomniejszona o utratę od kruchości. */
-export function damagedStrengthPa(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa" | "brittleness"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
-  return sectionStrengthPa(m, grain, normal) * (1 - DAMAGE_LOSS * (m?.brittleness ?? 0.5));
-}
-
-/** W strefie zniszczenia ściskanie traci mniej niż rozciąganie (spękany beton nadal dobrze znosi nacisk): udział `brittleness`. */
-export const COMP_DAMAGE_LOSS = 0.5;
 /** Domyślne tarcie powierzchni pęknięcia, gdy materiał go nie podaje. */
 export const DEFAULT_FRICTION = 0.6;
 
@@ -84,8 +72,17 @@ export function sectionCompStrengthPa(m: Pick<Material, "compMPa" | "crossCompMP
 }
 
 /** Wytrzymałość na ściskanie w strefie zniszczenia. */
-export function damagedCompStrengthPa(m: Pick<Material, "compMPa" | "crossCompMPa" | "flexMPa" | "holdMPa" | "brittleness"> | undefined, grain: number, normal: { x: number; y: number; z: number }): number {
-  return sectionCompStrengthPa(m, grain, normal) * (1 - COMP_DAMAGE_LOSS * (m?.brittleness ?? 0.5));
+/**
+ * Wytrzymałość na rozciąganie przy uszkodzeniu z pola (AF2): materiał osłabiają tylko rzeczywiste pęknięcia zapisane w `DensityField.damage`
+ * (wybuch, strefa spękań wokół tunelu pocisku), a nie założona strefa przy oknie analizy. Plastyczny traci proporcjonalnie do kruchości.
+ */
+export function fieldStrengthPa(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "holdMPa" | "brittleness"> | undefined, grain: number, normal: { x: number; y: number; z: number }, damage = 0): number {
+  const duct = Math.min(1, (m?.brittleness ?? 0.5) / DUCTILE_BRITTLENESS);
+  return sectionStrengthPa(m, grain, normal) * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, Math.max(0, damage)) * duct);
+}
+/** Wytrzymałość na ściskanie przy uszkodzeniu z pola (pęknięcia zamykają się pod naciskiem: mniejsza strata niż w rozciąganiu). */
+export function fieldCompStrengthPa(m: Pick<Material, "compMPa" | "crossCompMPa" | "flexMPa" | "holdMPa"> | undefined, grain: number, normal: { x: number; y: number; z: number }, damage = 0): number {
+  return sectionCompStrengthPa(m, grain, normal) * (1 - FIELD_DAMAGE_COMP_LOSS * Math.min(1, Math.max(0, damage)));
 }
 
 /** Naprężenia w przekroju: zastępcze na rozciąganie (z ścinaniem pomniejszonym o tarcie), skrajne ściskanie, ścinanie netto. */
@@ -139,7 +136,7 @@ export interface SectionCheck {
 }
 
 /**
- * Sprawdzenie przekroju w strefie zniszczenia: rozciąganie (zginanie + ścinanie), zgniatanie i poślizg to ta sama funkcja dla
+ * Sprawdzenie przekroju: rozciąganie (zginanie + ścinanie), zgniatanie i poślizg to ta sama funkcja dla
  * ścian, słupów, wsporników i zawiasów kawałków. `mode` mówi, które kryterium przesądziło (do diagnostyki i skutków).
  * `compStrengthPa` (opcjonalnie): wytrzymałość na ściskanie przekroju złożonego, gdy materiał dominujący ją zaniża.
  */
@@ -147,9 +144,9 @@ export function sectionCheck(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "hol
   const st = sectionStresses(area, depth, load, m?.friction ?? DEFAULT_FRICTION);
   const dmg = Math.min(1, Math.max(0, damage));
   // `tensStrengthPa` (przekrój złożony, np. żelbet) już zawiera uszkodzenie liczone per materiał (`compositeTensionPa`).
-  const ft = tensStrengthPa ?? damagedStrengthPa(m, grain, normal) * (1 - FIELD_DAMAGE_TENSION_LOSS * dmg);
+  const ft = tensStrengthPa ?? fieldStrengthPa(m, grain, normal, dmg);
   // Przekrój złożony (ściana szkieletowa: słupki, wełna, płyty) niesie ściskanie elementami równolegle: wytrzymałość ważona udziałem.
-  const fc = (compStrengthPa ?? damagedCompStrengthPa(m, grain, normal)) * (1 - FIELD_DAMAGE_COMP_LOSS * dmg);
+  const fc = (compStrengthPa ?? sectionCompStrengthPa(m, grain, normal)) * (1 - FIELD_DAMAGE_COMP_LOSS * dmg);
   const rT = st.tension / ft;
   const rC = st.compression / fc;
   // Wyboczenie: ściskanie osiowe N/A względem naprężenia krytycznego (zależnego od smukłości), plus zginanie M/Z względem fc (zależność liniowa).
@@ -161,7 +158,7 @@ export function sectionCheck(m: Pick<Material, "flexMPa" | "crossFlexMPa" | "hol
     const rB = -sn / crit + bend / fc;
     if (rB > rC && rB > rT) {
       // Wyboczenie sprężyste (Euler) to osobny tryb; krępy pręt (Johnson, σ_cr ≥ fc/2) zawodzi zgniataniem materiału.
-      const elastic = bucklePa < 0.5 * (compStrengthPa ?? damagedCompStrengthPa(m, grain, normal));
+      const elastic = bucklePa < 0.5 * (compStrengthPa ?? sectionCompStrengthPa(m, grain, normal));
       return { ratio: rB, mode: elastic ? "buckle" : "crush", sigma: -sn + bend, strength: elastic ? crit : fc, stresses: st };
     }
   }
@@ -184,17 +181,16 @@ export interface SectionPart {
  * Wytrzymałość na rozciąganie/zginanie przekroju ZŁOŻONEGO (Pa): elementy dzielą obciążenie proporcjonalnie do sztywności E·A (przekrój
  * sprowadzony do jednego materiału), więc stal w betonie (E 200 vs 30 GPa) niesie wielokrotnie więcej rozciągania niż sam beton, a wełna
  * w ścianie szkieletowej nic nie wnosi (E ≈ 0,01 GPa). Uszkodzenie z pola (`damage` 0..1) obniża każdy materiał osobno: kruchy pęka,
- * plastyczny prawie nie. Dla jednego materiału wynik = `damagedStrengthPa · (1 − strata·uszkodzenie)`. `intact`: przekrój w zdrowym materiale
- * (wnętrze elementu, nie okolica pęknięcia): bez założonej utraty strefy zniszczenia, tylko uszkodzenie z pola.
+ * plastyczny prawie nie. Dla jednego materiału wynik = `fieldStrengthPa`. Osłabia tylko uszkodzenie z pola (AF2: bez założonej strefy zniszczenia).
  */
-export function compositeTensionPa(parts: SectionPart[], grain: number, normal: { x: number; y: number; z: number }, damage = 0, intact = false): number {
+export function compositeTensionPa(parts: SectionPart[], grain: number, normal: { x: number; y: number; z: number }, damage = 0): number {
   const dmg = Math.min(1, Math.max(0, damage));
   let num = 0, den = 0;
   for (const { m, weight } of parts) {
     if (weight <= 0) continue;
     const E = Math.max(1e-3, m?.joint?.youngGPa ?? 10);
     const duct = Math.min(1, (m?.brittleness ?? 0.5) / DUCTILE_BRITTLENESS);
-    num += E * weight * (intact ? sectionStrengthPa(m, grain, normal) : damagedStrengthPa(m, grain, normal)) * (1 - FIELD_DAMAGE_TENSION_LOSS * dmg * duct);
+    num += E * weight * sectionStrengthPa(m, grain, normal) * (1 - FIELD_DAMAGE_TENSION_LOSS * dmg * duct);
     den += E * weight;
   }
   return den > 0 ? num / den : 0;

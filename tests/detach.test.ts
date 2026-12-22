@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { damagedStrengthPa, materialMap } from "../src/core";
+import { materialMap } from "../src/core";
+import { fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { bakeFragment, detachFloating, detachOverloaded, findFloating, grainFactor } from "../src/world/detach";
 import { materialIdFromIndex } from "../src/world/field";
@@ -186,12 +187,14 @@ describe("bryła sztywna oderwanego kawałka", () => {
       for (let k = -3; k <= 3; k++) for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) if (f.sample(p.x + i * CELL, p.y + j * CELL, p.z + k * CELL) >= ISO) n++;
       return n;
     };
-    function hinged(mat: string, grain: 0 | 1 | 2 | 3, n = mat === "wood" ? 1 : 3) {
+    // Drewniany kawałek 40 cm (beton 20 cm): bez założonej strefy zniszczenia (AF2) szyjka 2,5 cm pod kostką 20 cm ma tylko 3% nośności,
+    // poniżej progu zawiasu (`MIN_HINGE_RATIO`), więc kawałek jest dłuższy (13%).
+    function hinged(mat: string, grain: 0 | 1 | 2 | 3, n = mat === "wood" ? 1 : 3, x1 = mat === "wood" ? 79 : 71) {
       const f = new DensityField(100, 80, 80, CELL);
       f.fillBox(1, 1, 1, 99, 10, 79, "soil");
       f.fillBox(40, 10, 30, 60, 50, 42, mat, grain);
       f.fillBox(60, 30, 34, 63, 30 + n, 34 + n, mat, grain);
-      f.fillBox(63, 28, 32, 71, 36, 40, mat, grain);
+      f.fillBox(63, 28, 32, x1, 36, 40, mat, grain);
       const res = detachOverloaded(f, { i0: 55, j0: 20, k0: 28, i1: 75, j1: 45, k1: 45 }, mats).filter((r) => r.kind === "fragment");
       expect(res.length).toBe(1);
       const r = res[0]!;
@@ -201,7 +204,7 @@ describe("bryła sztywna oderwanego kawałka", () => {
       const j = m.joint!;
       let broke = 0;
       sys.onJointBreak = () => broke++;
-      sys.addHinged(r.fragment, { neck: r.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: damagedStrengthPa(m, r.neck.grain, r.neck.normal), yieldPa: 1e6, maxBend: 1, held: () => solidAround(f, r.neck!.center) >= 3 });
+      sys.addHinged(r.fragment, { neck: r.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: fieldStrengthPa(m, r.neck.grain, r.neck.normal, r.neck.damage), yieldPa: 1e6, maxBend: 1, held: () => solidAround(f, r.neck!.center) >= 3 });
       return { sys, f, broke: () => broke, neck: r.neck };
     }
     /** Impuls uderzenia (kg·m/s): kawałek ma szyjkę 2,5–7,5 cm, więc to już mocne uderzenie (M = k·θ, E = ½kθ²). */
@@ -260,15 +263,21 @@ describe("bryła sztywna oderwanego kawałka", () => {
       expect(grainFactor(1, { x: 0, y: 1, z: 0 }, 0.2)).toBeCloseTo(0.2, 6); // w poprzek
       expect(grainFactor(0, { x: 0, y: 1, z: 0 }, 0.2)).toBe(1); // bez słojów
       const along = hinged("wood", 1);
-      const across = hinged("wood", 3);
-      expect(across.neck.ratio / along.neck.ratio).toBeGreaterThan(10); // 45 MPa wobec 2,5 MPa (statyka)
+      // Ten sam kawałek w poprzek włókien (2,5 MPa wobec 45 MPa, ×18): stosunek > 1, więc odpada od razu jako swobodny (bez zawiasu).
+      const f = new DensityField(100, 80, 80, CELL);
+      f.fillBox(1, 1, 1, 99, 10, 79, "soil");
+      f.fillBox(40, 10, 30, 60, 50, 42, "wood", 3);
+      f.fillBox(60, 30, 34, 63, 31, 35, "wood", 3);
+      f.fillBox(63, 28, 32, 79, 36, 40, "wood", 3);
+      const across = detachOverloaded(f, { i0: 55, j0: 20, k0: 28, i1: 75, j1: 45, k1: 45 }, mats).filter((r) => r.kind === "fragment");
+      expect(across.length).toBe(1);
+      expect(across[0]!.kind === "fragment" && !across[0]!.neck).toBe(true);
+      expect(18 * along.neck.ratio).toBeGreaterThan(1); // statyka: ten sam przekrój w poprzek włókien jest przeciążony
       settle(along.sys, 1);
       const p = along.sys.poses()[0]!;
       along.sys.kick(1, new THREE.Vector3(p.pos.x + 0.1, p.pos.y, p.pos.z), new THREE.Vector3(0, 0, 1), KICK);
       settle(along.sys, 1);
-      settle(across.sys, 2);
       expect(along.broke()).toBe(0);
-      expect(across.broke()).toBe(1);
     });
 
     it("zniszczenie przekroju zwalnia kawałek: spada jak zwykły", () => {

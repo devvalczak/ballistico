@@ -1,7 +1,7 @@
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import * as THREE from "three";
 import { materialMap } from "../../core";
-import { damagedCompStrengthPa, damagedStrengthPa } from "../../core/section";
+import { fieldCompStrengthPa, fieldStrengthPa } from "../../core/section";
 import { plasticStopAngle, type PointWeight } from "../../core/levels/plastic";
 import { hardeningFactor } from "../../core/section";
 import { G } from "../../core/levels/profile";
@@ -40,7 +40,7 @@ function simulateBend(p: P1, massKg: number, opts: BuildOpts): { bend: number; r
   const mat = mats.get(materialIdFromIndex(root.neck.materialIdx))!;
   const j = mat.joint!;
   const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => g.built.field, () => {});
-  sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: damagedStrengthPa(mat, root.neck.grain, root.neck.normal), compPa: damagedCompStrengthPa(mat, root.neck.grain, root.neck.normal), friction: mat.friction, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+  sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: fieldStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), compPa: fieldCompStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), friction: mat.friction, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
   let bend = 0;
   for (let t = 0; t < 10; t += 1 / 120) {
     sys.update(1 / 120);
