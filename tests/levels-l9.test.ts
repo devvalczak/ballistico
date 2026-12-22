@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AMMO, g7Cd, speedAtRange } from "../src/core";
 import { RETENTION_POINTS } from "../src/core/levels/literature";
 import { gameRetention } from "../src/world/levels/l9";
 import { levelById, sceneParams } from "../src/world/levels";
@@ -27,3 +28,16 @@ describe("AF18: L9 a tablice producentów (dane zmierzone)", () => {
   });
 });
 
+
+describe("AF9: Cd(M) z krzywej G7", () => {
+  it("Cd G7 rośnie od M 2,5 do M 1,2 (strefa okołodźwiękowa), a pod M 0,9 spada do ok. 0,12", () => {
+    expect(g7Cd(1.2)).toBeGreaterThan(1.4 * g7Cd(2.5));
+    expect(g7Cd(0.8)).toBeLessThan(0.13);
+  });
+  it("M80: ułamek prędkości na 100–500 jd w ±2% tablic (ze stałym Cd na 500 jd było +2%)", () => {
+    for (const p of RETENTION_POINTS) {
+      const r = speedAtRange(AMMO.find((a) => a.id === p.ammo)!, AMMO.find((a) => a.id === p.ammo)!.muzzleVelocityMs, p.rangeM) / AMMO.find((a) => a.id === p.ammo)!.muzzleVelocityMs;
+      expect(Math.abs(r - p.ratio)).toBeLessThan(0.02);
+    }
+  });
+});

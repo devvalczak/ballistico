@@ -5,6 +5,7 @@ Implementacja: `src/core/ballistics.ts`, `impact.ts`, `simulate.ts`.
 ## Lot
 - Stały krok (domyślnie 1/240 s), semi-implicit Euler
 - Grawitacja 9.81 m/s², opór kwadratowy: a = ½ ρ Cd A v² / m (ρ = 1.225)
+- **Cd(M) z krzywej G7 (AF9, 2026-12-22):** pociski karabinowe ze zbieżną piętką (`ammo.json: g7FormFactor`: 5.56 FMJ 1,16, AP 1,08, 7.62 FMJ 1,0, AP 0,98) mają Cd = i·Cd_G7(M) (`dragCoefficientAt`, `g7Cd`, M = v/343). Reszta amunicji ma stałe `dragCoefficient`. Krzywa: Cd 0,27 przy M 2,5, szczyt 0,40 przy M 1,2, 0,12 poniżej M 0,9, więc pocisk w strefie okołodźwiękowej traci prędkość szybciej niż przy stałym Cd. Współczynniki kształtu: 7.62 dobrany do tablic M80 (v/v0 na 100–500 jd w ±0,4%, ze stałym Cd 0,29 na 500 jd było +2%), pozostałe dają przy wylocie to samo Cd co dawne stałe (5.56: i = 1,16 zgadza się z i = SD/BC_G7 dla M855 przy BC ok. 0,15). Po przebiciu pocisk leci ze stałym Cd z chwili trafienia. Źródło tablicy G7: kod biblioteki ballistics-engine (wtórne, 20 punktów; punkt M 1,9 pominięty jako niespójny). Tablica JBM była niedostępna (404); porównanie z nią do zrobienia.
 - Każdy krok to sweep (raycast od poprzedniej do nowej pozycji), więc brak tunelowania niezależnie od dt
 
 ## Zderzenie (`resolveImpact`)

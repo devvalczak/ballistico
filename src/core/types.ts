@@ -108,6 +108,8 @@ export interface Ammo {
   /** Masa ładunku prochowego (kg) do pędu gazów w odrzucie (AF11); brak = `GAS_MOMENTUM_FACTOR` (np. granatnik bezodrzutowy). */
   chargeMassKg?: number;
   dragCoefficient: number;
+  /** Współczynnik kształtu względem krzywej G7 (AF9, pociski karabinowe ostrołukowe ze zbieżną piętką): Cd(M) = i·Cd_G7(M). */
+  g7FormFactor?: number;
   /** Mnożnik penetracji – działa proporcjonalnie do twardości materiału. */
   penetration: number;
   /** Mnożnik pola przekroju po deformacji (HP > 1). */
@@ -169,6 +171,8 @@ export interface BulletState {
   massKg: number;
   diameterM: number;
   dragCoefficient: number;
+  /** Współczynnik kształtu względem krzywej G7 (AF9): Cd(M) = i·Cd_G7(M); brak = stałe `dragCoefficient`. */
+  g7Form?: number;
 }
 
 /** Trafienie w powierzchnię zwrócone przez świat. */

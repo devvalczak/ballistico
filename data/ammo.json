@@ -37,6 +37,7 @@
     "muzzleVelocityMs": 940,
     "chargeMassKg": 0.00165,
     "dragCoefficient": 0.3,
+    "g7FormFactor": 1.16,
     "penetration": 1.0,
     "expansion": 1.0,
     "ricochetFactor": 1.0
@@ -51,6 +52,7 @@
     "muzzleVelocityMs": 920,
     "chargeMassKg": 0.00165,
     "dragCoefficient": 0.28,
+    "g7FormFactor": 1.08,
     "penetration": 2.2,
     "expansion": 1.0,
     "ricochetFactor": 0.7
@@ -65,6 +67,7 @@
     "muzzleVelocityMs": 850,
     "chargeMassKg": 0.00298,
     "dragCoefficient": 0.29,
+    "g7FormFactor": 1.0,
     "penetration": 1.0,
     "expansion": 1.0,
     "ricochetFactor": 1.0
@@ -79,6 +82,7 @@
     "muzzleVelocityMs": 840,
     "chargeMassKg": 0.00298,
     "dragCoefficient": 0.27,
+    "g7FormFactor": 0.98,
     "penetration": 2.2,
     "expansion": 1.0,
     "ricochetFactor": 0.7

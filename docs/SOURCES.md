@@ -97,3 +97,6 @@ ISO 834 (krzywa pożaru normowego), EN 1991-1-2 (konwekcja α_c = 25 W/(m²K), e
 
 ## Odrzut (AF11, 2026-12-22)
 - Bilans pędu m_f·v_f = m_b·v₀ + m_c·v_g (metoda SAAMI wg opisu w https://en.wikipedia.org/wiki/Free_recoil i https://docs.rs/crate/ballistics-engine/0.31.0/source/src/recoil.rs); v_g = 4700 ft/s to reguła kciuka, nie wartość SAAMI. Masy prochu: typowe elaboracje (do potwierdzenia danymi producentów).
+
+## Krzywa oporu G7 (AF9, 2026-12-22)
+- Tablica Cd(M) G7, 20 punktów: https://docs.rs/crate/ballistics-engine/0.17.0/source/src/drag.rs (zapasowa tablica w kodzie, źródło wtórne). Pierwotna tablica JBM (jbmballistics.com, mcg7.txt) zwracała 404. Punkt M 1,9 pominięty.

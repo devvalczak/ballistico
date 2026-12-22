@@ -1,4 +1,4 @@
-import { AIR_DENSITY, AMMO, GRAVITY, WEAPONS, createBullet, frontalArea, simulateShot } from "../../core";
+import { AIR_DENSITY, AMMO, GRAVITY, dragCoefficientAt, WEAPONS, createBullet, frontalArea, simulateShot } from "../../core";
 import { RETENTION_POINTS } from "../../core/levels/literature";
 import { linspace, makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { MATS, newField } from "./kit";
@@ -14,11 +14,11 @@ const MOA = 0.000290888;
 interface P9 { ammo: string; moa: number; height: number; distance: number }
 const parse = (p: Params): P9 => ({ ammo: String(p.ammo), moa: +p.moa!, height: +p.height!, distance: +p.distance! });
 
-/** Niezależny całkownik RK4: y(x) toru poziomego strzału, opór kwadratowy ½ρ·C_d·A·v²/m. */
+/** Niezależny całkownik RK4: y(x) toru poziomego strzału, opór kwadratowy ½ρ·C_d(M)·A·v²/m (Cd(M) z krzywej G7, AF9). */
 function rk4Drop(ammoId: string, v0: number, height: number, distances: number[]): number[] {
   const a = AMMO.find((x) => x.id === ammoId)!;
-  const k = (0.5 * AIR_DENSITY * a.dragCoefficient * frontalArea(a.diameterM)) / a.massKg;
-  const f = (s: number[]): number[] => { const v = Math.hypot(s[2]!, s[3]!); return [s[2]!, s[3]!, -k * v * s[2]!, -GRAVITY - k * v * s[3]!]; };
+  const kA = (0.5 * AIR_DENSITY * frontalArea(a.diameterM)) / a.massKg, bd = { dragCoefficient: a.dragCoefficient, g7Form: a.g7FormFactor };
+  const f = (s: number[]): number[] => { const v = Math.hypot(s[2]!, s[3]!), k = kA * dragCoefficientAt(bd, v); return [s[2]!, s[3]!, -k * v * s[2]!, -GRAVITY - k * v * s[3]!]; };
   let s = [0, height, v0, 0];
   const dt = 1e-4, out: number[] = [];
   let t = 0;

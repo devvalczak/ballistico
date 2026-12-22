@@ -344,3 +344,11 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Pręt 5×5 cm, L_e 10 cm, 377 kg | nośność 47,5 kN, stosunek 0,078 | 0,080 | OK |
 | Pręt 5×5 cm, L_e 20 cm | 92,5 kN, 0,040 | 0,041 | OK |
 | L1 osadzony stal (zginanie, bez zmian) | 17,2 / 2,20 | 16,8 / 2,15 | OK |
+
+## AF9: Cd(M) z krzywej G7, 2026-12-22
+
+| Punkt | Literatura | Model | Status |
+|---|---|---|---|
+| M80 v/v0, 100 / 200 / 300 / 500 jd | 0,922 / 0,849 / 0,779 / 0,650 | 0,924 / 0,852 / 0,783 / 0,649 | OK (±2%) |
+| Gra (Chrome) e2e L9 trajektoria | bez błędów | OK | OK |
+| Gra (Chrome) e2e beton 5.56 FMJ (osobno) | 3,6–7,4 cm | 5,5 cm | OK |

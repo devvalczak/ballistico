@@ -1,4 +1,4 @@
-import { AIR_DENSITY, AMMO, frontalArea, penetrationExitSpeed, penetrationStopDepth, resistPa, createRng, createBullet, simulateShot } from "../../core";
+import { AMMO, frontalArea, speedAtRange, penetrationExitSpeed, penetrationStopDepth, resistPa, createRng, createBullet, simulateShot } from "../../core";
 import { DEPTH_POINTS, LITERATURE_GAPS, PERFORATION_POINTS } from "../../core/levels/literature";
 import { linspace, makeCheck, type ChartSpec, type Check, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { FieldWorld } from "../raycast";
@@ -42,8 +42,7 @@ function stopDepth(p: P8): number {
 /** Prędkość pocisku po locie na odległość `rangeM` (opór kwadratowy gry, lot płaski): v = v0·e^(−k·d), k = ½ρC_dA/m. */
 export function velocityAtRange(ammoId: string, rangeM: number): number {
   const a = AMMO.find((x) => x.id === ammoId)!;
-  const k = (0.5 * AIR_DENSITY * a.dragCoefficient * frontalArea(a.diameterM)) / a.massKg;
-  return a.muzzleVelocityMs * Math.exp(-k * rangeM);
+  return speedAtRange(a, a.muzzleVelocityMs, rangeM);
 }
 /** Pomiar: strzał w polu; zwraca prędkość za tarczą (0 = utknął) i głębokość wejścia. `v0` = prędkość przy tarczy (domyślnie wylotowa). */
 function shootField(p: P8, v0?: number): { vExit: number; depth: number } {

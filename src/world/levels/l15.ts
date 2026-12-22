@@ -1,4 +1,4 @@
-import { AIR_DENSITY, AMMO, MANNEQUIN_REGIONS, TargetState, createBullet, frontalArea, kineticEnergy, penetrationExitSpeed, resistPa, simulateShot } from "../../core";
+import { AMMO, MANNEQUIN_REGIONS, speedAtRange, TargetState, createBullet, frontalArea, kineticEnergy, penetrationExitSpeed, resistPa, simulateShot } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { buildMannequin } from "../scene";
 import { FieldWorld } from "../raycast";
@@ -30,8 +30,7 @@ function build(p: P15): BuiltLevel {
 
 function theory(p: P15) {
   const a = AMMO.find((x) => x.id === p.ammo)!, z = ZONES[p.zone]!, reg = MANNEQUIN_REGIONS.find((r) => r.id === p.zone)!;
-  const k = (AIR_DENSITY * a.dragCoefficient * frontalArea(a.diameterM)) / (2 * a.massKg);
-  const v = a.muzzleVelocityMs * Math.exp(-k * p.distance);
+  const v = speedAtRange(a, a.muzzleVelocityMs, p.distance);
   const t = reg.max[2] - reg.min[2];
   const m = matOf(z.mat);
   const vOut = penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, v, resistPa(m, a), m.densityKgM3, t);

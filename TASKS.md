@@ -76,7 +76,8 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
   - 5.56 i 7.62 FMJ stają na 3/8″, a według FM przebija ją 1 pocisk.
 
   Zamyka „łańcuch: 9 mm i slug nie zrywają ogniwa 6 mm” i pozwala usunąć zastępczą `sheet_steel`.
-- [ ] AF9. **Cd(M) z tablicy G7 (§2.1)** zamiast stałego Cd (błąd rośnie poza ok. 400 m, w zakresie okołodźwiękowym). L9 z krzywą z opublikowanych tablic (M855, M80). Zastępuje dawne „trajektoria vs tablice balistyczne”.
+- [x] AF9. **Cd(M) z tablicy G7 (§2.1)** zamiast stałego Cd (błąd rośnie poza ok. 400 m, w zakresie okołodźwiękowym). L9 z krzywą z opublikowanych tablic (M855, M80). Zastępuje dawne „trajektoria vs tablice balistyczne”.
+  Zrobione 2026-12-22: `g7Cd`, `g7FormFactor` (5.56 i 7.62), L8/L9/L15 liczą teorię tym samym Cd(M). M80 v/v0 w ±2% tablic na 100–500 jd. Otwarte: tablica G7 ze źródła wtórnego (JBM 404), brak punktów M855 do porównania; pistolet, śrut i loftka mają stałe Cd (krzywa G1 nie dodana).
 - [x] AF10. **Gips: `penResistMPa` 0,5 (§2.4).** 9 mm przechodzi 72 cm litego gipsu. Sprawdzić, czy ściany g-k są budowane `fillSheet` z prawdziwą grubością; jeśli tak, przeliczyć opór jak dla szkła (krok 2d), jeśli nie, przejść na `fillSheet`.
   Zrobione 2026-12-22: ściany g-k nie były blachą. Ściana USA: `fillPane` 12,5 mm (`typicalThicknessM`), ŚCIANA SZKIELETOWA: podwójna płyta = jedna komórka 2,5 cm (była 5 cm); `penResistMPa` 1,0 (×2 jak szkło). 9 mm w litym gipsie: 73 → 62 cm (5.56: 128 → 114 cm; człon bezwładnościowy dominuje). Ograniczenie: blacha przy pełnym sąsiedzie (wełna) ma w promieniu 17,9 mm zamiast 12,5 (strona sąsiada liczy się do pół komórki).
 - [x] AF11. Odrzut: współczynnik gazów z masy prochu (`chargeMassKg` w `ammo.json`) zamiast stałej 1,25 (§2.4). Zrobione 2026-12-22: m_b·v₀ + m_c·1433 m/s (`shotMomentum`); przy okazji śrut liczy masę wszystkich kulek (był 9× za słaby). Masy prochu to typowe elaboracje, bez jednego źródła na każdą amunicję.

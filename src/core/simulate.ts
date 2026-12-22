@@ -1,4 +1,4 @@
-import { stepBullet } from "./ballistics";
+import { dragCoefficientAt, stepBullet } from "./ballistics";
 import { resolveImpact } from "./impact";
 import type { Ammo, BulletState, Material, TraceEvent, Vec3, World } from "./types";
 import { add, length, normalize, scale } from "./vec";
@@ -25,6 +25,7 @@ export function createBullet(ammo: Ammo, pos: Vec3, dir: Vec3, speed: number): B
     massKg: ammo.massKg,
     diameterM: ammo.diameterM,
     dragCoefficient: ammo.dragCoefficient,
+    g7Form: ammo.g7FormFactor,
   };
 }
 
@@ -84,8 +85,10 @@ export function simulateShot(world: World, ammo: Ammo, start: BulletState, opts:
         : add(hit.point, scale(hit.normal, eps));
     // Po przebiciu pocisk jest wytrącony z równowagi (koziołkuje): większy opór, tym większy, im więcej energii oddał.
     const lossFrac = result.energyBefore > 0 ? result.energyDeposited / result.energyBefore : 0;
-    const drag = result.outcome === "penetrate" ? Math.min(2.0, next.dragCoefficient * (1 + 1.2 * lossFrac)) : next.dragCoefficient;
-    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag };
+    // Po przebiciu pocisk jest zdeformowany lub koziołkuje: nie leci już po krzywej G7, tylko ze stałym Cd z chwili trafienia, zwiększonym ze stratą.
+    const cdNow = dragCoefficientAt(next, length(next.vel));
+    const drag = result.outcome === "penetrate" ? Math.min(2.0, cdNow * (1 + 1.2 * lossFrac)) : cdNow;
+    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag, g7Form: undefined };
     path.push(b.pos);
     void dirAfter;
     if (length(b.vel) < minSpeed) {
