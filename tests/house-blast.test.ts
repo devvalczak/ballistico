@@ -56,7 +56,19 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     expect(vMax).toBeLessThan(v0 + 8);
     expect(rimMax).toBeLessThan(v0 + 8);
     expect(extremes).toEqual([]);
-  });
+    // Uspokojenie sterty (zgłoszenie 2026-12-22: „sterta gruzu nie potrafi się uspokoić”). Przed poprawką (korekta wnikania przez prawdziwą
+    // prędkość, para zazębionych kawałków jako wzajemne podpory nieruchome) po 10–12 s ok. 63% ciał nie spało, a energia ruchu skakała do 130 J.
+    // Po poprawce: ok. 35% i średnio kilka J (pomiar 2026-12-22).
+    type B = { v: THREE.Vector3; w: THREE.Vector3; asleep: boolean; frag: { mass: number } };
+    const all = bodies as unknown as B[];
+    let ekSum = 0, n = 0;
+    for (let t = 3; t < 12; t += 1 / 60) {
+      sys.update(1 / 60);
+      if (t >= 10) { ekSum += all.reduce((a, b) => a + (b.asleep ? 0 : 0.5 * b.frag.mass * b.v.lengthSq()), 0); n++; }
+    }
+    expect(ekSum / n).toBeLessThan(20);
+    expect(all.filter((b) => !b.asleep).length / all.length).toBeLessThan(0.5);
+  }, 120_000);
 });
 
 describe("PG-7 w linię ścian poligonu: fala biegnąca wzdłuż ścian nie łamie sąsiednich (UFC 3-340-02, 2-15: oba lica, przebieg fali)", () => {

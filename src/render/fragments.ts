@@ -264,6 +264,9 @@ interface Contact {
    * ale nie więcej), dodatnia dla korekty wnikania między ciałami (Baumgarte), zero dla terenu (ten koryguje położenie w `finish`).
    */
   bias: number;
+  /** Prędkość korekty wnikania (m/s) rozwiązywana na pseudo-prędkościach (`Body.pv`, `pw`), bez wpływu na prawdziwą prędkość. */
+  pbias: number;
+  accP: number;
   /**
    * Sprzężenie jednostronne (W5): `fixA` – ciało z próbką jest niżej i podparte (nie przyjmuje impulsu tego styku), `fixB` – to samo dla drugiego ciała.
    * Ciało podparte od dołu (`supported`) jest dla ciała leżącego na nim podporą nieruchomą: w pionie oddaje nacisk dalej na grunt, a w poziomie trzyma je
@@ -297,11 +300,24 @@ interface Body {
   q: THREE.Quaternion;
   v: THREE.Vector3;
   w: THREE.Vector3;
+  /**
+   * Pseudo-prędkości korekty wnikania między ciałami (split impulse, Catto / Bullet): przesuwają położenie i obrót tylko w bieżącym kroku i są
+   * zerowane po całkowaniu. Dawniej korekta (Baumgarte) szła w prawdziwą prędkość: kawałki wycięte ze wspólnej krawędzi rozpychały się z prędkością
+   * do 0,3 m/s bez końca, więc sterta gruzu nie zasypiała, a energia ruchu nie malała.
+   */
+  pv?: THREE.Vector3;
+  pw?: THREE.Vector3;
   invMass: number;
   invI: THREE.Vector3;
   rest: number;
   /** Czy w ostatnim kroku kawałek leży stabilnie (podparcie od dołu pod środkiem masy). */
   supported: boolean;
+  /**
+   * Ciała, na których kawałek leży (styki od dołu w ostatnim kroku). Podpora nieruchoma (`backs`) nie może być podparta przez ciało, które na niej leży:
+   * para zazębionych kawałków (32 kg na odłamku 0,6 kg, który sam leży na nim) podnosiła się wzajemnie, bo każdy był dla drugiego „gruntem”
+   * (pęd z niczego, do 0,6 m/s w kroku; sterta gruzu nie zasypiała).
+   */
+  restsOn?: Body[];
   /** Nacisk przenoszony w dół przez sprzężenie jednostronne (W5): mnożnik impulsów styku z terenem (1 + nacisk z góry / własne podparcie). */
   carryScale?: number;
   carryIn?: number;
@@ -1812,6 +1828,7 @@ export class FragmentSystem {
         const b = ct.body!;
         if (it >= (b.iters ?? ITERATIONS)) continue;
         change = Math.max(change, this.solveContact(b, ct) * (ct.fixA ? ct.other!.invMass : b.invMass));
+        if (ct.pbias > 0) this.solvePseudo(b, ct);
       }
       // Zbieżność: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV. Więzy (zawias, lina) liczą pełną liczbę iteracji.
       if (!constrained && it >= 1 && change < CONVERGED_DV) break;
@@ -1883,6 +1900,8 @@ export class FragmentSystem {
     this.tmpC.set(0, 0, 0);
     // Podparcie od dołu (diagnostyka `supported`): punkty styku z normalną skierowaną w górę i ich rozstaw w poziomie.
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
+    const restsOn = b.restsOn ??= [];
+    restsOn.length = 0;
     for (let c = 0; c < nc; c++) {
       const ct = contacts[base + c]!;
       if (ct.depth > PENETRATION_SLOP && !ct.fixA && !(ct.other && !ct.other.asleep && !ct.other.meshPending)) {
@@ -1894,6 +1913,7 @@ export class FragmentSystem {
       }
       if (ct.n.y > 0.5) {
         supN++;
+        if (ct.other && !restsOn.includes(ct.other)) restsOn.push(ct.other);
         sx0 = Math.min(sx0, ct.p.x); sx1 = Math.max(sx1, ct.p.x);
         sz0 = Math.min(sz0, ct.p.z); sz1 = Math.max(sz1, ct.p.z);
       }
@@ -1912,8 +1932,11 @@ export class FragmentSystem {
       b.pos.add(this.tmpC);
     }
     b.pos.addScaledVector(b.v, dt);
-    // Całkowanie obrotu: q += ½ dt (w ⊗ q).
-    this.tmpQ.set(b.w.x, b.w.y, b.w.z, 0).multiply(b.q);
+    // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
+    const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
+    if (b.pv && b.pv.lengthSq() > 0) { b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
+    this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
+    if (b.pw) b.pw.set(0, 0, 0);
     b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
     const touching = nc > 0;
     if (this.materials && nc > 0) this.detectImpact(b, nc);
@@ -1988,7 +2011,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, fixA: false, fixB: false, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -2026,16 +2049,19 @@ export class FragmentSystem {
     if (c.depth < 0) {
       // Szczelina: zbliżenie dozwolone do jej zamknięcia w tym kroku; odbicie dopiero przy faktycznym styku (następny krok).
       c.bounce = 0;
+      c.pbias = 0;
       c.bias = c.depth / dt;
       // Udar liczy się w kroku, w którym szczelina się zamyka (kontakt wyprzedzający zatrzyma ciało na powierzchni, więc w następnym kroku
       // prędkość zbliżania byłaby już zerowa i udar by przepadł).
       c.closing = -vn * dt >= -c.depth ? -vn : 0;
     } else {
       c.bounce = vn < -BOUNCE_SPEED ? -RESTITUTION * vn : 0;
-      c.bias = o && c.depth > PENETRATION_SLOP ? Math.min(MAX_PAIR_BIAS, (PAIR_BAUMGARTE * (c.depth - PENETRATION_SLOP)) / dt) : 0;
+      c.bias = 0;
+      c.pbias = o && c.depth > PENETRATION_SLOP ? Math.min(MAX_PAIR_BIAS, (PAIR_BAUMGARTE * (c.depth - PENETRATION_SLOP)) / dt) : 0;
       c.closing = Math.max(0, -vn);
     }
     c.accN = 0;
+    c.accP = 0;
     c.accT1 = 0;
     c.accT2 = 0;
     // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia.
@@ -2068,7 +2094,11 @@ export class FragmentSystem {
       const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
       let depth: number;
       if (nrm.lengthSq() < 1e-8) {
-        nrm.set(0, 1, 0);
+        // Głęboko we wnętrzu (bez gradientu): wypychamy w górę, chyba że próbka leży w górnej części ciała (ta sama reguła co odwracanie normalnej
+        // niżej): wtedy w dół, ku środkowi masy. Stałe „w górę” przepychało kawałek ściany, którego wierzch tkwił w stropie, przez cały strop
+        // (lewitacja przez dach). Normalne poziome dla próbek z boku ciała zakopanego w gruzie walczyły z pionowymi i rozpędzały je (PG-7 w domek).
+        if (r.y > 0.3 * r.length()) nrm.set(0, -1, 0);
+        else nrm.set(0, 1, 0);
         depth = field.cell;
       } else {
         nrm.normalize();
@@ -2149,8 +2179,8 @@ export class FragmentSystem {
         // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
         // Bez tego warunku poruszające się „podparte” ciało odbijało górne jak ściana, samo nie tracąc pędu, i sterta gruzu pompowała energię
         // (PG-7 w domek: ciała rozpędzały się w 2 s do 80–100 m/s i 800 rad/s).
-        c.fixB = nrm.y > SHOCK_UP && this.backs(o);
-        c.fixA = !c.fixB && nrm.y < -SHOCK_UP && this.backs(b);
+        c.fixB = nrm.y > SHOCK_UP && this.backs(o, b);
+        c.fixA = !c.fixB && nrm.y < -SHOCK_UP && this.backs(b, o);
         c.depth = depth;
         c.body = b;
         c.key = b.id * 2 ** 30 + ((o.id + 1) % 2 ** 20) * 2 ** 10 + (i % 1024);
@@ -2161,8 +2191,8 @@ export class FragmentSystem {
   }
 
   /** Ciało jest nieruchomą podporą dla leżącego na nim (W5): podparte od dołu, swobodne i w spoczynku (prędkość punktów < BACK_SPEED). */
-  private backs(b: Body): boolean {
-    return b.supported && !b.joint && !b.tether && b.v.lengthSq() < BACK_SPEED * BACK_SPEED && b.w.lengthSq() * b.radius * b.radius < BACK_SPEED * BACK_SPEED;
+  private backs(b: Body, onTop: Body): boolean {
+    return b.supported && !(b.restsOn && b.restsOn.includes(onTop)) && !b.joint && !b.tether && b.v.lengthSq() < BACK_SPEED * BACK_SPEED && b.w.lengthSq() * b.radius * b.radius < BACK_SPEED * BACK_SPEED;
   }
 
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
@@ -2195,6 +2225,31 @@ export class FragmentSystem {
     const vp = this.pointVel(b, c.rA, this.tmpU);
     if (o) vp.sub(this.pointVel(o, c.rB, this.tmpV));
     return vp;
+  }
+
+  /** Korekta wnikania na pseudo-prędkościach (split impulse): impuls skumulowany ≥ 0 wzdłuż normalnej, bez tarcia i bez wpływu na prędkość. */
+  private solvePseudo(b: Body, c: Contact): void {
+    const o = c.other && !c.other.asleep && !c.other.meshPending && !c.fixB ? c.other : null;
+    const pvA = b.pv ??= new THREE.Vector3(), pwA = b.pw ??= new THREE.Vector3();
+    const rel = this.tmpU.copy(pwA).cross(c.rA).add(pvA);
+    if (o) {
+      const pvB = o.pv ??= new THREE.Vector3(), pwB = o.pw ??= new THREE.Vector3();
+      rel.sub(this.tmpV.copy(pwB).cross(c.rB).add(pvB));
+    }
+    const lam = (c.pbias - rel.dot(c.n)) / c.kN;
+    const acc = Math.max(c.accP + lam, 0);
+    const d = acc - c.accP;
+    c.accP = acc;
+    if (d === 0) return;
+    const P = this.tmpA.copy(c.n).multiplyScalar(d);
+    if (!c.fixA) {
+      pvA.addScaledVector(P, b.invMass);
+      pwA.add(this.invInertia(b, this.tmpS.copy(c.rA).cross(P), this.tmpT));
+    }
+    if (o) {
+      o.pv!.addScaledVector(P, -o.invMass);
+      o.pw!.sub(this.invInertia(o, this.tmpS.copy(c.rB).cross(P), this.tmpT));
+    }
   }
 
   /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */

@@ -422,3 +422,17 @@ Zgłoszenie: strzał w ścianę USA łamał ścianę EU obok i lite drewno 5 m d
 | płytę stalową 5 cm | stal (4 części), drewno obok | nic (stal ugina się, nie odrywa) |
 | domek (ujęcie z W4) | beton 20 cm, mur 20 cm, deski | nic (mur pęka, za mały impuls do przewrócenia) |
 Model: docs/BALLISTICS.md „Obciążenie panelu z obu lic”. W grze (Chrome) niesprawdzone. Test łańcucha solvera używa teraz 3× PG-7 (12 ciał), żeby gruz nadal się zderzał; na starym solverze z błędem W5 zawodzi (136 m/s). Deterministyczność: ciało z siatką w plastrach (bez workerów) rusza od razu (`meshArriving`), dawniej stało zamrożone tyle klatek, ile trwało budowanie siatki, więc ten sam test raz przechodził, raz nie.
+
+## Wydajność paneli, lewitacja, uspokojenie sterty (2026-12-22, noc; bez grafiki)
+
+| Pomiar | Przed | Po |
+|---|---|---|
+| „fala: panele ścienne” w grze (logs/, po e6663f8) | śr. 526 ms, maks. 779 ms na klatkę | nie mierzono w grze |
+| Linia ścian, ocena paneli (tsx) | 2657 ms, 5274 trasy | 200 ms, 249 tras |
+| Linia ścian, najdłuższy krok zadania (tsx) | 139 ms | 31 ms |
+| Ściana wbita wierzchem w strop o 1 komórkę, 3 s | +9 cm w górę (w strop) | −2,4 cm (w dół) |
+| PG-7 3× w domek, po 12 s: ciała / nieuśpione | 126 / 79 | 50 / 17 |
+| j.w., energia ruchu 10–12 s (próbki co 1 s) | 4,8–133 J | 0–10 J |
+| j.w., solver bez grafiki | 16–20 ms/klatkę | ok. 9 ms/klatkę |
+
+Chrome: niesprawdzone.

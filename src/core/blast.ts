@@ -344,14 +344,16 @@ export function plateEquivalentPa(omega: number, load: (t: number) => number, en
 }
 
 /** Jak `plateEquivalentPa`, a dodatkowo pierwsza chwila (s), w której obciążenie równoważne ugięciu osiąga `failPa` (Infinity, gdy nie osiąga). */
-export function plateResponse(omega: number, load: (t: number) => number, endS: number, failPa = Infinity): { peakPa: number; failS: number } {
+export function plateResponse(omega: number, load: (t: number) => number, endS: number, failPa = Infinity, loadEndS = endS): { peakPa: number; failS: number } {
   const dt = Math.min(endS / 400, 0.05 / omega);
   const steps = Math.min(20000, Math.ceil(endS / dt));
   const h = endS / steps;
   let x = 0, v = 0, peak = 0, failS = Infinity;
   // x'' = p(t) − ω²·x (po podzieleniu przez masę powierzchniową; x w jednostkach „Pa/ω²”): sympleksyczny Euler.
   for (let i = 0; i < steps; i++) {
-    v += (load(i * h) - omega * omega * x) * h;
+    // Po `loadEndS` obciążenie jest zerowe (drgania swobodne), więc nie wołamy `load` (kilkanaście wykładników na krok przy panelu z 18 punktami).
+    const t = i * h;
+    v += ((t < loadEndS ? load(t) : 0) - omega * omega * x) * h;
     x += v * h;
     peak = Math.max(peak, Math.abs(omega * omega * x));
     if (failS === Infinity && peak >= failPa) failS = (i + 1) * h;

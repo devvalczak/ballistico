@@ -141,3 +141,32 @@ describe("siatka ciała w workerach (B7/B8)", () => {
     expect(b.group.children.length).toBeGreaterThan(0);
   });
 });
+
+// Lewitacja przez dach (zgłoszenie 2026-12-22): kawałek ściany, którego wierzch tkwi w stropie, był wypychany w górę przez cały strop,
+// bo próbki głęboko we wnętrzu (bez gradientu pola) dostawały stałą normalną „w górę”. Teraz normalna wskazuje ku środkowi masy ciała.
+describe("korekta wnikania w teren", () => {
+  const slabCase = (overCells: number) => {
+    const f = new DensityField(120, 140, 120, CELL);
+    f.fillBox(1, 1, 1, 119, 10, 119, "concrete");
+    const top = 10 + Math.round(1 / CELL);
+    f.fillBox(30, top, 30, 90, top + 6, 90, "wood"); // strop 15 cm na wysokości 1 m
+    const ny = Math.round(1 / CELL) + Math.max(0, overCells);
+    const mini = new DensityField(10, ny + 2, 32, CELL);
+    mini.fillBox(1, 1, 1, 9, ny + 1, 31, "brick");
+    const fr = fragmentFromField(mini, mats);
+    fr.origin = { x: 60 * CELL, y: 10 * CELL - CELL * 0.5 + Math.min(0, overCells) * CELL, z: 60 * CELL };
+    const s = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    s.materials = mats;
+    s.add(fr);
+    const b = bodies(s)[0]!;
+    const y0 = b.pos.y;
+    run(s, 3);
+    return b.pos.y - y0;
+  };
+  it("kawałek wbity wierzchem w strop nie przechodzi przez strop w górę", () => {
+    for (const over of [1, 2, 4]) expect(slabCase(over)).toBeLessThan(0.005);
+  });
+  it("kawałek wbity dołem w grunt (7,5 cm) wychodzi w górę", () => {
+    expect(slabCase(-3)).toBeGreaterThan(0.05);
+  });
+});

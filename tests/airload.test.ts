@@ -229,8 +229,8 @@ describe("panel pod falą z prawdziwą drogą fali (osłanianie terenem)", () =>
     while (!flat.done) flat.step(1000);
     expect(flat.hits).toHaveLength(1);
     expect(real.hits).toHaveLength(1);
-    // Lico tylne dostaje falę objazdem krawędzi z osłonięciem wg drogi, więc obie wersje różnią się o ok. 1%.
-    expect(Math.abs(real.hits[0]!.equivalentPa / flat.hits[0]!.equivalentPa - 1)).toBeLessThan(0.02);
+    // Lico tylne dostaje falę objazdem krawędzi z osłonięciem wg drogi, więc obie wersje różnią się o kilka procent (samoosłonięcie dałoby ok. 0).
+    expect(Math.abs(real.hits[0]!.equivalentPa / flat.hits[0]!.equivalentPa - 1)).toBeLessThan(0.05);
   });
   it("ściana za inną ścianą (osłona) nadal jest osłonięta", () => {
     const f = setup((g) => { g.fillBox(n(0), n(0.2), n(4), n(8), n(3.5), n(4.3), "concrete"); g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.1), "concrete"); });

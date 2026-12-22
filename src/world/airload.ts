@@ -549,7 +549,8 @@ export class AirPanelJob {
     let { p, len } = pressureAt(face);
     const back = { ...face };
     back[faceKey] = ctr[faceKey] + faceSign * (thick / 2 + 1.5 * c);
-    let frontPts: Array<{ p: number; len: number }> = [{ p, len }], backPts: Array<{ p: number; len: number }> = [];
+    let frontPts: Array<{ p: number; len: number }> = [{ p, len }];
+    const backQ: Array<{ x: number; y: number; z: number }> = [];
     // Lico tylne: póki panel stoi, fala nie przechodzi przez niego, tylko obchodzi jego krawędzie (ugięcie fali na krawędzi, strata jak w `airRoute`:
     // połowa ciśnienia na zakręcie). Droga = ładunek → punkt na krawędzi (z osłonięciem jak dla lica) → punkt lica tylnego, jeśli ten odcinek jest
     // wolny (pomieszczenie zamknięte ścianami nie dostaje fali z zewnątrz; jego ciśnienie liczy drugi przebieg).
@@ -565,23 +566,34 @@ export class AirPanelJob {
       }
       return true;
     };
-    const backAt = (fp: { x: number; y: number; z: number }): { p: number; len: number } => {
-      let best = { p: 0, len: Infinity };
-      // Krawędzie panelu odsunięte o 2 komórki na zewnątrz (fala okrąża krawędź, nie przechodzi przez nią); po 7 punktów na krawędzi.
+    // Punkty za krawędziami (po 5 na krawędź, odsunięte o 2 komórki: fala okrąża krawędź, nie przechodzi przez nią) z drogą fali liczoną raz na panel.
+    type EdgePt = { e: { x: number; y: number; z: number }; e2: { x: number; y: number; z: number }; tt: number; l1: number };
+    let edgeMemo: EdgePt[] | null = null;
+    const edgePts = (): EdgePt[] => {
+      if (edgeMemo) return edgeMemo;
+      edgeMemo = [];
       const m = 2 * c;
-      for (const edge of [0, 1, 2, 3]) for (let k = 0; k <= 6; k++) {
+      for (const edge of [0, 1, 2, 3]) for (let k = 0; k <= 4; k++) {
         const e = { ...face };
         e[faceKey] = ctr[faceKey];
-        const tU = uLo + ((uHi - uLo) * k) / 6, tV = vLo + ((vHi - vLo) * k) / 6;
+        const tU = uLo + ((uHi - uLo) * k) / 4, tV = vLo + ((vHi - vLo) * k) / 4;
         if (edge === 0) { e[uk0] = uLo - m; e[vk0] = tV; } else if (edge === 1) { e[uk0] = uHi + m; e[vk0] = tV; } else if (edge === 2) { e[uk0] = tU; e[vk0] = vLo - m; } else { e[uk0] = tU; e[vk0] = vHi + m; }
         if (e.y < 0) continue;
-        const rt = this.route(e);
-        const tt = typeof rt === "number" ? rt : rt.t;
         // Za krawędzią: ten sam punkt przesunięty na płaszczyznę lica tylnego (fala owija się wokół rogu), dalej wzdłuż lica do punktu.
         const e2 = { ...e };
         e2[faceKey] = back[faceKey];
-        if (tt <= 0.02 || !clear(e, e2) || !clear(e2, fp)) continue;
-        const l1 = typeof rt === "number" ? Math.hypot(e.x - center.x, e.y - center.y, e.z - center.z) : rt.length;
+        if (!clear(e, e2)) continue;
+        const rt = this.route(e);
+        const tt = typeof rt === "number" ? rt : rt.t;
+        if (tt <= 0.02) continue;
+        edgeMemo.push({ e, e2, tt, l1: typeof rt === "number" ? Math.hypot(e.x - center.x, e.y - center.y, e.z - center.z) : rt.length });
+      }
+      return edgeMemo;
+    };
+    const backAt = (fp: { x: number; y: number; z: number }): { p: number; len: number } => {
+      let best = { p: 0, len: Infinity };
+      for (const { e, e2, tt, l1 } of edgePts()) {
+        if (!clear(e2, fp)) continue;
         const ll = l1 + Math.hypot(e2.x - e.x, e2.y - e.y, e2.z - e.z) + Math.hypot(fp.x - e2.x, fp.y - e2.y, fp.z - e2.z);
         // Strata na krawędzi rośnie z kątem skrętu fali: fala biegnąca wzdłuż ściany (skręt ≈ 0) omija ją bez straty, za ścianą ustawioną
         // czołem do ładunku (skręt ≥ 90°) zostaje połowa (Skews 1967: nadciśnienie za narożnikiem 90° ok. 0,4–0,6 padającego).
@@ -601,14 +613,14 @@ export class AirPanelJob {
     // i naciska ją od tyłu: liczy się różnica lic w czasie, nie szczyt na jednym licu. Wcześniej cały panel dostawał naraz szczyt z lica od ładunku:
     // PG-7 w ścianę USA łamał sąsiednią ścianę EU (1,7–3 m) i lite drewno 5 m dalej, choć fala szła wzdłuż nich.
     if (p >= 0.1 * failPa) {
-      frontPts = []; backPts = [];
+      frontPts = [];
       const uk = uAxis === 0 ? "x" : uAxis === 1 ? "y" : "z", vk = vAxis === 0 ? "x" : vAxis === 1 ? "y" : "z";
       for (const fv of [1 / 6, 0.5, 5 / 6]) for (const fu of [1 / 6, 0.5, 5 / 6]) {
         const q = { ...face }, qb = { ...back };
         q[uk] = qb[uk] = ((umin + fu * (umax - umin)) * s + half) * c;
         q[vk] = qb[vk] = ((vmin + fv * (vmax - vmin)) * s + half) * c;
         frontPts.push(pressureAt(q));
-        backPts.push(backAt(qb));
+        backQ.push(qb);
       }
       p = frontPts.reduce((a, r) => a + r.p, 0) / frontPts.length;
       len = frontPts.reduce((a, r) => a + r.len, 0) / frontPts.length;
@@ -618,29 +630,32 @@ export class AirPanelJob {
     const dur = airPositiveDurationS(energyJ, Math.max(len, 0.5));
     // Obciążenie netto w czasie (Pa, dodatnie = od ładunku): średnia z punktów lica minus średnia z punktów lica tylnego, profil Friedlandera.
     const pulse = (pts: Array<{ p: number; len: number }>) => pts.map((r) => ({ p: r.p, arr: r.len / AIR_SOUND_SPEED, dur: airPositiveDurationS(energyJ, Math.max(r.len, 0.5)) }));
-    const fP = pulse(frontPts), bP = pulse(backPts);
-    const load = (t: number): number => {
-      let a = 0, b = 0;
-      // Tylko faza dodatnia: profil b = 1 ma fazę ujemną równą dodatniej (całka zero), więc przy szybkim impulsie i wolnej płycie znosiłby jej
-      // pęd (bezpośrednie trafienie PG-7 w 10 cm drewna dawało 44 kPa zamiast ok. 250 kPa). Mierzona faza ujemna jest znacznie słabsza.
-      for (const q of fP) a += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
-      for (const q of bP) b += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
-      return a / fP.length - (bP.length ? b / bP.length : 0);
-    };
-    const lastArr = Math.max(...fP.map((q) => q.arr + 4 * q.dur), ...bP.map((q) => q.arr + 4 * q.dur));
-    const endS = lastArr + Math.PI / omega + 0.002; // szczyt ugięcia płyty po impulsie przychodzi po ok. ćwierć okresu
+    const fP = pulse(frontPts);
     const dlfApprox = dynamicLoadFactor(omega, dur);
-    // Panel mało obciążony (p < 10% nośności) nie może pęknąć: wystarcza przybliżenie DLF zamiast całkowania.
-    const resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
-    const eq = resp.peakPa;
-    const dlf = p > 0 ? eq / p : dlfApprox;
-    // Impuls netto do kryterium przewrócenia: faza dodatnia lica przedniego minus faza dodatnia lica tylnego (średnie z punktów). Przewracanie trwa
-    // setki ms, więc pęd od lica tylnego, choć przychodzi później, odbiera ścianie ruch. Fazy ujemnej nie liczymy: profil Friedlandera b = 1 ma
-    // ją równą dodatniej (całka zero), czego pomiary nie potwierdzają, a przy uśrednianiu punktów o różnym czasie dojścia znosiłaby fazę dodatnią.
-    const meanImp = (pts: typeof fP) => (pts.length ? pts.reduce((a, q) => a + friedlanderImpulse(q.p, q.dur), 0) / pts.length : 0);
-    const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP)) : friedlanderImpulse(p, dur);
+    // Obciążenie i odpowiedź płyty; lico tylne (`withBack`) może je tylko zmniejszyć, więc liczymy je dopiero, gdy panel zawodzi przy samym przednim.
+    const loadFor = (withBack: boolean) => {
+      const bP = withBack && backQ.length ? pulse(backQ.map(backAt)) : [];
+      const load = (t: number): number => {
+        let a = 0, b = 0;
+        // Tylko faza dodatnia: profil b = 1 ma fazę ujemną równą dodatniej (całka zero), więc przy szybkim impulsie i wolnej płycie znosiłby jej
+        // pęd (bezpośrednie trafienie PG-7 w 10 cm drewna dawało 44 kPa zamiast ok. 140 kPa). Mierzona faza ujemna jest znacznie słabsza.
+        for (const q of fP) a += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
+        for (const q of bP) b += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
+        return a / fP.length - (bP.length ? b / bP.length : 0);
+      };
+      const lastArr = Math.max(...fP.map((q) => q.arr + 4 * q.dur), ...bP.map((q) => q.arr + 4 * q.dur));
+      const endS = lastArr + Math.PI / omega + 0.002; // szczyt ugięcia płyty po impulsie przychodzi po ok. ćwierć okresu
+      // Panel mało obciążony (p < 10% nośności) nie może pęknąć: wystarcza przybliżenie DLF zamiast całkowania.
+      const resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa, lastArr) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
+      // Impuls netto do kryterium przewrócenia: faza dodatnia lica przedniego minus tylnego (średnie z punktów). Przewracanie trwa setki ms, więc
+      // pęd od lica tylnego, choć przychodzi później, odbiera ścianie ruch.
+      const meanImp = (pts: typeof fP) => (pts.length ? pts.reduce((acc, q) => acc + friedlanderImpulse(q.p, q.dur), 0) / pts.length : 0);
+      const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP)) : friedlanderImpulse(p, dur);
+      return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse };
+    };
+    let L = loadFor(false);
     const materialId = materialIdFromIndex(dominant || 1);
-    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: eq, distance: dist });
+
     // Węzły panelu: ciągły materiał wokół próbki w każdej kolumnie członków (pełna grubość, także krawędzie poza próbkami).
     const columnNodes = (list: number[], u: number, v: number, fa: number): boolean => {
       for (let dv = 0; dv < s; dv++) for (let du = 0; du < s; du++) {
@@ -748,22 +763,36 @@ export class AirPanelJob {
     };
     const uw = axis === 1 ? -1 : (Math.sign(axis === 0 ? to.x : to.z) || 1);
     const massKg = rho * thick * area;
-    const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact, load, endS, ductile: domMat.fracture === "ductile" };
+    const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact, load: L.load, endS: L.endS, ductile: domMat.fracture === "ductile" };
     this.cands.push(cand);
     // Ściana niezbrojona z materiału kruchego (mur, beton bez stali) po zarysowaniu stoi dalej i przewraca się dopiero, gdy impuls fali
     // przekroczy `rockingCollapseImpulse` (praca ciężaru na wychylenie o grubość). Bez tego zarysowanie (próg rzędu 10 kPa) odrywało całe ściany:
     // jeden PG-7 przy domku zrywał ściany z cegły 20 cm w 3–4 m (161 kPa, impuls ok. 120 Pa·s wobec ok. 500 Pa·s potrzebnych do przewrócenia).
     const brittleWall = axis !== 1 && !ductile && domMat.fracture === "crumble";
-    const standsCracked = brittleWall && netImpulse < rockingCollapseImpulse(rho * thick, thick);
+    const decide = () => {
+      const standsCracked = brittleWall && L.netImpulse < rockingCollapseImpulse(rho * thick, thick);
     // Płyta z materiału ciągliwego (stal, PVC, blacha) po przekroczeniu nośności na zginanie ugina się trwale (tryb I Menkesa i Opata 1973,
     // przeguby plastyczne na liniach załomów), a nie odpada: oderwanie wymaga zerwania połączeń (niżej, `connectionFails`). Dawniej płyta stalowa
     // 5 cm trafiona PG-7 odrywała się w całości (2 t) z samego zginania.
     // Gdy zawodzi i płyta, i połączenie, rozstrzyga kolejność w czasie: łącznik puszcza po kilku mm przesuwu, płyta pęka dopiero przy szczytowym
     // ugięciu; panel oderwany od podpór przestaje się zginać.
-    const plateFails = !cand.ductile && p >= 0.2 * failPa && eq >= failPa && !standsCracked;
-    const connS = p >= CONNECTION_MIN_PA ? this.connectionReleaseS(cand, load, Math.max(endS, dist / AIR_SOUND_SPEED + 5 * dur + 0.01)) : Infinity;
-    if (plateFails && resp.failS <= connS) this.fail(cand, p, eq, dlf);
-    else if (connS < Infinity) this.fail(cand, p, p, 1, "polaczenie");
+      const plateFails = !cand.ductile && p >= 0.2 * failPa && L.eq >= failPa && !standsCracked;
+      const connS = p >= CONNECTION_MIN_PA ? this.connectionReleaseS(cand, L.load, Math.max(L.endS, dist / AIR_SOUND_SPEED + 5 * dur + 0.01)) : Infinity;
+      return { plate: plateFails && L.resp.failS <= connS, conn: connS < Infinity };
+    };
+    let d = decide();
+    if ((d.plate || d.conn) && backQ.length) {
+      L = loadFor(true);
+      cand.load = L.load; cand.endS = L.endS;
+      d = decide();
+    } else if (backQ.length) {
+      // Panel wytrzymał przy samym licu przednim; drugi przebieg (pomieszczenia) dostaje pełne obciążenie dopiero na żądanie.
+      let full: ReturnType<typeof loadFor> | null = null;
+      cand.load = (t) => (full ??= loadFor(true)).load(t);
+    }
+    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: L.eq, distance: dist });
+    if (d.plate) this.fail(cand, p, L.eq, L.dlf);
+    else if (d.conn) this.fail(cand, p, p, 1, "polaczenie");
   }
 
   private fail(c: Cand, p: number, eq: number, dlf: number, mode: "plyta" | "polaczenie" = "plyta"): void {
@@ -821,12 +850,15 @@ export class AirPanelJob {
     };
     interface Room { cells: Set<number> | null; volume: number }
     const roomOf = new Map<number, Room>();
-    const flood = (i0: number, j0: number, k0: number): Room => {
+    // Zalewanie przerywane co 20 tys. komórek (generator): otwarta przestrzeń wokół domku to do 300 tys. komórek, ok. 130 ms w jednej klatce.
+    const flood = function* (i0: number, j0: number, k0: number): Generator<void, Room, void> {
       const cells = new Set<number>();
       const stack = [key(i0, j0, k0)];
       cells.add(stack[0]!);
       let open = false;
+      let visited = 0;
       while (stack.length > 0) {
+        if (++visited % 20_000 === 0) yield;
         const kk = stack.pop()!;
         const i = kk % gx, j = Math.floor(kk / gx) % gy, k = Math.floor(kk / (gx * gy));
         for (const [di, dj, dk] of NEIGH) {
@@ -841,20 +873,22 @@ export class AirPanelJob {
         if (open) break;
       }
       const room: Room = open ? { cells: null, volume: 0 } : { cells, volume: cells.size * cg ** 3 };
-      if (!open) for (const q of cells) roomOf.set(q, room);
-      else roomOf.set(key(i0, j0, k0), room);
+      // Komórki odwiedzone przy zalewaniu otwartej przestrzeni też są otwarte (spójne z nią): zapamiętane, żeby kolejne panele po tej samej stronie
+      // nie zalewały jej od nowa (do 300 tys. komórek za każdym razem; 140 ms w jednej klatce po strzale w linię ścian).
+      for (const q of cells) roomOf.set(q, room);
       return room;
     };
     const cellAt = (x: number, y: number, z: number): [number, number, number] => [Math.floor(x / cg), Math.floor(y / cg), Math.floor(z / cg)];
-    const roomAt = (x: number, y: number, z: number): Room | null => {
+    const roomAt = function* (x: number, y: number, z: number): Generator<void, Room | null, void> {
       const [i, j, k] = cellAt(x, y, z);
       if (i < 0 || j < 0 || k < 0 || i >= gx || j >= gy || k >= gz || solidAt(i, j, k)) return null;
-      return roomOf.get(key(i, j, k)) ?? flood(i, j, k);
+      return roomOf.get(key(i, j, k)) ?? (yield* flood(i, j, k));
     };
     for (let pass = 0; pass < 2; pass++) {
       let added = false;
       for (const c of this.cands) {
         if (c.failed) continue;
+        yield; // szukanie pokoju po obu stronach panelu to kilka ms
         const e = c.axis === 0 ? [1, 0, 0] : c.axis === 1 ? [0, 1, 0] : [0, 0, 1];
         const tc = [c.ctr.x - center.x, c.ctr.y - center.y, c.ctr.z - center.z];
         // Wnętrze może leżeć po obu stronach panelu: ściana frontowa (pokój za nią) lub tylna (pokój przed nią); dach i strop od dołu.
@@ -863,7 +897,7 @@ export class AirPanelJob {
         let room: Room | null = null, rs = 0;
         for (const side of c.axis === 1 ? [-1, 1] : [uw, -uw]) {
           for (const d of [c.thick / 2 + cg, c.thick / 2 + 3 * cg]) {
-            room = roomAt(c.ctr.x + e[0]! * side * d, c.ctr.y + e[1]! * side * d, c.ctr.z + e[2]! * side * d);
+            room = yield* roomAt(c.ctr.x + e[0]! * side * d, c.ctr.y + e[1]! * side * d, c.ctr.z + e[2]! * side * d);
             if (room) break;
           }
           if (room && room.cells) { rs = side; break; }
