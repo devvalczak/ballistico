@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { materialMap } from "../../core";
 import { damagedCompStrengthPa, damagedStrengthPa } from "../../core/section";
 import { plasticStopAngle, type PointWeight } from "../../core/levels/plastic";
+import { hardeningFactor } from "../../core/section";
 import { G } from "../../core/levels/profile";
 import { FragmentSystem } from "../../render/fragments";
 import { detachOverloaded } from "../detach";
@@ -62,7 +63,8 @@ function plasticTheory(p: P1, g: ReturnType<typeof buildGeometry>) {
     pts.push({ weightN: g.massKg * G, dx: g.leverM, dy });
   }
   const maxBend = steel.joint?.maxBendRad ?? 1.3;
-  const energyStop = plasticStopAngle(pts, mpNm, Math.PI / 2);
+  const fu = (steel.joint?.ultimateMPa ?? 400) * 1e6;
+  const energyStop = plasticStopAngle(pts, (rot) => mpNm * hardeningFactor(fy, fu, rot), Math.PI / 2);
   // Masa wisząca podczas obrotu zbliża dolny narożnik do ściany (x' = x·cosθ − |y|·sinθ): przy x' = 0 blok opiera się o ścianę i obrót się kończy.
   let wallStop = Infinity;
   if (g.block && g.block.below && g.massKg > 0) wallStop = Math.atan2(g.leverM - g.block.side / 2, g.block.beamHalfM + g.block.heightM);

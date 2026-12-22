@@ -102,3 +102,25 @@ describe("sprężyna zawiasu: ugięcie sprężyste wg M/k", () => {
   });
 });
 });
+
+import { HARDEN_ROT_RAD, hardeningFactor } from "../src/core/section";
+import { plasticStopAngle as stopAngle } from "../src/core/levels/plastic";
+describe("umocnienie stali w przegubie plastycznym", () => {
+  it("nośność rośnie liniowo od f_y do f_u wraz z obrotem plastycznym i nasyca się po HARDEN_ROT_RAD", () => {
+    expect(hardeningFactor(250e6, 400e6, 0)).toBe(1);
+    expect(hardeningFactor(250e6, 400e6, HARDEN_ROT_RAD / 2)).toBeCloseTo(1.3, 6);
+    expect(hardeningFactor(250e6, 400e6, HARDEN_ROT_RAD)).toBeCloseTo(1.6, 6);
+    expect(hardeningFactor(250e6, 400e6, 5)).toBeCloseTo(1.6, 6);
+    expect(hardeningFactor(250e6, 250e6, 0.2)).toBe(1); // brak umocnienia
+  });
+  it("kąt zatrzymania z umocnieniem jest mniejszy niż przy idealnej plastyczności, a obciążenie ponad f_u/f_y·M_p zgina się ponad dwukrotnie bardziej (ramię maleje dopiero przy dużym kącie)", () => {
+    const w = 15000, dx = 1, mp = 0.7 * w * dx; // M₀ = 1,43·M_p
+    const pts = [{ weightN: w, dx, dy: 0 }];
+    const ideal = stopAngle(pts, mp);
+    const hard = stopAngle(pts, (rot) => mp * hardeningFactor(250e6, 400e6, rot));
+    expect(hard).toBeLessThan(ideal);
+    expect(hard).toBeGreaterThan(0);
+    const heavy = [{ weightN: w * 1.3, dx, dy: 0 }]; // M₀ = 1,86·M_p > 1,6·M_p
+    expect(stopAngle(heavy, (rot) => mp * hardeningFactor(250e6, 400e6, rot))).toBeGreaterThan(2 * hard);
+  });
+});

@@ -148,7 +148,7 @@ export function buildRods(f: DensityField, ix: number, iy: number, iz: number): 
  */
 /** Trzy wsporniki 10×5 cm (1,5 m): masa wisi pod nimi (stabilny przegub: ramię maleje z obrotem) albo leży na nich (niestabilny: ramię rośnie). */
 const PL_BLOCK = 16, PL_BLOCK_TOP = 20, PL_Y = cells(1.8), PL_ARM_END = 68, PL_WALL = 8;
-const PL_MASSES = [500, 1500, 1800];
+const PL_MASSES = [500, 1500, 2500];
 const PL_ON_TOP = [false, false, true];
 const PL_Z0 = [8, 28, 48];
 const plSide = (i: number): number => (PL_ON_TOP[i] ? PL_BLOCK_TOP : PL_BLOCK);

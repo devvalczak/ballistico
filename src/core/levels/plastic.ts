@@ -12,11 +12,19 @@ export function gravityWork(points: PointWeight[], theta: number): number {
   return w;
 }
 
-/** Kąt zatrzymania obrotu (rad) albo Infinity, gdy do `limitRad` energia ciężarów wciąż przewyższa rozproszoną. 0, gdy moment nie przekracza M_cap. */
-export function plasticStopAngle(points: PointWeight[], mCapNm: number, limitRad = Math.PI / 2): number {
+/**
+ * Kąt zatrzymania obrotu (rad) albo Infinity, gdy do `limitRad` energia ciężarów wciąż przewyższa rozproszoną. 0, gdy moment nie przekracza nośności początkowej.
+ * `mCap` to stała nośność (idealna plastyczność) albo funkcja kąta obrotu plastycznego (umocnienie): rozproszona energia to ∫ M_cap dθ.
+ */
+export function plasticStopAngle(points: PointWeight[], mCap: number | ((rotRad: number) => number), limitRad = Math.PI / 2): number {
+  const cap = typeof mCap === "number" ? () => mCap : mCap;
   const m0 = points.reduce((s, p) => s + p.weightN * p.dx, 0);
-  if (m0 <= mCapNm) return 0;
+  if (m0 <= cap(0)) return 0;
   const step = 1e-3;
-  for (let th = step; th <= limitRad; th += step) if (gravityWork(points, th) <= mCapNm * th) return th;
+  let dissipated = 0;
+  for (let th = step; th <= limitRad; th += step) {
+    dissipated += cap(th - step / 2) * step;
+    if (gravityWork(points, th) <= dissipated) return th;
+  }
   return Infinity;
 }

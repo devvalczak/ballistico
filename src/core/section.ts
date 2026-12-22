@@ -206,7 +206,18 @@ export const DEFAULT_ULTIMATE_RATIO = 1.3;
 export const RECT_SHAPE_FACTOR = 1.5;
 
 /**
- * Wykorzystanie nośności plastycznej przekroju prostokątnego (materiał ciągliwy, bez umocnienia): M/M_p + (N/N_y)² ≤ 1,
+ * Umocnienie odkształceniowe przegubu plastycznego: nośność rośnie liniowo od M_p (granica plastyczności) do M_p·f_u/f_y (wytrzymałość doraźna) wraz z kątem
+ * obrotu plastycznego, który osiąga wartość `HARDEN_ROT_RAD`. Oszacowanie: odkształcenie graniczne stali ε_u ≈ 15% przy długości przegubu rzędu wysokości
+ * przekroju daje obrót ≈ 2·ε_u ≈ 0,3 rad. Wspólne dla gry (`FragmentSystem.updateJoint`) i teorii poziomu L5.
+ */
+export const HARDEN_ROT_RAD = 0.3;
+export function hardeningFactor(yieldPa: number, ultimatePa: number, plasticRotRad: number): number {
+  if (!(yieldPa > 0) || !(ultimatePa > yieldPa)) return 1;
+  return 1 + (ultimatePa / yieldPa - 1) * Math.min(1, Math.max(0, plasticRotRad) / HARDEN_ROT_RAD);
+}
+
+/**
+ * Wykorzystanie nośności plastycznej przekroju prostokątnego (materiał ciągliwy, bez umocnienia: M_p; z umocnieniem `hardeningFactor`): M/M_p + (N/N_y)² ≤ 1,
  * M_p = 1,5·f_y·Z, Z = A·h/6. Powyżej 1 tworzy się przegub plastyczny: przekrój obraca się, nie niosąc więcej (kawałek zwisa i zgina się),
  * a pęka dopiero przy wytrzymałości doraźnej (`ductileRupture`) albo po dużym kącie (`maxBendRad`).
  */

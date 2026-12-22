@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
-import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
+import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
 import { MIN_FRAGMENT_POINTS, bakeFragment, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
@@ -1719,7 +1719,8 @@ export class FragmentSystem {
       // rozproszoną M_cap·θ (rozwiązanie energetyczne; test w tests/plastic.test.ts).
       const mp = RECT_SHAPE_FACTOR * j.yieldPa * (j.area * j.depth / 6);
       const nAx = Math.max(tension, j.nStatic) / Math.max(j.area * j.yieldPa, 1e-9);
-      const mCap = mp * Math.max(0, 1 - nAx * nAx);
+      // Umocnienie: nośność rośnie od M_p do M_p·f_u/f_y z obrotem plastycznym (kąt między pozycją spoczynkową a początkową), `hardeningFactor`.
+      const mCap = mp * hardeningFactor(j.yieldPa, j.ultimatePa, j.q0.angleTo(j.q00)) * Math.max(0, 1 - nAx * nAx);
       const mSpring = j.stiffness * springAngle;
       j.wP = 0;
       if (mSpring > mCap && j.stiffness > 0) {

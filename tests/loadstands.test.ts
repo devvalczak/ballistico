@@ -93,7 +93,7 @@ describe("stoiska nośności: wyniki znane z obliczeń ręcznych (ta sama analiz
     expect(rod(0)?.neck.load?.mode).toBe("tension");
   });
 
-  it("PLASTYCZNOŚĆ STALI: 0,5 t wisząca trzyma sprężyście, 1,5 t wisząca przekracza granicę plastyczności (przegub), 1,8 t na belce jest ponad nośnością plastyczną (M₀/M_p ≈ 1,4)", () => {
+  it("PLASTYCZNOŚĆ STALI: 0,5 t wisząca trzyma sprężyście, 1,5 t wisząca przekracza granicę plastyczności (przegub), 2,5 t na belce jest ponad nośnością plastyczną z umocnieniem (M₀/M_p ≈ 1,9 > f_u/f_y = 1,6)", () => {
     const secs = analyse("load_plastic");
     const o = origin("load_plastic");
     const arm = (z0: number) => secs.filter((s) => { const z = s.neck.center.z / CELL - o.iz; return z >= z0 - 2 && z < z0 + 6; }).sort((a, b) => b.neck.ratio - a.neck.ratio)[0];
@@ -101,12 +101,12 @@ describe("stoiska nośności: wyniki znane z obliczeń ręcznych (ta sama analiz
     // 1,5 t: M ≈ 19 kNm wobec M_y = 250 MPa · 41,7 cm³ = 10,4 kNm (z wytrzymałością 230 MPa: ≈ 1,8), M_p = 15,6 kNm
     expect(arm(28)?.neck.ratio).toBeGreaterThan(1.5);
     expect(arm(28)?.neck.ratio).toBeLessThan(2.1);
-    // 1,8 t na belce: M ≈ 22 kNm: M/M_y ≈ 2,1 (M/M_p ≈ 1,4)
+    // 2,5 t na belce: M ≈ 30 kNm: M/M_y ≈ 2,9 (M/M_p ≈ 1,9)
     expect(arm(48)?.neck.ratio).toBeGreaterThan(1.9);
     expect(arm(28)?.neck.load?.mode).toBe("tension");
   });
 
-  it("PLASTYCZNOŚĆ STALI (dynamika): 1,5 t wisząca zgina wspornik trwale i zostaje on na zawiasie, 1,8 t na belce przekracza zdolność obrotu i spada", () => {
+  it("PLASTYCZNOŚĆ STALI (dynamika): 1,5 t wisząca zgina wspornik trwale i zostaje on na zawiasie, 2,5 t na belce przekracza nośność z umocnieniem i spada", () => {
     const seed = loadStandSeeds().find((q) => q.id === "load_plastic")!;
     const o = origin("load_plastic");
     const res = detachOverloaded(f, seed.windows[0]!, mats).filter((r) => r.kind === "fragment");

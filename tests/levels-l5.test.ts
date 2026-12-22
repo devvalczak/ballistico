@@ -26,9 +26,9 @@ describe("L5 plastyczność stali", () => {
   it("ta sama masa 1,5 t: wisząca pod belką zgina ją trwale (stabilnie), leżąca na belce ją załamuje (ramię rośnie przy obrocie)", () => {
     const below = L.evaluate("hinge", { ...sceneParams(L, "hinge"), mass: 1500, mount: "below" }).checks[1]!;
     const on = L.evaluate("hinge", { ...sceneParams(L, "hinge"), mass: 2500, mount: "on" }).checks[1]!;
-    expect(below.theory).toBeGreaterThan(0.2);
+    expect(below.theory).toBeGreaterThan(0.1); // z umocnieniem stali (M_cap rośnie do f_u/f_y·M_p) zgięcie jest mniejsze niż w modelu idealnie plastycznym (0,2)
     expect(below.theory).toBeLessThan(1.3);
-    expect(below.measured).toBeGreaterThan(0.2);
+    expect(below.measured).toBeGreaterThan(0.1);
     expect(below.measured).toBeLessThan(1.3);
     expect(on.measured).toBeGreaterThanOrEqual(1.29); // zerwany: ponad zdolność obrotu
   });
