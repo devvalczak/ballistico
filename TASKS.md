@@ -120,6 +120,7 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 
   Zrobione 2026-12-22 (wariant 2): `ChunkManager.hold/release` blokuje przebudowę chunków z oczekującym wycięciem (detachFloating w plastrach, detachPointsGen paneli i audytu, detachOverloadedGen przez `onCut`), zadanie tworzenia ciała zdejmuje blokadę, gdy ciało ma siatkę; blokada wygasa po 10 s (`extreme`). Pomiar `extreme` „wybuch: opóźnienie detonacja → ciało kawałka” (OG-7V w ścianę poligonu: 1,5 s; skrócenie w D8). Test `tests/cuthold.test.ts`.
 - [x] D5. **Ciało nigdy nie jest bez siatki.** Kawałek > `DEFER_MESH_CELLS` dostaje dziś pustą grupę, a siatka buduje się 4 ms na klatkę; może spaść i zostać wtopiony niewidoczny. Na teraz: do czasu siatki materiał zostaje w siatce świata (chunk nieprzebudowany, wspólne z D4). Szybsza wersja (siatka w workerze) w D8.
+  Zrobione 2026-12-22: ciało czekające na siatkę (`meshPending`) stoi w miejscu i jest dla innych nieruchomą przeszkodą, a jego materiał widać w zablokowanej siatce świata; pęd od fali działa od odbioru siatki.
 - [ ] D6. **Gruz i luźne przedmioty:**
   - uśpione ciała przenoszą nacisk na konstrukcję przez kontakty (`contactSink`, belki); sprawdzić stos gruzu na stropie;
   - przedmioty „luźne” z edytora i scen (cegła na podłodze) powstają jako uśpione ciała, a nie jako pole.
