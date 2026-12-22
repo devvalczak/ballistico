@@ -162,7 +162,7 @@ export class ChunkManager {
    * siatką, więc materiał nigdy nie znika jednocześnie z siatki świata i z ciał. Klucz chunku → liczba blokad i czas najstarszej (ms).
    * Blokada starsza niż HOLD_MAX_MS wygasa (zabezpieczenie przed zgubionym zadaniem; zgłaszane przez `onHoldExpired`).
    */
-  private holds = new Map<number, { n: number; since: number }>();
+  private holds = new Map<number, number[]>();
   static readonly HOLD_MAX_MS = 10_000;
   onHoldExpired: ((ageMs: number) => void) | null = null;
 
@@ -181,10 +181,11 @@ export class ChunkManager {
   hold(b: Bounds): number[] {
     const keys = this.keysOf(b);
     const now = performance.now();
+    // Każda blokada ma własny czas: wygasa tylko ta, która czeka dłużej niż HOLD_MAX_MS (wcześniej czas najstarszej zdejmował wszystkie naraz).
     for (const k of keys) {
       const h = this.holds.get(k);
-      if (h) h.n++;
-      else this.holds.set(k, { n: 1, since: now });
+      if (h) h.push(now);
+      else this.holds.set(k, [now]);
     }
     return keys;
   }
@@ -194,7 +195,8 @@ export class ChunkManager {
     for (const k of keys) {
       const h = this.holds.get(k);
       if (!h) continue;
-      if (--h.n <= 0) this.holds.delete(k);
+      h.shift(); // zdejmujemy najstarszą (kolejność zdejmowania nie ma znaczenia dla liczby, a wiek liczymy z pozostałych)
+      if (h.length === 0) this.holds.delete(k);
       this.dirty.add(k);
       this.dirtyLow.delete(k);
     }
@@ -214,10 +216,10 @@ export class ChunkManager {
   private isHeld(key: number): boolean {
     const h = this.holds.get(key);
     if (!h) return false;
-    const age = performance.now() - h.since;
-    if (age <= ChunkManager.HOLD_MAX_MS) return true;
+    const now = performance.now();
+    while (h.length > 0 && now - h[0]! > ChunkManager.HOLD_MAX_MS) this.onHoldExpired?.(now - h.shift()!);
+    if (h.length > 0) return true;
     this.holds.delete(key);
-    this.onHoldExpired?.(age);
     return false;
   }
 
@@ -259,12 +261,16 @@ export class ChunkManager {
     return true;
   }
 
-  /** Kończy workery (zmiana sceny: nowy `ChunkManager`). Wyniki w drodze są odrzucane. */
+  /** Kończy workery i zwalnia geometrie chunków (zmiana sceny: nowy `ChunkManager`). Wyniki w drodze są odrzucane. */
   dispose(): void {
     for (const w of this.workers) w.terminate();
     this.workers = [];
     this.inFlight.clear();
     this.ready = [];
+    // Bez tego każdy reset sceny zostawiał na GPU całą siatkę starego świata (500–700 geometrii na reset).
+    for (const list of this.meshes.values()) for (const m of list) { m.geometry.dispose(); this.group.remove(m); }
+    this.meshes.clear();
+    this.triangles = 0;
   }
 
   get usesWorkers(): boolean {

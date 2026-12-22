@@ -358,3 +358,12 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Punkt | Oczekiwane | Wynik | Status |
 |---|---|---|---|
 | Kostka stalowa zasypia na desce, obciążenie belki (vitest) | m·g ±20% | ok. 1,0·m·g (bez poprawki 0,38) | OK |
+
+## D10: znikające elementy i wyciek geometrii, 2026-12-22
+
+| Punkt | Przed | Po |
+|---|---|---|
+| Wygaśnięcia blokady chunku na 8 strzałów PG-7 (Chrome) | 2 (po 10 s, kolejki puste: zgubiona blokada) | 0 |
+| Geometrie po 3 resetach sceny bez strzałów (Chrome) | 3678 → 4154 → 4817 → 5532 | stałe (ok. 1380 przy pełnym renderze) |
+| Świeża blokada przy wygasłej starszej na tym samym chunku (vitest) | zdejmowana razem ze starą | trzyma |
+| Opóźnienie detonacja → ciało | 0,6–5,3 s | 1,4–3,6 s (bez zmian, D8/D9) |

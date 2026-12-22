@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { materialMap } from "../src/core";
 import { ChunkManager } from "../src/render/chunks";
 import { FragmentSystem } from "../src/render/fragments";
@@ -66,4 +66,30 @@ describe("wycięcie atomowe (D4) i ciało zawsze z siatką (D5)", () => {
     sys.clear();
     expect(called).toBe(1);
   });
+
+  it("blokady wygasają każda osobno: świeża blokada trzyma chunk, choć starsza na tym samym chunku już wygasła", () => {
+    const f = new DensityField(64, 64, 64, CELL);
+    f.fillBox(0, 0, 0, 64, 4, 64, "concrete");
+    f.fillBox(20, 20, 20, 30, 30, 30, "brick");
+    const chunks = new ChunkManager(f, new THREE.MeshBasicMaterial());
+    chunks.markAll();
+    chunks.rebuildDirty();
+    const before = chunks.triangles;
+    const res = detachFloating(f, { i0: 0, j0: 0, k0: 0, i1: 63, j1: 63, k1: 63 }, mats);
+    let now = 1000;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+    let expired = 0;
+    chunks.onHoldExpired = () => expired++;
+    const keys = chunks.hold(res[0]!.bounds); // stara blokada (zgubione zadanie)
+    now += 9000;
+    chunks.hold(res[0]!.bounds); // świeże wycięcie w tym samym miejscu
+    now += 2000; // stara ma 11 s, świeża 2 s
+    chunks.markBounds(res[0]!.bounds);
+    chunks.rebuildDirty();
+    spy.mockRestore();
+    expect(expired).toBe(keys.length); // wygasła tylko stara blokada (po jednej na każdy jej chunk)
+    expect(chunks.held).toBeGreaterThan(0);
+    expect(chunks.triangles).toBe(before); // świeża blokada nadal pokazuje starą siatkę
+  });
 });
+

@@ -26,6 +26,8 @@ export interface E2ETarget {
 }
 
 export interface E2EApi {
+  /** Izolacja: świeży poligon (przełączenie sceny albo reset) przed scenariuszem, który nie buduje własnego poziomu. */
+  freshRange?(): Promise<void>;
   /** Strzał z punktu `o` w kierunku (yaw, pitch) amunicją `ammoId`; czeka na dolot pocisku i zwraca trafienia w kolejności toru. */
   shoot(o: { x: number; y: number; z: number }, yaw: number, pitch: number, ammoId: string): Promise<E2EImpact[]>;
   sleep(ms: number): Promise<void>;
@@ -442,6 +444,8 @@ export async function runScenarios(api: E2EApi, filter?: string): Promise<E2ERes
   const out: E2EResult[] = [];
   for (const s of SCENARIOS) {
     if (filter && !s.id.includes(filter)) continue;
+    // Scenariusze poziomów (L…) budują własną scenę; pozostałe zaczynają od świeżego poligonu (wcześniej strzelały w scenę po poprzednim teście).
+    if (!/^L\d/.test(s.id)) await api.freshRange?.();
     const errors0 = api.errorCount();
     let r: { measured: string; pass: boolean };
     try {

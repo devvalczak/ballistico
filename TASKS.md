@@ -148,6 +148,14 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 - [x] D7. **Błąd: szyby od fali OG-7V z DLF = NaN i progiem 0 kPa** (log 2026-12-22 11:17, 11 tafli), więc pękają niezależnie od ciśnienia. Przyczyna nieznana; podejrzenie: zerowa grubość lub rozpiętość tafli z `fillPane` w `airBlastPlates` (`world/airblast.ts`).
   Zrobione 2026-12-22: przyczyna to tafla, której wszystkie węzły już pękły (gęstość 0,46 < ISO, `nodeFill` = 0): grubość 0, próg 0 Pa, pulsacja 0/0. Grubość liczona z nietkniętych węzłów, tafla bez nich jest pominięta (już rozbita), DLF spoza [0, 2] idzie do `extreme`. Test w `tests/airblast.test.ts`.
 
+- [x] D10. **Znikające elementy i wyciek geometrii (logi 2026-12-22 15:54–15:59, port 5173).** Znalezione i poprawione:
+  - wycięcie w plastrach przenosiło blokadę wstępną na wynik (`moveCutHold`), a `spawnDetached` pomijał pusty wynik (pył z 0 węzłów) bez `releaseCut`, więc blokada wisiła 10 s i chunk się nie przebudowywał; po wygaśnięciu świat zmieniał się skokiem;
+  - wygasanie blokad liczyło wiek najstarszej blokady chunku i zdejmowało wszystkie naraz, także świeże: teraz każda ma własny czas (`tests/cuthold.test.ts`);
+  - reset sceny w trakcie wycinania w plastrach zostawiał `genBusy` = true, więc każde następne wycięcie (panele od fali, audyt wiszących brył) czekało bez końca; wyjątek w plastrze też (`stepGen` z `try`);
+  - `ChunkManager.dispose` nie zwalniał geometrii: każdy reset lub zmiana sceny zostawiał na GPU 500–700 geometrii (w logu 3256 geometrii, sterta 2,3 GB);
+  - diagnostyka: notatki przy rozsypaniu ciała przez limit 300 i przy wygaśnięciu blokady, migawka z `chunksHeld` i `meshQueue`; e2e zaczyna scenariusze poza poziomami od świeżego poligonu (`freshRange`).
+  Pomiar w grze (8 strzałów PG-7 z pozycji z logu): wygaśnięcia blokad 2 → 0. Otwarte: opóźnienie detonacja → ciało 1,4–3,6 s (D8/D9), limit 300 ciał (w logu 299; rozsypania teraz notowane), sterta.
+
 **Optymalizacja (później, na polecenie użytkownika)**
 - [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
   - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;

@@ -323,7 +323,14 @@ interface Body {
 export class FragmentSystem {
   private bodies: Body[] = [];
   /** Siatki dużych kawałków budowane po jednym chunku na plaster budżetu (panel ściany to ok. 80–100 ms naraz): ciało już działa, siatka dochodzi w kolejnych klatkach. */
-  private meshJobs: Array<{ group: THREE.Group; gen: Generator<void, void, void>; done?: () => void }> = [];
+  private meshJobs: Array<{ group: THREE.Group; gen: Generator<void, void, void>; done?: () => void; t?: number }> = [];
+  /** Kolejka siatek w plastrach (diagnostyka znikania): liczba zadań i wiek najstarszego (s). */
+  get meshQueue(): { jobs: number; oldestS: number } {
+    const now = performance.now();
+    let oldest = 0;
+    for (const j of this.meshJobs) if (j.t !== undefined) oldest = Math.max(oldest, (now - j.t) / 1000);
+    return { jobs: this.meshJobs.length, oldestS: +oldest.toFixed(2) };
+  }
   private tmpP = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
@@ -552,7 +559,7 @@ export class FragmentSystem {
     const deferred = frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
     if (deferred) {
       group = new THREE.Group();
-      this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group) });
+      this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group), t: performance.now() });
     } else group = this.buildMesh(frag);
     if (!group) return null;
     const com = new THREE.Vector3(frag.origin.x + frag.comLocal.x, frag.origin.y + frag.comLocal.y, frag.origin.z + frag.comLocal.z);
@@ -992,6 +999,7 @@ export class FragmentSystem {
       this.meshJobs.push({
         group: b.group,
         gen: this.buildMeshGen(b.frag, fresh),
+        t: performance.now(),
         done: () => {
           dropOld();
           for (const child of [...fresh.children]) b.group.add(child);

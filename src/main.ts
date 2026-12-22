@@ -92,7 +92,10 @@ const flightHooks: FlightHooks = {
 let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
 /** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
-const onHoldExpired = (ageMs: number): void => { extreme("blokada chunku czekająca na ciało [s]", ageMs / 1000, 0, ChunkManager.HOLD_MAX_MS / 1000, () => ({ spawnQueue: spawnQueue.length, work: work.length })); };
+const onHoldExpired = (ageMs: number): void => {
+  note(`blokada chunku wygasła po ${(ageMs / 1000).toFixed(1)} s: chunk przebudowany bez ciała z siatką (kolejka siatek ${fragments.meshQueue.jobs}, najstarsza ${fragments.meshQueue.oldestS} s, tworzenie ${spawnQueue.length})`);
+  extreme("blokada chunku czekająca na ciało [s]", ageMs / 1000, 0, ChunkManager.HOLD_MAX_MS / 1000, () => ({ spawnQueue: spawnQueue.length, work: work.length, meshJobs: fragments.meshQueue.jobs, meshOldestS: fragments.meshQueue.oldestS, bodies: fragments.count }));
+};
 chunks.onHoldExpired = onHoldExpired;
 chunks.enableWorkers(); // siatkowanie w web workerach (bez Worker: synchronicznie); patrz render/chunks.ts, world/meshjob.ts
 scene.add(chunks.group);
@@ -204,6 +207,7 @@ const dust = new DustSystem(scene, solidAt);
 // Przy limicie wszystkich ciał drobny uśpiony kawałek daleko od gracza rozsypuje się w pył (ciała w ruchu nie znikają).
 fragments.onDissolve = (at, mass, mi) => {
   const m = matByIdx(mi);
+  note(`limit ciał: kawałek ${mass.toFixed(1)} kg (${m?.id ?? "?"}) rozsypany w pył w (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`);
   const volume = mass / (m?.densityKgM3 ?? 2000);
   const cloud = dustCloud(volume * Math.max(0.3, powderFraction(m?.fracture)));
   if (cloud.puffs <= 0) return;
@@ -798,6 +802,9 @@ function resetScene(): void {
   targetStates.forEach((_, i) => { targetStates[i] = new TargetState(); });
   work.length = 0;
   spawnQueue.length = 0;
+  // Wycinanie w plastrach przerwane razem z kolejką: bez tego `genBusy` zostawał true i każde następne wycięcie czekało w `genQueue` bez końca.
+  genQueue.length = 0;
+  genBusy = false;
   cutHolds.clear();
   chunks.clearHolds();
   overloadQueue.length = 0;
@@ -1227,9 +1234,16 @@ function stepGen<T>(gen: Generator<void, T, void>, done: (r: T) => void): void {
   };
   const run = (): void => {
     const t0 = performance.now();
-    let r = gen.next();
-    while (!r.done && performance.now() - t0 < GEN_SLICE_MS) r = gen.next();
-    if (r.done) { done(r.value); finish(); } else work.unshift(run);
+    let r: IteratorResult<void, T>;
+    try {
+      r = gen.next();
+      while (!r.done && performance.now() - t0 < GEN_SLICE_MS) r = gen.next();
+      if (r.done) done(r.value);
+    } catch (e) {
+      finish(); // błąd w plastrze nie może zostawić `genBusy` na zawsze (kolejne wycięcia czekałyby bez końca); `guard` zapisze wyjątek
+      throw e;
+    }
+    if (r.done) finish(); else work.unshift(run);
   };
   const start = (): void => { genBusy = true; run(); };
   if (genBusy) genQueue.push(start); else start();
@@ -1441,7 +1455,12 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
   // Najbliżej środka najpierw: kawałki pojawiają się od miejsca wybuchu (przy kolejce bez kolejki kolejność nie ma znaczenia).
   const ordered = queued ? [...results].sort((a, b) => dist2(a.bounds, results) - dist2(b.bounds, results)) : results;
   for (const r of ordered) {
-    if (r.kind === "dust" && r.points === 0) continue; // wszystko zniknęło, zanim doszło do wycięcia (wybuch lub inne wycinanie w międzyczasie)
+    if (r.kind === "dust" && r.points === 0) {
+      // Wszystko zniknęło, zanim doszło do wycięcia (wybuch lub inne wycinanie w międzyczasie). Blokada mogła tu trafić przez `moveCutHold`
+      // (wycięcie w plastrach: blokada wstępna przeniesiona na wynik), więc zdejmujemy ją od razu; bez tego wisiała 10 s i chunk się nie przebudowywał.
+      releaseCut(r.bounds);
+      continue;
+    }
     const task = (): void => {
       visibleChange(r.kind === "fragment" ? (r.neck ? "odrywanie: kawałek na zawiasie" : "odrywanie: swobodny kawałek") : "odrywanie: pył", r.kind === "fragment" ? `${r.fragment.mass.toFixed(1)} kg${e.blast ? " (wybuch)" : ""}` : `${r.points} węzłów`);
       chunks.markBounds(r.bounds);
@@ -1722,7 +1741,7 @@ function updateHud(): void {
 }
 setSnapshot(() => ({
   shots, ammo: AMMO[ammoIdx]?.name, lastShot, worstFrameMs: Math.round(worstMs),
-  blasts: blasts.length, work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length, chunksPending: chunks.pending,
+  blasts: blasts.length, work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length, chunksPending: chunks.pending, chunksHeld: chunks.held, meshQueue: fragments.meshQueue,
   bodies: fragments.count, bodyKinds: fragments.debugInfo().reduce<Record<string, number>>((m, d) => { m[d.kind] = (m[d.kind] ?? 0) + 1; return m; }, {}), debris: debris.count, projectilesActive: projectiles.active, projectilesResting: projectiles.restingCount,
   camera: [camera.position.x, camera.position.y, camera.position.z].map((v) => +v.toFixed(2)), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2),
   field: [field.nx, field.ny, field.nz], scena: mapFile.base,
@@ -1793,6 +1812,10 @@ const e2eApi: E2EApi = {
     const d = fragments.debugInfo().find((x) => x.id === id);
     return d ? { x: d.com.x, y: d.com.y, z: d.com.z, asleep: d.asleep } : null;
   },
+  async freshRange() {
+    if (mapFile.base !== "range") switchScene("range"); else resetScene();
+    await new Promise((r) => setTimeout(r, 2500));
+  },
   async level(levelId, sceneId, params) {
     const l = LEVELS.find((x) => x.id === levelId)!;
     const ev = l.evaluate(sceneId, params);
@@ -1847,4 +1870,4 @@ const e2eApi: E2EApi = {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; } };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }) };
