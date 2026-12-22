@@ -112,12 +112,14 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 
   Zrobione 2026-12-22 (D1–D3): bez wtapiania, uśpienie z zapamiętaną podporą, limit 300 tylko dla uśpionych, Euler półjawny (usunięte pełzanie 4 cm/s na pochyłych stykach), tarcie + opór toczenia, zbieżność iteracji, budżet kroków 6 ms; testy `tests/debris.test.ts`, e2e „luźna cegła”. Stos 40 cegieł w grze: solver 3–4,6 ms (przed: 1–2,5 ms, ale nadmiar był wtapiany), klatki bez spowolnienia. Uśpienie stosu trwa 10–15 s (ciała na ciałach budzą się nawzajem, gdy podpora drgnie o 1 cm).
 - [x] D3. **Tłumienie przy kontakcie zamiast tarcia.** Mnożniki v·0,97 i ω·0,93 na krok 1/240 s gaszą ślizg w ok. 0,14 s. Zastąpić je tarciem Coulomba (solver już je ma) i oporem toczenia. Próg spoczynku (v < 0,25 m/s) liczyć tylko dla faktycznego bezruchu. Test: klocek na równi stromszej niż arctan μ zsuwa się do końca.
-- [ ] D4. **Wycięcie z pola i utworzenie ciała w jednym kroku.** Dziś `detachFloating` i `detachPointsGen` usuwają węzły od razu, a ciało powstaje w `spawnQueue` dopiero po wielu klatkach; przebudowa chunka w międzyczasie pokazuje dziurę bez kawałka. Do wyboru:
+- [x] D4. **Wycięcie z pola i utworzenie ciała w jednym kroku.** Dziś `detachFloating` i `detachPointsGen` usuwają węzły od razu, a ciało powstaje w `spawnQueue` dopiero po wielu klatkach; przebudowa chunka w międzyczasie pokazuje dziurę bez kawałka. Do wyboru:
   - usunięcie z pola w zadaniu tworzenia ciała;
   - blokada przebudowy chunków z oczekującym wycięciem.
 
   Test: w żadnej klatce węzły kawałka nie znikają jednocześnie z pola i z ciał. Dodać też pomiar opóźnienia detonacja → ciało (zgłoszenie `late` z `addFromBlast`).
-- [ ] D5. **Ciało nigdy nie jest bez siatki.** Kawałek > `DEFER_MESH_CELLS` dostaje dziś pustą grupę, a siatka buduje się 4 ms na klatkę; może spaść i zostać wtopiony niewidoczny. Na teraz: do czasu siatki materiał zostaje w siatce świata (chunk nieprzebudowany, wspólne z D4). Szybsza wersja (siatka w workerze) w D8.
+
+  Zrobione 2026-12-22 (wariant 2): `ChunkManager.hold/release` blokuje przebudowę chunków z oczekującym wycięciem (detachFloating w plastrach, detachPointsGen paneli i audytu, detachOverloadedGen przez `onCut`), zadanie tworzenia ciała zdejmuje blokadę, gdy ciało ma siatkę; blokada wygasa po 10 s (`extreme`). Pomiar `extreme` „wybuch: opóźnienie detonacja → ciało kawałka” (OG-7V w ścianę poligonu: 1,5 s; skrócenie w D8). Test `tests/cuthold.test.ts`.
+- [x] D5. **Ciało nigdy nie jest bez siatki.** Kawałek > `DEFER_MESH_CELLS` dostaje dziś pustą grupę, a siatka buduje się 4 ms na klatkę; może spaść i zostać wtopiony niewidoczny. Na teraz: do czasu siatki materiał zostaje w siatce świata (chunk nieprzebudowany, wspólne z D4). Szybsza wersja (siatka w workerze) w D8.
 - [ ] D6. **Gruz i luźne przedmioty:**
   - uśpione ciała przenoszą nacisk na konstrukcję przez kontakty (`contactSink`, belki); sprawdzić stos gruzu na stropie;
   - przedmioty „luźne” z edytora i scen (cegła na podłodze) powstają jako uśpione ciała, a nie jako pole.

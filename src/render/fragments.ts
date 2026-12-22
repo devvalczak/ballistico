@@ -287,6 +287,13 @@ interface Body {
    * pozycją w tej chwili. Gdy materiału pod punktem już nie ma albo ciało-podpora się ruszyło lub zniknęło, kawałek się budzi.
    */
   restOn: { pts: Float32Array; bodies: Array<{ b: Body; x: number; y: number; z: number }> } | null;
+  /**
+   * Siatka ciała jeszcze się buduje (duże pole, `DEFER_MESH_CELLS`): do jej odbioru ciało stoi w miejscu (nie jest liczone), a jego materiał
+   * widać w siatce świata (blokada chunków, D5). Pęd nadany w tym czasie (fala) działa od chwili odbioru siatki.
+   */
+  meshPending: boolean;
+  /** Wołane raz, gdy ciało ma siatkę albo znika (zdjęcie blokady chunków świata). */
+  onMeshed: Array<() => void>;
   /** Ciało trwałe (np. kostka na belce): nie zasypia i nigdy nie znika przy limicie ciał. */
   persistent: boolean;
   /** Czas symulacji ostatniego udaru (s). */
@@ -540,7 +547,8 @@ export class FragmentSystem {
 
   private addBody(frag: Fragment, v0: THREE.Vector3): Body | null {
     let group: THREE.Group | null;
-    if (frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS) {
+    const deferred = frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
+    if (deferred) {
       group = new THREE.Group();
       this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group) });
     } else group = this.buildMesh(frag);
@@ -576,6 +584,8 @@ export class FragmentSystem {
       calmQ: new THREE.Quaternion(),
       sleepTick: 0,
       restOn: null,
+      meshPending: deferred,
+      onMeshed: [],
       persistent: false,
       lastImpact: -1e9,
       samples,
@@ -587,8 +597,26 @@ export class FragmentSystem {
       radius: samples.reduce((m, v) => Math.max(m, v.length()), 0),
     };
     this.bodies.push(body);
+    this.lastAddedId = body.id;
     this.enforceTotalLimit();
     return body;
+  }
+
+  /** Id ostatnio dodanego ciała (po `add`, `addFromBlast`, `addHinged`, ...). */
+  lastAddedId: number | null = null;
+
+  /** Woła `cb`, gdy ciało `id` ma siatkę (od razu, jeśli już ma albo nie istnieje). */
+  whenMeshed(id: number, cb: () => void): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b || !b.meshPending) cb();
+    else b.onMeshed.push(cb);
+  }
+
+  private meshed(b: Body): void {
+    b.meshPending = false;
+    const cbs = b.onMeshed;
+    b.onMeshed = [];
+    for (const cb of cbs) cb();
   }
 
   /** Budżet czasu kroków fizyki na klatkę (ms); Infinity = bez limitu (testy). Gra ustawia go w `main.ts`. */
@@ -621,7 +649,7 @@ export class FragmentSystem {
   /** Liczba ciał w ruchu (nieuśpionych): koszt solvera; diagnostyka i testy. */
   get activeCount(): number {
     let n = 0;
-    for (const b of this.bodies) if (!b.asleep) n++;
+    for (const b of this.bodies) if (!b.asleep && !b.meshPending) n++;
     return n;
   }
 
@@ -673,6 +701,7 @@ export class FragmentSystem {
       const cheapFar = this.activeCount > ACTIVE_BUDGET && this.viewer !== null;
       for (let n = this.bodies.length - 1; n >= 0; n--) {
         const b = this.bodies[n]!;
+        if (b.meshPending) continue; // czeka na siatkę: stoi tam, gdzie był materiał (widoczny w siatce świata)
         if (b.asleep) {
           // Uśpiony zawias: tylko okresowa kontrola, czy przekrój jeszcze istnieje.
           const j = b.joint;
@@ -926,7 +955,12 @@ export class FragmentSystem {
     while (this.meshJobs.length > 0 && performance.now() - t0 < MESH_SLICE_MS) {
       const job = this.meshJobs[0]!;
       if (!this.bodies.some((b) => b.group === job.group)) { this.meshJobs.shift(); continue; } // ciało zniknęło, zanim dostało siatkę
-      if (job.gen.next().done) { this.meshJobs.shift(); job.done?.(); }
+      if (job.gen.next().done) {
+        this.meshJobs.shift();
+        job.done?.();
+        const b = this.bodies.find((x) => x.group === job.group);
+        if (b?.meshPending) this.meshed(b);
+      }
     }
   }
 
@@ -959,6 +993,7 @@ export class FragmentSystem {
       const fresh = this.buildMesh(b.frag);
       if (!fresh) return this.remove(b); // kawałek został całkiem zniszczony
       for (const child of [...fresh.children]) b.group.add(child);
+      if (b.meshPending) this.meshed(b);
     }
     b.frag.samples = surfaceSamples(b.frag.field, b.frag.comLocal);
     b.samples = [];
@@ -1590,7 +1625,7 @@ export class FragmentSystem {
       const ct = contacts[c]!;
       if (ct.depth > PENETRATION_SLOP) {
         const o = ct.other;
-        const share = o && !o.asleep ? b.invMass / (b.invMass + o.invMass) : 1;
+        const share = o && !o.asleep && !o.meshPending ? b.invMass / (b.invMass + o.invMass) : 1;
         this.tmpC.addScaledVector(ct.n, (ct.depth - PENETRATION_SLOP) * share);
         cnt++;
       }
@@ -1692,7 +1727,7 @@ export class FragmentSystem {
   /** Wypełnia pola kontaktu poza położeniem i normalną: masy efektywne, styczne i prędkość odbicia (z prędkości przed solverem). */
   private finishContact(b: Body, c: Contact): void {
     const n = c.n;
-    const o = c.other && !c.other.asleep ? c.other : null; // uśpiony kawałek traktujemy jak nieruchomy
+    const o = c.other && !c.other.asleep && !c.other.meshPending ? c.other : null; // uśpiony (albo czekający na siatkę) kawałek traktujemy jak nieruchomy
     if (Math.abs(n.x) < 0.9) c.t1.set(1, 0, 0);
     else c.t1.set(0, 1, 0);
     c.t1.cross(n).normalize();
@@ -1807,7 +1842,7 @@ export class FragmentSystem {
     b.v.addScaledVector(P, b.invMass);
     b.w.add(this.invInertia(b, this.tmpS.copy(c.rA).cross(P), this.tmpT));
     const o = c.other;
-    if (o && !o.asleep) {
+    if (o && !o.asleep && !o.meshPending) {
       o.v.addScaledVector(P, -o.invMass);
       o.w.sub(this.invInertia(o, this.tmpS.copy(c.rB).cross(P), this.tmpT));
     }
@@ -1822,7 +1857,7 @@ export class FragmentSystem {
 
   /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */
   private solveContact(b: Body, c: Contact): number {
-    const o = c.other && !c.other.asleep ? c.other : null;
+    const o = c.other && !c.other.asleep && !c.other.meshPending ? c.other : null;
     const lam = (c.bounce - this.relVel(b, o, c).dot(c.n)) / c.kN;
     const accN = Math.max(c.accN + lam, 0);
     const dn = accN - c.accN;
@@ -1965,6 +2000,7 @@ export class FragmentSystem {
 
   private remove(b: Body): void {
     this.releaseTether(b);
+    this.meshed(b); // ciało znika: blokady czekające na jego siatkę trzeba zdjąć
     for (const ch of [...b.group.children]) {
       if (ch.userData.embedded) {
         if (this.onReleaseAttached) this.onReleaseAttached(ch);

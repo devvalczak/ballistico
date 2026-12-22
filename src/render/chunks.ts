@@ -157,6 +157,70 @@ export class ChunkManager {
   /** Chunki czekające na przebudowę tylko ze względu na wygląd (niski priorytet). */
   private dirtyLow = new Set<number>();
 
+  /**
+   * Blokady przebudowy (D4): chunk z oczekującym wycięciem kawałka zachowuje starą siatkę, dopóki ciało kawałka nie powstanie z własną
+   * siatką, więc materiał nigdy nie znika jednocześnie z siatki świata i z ciał. Klucz chunku → liczba blokad i czas najstarszej (ms).
+   * Blokada starsza niż HOLD_MAX_MS wygasa (zabezpieczenie przed zgubionym zadaniem; zgłaszane przez `onHoldExpired`).
+   */
+  private holds = new Map<number, { n: number; since: number }>();
+  static readonly HOLD_MAX_MS = 10_000;
+  onHoldExpired: ((ageMs: number) => void) | null = null;
+
+  /** Chunki zależne od węzłów `b` (te same co w `markBounds`). */
+  private keysOf(b: Bounds): number[] {
+    const range = (p0: number, p1: number, n: number): [number, number] => [Math.max(0, Math.ceil((p0 - CHUNK) / CHUNK)), Math.min(n - 1, Math.floor((p1 + 1) / CHUNK))];
+    const [x0, x1] = range(b.i0, b.i1, this.ncx);
+    const [y0, y1] = range(b.j0, b.j1, this.ncy);
+    const [z0, z1] = range(b.k0, b.k1, this.ncz);
+    const out: number[] = [];
+    for (let cz = z0; cz <= z1; cz++) for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) out.push(this.key(cx, cy, cz));
+    return out;
+  }
+
+  /** Wstrzymuje przebudowę chunków obejmujących węzły `b`; zwraca znacznik do `release`. */
+  hold(b: Bounds): number[] {
+    const keys = this.keysOf(b);
+    const now = performance.now();
+    for (const k of keys) {
+      const h = this.holds.get(k);
+      if (h) h.n++;
+      else this.holds.set(k, { n: 1, since: now });
+    }
+    return keys;
+  }
+
+  /** Zdejmuje blokadę (`hold`) i zabrudza jej chunki, żeby przebudowały się z bieżącym polem. */
+  release(keys: number[]): void {
+    for (const k of keys) {
+      const h = this.holds.get(k);
+      if (!h) continue;
+      if (--h.n <= 0) this.holds.delete(k);
+      this.dirty.add(k);
+      this.dirtyLow.delete(k);
+    }
+  }
+
+  /** Zdejmuje wszystkie blokady (nowa scena: zadania tworzenia ciał przepadły). */
+  clearHolds(): void {
+    for (const k of this.holds.keys()) this.dirty.add(k);
+    this.holds.clear();
+  }
+
+  /** Liczba zablokowanych chunków (diagnostyka). */
+  get held(): number {
+    return this.holds.size;
+  }
+
+  private isHeld(key: number): boolean {
+    const h = this.holds.get(key);
+    if (!h) return false;
+    const age = performance.now() - h.since;
+    if (age <= ChunkManager.HOLD_MAX_MS) return true;
+    this.holds.delete(key);
+    this.onHoldExpired?.(age);
+    return false;
+  }
+
   /** Środek ostatniej zmiany (węzły pola); kolejność przebudowy chunków. */
   private focus = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; } };
 
@@ -225,6 +289,7 @@ export class ChunkManager {
       let best = -1, bestD = Infinity;
       for (const key of pool) {
         if (this.inFlight.has(key)) continue; // poprzednia wersja jeszcze w drodze: nowa pójdzie po jej podmianie (kolejność)
+        if (this.isHeld(key)) continue; // czeka na ciało wyciętego kawałka (D4)
         const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
         const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
         if (d < bestD) { bestD = d; best = key; }
@@ -232,10 +297,10 @@ export class ChunkManager {
       if (best < 0) {
         // Cała pula to chunki w locie: sprawdzamy drugą pulę, inaczej czekamy na wyniki.
         const other = pool === this.dirty ? this.dirtyLow : this.dirty;
-        if (other.size === 0 || [...other].every((k) => this.inFlight.has(k))) break;
+        if (other.size === 0 || [...other].every((k) => this.inFlight.has(k) || this.isHeld(k))) break;
         let b2 = -1, d2 = Infinity;
         for (const key of other) {
-          if (this.inFlight.has(key)) continue;
+          if (this.inFlight.has(key) || this.isHeld(key)) continue;
           const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
           const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
           if (d < d2) { d2 = d; b2 = key; }
@@ -272,13 +337,18 @@ export class ChunkManager {
     let n = 0;
     while (this.dirty.size > 0 || this.dirtyLow.size > 0) {
       // Najpierw chunki ze zmianą geometrii, potem tylko wyglądu; w obrębie grupy najbliższy ostatniej zmianie.
-      const pool = this.dirty.size > 0 ? this.dirty : this.dirtyLow;
+      let pool = this.dirty;
       let best = -1, bestD = Infinity;
-      for (const key of pool) {
-        const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
-        const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
-        if (d < bestD) { bestD = d; best = key; }
+      for (const p of [this.dirty, this.dirtyLow]) {
+        for (const key of p) {
+          if (this.isHeld(key)) continue; // czeka na ciało wyciętego kawałka (D4)
+          const kx = key % this.ncx, ky = Math.floor(key / this.ncx) % this.ncy, kz = Math.floor(key / (this.ncx * this.ncy));
+          const d = ((kx + 0.5) * CHUNK - this.focus.x) ** 2 + ((ky + 0.5) * CHUNK - this.focus.y) ** 2 + ((kz + 0.5) * CHUNK - this.focus.z) ** 2;
+          if (d < bestD) { bestD = d; best = key; pool = p; }
+        }
+        if (best >= 0) break; // najpierw chunki ze zmianą geometrii
       }
+      if (best < 0) break; // wszystkie czekające są zablokowane
       const key = best;
       const cx = key % this.ncx;
       const cy = Math.floor(key / this.ncx) % this.ncy;

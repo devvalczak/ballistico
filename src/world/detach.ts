@@ -415,11 +415,13 @@ export function ductileHolds(neck: Neck, materials: Map<string, Material>): bool
 /** Zasięg analizy poza oknem zniszczeń (bloki 5 cm = 4 m): dalej konstrukcję uznajemy za podpartą (koszt analizy rośnie z rozmiarem budynku). */
 export const OVERLOAD_REACH_BLOCKS = 80;
 /** Analiza przeciążeń w plastrach (generator): wołający wykonuje `next()` w budżecie klatki; wynik to wartość zwrócona. */
-export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>): Generator<void, DetachResult[], void> {
+/** `onCut`: wołane zaraz po wycięciu każdego kawałka z pola (np. blokada przebudowy siatki świata do czasu utworzenia ciała, D4). */
+export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void): Generator<void, DetachResult[], void> {
   const results: DetachResult[] = [];
   const sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
   for (const sec of sections) {
     const r = extract(f, sec.points, materials);
+    onCut?.(r);
     if (sec.neck.ratio > 1 && r.kind === "fragment" && !ductileHolds(sec.neck, materials)) results.push({ ...r, failed: sec.neck });
     else if (r.kind !== "fragment") results.push(r);
     else results.push({ ...r, neck: sec.neck });

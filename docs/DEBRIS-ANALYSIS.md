@@ -1,6 +1,6 @@
 # Analiza: opóźniony odrzut, znikające i „sklejające się” kawałki (2026-12-22)
 
-Analiza z 2026-12-22. **Stan:** pkt 3.1–3.3 (D1–D3) zrobione tego samego dnia (docs/MATERIALS.md „Bez wtapiania”); reszta otwarta. Dowody: kod (`render/fragments.ts`, `main.ts`) i logi z dzisiejszej sesji gry (`logs/crash-2026-12-22T1[01]*`: 58 zgłoszeń `late`, 47 `slow`, 46 `frame`).
+Analiza z 2026-12-22. **Stan:** pkt 3.1–3.3 (D1–D3) i 2.1–2.2 (D4–D5) zrobione tego samego dnia (docs/MATERIALS.md „Bez wtapiania”); reszta otwarta. Dowody: kod (`render/fragments.ts`, `main.ts`) i logi z dzisiejszej sesji gry (`logs/crash-2026-12-22T1[01]*`: 58 zgłoszeń `late`, 47 `slow`, 46 `frame`).
 
 ## Objawy zgłoszone przez użytkownika
 1. Oderwany element po wybuchu z RPG dostaje odrzut dopiero po kilku sekundach.

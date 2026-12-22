@@ -91,6 +91,9 @@ const flightHooks: FlightHooks = {
 };
 let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
+/** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
+const onHoldExpired = (ageMs: number): void => { extreme("blokada chunku czekająca na ciało [s]", ageMs / 1000, 0, ChunkManager.HOLD_MAX_MS / 1000, () => ({ spawnQueue: spawnQueue.length, work: work.length })); };
+chunks.onHoldExpired = onHoldExpired;
 chunks.enableWorkers(); // siatkowanie w web workerach (bez Worker: synchronicznie); patrz render/chunks.ts, world/meshjob.ts
 scene.add(chunks.group);
 const labelsGroup = addLabels(scene, RANGE_LABELS); // podpisy ścian (tylko poligon)
@@ -476,7 +479,10 @@ function processAirPanels(): void {
           const alive = all.filter((q) => field.density[q]! >= ISO);
           if (alive.length < 0.4 * all.length) return;
           // Wycięcie panelu (kilkadziesiąt tysięcy punktów, ok. 40–100 ms naraz) idzie w plastrach w budżecie klatki.
+          const pre = nodeBounds(alive);
+          holdCut(pre); // wycięcie w plastrach: blokada przed pierwszym plastrem
           stepGen(detachPointsGen(field, alive, materials), (res) => {
+            moveCutHold(pre, res.bounds);
             const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
             spawnDetached([res], ev, true);
             work.push(() => releaseFloating(res.bounds, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
@@ -552,7 +558,10 @@ function processAirWaves(): void {
   }
 }
 
+/** Chwila ostatniej detonacji (ms, `performance.now`): pomiar opóźnienia detonacja → ciało kawałka (D4, docs/DEBRIS-ANALYSIS.md pkt 1). */
+let lastDetonationAt = 0;
 function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
+  lastDetonationAt = performance.now();
   const wh = getWarhead(ammo.warhead!);
   const hit = e.hit.point, n = e.hit.normal;
   note(`detonacja ${ammo.name} w (${hit.x.toFixed(2)}, ${hit.y.toFixed(2)}, ${hit.z.toFixed(2)}), materiał ${e.hit.materialId}`);
@@ -681,7 +690,9 @@ function afterHang(hang: ReturnType<typeof hangingComponents>, b: FieldBounds, b
   const results: ReturnType<typeof detachFloating> = [];
   let pending = hang.length;
   for (const h of hang) {
+    holdCut(h.bounds); // wycięcie w plastrach: blokada przed pierwszym plastrem
     stepGen(detachPointsGen(field, h.nodes, materials), (r) => {
+      moveCutHold(h.bounds, r.bounds);
       results.push(r);
       if (--pending === 0) spawnDetached(results, { dir: { x: 0, y: 1, z: 0 }, result: { energyDeposited: 0 }, blast }, true);
     });
@@ -767,6 +778,7 @@ function resetScene(): void {
   field = buildMapField(mapFile);
   world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
   chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
+  chunks.onHoldExpired = onHoldExpired;
   chunks.enableWorkers();
   scene.add(chunks.group);
   buildAll();
@@ -786,6 +798,8 @@ function resetScene(): void {
   targetStates.forEach((_, i) => { targetStates[i] = new TargetState(); });
   work.length = 0;
   spawnQueue.length = 0;
+  cutHolds.clear();
+  chunks.clearHolds();
   overloadQueue.length = 0;
   activeOverload = null;
   const range = BASES[mapFile.base].stands;
@@ -1186,7 +1200,7 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
           if (axis === 0) { sb.i0 = around.i0 + lo; sb.i1 = around.i0 + hi; }
           else if (axis === 1) { sb.j0 = around.j0 + lo; sb.j1 = around.j0 + hi; }
           else { sb.k0 = around.k0 + lo; sb.k1 = around.k0 + hi; }
-          spawnDetached(detachFloating(field, sb, materials), e, true);
+          spawnDetached(heldResults(detachFloating(field, sb, materials)), e, true);
         });
       }
     } else {
@@ -1331,7 +1345,7 @@ function processOverload(): void {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
     overloadQueue.shift();
-    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials), spentMs: 0 };
+    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }), spentMs: 0 };
   }
   const t0 = performance.now();
   let r = activeOverload.gen.next();
@@ -1384,6 +1398,45 @@ fragments.onJointBreak = (at, materialIdx) => {
   debris.burst(at.clone(), new THREE.Vector3(0, 1, 0), debrisSpec(m?.fracture), colorOf(materialIdx), 200);
 };
 
+/**
+ * Wycięcie atomowe (D4/D5): węzły kawałka znikają z pola w etapie odrywania, a ciało powstaje później (kolejka `spawnQueue`, siatka dużego
+ * ciała w plastrach). Do tej chwili chunki świata obejmujące wycięcie są zablokowane (`ChunkManager.hold`), więc materiał widać w starej siatce
+ * świata, a nie dziurę. Blokady wiszą na obiekcie `bounds` wyniku odrywania; zdejmuje je zadanie tworzenia ciała, gdy ciało ma siatkę.
+ */
+const cutHolds = new Map<object, number[][]>();
+function holdCut(b: FieldBounds, key: object = b): void {
+  const list = cutHolds.get(key) ?? [];
+  list.push(chunks.hold(b));
+  cutHolds.set(key, list);
+}
+function moveCutHold(from: object, to: object): void {
+  const list = cutHolds.get(from);
+  if (!list) return;
+  cutHolds.delete(from);
+  cutHolds.set(to, [...(cutHolds.get(to) ?? []), ...list]);
+}
+function releaseCut(key: object): void {
+  const list = cutHolds.get(key);
+  if (!list) return;
+  cutHolds.delete(key);
+  for (const t of list) chunks.release(t);
+}
+/** Obwiednia węzłów z listy indeksów pola (do blokady przed wycięciem w plastrach). */
+function nodeBounds(nodes: ArrayLike<number>): FieldBounds {
+  let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
+  const nx = field.nx, nxy = field.nx * field.ny;
+  for (let n = 0; n < nodes.length; n++) {
+    const q = nodes[n]!, i = q % nx, j = Math.floor(q / nx) % field.ny, k = Math.floor(q / nxy);
+    if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j; if (k < k0) k0 = k; if (k > k1) k1 = k;
+  }
+  return { i0, j0, k0, i1, j1, k1 };
+}
+/** Wyniki odrywania z blokadą chunków do czasu utworzenia ich ciał (kolejka `spawnQueue`). */
+function heldResults(results: ReturnType<typeof detachFloating>): ReturnType<typeof detachFloating> {
+  for (const r of results) if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds);
+  return results;
+}
+
 function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJob["e"], queued = false): void {
   // Najbliżej środka najpierw: kawałki pojawiają się od miejsca wybuchu (przy kolejce bez kolejki kolejność nie ma znaczenia).
   const ordered = queued ? [...results].sort((a, b) => dist2(a.bounds, results) - dist2(b.bounds, results)) : results;
@@ -1392,6 +1445,15 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
     const task = (): void => {
       visibleChange(r.kind === "fragment" ? (r.neck ? "odrywanie: kawałek na zawiasie" : "odrywanie: swobodny kawałek") : "odrywanie: pył", r.kind === "fragment" ? `${r.fragment.mass.toFixed(1)} kg${e.blast ? " (wybuch)" : ""}` : `${r.points} węzłów`);
       chunks.markBounds(r.bounds);
+      const idBefore = fragments.lastAddedId;
+      try { makeBody(); } finally {
+        // Blokada chunków świata trwa, dopóki ciało nie ma siatki (D5); pył i nieudane ciało zdejmują ją od razu.
+        const id = fragments.lastAddedId;
+        if (r.kind === "fragment" && id !== null && id !== idBefore) fragments.whenMeshed(id, () => releaseCut(r.bounds));
+        else releaseCut(r.bounds);
+      }
+    };
+    const makeBody = (): void => {
       if (r.kind === "fragment" && r.neck) {
         hingeFragment(r.fragment, r.neck);
       } else if (r.kind === "fragment") {
@@ -1400,6 +1462,8 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
           const c = new THREE.Vector3(e.blast.center.x, e.blast.center.y, e.blast.center.z);
           const tA = performance.now();
           fragments.addFromBlast(r.fragment, c, e.blast.energyJ, (a, b, self) => blastShield(a, b, e.blast!.energyJ, self));
+          // Pęd od fali przychodzi dopiero z ciałem: opóźnienie od detonacji (cel ok. 0,1 s; dziś 0,5–3 s, optymalizacja D8).
+          if (lastDetonationAt > 0) extreme("wybuch: opóźnienie detonacja → ciało kawałka [s]", (performance.now() - lastDetonationAt) / 1000, 0, 0.3, () => ({ mass: +r.fragment.mass.toFixed(1), spawnQueue: spawnQueue.length, work: work.length, overloadQueue: overloadQueue.length }));
           if (performance.now() - tA > 8) note(`kawałek z wybuchu (${r.fragment.mass.toFixed(1)} kg, pole ${r.fragment.field.nx}×${r.fragment.field.ny}×${r.fragment.field.nz}): addFromBlast ${(performance.now() - tA).toFixed(0)} ms`);
         } else {
           // Kawałek dostaje część pędu pocisku (niewiele: pocisk jest lekki), ograniczoną do kilku m/s.

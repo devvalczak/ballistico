@@ -215,3 +215,12 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Równia 45° / 25°, μ 0,7 (vitest) | zsuwa się / stoi | > 1,5 m / < 5 cm | OK |
 | STOS 40 cegieł (gra, Chrome) | bez regresu klatki | solver 3–4,6 ms (najgorsza 9,3), klatki p50 16,6 / p95 18,7 / max 32 ms; przed zmianą solver 1–2,5 ms, p95 18,6 / max 28 ms | OK (solver droższy, bo ciała nie są wtapiane) |
 | L14 wahadło, L6 upuszczanie (e2e w grze) | jak dotąd | OK | OK |
+
+## Wycięcie atomowe, D4–D5 (2026-12-22)
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Blokada chunku (vitest) | stara siatka do zdjęcia blokady | trójkąty bez zmian; po zdjęciu mniej | OK |
+| Panel z siatką w plastrach (vitest) | stoi do odbioru siatki, potem spada | zgodne | OK |
+| L12 i L11 e2e w grze | jak dotąd | OK | OK |
+| OG-7V w ścianę poligonu (gra) | ciało bez dziury przed nim | blokady zdjęte po utworzeniu ciał; opóźnienie detonacja → ciało 1,5 s | OK; opóźnienie do skrócenia (D8) |
