@@ -77,37 +77,37 @@
       "a": "brick",
       "b": "brick",
       "kind": "zaprawa (przyczepność)",
-      "tensionMPa": 2.0,
-      "shearMPa": 3.0,
+      "tensionMPa": 0.5,
+      "shearMPa": 0.3,
       "slipM": 0.002,
-      "source": "skalibrowane do stoisk (ściany EU/USA, materiał `mortar`/`brick` flexMPa = 2): spoina murarska pracuje tu jak materiał. Literatura (EC6) podaje przyczepność zaprawy 0,1–0,4 MPa, czyli mur w grze jest ok. 5× mocniejszy na zginanie w poprzek spoin, niż wynikałoby z norm"
+      "source": "EN 1996-1-1 (Brick Development Association, docs/SOURCES.md): f_xk1 = 0,5 MPa (ceramika gr. 1–2, zaprawa M6–M4, płaszczyzna zniszczenia równoległa do spoin wspornych); ścinanie początkowe f_vk0 ok. 0,3 MPa (EN 1996-1-1 tab. 3.4, z pamięci [P]); tarcie μ·σ_n z modelu przekroju. AF12 (2026-12-22), wcześniej 2,0/3,0 skalibrowane do stoisk"
     },
     {
       "a": "brick",
       "b": "mortar",
       "kind": "zaprawa (przyczepność)",
-      "tensionMPa": 2.0,
-      "shearMPa": 3.0,
+      "tensionMPa": 0.5,
+      "shearMPa": 0.3,
       "slipM": 0.002,
-      "source": "skalibrowane do stoisk (ściany EU/USA, materiał `mortar`/`brick` flexMPa = 2): spoina murarska pracuje tu jak materiał. Literatura (EC6) podaje przyczepność zaprawy 0,1–0,4 MPa, czyli mur w grze jest ok. 5× mocniejszy na zginanie w poprzek spoin, niż wynikałoby z norm"
+      "source": "EN 1996-1-1 (Brick Development Association, docs/SOURCES.md): f_xk1 = 0,5 MPa (ceramika gr. 1–2, zaprawa M6–M4, płaszczyzna zniszczenia równoległa do spoin wspornych); ścinanie początkowe f_vk0 ok. 0,3 MPa (EN 1996-1-1 tab. 3.4, z pamięci [P]); tarcie μ·σ_n z modelu przekroju. AF12 (2026-12-22), wcześniej 2,0/3,0 skalibrowane do stoisk"
     },
     {
       "a": "brick",
       "b": "concrete",
       "kind": "zaprawa/płyta fundamentowa",
-      "tensionMPa": 2.0,
-      "shearMPa": 3.0,
+      "tensionMPa": 0.5,
+      "shearMPa": 0.3,
       "slipM": 0.002,
-      "source": "jak cegła–cegła (mur na płycie na zaprawie, skalibrowane do stoisk)"
+      "source": "EN 1996-1-1 (Brick Development Association, docs/SOURCES.md): f_xk1 = 0,5 MPa (ceramika gr. 1–2, zaprawa M6–M4, płaszczyzna zniszczenia równoległa do spoin wspornych); ścinanie początkowe f_vk0 ok. 0,3 MPa (EN 1996-1-1 tab. 3.4, z pamięci [P]); tarcie μ·σ_n z modelu przekroju. AF12 (2026-12-22), wcześniej 2,0/3,0 skalibrowane do stoisk"
     },
     {
       "a": "concrete",
       "b": "concrete",
       "kind": "szew roboczy (bez zbrojenia)",
-      "tensionMPa": 3.0,
-      "shearMPa": 4.0,
+      "tensionMPa": 0.6,
+      "shearMPa": 0.6,
       "slipM": 0.002,
-      "source": "jak materiał (flexMPa 3): szew roboczy traktowany jak monolit"
+      "source": "EN 1992-1-1 §6.2.5: szew roboczy, powierzchnia gładka c = 0,2 (μ = 0,6 w modelu tarcia), c·f_ctm(C30) = 0,2·2,9 ≈ 0,6 MPa. AF12 (2026-12-22), wcześniej jak monolit 3,0/4,0"
     },
     {
       "a": "plaster",

@@ -1,4 +1,4 @@
-import { AMBIENT_C, charDepthM, fireStrengthFactor, iso834C, lumpedHeatingStepK } from "../../core/fire";
+import { AMBIENT_C, charDepthM, fireStrengthFactor, iso834C, lumpedHeatingStepK, specificHeatAt } from "../../core/fire";
 import { G } from "../../core/levels/profile";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { GRAIN } from "../field";
@@ -40,7 +40,7 @@ function theoryAt(p: P13, g: ReturnType<typeof buildGeometry>, tMin: number): { 
   }
   let T = AMBIENT_C;
   const am = 4 / g.sideM;
-  for (let t = 0; t < tMin * 60; t++) T += lumpedHeatingStepK(am, T, iso834C(t / 60), 1, m.fire?.specificHeatJkgK ?? 600, m.densityKgM3);
+  for (let t = 0; t < tMin * 60; t++) T += lumpedHeatingStepK(am, T, iso834C(t / 60), 1, specificHeatAt(m, T), m.densityKgM3);
   const k = fireStrengthFactor(m, T);
   return { ratio: N / (g.sideM * g.sideM) / (fc * Math.max(k, 1e-3)), tempC: T };
 }

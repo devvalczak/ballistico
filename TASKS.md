@@ -54,7 +54,8 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 - [x] AF3. **`evenCells`: 7,5 cm → 5 cm (§1.1).** Błąd zmiennoprzecinkowy (0,075/0,025 = 2,9999…) zaokrągla w dół; dodać epsilon w `world/levels/kit.ts`.
   Zrobione 2026-12-22 (`tests/levels-kit.test.ts`).
 - [ ] AF4. **Elementy cieńsze niż komórka: pręty, deski, kantówki 1–25 mm (§1.1, §7.4).** Dziś każdy przekrój < 5 cm to blok 5×5 cm (pręt stalowy 1×1 cm jako wspornik 144× za mocny, 2×2 cm 17×). Reprezentacja jak blacha (`fillSheet`/`nodeFill`) w dwóch osiach (pręt = węzeł z ułamkiem t₁·t₂/c²), A, I i Z z ułamków; formularze L1–L4 od 1 mm. Zawiera dawne „Rozdzielczość analizy poniżej 5 cm” i „elementy < 10×5 cm to nitka (`STRONG_SOLID_COUNT`)”.
-- [ ] AF5. **Moduł Z blachy bezwzględnie (§1.5).** Wspornik z blachy 10 i 20 mm ma w polu σ o połowę mniejsze niż M/(w·t²/6) (pole przekroju się zgadza). `tests/sheet.test.ts` sprawdza tylko stosunek 2/5 mm; dodać test wartości bezwzględnej i poprawić `thinDepthFactor`.
+- [x] AF5. **Moduł Z blachy bezwzględnie (§1.5).** Wspornik z blachy 10 i 20 mm ma w polu σ o połowę mniejsze niż M/(w·t²/6) (pole przekroju się zgadza). `tests/sheet.test.ts` sprawdza tylko stosunek 2/5 mm; dodać test wartości bezwzględnej i poprawić `thinDepthFactor`.
+  Zrobione 2026-12-22: `thinDepthM` (h bezwzględnie z węzłów). Pole przed: 0,51–0,53 wzoru dla 5/10/20 mm; po: w ±15%.
 - [ ] AF6. **Kotwy i pręty w betonie (§1.4, §5).** `connections.json` smuguje nośność na pole czoła (stal–beton 1 MPa). Przyczepność działa na obwodzie × długość zakotwienia (EC2 f_bd ≈ 2–3 MPa): pręt Ø12 na 40 cm to ok. 30–40 kN, a w modelu ok. 0,1 kN. Dotyczy kotew, prętów pod nadprożem i żelbetu.
 
 **Balistyka**
@@ -86,6 +87,7 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
   - tabela ogniowa cegły (dziś kopia betonu);
   - szkło f_c ok. 1000 MPa;
   - szew roboczy beton–beton poniżej monolitu.
+  Zrobione 2026-12-22: g-k `flexMPa` 5,2 / `crossFlexMPa` 1,8 (ASTM C1396, 1/2″); cegła–cegła, cegła–zaprawa, cegła–beton 0,5 / ścinanie 0,3 MPa (EC6 f_xk1; f_vk0 z pamięci [P]); osobna `youngTable` (k_E,θ) i `specificHeatTable` (c_a(θ)) stali z EN 1993-1-2 (wartości z pamięci, zgodne z interpolacjami tab. 3.1 w NSC 04/2024); szkło f_c 1000 MPa; szew beton–beton 0,6 MPa (EN 1992-1-1 §6.2.5, powierzchnia gładka c = 0,2). Skutki: ściana EU na pasku 75 cm ma 0,57 zamiast < 0,5 (trzyma); L1 cegła 15×20 zgodne z teorią (rządzi styk). **Otwarte:** stal `maxBendRad` → π (czeka na decyzję: zmienia scenę L5 „Załamanie” i stoisko PLASTYCZNOŚĆ, pełny pręt składa się do pionu zamiast zerwać); tabela ogniowa cegły (nie znalazłem źródła z wartościami EN 1996-1-2 zał. D; nadal kopia betonu).
 
 **Wybuch i fala (§4)**
 - [ ] AF13. Współczynnik odbicia z Rankine’a–Hugoniota zamiast stałej `AIR_REFLECTION` = 2 (2,2–8×).

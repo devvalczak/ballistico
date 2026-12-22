@@ -50,7 +50,7 @@ describe("jedna analiza nośności dla wszystkiego, co jest w polu", () => {
     expect(narrow).toBe(Infinity); // pasek 20 cm: odpada
     expect(mid).toBeGreaterThan(wide);
     expect(wide).toBeGreaterThan(0);
-    expect(wide).toBeLessThan(0.5);
+    expect(wide).toBeLessThan(1); // trzyma (AF12: spoina wg EC6 f_xk1 = 0,5 MPa, stosunek ok. 0,57; wcześniej spoina 2 MPa dawała < 0,5)
     expect(ratio(60)).toBe(0); // pasek 1,5 m: to już zwykła ściana
   });
 

@@ -90,3 +90,13 @@ describe("dach i ściany: połączenia panelu z podporą (airload)", () => {
     expect(run(house("concrete"), 30, true).hits.filter((h) => h.axis === 1 && h.mode === "polaczenie")).toHaveLength(0);
   });
 });
+
+describe("AF12: styki z literatury", () => {
+  it("spoina cegła–zaprawa ma f_xk1 = 0,5 MPa (EC6), a szew roboczy beton–beton jest słabszy niż monolit (EN 1992-1-1 §6.2.5, c·f_ctm ≈ 0,6 MPa)", () => {
+    expect(connectionSpec(mats.get("brick"), mats.get("mortar")).tensionPa).toBeCloseTo(0.5e6, -3);
+    expect(connectionSpec(mats.get("brick"), mats.get("brick")).tensionPa).toBeCloseTo(0.5e6, -3);
+    const seam = connectionSpec(mats.get("concrete"), mats.get("concrete")).tensionPa;
+    expect(seam).toBeCloseTo(0.6e6, -3);
+    expect(seam).toBeLessThan(mats.get("concrete")!.flexMPa! * 1e6 * 0.5);
+  });
+});

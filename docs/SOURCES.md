@@ -66,12 +66,12 @@ Gypsum Association, *Gypsum Board Properties* (ASTM C1396), minimalny efektywny 
 
 ### Normy i podręczniki przywołane z pamięci [P]
 Do sprawdzenia przed zmianą danych:
-- EN 1993-1-2 (stal w pożarze: k_y,θ, k_E,θ, c_a(θ));
+- EN 1993-1-2 (stal w pożarze: k_y,θ, k_E,θ, c_a(θ)) — użyte w AF12; tab. 3.1 zgodna z interpolacjami w *New Steel Construction* 04/2024 (k_y 0,634 / k_E 0,464 przy 547 °C): https://www.newsteelconstruction.com/wp/wp-content/uploads/2024/04/NSCApr2024-Tech.pdf;
 - EN 1992-1-2 (beton w pożarze);
 - EN 1995-1-2 (zwęglanie β₀);
 - EN 1996-1-1 i EN 1996-1-2 (mur, mur w pożarze);
 - EN 1992-1-1 §8.4 (przyczepność i zakotwienie prętów, f_bd);
-- EN 1992-1-1 §6.2.5 (styk betonów, szew roboczy);
+- EN 1992-1-1 §6.2.5 (styk betonów, szew roboczy) — użyte w AF12 (gładka c = 0,2, μ = 0,6; ząbkowana c = 0,5, μ = 0,9 potwierdzone w dokumentacji weryfikacyjnej SOFiSTiK: https://docs.sofistik.com/2026/en/verification/_static/verification/pdf/dce-en11.pdf);
 - EN ISO 7438 (próba zginania metali);
 - EN 338 (klasy drewna, np. C24);
 - Wood Handbook (USDA FPL, drewno bez wad);

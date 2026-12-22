@@ -37,6 +37,18 @@ export function fireStrengthFactor(m: Pick<Material, "fire"> | undefined, tempC:
   return t ? interpTable(t, tempC) : 1;
 }
 
+/** Współczynnik modułu sprężystości w temperaturze `tempC` (`youngTable`; bez niej jak wytrzymałość). */
+export function fireYoungFactor(m: Pick<Material, "fire"> | undefined, tempC: number): number {
+  const t = m?.fire?.youngTable ?? m?.fire?.strengthTable;
+  return t ? interpTable(t, tempC) : 1;
+}
+
+/** Ciepło właściwe (J/(kg·K)) w temperaturze `tempC`: tabela `specificHeatTable` albo stała `specificHeatJkgK` (bez danych 900). */
+export function specificHeatAt(m: Pick<Material, "fire"> | undefined, tempC: number): number {
+  const t = m?.fire?.specificHeatTable;
+  return t ? interpTable(t, tempC) : m?.fire?.specificHeatJkgK ?? 900;
+}
+
 /**
  * Strumień ciepła z gazów (temperatura `gasC`) na powierzchnię o temperaturze `surfC` (W/m²): konwekcja + promieniowanie (EN 1991-1-2 §3.1):
  * q = α_c·(θ_g − θ_s) + ε·σ·((θ_g + 273)⁴ − (θ_s + 273)⁴).

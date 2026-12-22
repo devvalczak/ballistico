@@ -2,7 +2,7 @@ import type { Material } from "../core";
 import { AXIAL_MASS_FACTOR, BEND_MASS_FACTOR, axialStiffness, cantileverBendStiffness, contactStiffness, impactForce } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { connectionSpec } from "../core/connection";
-import { fireStrengthFactor } from "../core/fire";
+import { fireStrengthFactor, fireYoungFactor } from "../core/fire";
 import { FIELD_DAMAGE_TENSION_LOSS, bucklingStressPa, compositeTensionPa, sectionCheck, sectionCompStrengthPa } from "../core/section";
 import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./field";
 import type { Neck } from "./detach";
@@ -252,6 +252,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
   const bgr = new Uint8Array(n);
   const bdmg = new Float32Array(n); // suma uszkodzeń pełnych punktów bloku (0..cnt)
   const bhot = new Float32Array(n); // suma ubytku wytrzymałości od temperatury (0..cnt)
+  const bhotE = new Float32Array(n); // suma ubytku modułu sprężystości od temperatury (k_E,θ; 0..cnt)
   const dmgArr = f.damage;
   for (let L = 0; L < n; L++) {
     if (++work >= SLICE_WORK) { work = 0; yield; }
@@ -261,7 +262,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     const bj = Math.floor(rem / bx);
     const bi = rem - bj * bx;
     bc[0]![L] = bi; bc[1]![L] = bj; bc[2]![L] = bk;
-    let cn = 0, ms = 0, domM = 0, domG = 0, dsum = 0, hsum = 0;
+    let cn = 0, ms = 0, domM = 0, domG = 0, dsum = 0, hsum = 0, hsumE = 0;
     let u1 = 0, c1 = 0, u2 = 0, c2 = 0, u3 = 0, c3 = 0; // materiały w bloku (do trzech różnych) i liczba punktów każdego
     for (let dk = 0; dk < BS; dk++)
       for (let dj = 0; dj < BS; dj++)
@@ -276,7 +277,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             ms += cellMass(q) * fl;
             if (dmgArr) dsum += (dmgArr.get(q) / 255) * fl;
             const mq = mat[q]!;
-            if (heatMap) { const th = heatMap.get(q); if (th !== undefined) hsum += (1 - fireStrengthFactor(fireMat[mq], th)) * fl; }
+            if (heatMap) { const th = heatMap.get(q); if (th !== undefined) { hsum += (1 - fireStrengthFactor(fireMat[mq], th)) * fl; hsumE += (1 - fireYoungFactor(fireMat[mq], th)) * fl; } }
             if (!domM) {
               domM = mq;
               domG = grn.get(q);
@@ -297,6 +298,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     bmass[L] = ms;
     bdmg[L] = dsum;
     bhot[L] = hsum;
+    bhotE[L] = hsumE;
   }
   const touchesAnchor = new Uint8Array(n);
   for (let L = 0; L < n; L++) for (let d = 0; d < 6; d++) if (nbr[L * 6 + d] === -2) touchesAnchor[L] = 1;
@@ -495,7 +497,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     return { same, joint, jointPa: jointPaSum };
   };
   const added = new Uint8Array(n);
-  interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number>; /** lica przekroju przy kawałku na poziomie komórek (2,5 cm): pary (indeks komórki przekroju, kierunek) */ faces: number[] }
+  interface Stat { last: number; cnt: number; sx: number; sy: number; sz: number; lo: number[]; hi: number[]; nx: number; ny: number; nz: number; mats: Map<number, number>; grains: number[]; hot: number; hotE: number; dmg: number; /** pierwszy blok kawałka przy przekroju i liczba różnych bloków przekroju */ seed: number; nb: number; /** bloki przekroju (różne) */ blocks: number[]; /** materiały bloków kawałka przylegających do przekroju (strona oderwana): styk dwóch różnych materiałów to połączenie, nie lity materiał */ frag: Map<number, number>; /** lica przekroju przy kawałku na poziomie komórek (2,5 cm): pary (indeks komórki przekroju, kierunek) */ faces: number[] }
   interface Cand { seed: number; d: number; ratio: number; neck: Neck; mass: number }
   const cands: Cand[] = [];
   /** Dołącza blok przekroju do statystyk przekroju (pole, środek, obwiednia, materiały, słoje, uszkodzenie). */
@@ -515,13 +517,15 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     st.grains[bgr[bl]!]! += w;
     st.dmg += bdmg[bl]!;
     st.hot += bhot[bl]!;
+    st.hotE += bhotE[bl]!;
   };
   /**
-   * Współczynnik zmniejszający wysokość przekroju (do Z = A·h/6), gdy węzły przekroju są tylko częściowo wypełnione (blacha cieńsza niż komórka): iloraz
-   * h = 6·I/(e_max·A) policzonego z rzeczywistych ułamków i zasięgów węzłów (`nodeFill`, `nodeExtent` wzdłuż kierunku zginania `dx`) do tego samego h przy
-   * węzłach pełnych. Dla przekroju z samych pełnych węzłów dokładnie 1, więc obwiednia (geometria przekroju ukośnego, schodkowego) zostaje bez zmian.
+   * Wysokość zastępcza przekroju (m, do Z = A·h/6), gdy węzły przekroju są tylko częściowo wypełnione (blacha cieńsza niż komórka):
+   * h = 6·I/(e_max·A) z rzeczywistych ułamków i zasięgów węzłów (`nodeFill`, `nodeExtent` wzdłuż kierunku zginania `dx`), bezwzględnie (AF5).
+   * Wcześniej był to iloraz do h z pełnych węzłów (jedna warstwa = 2,5 cm) mnożony przez wysokość z obwiedni bloku (5 cm): blacha miała Z 2× za duże.
+   * Dla przekroju z samych pełnych węzłów null: zostaje wysokość z obwiedni (geometria przekroju ukośnego, schodkowego).
    */
-  const thinDepthFactor = (st: Stat, dx: number[]): number => {
+  const thinDepthM = (st: Stat, dx: number[]): number | null => {
     let partial = false;
     const ds: number[] = [], as: number[] = [], es: number[] = [];
     for (const bl of st.blocks) {
@@ -539,21 +543,18 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             es.push(v >= 1 ? 1 : Math.max(1e-3, Math.abs(dx[0]!) * f.nodeExtent(i, j, k, v, 0) + Math.abs(dx[1]!) * f.nodeExtent(i, j, k, v, 1) + Math.abs(dx[2]!) * f.nodeExtent(i, j, k, v, 2)));
           }
     }
-    if (!partial) return 1;
-    const height = (useFill: boolean): number => {
-      let sa = 0, sd = 0;
-      for (let x = 0; x < ds.length; x++) { const w = useFill ? as[x]! : 1; sa += w; sd += w * ds[x]!; }
-      const mean = sd / sa;
-      let inertia = 0, eMax = 0;
-      for (let x = 0; x < ds.length; x++) {
-        const w = useFill ? as[x]! : 1, e = useFill ? es[x]! : 1, off = ds[x]! - mean;
-        inertia += w * (off * off + (e * e) / 12);
-        eMax = Math.max(eMax, Math.abs(off) + e / 2);
-      }
-      return (6 * inertia) / Math.max(eMax * sa, 1e-9);
-    };
-    const full = height(false);
-    return full > 0 ? Math.min(1, Math.max(0.01, height(true) / full)) : 1;
+    if (!partial) return null;
+    let sa = 0, sd = 0;
+    for (let x = 0; x < ds.length; x++) { sa += as[x]!; sd += as[x]! * ds[x]!; }
+    if (sa <= 0) return null;
+    const mean = sd / sa;
+    let inertia = 0, eMax = 0;
+    for (let x = 0; x < ds.length; x++) {
+      const e = es[x]!, off = ds[x]! - mean;
+      inertia += as[x]! * (off * off + (e * e) / 12);
+      eMax = Math.max(eMax, Math.abs(off) + e / 2);
+    }
+    return ((6 * inertia) / Math.max(eMax * sa, 1e-9)) * c;
   };
   /** Sprawdzenie przekroju: siły (reakcja `fr` reszty na kawałek, moment `mv` wokół środka przekroju) → naprężenia, wytrzymałość, iloraz. Wspólne dla frontów i przekrojów rozpiętości. */
   const cutCheck = (st: Stat, nrm: number[], fr: number[], mv: number[], area: number, r: number, d: number) => {
@@ -575,7 +576,8 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     }
     // Wysokość zastępcza do modułu zginania: z rzeczywistego rozkładu węzłów przekroju (moment bezwładności I wokół osi obojętnej, Z = I/e_max), a nie z obwiedni
     // prostokąta: cienka blacha (grubość < komórka), rura i pręt okrągły dają właściwe Z. Dla pełnego prostokąta jest to ta sama wysokość co obwiednia.
-    depth *= thinDepthFactor(st, dx);
+    const thin = thinDepthM(st, dx);
+    if (thin !== null) depth = Math.min(depth, thin);
     let dominant = 0, best = -1;
     for (const [m, w] of st.mats) if (w > best) { best = w; dominant = m; }
     let grain = 0;
@@ -625,7 +627,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       let Eb = 0;
       for (const [mi, w] of st.mats) if (w >= 0.1 * st.cnt) Eb = Math.max(Eb, (materials.get(materialIdFromIndex(mi || 1))?.joint?.youngGPa ?? 10) * 1e9);
       if (Eb === 0) Eb = (m?.joint?.youngGPa ?? 10) * 1e9;
-      Eb *= keep; // moduł sprężystości też spada z temperaturą (stal 600 °C: 31%; przybliżenie tym samym współczynnikiem co wytrzymałość)
+      Eb *= 1 - Math.min(1, st.hotE / st.cnt); // moduł sprężystości spada z temperaturą własną tabelą (stal k_E,θ: 600 °C 31% wobec k_y 47%; AF12)
       const fc0 = fcSum / st.cnt;
       const rmin = minRadius(st, nrm);
       // Długość członka zawsze przy ściskaniu (AF1; wcześniej tylko powyżej 0,3·σ_kr z długości obwiedni, więc wynik zależał od materiału).
@@ -808,7 +810,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       const share = fc.sideB.length / Math.max(1, faceTotal[a]!);
       const Wa = rm[a]! * G, Ra = R[a - 1]!;
       // Przekrój na granicy: bloki obszaru b przy obszarze a (strona „reszty” dla ciała swobodnego a).
-      const sec: Stat = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: fc.nx, ny: fc.ny, nz: fc.nz, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: -1, nb: 0, blocks: [], frag: new Map(), faces: [] };
+      const sec: Stat = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: fc.nx, ny: fc.ny, nz: fc.nz, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, hotE: 0, seed: -1, nb: 0, blocks: [], frag: new Map(), faces: [] };
       for (const bl of fc.sideB) addSectionBlock(sec, bl);
       for (let e = 0; e < 6 && sec.seed < 0; e++) { const M = nbr[fc.sideB[0]! * 6 + e]!; if (M >= 0 && lab[M] === a) sec.seed = M; }
       if (sec.cnt === 0 || sec.seed < 0) continue;
@@ -857,7 +859,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         const r = find(m);
         let st = stats.get(r);
         if (!st) {
-          st = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: 0, ny: 0, nz: 0, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, seed: m, nb: 0, blocks: [], frag: new Map(), faces: [] };
+          st = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: 0, ny: 0, nz: 0, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, hotE: 0, seed: m, nb: 0, blocks: [], frag: new Map(), faces: [] };
           stats.set(r, st);
         }
         st.frag.set(bmat[m]!, (st.frag.get(bmat[m]!) ?? 0) + 1);

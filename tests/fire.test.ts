@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
-import { charDepthM, fireStrengthFactor, interpTable, iso834C, lumpedHeatingStepK } from "../src/core/fire";
+import { charDepthM, fireStrengthFactor, interpTable, iso834C, lumpedHeatingStepK, fireYoungFactor, specificHeatAt } from "../src/core/fire";
 import { DensityField, materialIndex } from "../src/world/field";
 import { FireField } from "../src/world/fire";
 
@@ -54,7 +54,8 @@ describe("FireField: przewodzenie ciepła w polu", () => {
       return fg.temperature(g.idx(30, 30, 3));
     };
     let T = 20, t = 0;
-    while (t < 120) { T += lumpedHeatingStepK(500, T, iso834C(t / 60), 0.1); t += 0.1; }
+    // c_a(θ) stali z EN 1993-1-2 (`specificHeatTable`), ta sama tabela co w polu.
+    while (t < 120) { T += lumpedHeatingStepK(500, T, iso834C(t / 60), 0.1, specificHeatAt(mats.get("steel"), T)); t += 0.1; }
     const a = run(2), b = run(5);
     expect(Math.abs(a / T - 1)).toBeLessThan(0.06);
     expect(Math.abs(b / a - 1)).toBeLessThan(0.03);
@@ -142,5 +143,27 @@ describe("ogień w analizie nośności: wytrzymałość spada z temperaturą (ws
     expect(hot / cold).toBeLessThan(1 / 0.47 * 1.07);
     expect(cold).toBeLessThan(1); // w 20 °C trzyma
     expect(hot).toBeGreaterThan(1); // w 600 °C przeciążony (zawias plastyczny lub odpada)
+  });
+});
+
+describe("AF12: dane materiałów z literatury", () => {
+  const steel = mats.get("steel");
+  it("stal: k_E,θ osobno od k_y,θ (EN 1993-1-2 tab. 3.1): 600 °C E 31%, f_y 47%; 200 °C E 90%, f_y 100%", () => {
+    expect(fireYoungFactor(steel, 600)).toBeCloseTo(0.31, 9);
+    expect(fireStrengthFactor(steel, 600)).toBeCloseTo(0.47, 9);
+    expect(fireYoungFactor(steel, 200)).toBeCloseTo(0.9, 9);
+    expect(fireStrengthFactor(steel, 200)).toBe(1);
+  });
+  it("stal: c_a(θ) wg EN 1993-1-2 §3.4.1.2 (20 °C ok. 440, 600 °C ok. 760, pik 5000 przy 735 °C, ≥ 900 °C 650 J/(kg·K))", () => {
+    expect(specificHeatAt(steel, 20)).toBeCloseTo(440, -1);
+    expect(specificHeatAt(steel, 600)).toBeCloseTo(760, -1);
+    expect(specificHeatAt(steel, 735)).toBe(5000);
+    expect(specificHeatAt(steel, 1000)).toBe(650);
+    expect(specificHeatAt(mats.get("concrete"), 500)).toBe(mats.get("concrete")!.fire!.specificHeatJkgK); // bez tabeli: stała
+  });
+  it("szkło f_c ok. 1000 MPa, g-k MOR 5,2 / 1,8 MPa (ASTM C1396, 1/2″)", () => {
+    expect(mats.get("glass")!.compMPa).toBe(1000);
+    expect(mats.get("gypsum")!.flexMPa).toBe(5.2);
+    expect(mats.get("gypsum")!.crossFlexMPa).toBe(1.8);
   });
 });

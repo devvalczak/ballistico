@@ -46,6 +46,23 @@ describe("cienka blacha: przekrój wspornika (wspólna analiza)", () => {
     const secs = scanSections(f, { i0: 5, j0: 35, k0: 5, i1: 70, j1: 55, k1: 35 }, mats, 1e-3, 1, 0) as Array<{ neck: { ratio: number } }>;
     return Math.max(...secs.map((s) => s.neck.ratio));
   };
+  // AF5: wartość bezwzględna. Naprężenie w przekroju przy ścianie = M/Z z momentu, który analiza sama wyznaczyła, i Z = w·t²/6 prawdziwej blachy.
+  // Przed poprawką pole dawało połowę (wysokość zastępcza liczona względem bloku 5 cm, a nie warstwy węzłów 2,5 cm).
+  for (const tMm of [5, 10, 20]) {
+    it(`σ = M/(w·t²/6) dla blachy ${tMm} mm (±15%)`, () => {
+      const f = new DensityField(120, 80, 40, C);
+      f.fillBox(1, 1, 1, 119, 10, 39, "soil");
+      f.fillBox(5, 10, 5, 22, 60, 35, "concrete");
+      f.fillSheet(12, 40, 12, 55, 41, 28, tMm / 1000, "steel");
+      f.fillBox(49, 41, 12, 55, 47, 28, "steel"); // masa na końcu z tego samego materiału (bez styku klocek–blacha)
+      const secs = scanSections(f, { i0: 5, j0: 35, k0: 5, i1: 70, j1: 55, k1: 35 }, mats, 1e-3, 1, 0);
+      const s = secs.filter((x) => x.neck.load && Math.abs(x.neck.load.moment) > 0).sort((a, b) => b.neck.ratio - a.neck.ratio)[0]!;
+      const w = 16 * C, t = tMm / 1000;
+      const sigma = Math.abs(s.neck.load!.moment) / ((w * t * t) / 6) + s.neck.load!.axial / (w * t);
+      expect(s.neck.load!.sigma / sigma).toBeGreaterThan(0.85);
+      expect(s.neck.load!.sigma / sigma).toBeLessThan(1.15);
+    });
+  }
   it("naprężenie zginające rośnie jak 1/t² (Z = w·t²/6): blacha 2 mm vs 5 mm", () => {
     const r2 = ratioFor(2), r5 = ratioFor(5);
     expect(r2 / r5).toBeGreaterThan(6.25 * 0.8);

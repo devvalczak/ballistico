@@ -260,3 +260,15 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Koszt strzału (`tools/bench.ts`, wygryzanie) | bez pogorszenia | beton 3,7→3,7 ms, mur 2,2→2,8 ms; te same chunki | OK |
 | e2e pełny przebieg w grze | wszystkie | 28/31; trzy porażki (szyba pancerna w trójkącie, drewno w ogniu, L6) przechodzą każda osobno na świeżej scenie | zależność od kolejności scenariuszy (TASKS: izolacja e2e) |
 | Stoisko DACH (dach na jednej ścianie) | pęka | 0,68: trzyma | znany rozjazd: deski jako lity materiał (TASKS, `it.fails`) |
+
+## AF5 (Z blachy) i AF12 (dane z literatury), 2026-12-22
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| σ wspornika z blachy 5/10/20 mm | M/(w·t²/6) ±15% | przed: 0,53 / 0,52 / 0,51 wzoru; po: w tolerancji | OK |
+| k_E,θ, c_a(θ) stali (vitest) | EN 1993-1-2 | 600 °C: k_E 0,31, k_y 0,47, c 760; pik 5000 przy 735 °C | OK |
+| Blacha 4 mm w ISO 834 (pole kontra model skupiony z tym samym c(θ)) | ±6% | w tolerancji | OK |
+| Spoina cegła–zaprawa, szew betonu | 0,5 MPa, 0,6 MPa | 0,5 / 0,6 | OK |
+| Ściana EU na pasku 75 cm | trzyma | 0,57 (wcześniej < 0,5) | OK |
+| L1 cegła 15×20 (osadzony, przykręcony) | teoria = pomiar | zgodne, rządzi styk 0,5 MPa | OK (znany rozjazd zamknięty) |
+| e2e: ogień drewno/beton, L12, cegła ×4 | wszystkie | OK (cegła na świeżej scenie; po L12 w jednym przebiegu „brak trafienia”: zależność od kolejności) | OK |

@@ -41,9 +41,7 @@ describe("L1: pętla po materiałach i wymiarach (AF19)", () => {
     "embedded/wood/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/pvc/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
-    "embedded/brick/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
     "bolted/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
-    "bolted/brick/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
     "embedded/pvc/15x20": "klocek z materiału elementu (PVC) przy 1,3–4 t to wieża wysoka na metry: przemiatanie L1 do zmiany na klocek stalowy (TASKS: rozjazdy poziomów)",
   }, { skip: (sc, mat) => sc === "welded" && mat !== "steel" });
 });

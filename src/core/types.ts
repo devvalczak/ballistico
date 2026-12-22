@@ -63,6 +63,10 @@ export interface Material {
     conductivityWmK: number;
     specificHeatJkgK: number;
     strengthTable?: Array<[number, number]>;
+    /** Spadek modułu sprężystości z temperaturą (°C → ułamek E w 20 °C; brak = jak `strengthTable`). Stal: k_E,θ (EN 1993-1-2 tab. 3.1). */
+    youngTable?: Array<[number, number]>;
+    /** Ciepło właściwe zależne od temperatury (°C → J/(kg·K)); brak = stałe `specificHeatJkgK`. Stal: c_a(θ) (EN 1993-1-2 §3.4.1.2, pik przemiany ok. 735 °C). */
+    specificHeatTable?: Array<[number, number]>;
     charC?: number;
     /** Materiał, w który zamienia się węzeł po przekroczeniu `charC` (zwęglenie: warstwa zostaje, ale traci wytrzymałość i izoluje). */
     charTo?: string;

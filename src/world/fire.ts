@@ -4,7 +4,7 @@
  * nośności (`structure.ts`) obniża nią wytrzymałość wg tabel `Material.fire`. Wzory: `core/fire.ts`; opis: docs/MATERIALS.md „Ogień i temperatura”.
  */
 import type { Material } from "../core/types";
-import { AMBIENT_C, iso834C, surfaceHeatFlux } from "../core/fire";
+import { AMBIENT_C, interpTable, iso834C, surfaceHeatFlux } from "../core/fire";
 import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./field";
 
 export interface FireSource {
@@ -39,7 +39,7 @@ export class FireField {
   /** Mnożnik czasu: sekunda gry = `timeScale` sekund pożaru (rzeczywisty pożar trwa dla gry zbyt długo). */
   timeScale = 1;
   private readonly rho: number[];
-  private readonly props: Array<{ k: number; c: number; charC: number; charTo: number } | undefined>;
+  private readonly props: Array<{ k: number; c: number; cTable: Array<[number, number]> | undefined; charC: number; charTo: number } | undefined>;
 
   constructor(private readonly f: DensityField, materials: Map<string, Material>) {
     const n = 256;
@@ -52,7 +52,7 @@ export class FireField {
       if (!m) continue;
       this.rho[i] = m.densityKgM3;
       const fi = m.fire;
-      this.props[i] = fi ? { k: fi.conductivityWmK, c: fi.specificHeatJkgK, charC: fi.charC ?? Infinity, charTo: fi.charTo ? materialIndex(fi.charTo) : 0 } : { k: 1, c: 900, charC: Infinity, charTo: 0 };
+      this.props[i] = fi ? { k: fi.conductivityWmK, c: fi.specificHeatJkgK, cTable: fi.specificHeatTable, charC: fi.charC ?? Infinity, charTo: fi.charTo ? materialIndex(fi.charTo) : 0 } : { k: 1, c: 900, cTable: undefined, charC: Infinity, charTo: 0 };
     }
     if (!f.heat) f.heat = new Map();
   }
@@ -154,7 +154,8 @@ export class FireField {
       T0[l] = T[l] = heat.get(q) ?? AMBIENT_C;
       if (!pq) { cap[l] = 1e30; continue; }
       // Pojemność cieplna z objętości materiału w komórce (ułamek wypełnienia: blacha 2 mm w komórce 2,5 cm ma 8% pełnej pojemności).
-      cap[l] = (this.rho[f.material[q]!]! * pq.c * V * f.nodeFill(q % nx, Math.floor(q / nx) % ny, Math.floor(q / (nx * ny)))) / dt;
+      const cq = pq.cTable ? interpTable(pq.cTable, T0[l]!) : pq.c;
+      cap[l] = (this.rho[f.material[q]!]! * cq * V * f.nodeFill(q % nx, Math.floor(q / nx) % ny, Math.floor(q / (nx * ny)))) / dt;
     }
     for (let l = 0; l < n; l++) {
       if (++work >= SLICE_WORK / 30) { work = 0; yield; }
