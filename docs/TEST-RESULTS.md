@@ -367,3 +367,14 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Geometrie po 3 resetach sceny bez strzałów (Chrome) | 3678 → 4154 → 4817 → 5532 | stałe (ok. 1380 przy pełnym renderze) |
 | Świeża blokada przy wygasłej starszej na tym samym chunku (vitest) | zdejmowana razem ze starą | trzyma |
 | Opóźnienie detonacja → ciało | 0,6–5,3 s | 1,4–3,6 s (bez zmian, D8/D9) |
+
+## W2: wspólny solver kontaktów, 2026-12-22 (bez grafiki)
+
+| Pomiar | Stary solver | Nowy |
+|---|---|---|
+| Stos 10 cegieł, 3 s | przewraca się (cegły do 0,87 m od miejsca) | stoi, zasypia, dryf wierzchu 10,7 mm |
+| Stos 3 cegieł | zasypia po 0,65 s, dryf do 5,6 mm | 0,50 s, do 0,9 mm |
+| Cegła na cegle, stała siła 0,4 g (< μ 0,65) | 0 mm | 0 mm |
+| Sterta 30 cegieł + przewrócona ściana 2,25 t (12 s) | ściana przepchnięta do ziemi, wszystko śpi | ściana na cegłach, kołysze się (W2a) |
+| Płyta na uśpionej cegle (bez niszczenia) | cegła nie w płycie | cegła nie w płycie |
+| STOS, koszt klatki 1/120 s | mediana 0,07 ms, p95 0,77 ms | mediana 0,02 ms, p95 0,62 ms |

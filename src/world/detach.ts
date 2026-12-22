@@ -8,7 +8,8 @@ export { ANCHOR_J };
 const MAX_SEARCH = 600_000;
 /** Odcięte kawałki mniejsze niż tyle punktów (~0,6 l) rozsypują się w pył zamiast spadać jako ciało. */
 export const MIN_FRAGMENT_POINTS = 40;
-const MAX_SAMPLES = 128;
+/** Górny limit próbek kolizji (2026-12-22: 128 → 512). Przy 128 ściana 2 × 2,5 m miała próbkę co ok. 29 cm: leżąc na gruzie, opierała się na 1–3 punktach i kołysała bez końca. 512: co ok. 14 cm, +10 ms przy tworzeniu dużego ciała. */
+const MAX_SAMPLES = 512;
 /** Próbki kolizji pokrywają powierzchnię z rozstawem do tylu komórek (mała cegła ma ich wtedy kilkadziesiąt, a nie ponad sto). */
 export const SAMPLE_COVER_CELLS = 2;
 /** Powyżej tylu punktów powierzchni najpierw równomiernie przerzedzamy, żeby wybór najdalszych punktów był tani. */

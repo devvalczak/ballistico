@@ -47,6 +47,10 @@ const MESH_SLICE_MS = 4;
 const ITERATIONS = 8;
 /** Zbieżność solvera: zmiana prędkości ciała od kontaktu w iteracji poniżej tego (m/s, 0,1 mm/s) kończy iteracje. */
 const CONVERGED_DV = 1e-4;
+/** Ułamek impulsu kontaktu z poprzedniego kroku, od którego startuje solver (warm start; < 1 tłumi przeskoki przy zmianie zbioru kontaktów). */
+const WARM_START = 0.9;
+/** Prędkość (m/s) ruchomego ciała, od której budzi uśpione ciała w swoim zasięgu. */
+const WAKE_SPEED = 0.25;
 /** Swobodny kawałek bez ruchu tak długo (s) zasypia. */
 const SLEEP_AFTER_S = 0.5;
 /**
@@ -247,6 +251,10 @@ interface Contact {
   accT2: number;
   /** Współczynnik tarcia pary (AF21): √(μ₁·μ₂) z `friction` materiałów obu stron (ciało, drugie ciało albo teren w punkcie styku). */
   mu: number;
+  /** Ciało, którego próbka dała kontakt (wspólny solver: kontakty wszystkich ciał w jednej liście). */
+  body: Body | null;
+  /** Klucz kontaktu między krokami (ciało, druga strona, próbka): impulsy z poprzedniego kroku startują solver (warm start). */
+  key: number;
 }
 
 interface Body {
@@ -298,6 +306,11 @@ interface Body {
   onMeshed: Array<() => void>;
   /** Ciało trwałe (np. kostka na belce): nie zasypia i nigdy nie znika przy limicie ciał. */
   persistent: boolean;
+  /** Wspólny solver: zakres kontaktów ciała w liście kroku, liczba iteracji (dalekie: połowa) i kąt sprężyny zawiasu z fazy przygotowania. */
+  cStart?: number;
+  cCount?: number;
+  iters?: number;
+  springAngle?: number;
   /** Czas symulacji ostatniego udaru (s). */
   lastImpact: number;
   samples: THREE.Vector3[];
@@ -352,6 +365,14 @@ export class FragmentSystem {
   /** Dziennik ostatnich udarów (diagnostyka, tryb debugowania i testy): prędkość, energia i wyniki analizy przekrojów. */
   impactLog: ImpactReport[] = [];
   private nContacts = 0;
+  private activeList: Body[] = [];
+  /** Uśpione ciała, w które wchodzi ruchome ciało: budzone po kroku (w tym kroku są nieruchome). */
+  private toWake: Body[] = [];
+  /** Początek kontaktów bieżącego ciała w `contacts` (faza końcowa kroku: uśpienie, udar, opór toczenia). */
+  private cBase = 0;
+  /** Impulsy kontaktów z poprzedniego kroku (klucz `Contact.key`): normalny i dwa styczne. */
+  private warm = new Map<number, [number, number, number]>();
+  private warmNext = new Map<number, [number, number, number]>();
   private tmpM = new THREE.Matrix4();
   private acc = 0;
   private nextId = 1;
@@ -575,7 +596,9 @@ export class FragmentSystem {
       pos: com,
       q: new THREE.Quaternion(),
       v: v0.clone(),
-      w: new THREE.Vector3((Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.2, (Math.random() - 0.5) * 0.4),
+      // Bez losowego obrotu na starcie (dawniej do ±0,2 rad/s): ułożony stos dostawał skręt i przewracał się, a spoczywający kawałek kołysał.
+      // Obrót nadają tylko impulsy (wybuch, pocisk, kontakty).
+      w: new THREE.Vector3(),
       invMass: 1 / frag.mass,
       invI: new THREE.Vector3(1 / frag.inertia.x, 1 / frag.inertia.y, 1 / frag.inertia.z),
       rest: 0,
@@ -681,7 +704,7 @@ export class FragmentSystem {
     const pts: number[] = [];
     const bodies: Array<{ b: Body; x: number; y: number; z: number }> = [];
     for (let c = 0; c < nc; c++) {
-      const ct = this.contacts[c]!;
+      const ct = this.contacts[this.cBase + c]!;
       if (ct.other) {
         if (!bodies.some((s) => s.b === ct.other)) bodies.push({ b: ct.other, x: ct.other.pos.x, y: ct.other.pos.y, z: ct.other.pos.z });
       } else pts.push(ct.p.x, ct.p.y, ct.p.z);
@@ -708,6 +731,10 @@ export class FragmentSystem {
       this.acc -= STEP;
       // Przy wielu ciałach w ruchu dalekie liczą solver z połową iteracji (patrz ACTIVE_BUDGET).
       const cheapFar = this.activeCount > ACTIVE_BUDGET && this.viewer !== null;
+      // Wspólny solver: najpierw kontakty wszystkich aktywnych ciał (pozy z początku kroku), potem jedna pętla iteracji, na końcu całkowanie.
+      this.nContacts = 0;
+      const active = this.activeList;
+      active.length = 0;
       for (let n = this.bodies.length - 1; n >= 0; n--) {
         const b = this.bodies[n]!;
         if (b.meshPending) continue; // czeka na siatkę: stoi tam, gdzie był materiał (widoczny w siatce świata)
@@ -738,7 +765,12 @@ export class FragmentSystem {
           const v = this.viewer!;
           if ((b.pos.x - v.x) ** 2 + (b.pos.y - v.y) ** 2 + (b.pos.z - v.z) ** 2 > FAR_SOLVER_M * FAR_SOLVER_M) iters = ITERATIONS >> 1;
         }
-        this.step(b, STEP, iters);
+        this.prepare(b, STEP, iters);
+        active.push(b);
+      }
+      this.solveAll(active);
+      for (const b of active) {
+        this.finish(b, STEP);
         if (b.pos.y < -2) {
           this.remove(b);
           continue;
@@ -746,6 +778,8 @@ export class FragmentSystem {
         if (b.tether || b.joint || b.persistent) b.rest = 0;
         else b.age += STEP;
       }
+      for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) this.wake(o);
+      this.toWake.length = 0;
       this.stepChains(STEP);
       this.clock += STEP;
     }
@@ -1274,7 +1308,7 @@ export class FragmentSystem {
     const open = this.impacts.find((e) => e.id === b.id);
     let maxC = 0, best: Contact | null = null;
     for (let c = 0; c < nc; c++) {
-      const ct = this.contacts[c]!;
+      const ct = this.contacts[this.cBase + c]!;
       if (ct.closing > maxC) {
         maxC = ct.closing;
         best = ct;
@@ -1283,7 +1317,7 @@ export class FragmentSystem {
     if (open) {
       const other = open.otherId;
       for (let c = 0; c < nc; c++) {
-        const ct = this.contacts[c]!;
+        const ct = this.contacts[this.cBase + c]!;
         if (ct.closing < IMPACT_WINDOW_FRACTION * open.closing) continue;
         if ((ct.other ? ct.other.id : null) !== other) continue;
         open.points.push(ct.p.clone());
@@ -1295,7 +1329,7 @@ export class FragmentSystem {
     const points: THREE.Vector3[] = [];
     const normal = new THREE.Vector3();
     for (let c = 0; c < nc; c++) {
-      const ct = this.contacts[c]!;
+      const ct = this.contacts[this.cBase + c]!;
       if (ct.other !== best.other) continue;
       points.push(ct.p.clone());
       normal.add(ct.n);
@@ -1577,7 +1611,8 @@ export class FragmentSystem {
     b.restOn = null;
   }
 
-  private step(b: Body, dt: number, iterations = ITERATIONS): void {
+  /** Faza 1 kroku: grawitacja, sprężyna zawiasu, próbki w świecie i kontakty ciała (dopisane do wspólnej listy). */
+  private prepare(b: Body, dt: number, iterations: number): void {
     const field = this.getField();
     b.v.y -= GRAVITY * dt;
     // Zawias musi być przy ciele: gdy po podziale (wybuch odciął część) punkt zawieszenia jest dalej od środka masy niż rozmiar kawałka,
@@ -1613,22 +1648,65 @@ export class FragmentSystem {
     // skośnej normalnej styku: ciało oparte o pochyłość pełzło w bok ok. 4 cm/s (maskowało to sztuczne tłumienie przy kontakcie).
     for (let i = 0; i < b.samples.length; i++) b.world[i]!.copy(b.samples[i]!).applyQuaternion(b.q);
 
-    // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście.
-    this.nContacts = 0;
+    // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście wszystkich ciał.
+    b.cStart = this.nContacts;
     this.gatherTerrain(b, jt, field);
     this.gatherBodies(b);
-    const contacts = this.contacts;
+    b.cCount = this.nContacts - b.cStart;
+    b.iters = iterations;
+    b.springAngle = springAngle;
+  }
+
+  /**
+   * Faza 2 kroku: wspólny solver kontaktów i więzów wszystkich aktywnych ciał (projected Gauss–Seidel z impulsami skumulowanymi).
+   * Wcześniej każde ciało rozwiązywało swoje kontakty osobno i od zera w każdym kroku: ciężar górnego ciała docierał do podłoża tylko częściowo,
+   * więc tarcie Coulomba (μ·N) było za słabe (cegła na cegle ślizgała się przy pchnięciu 0,3 g < μ), stosy drżały, a ciężkie ciało w kontakcie
+   * z lekkim zachowywało się jak lekkie. Teraz kontakt startuje od impulsu z poprzedniego kroku (warm start, klucz: ciało, druga strona, próbka),
+   * a impulsy przechodzą przez cały stos w jednej pętli iteracji.
+   */
+  private solveAll(active: Body[]): void {
+    let maxIters = 0, constrained = false;
+    for (const b of active) { maxIters = Math.max(maxIters, b.iters ?? ITERATIONS); if (b.joint || b.tether) constrained = true; }
     const nc = this.nContacts;
-    // Iteracje kończą się wcześniej, gdy solver jest zbieżny: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV
-    // (impuls / masa). Ciało na zawiasie lub linie liczy zawsze pełną liczbę iteracji (więz położenia zbiega wolniej).
-    const tol = CONVERGED_DV / b.invMass;
-    for (let it = 0; it < iterations; it++) {
-      if (b.tether) this.solveTether(b, b.tether);
-      if (jt) this.solveJoint(b, jt);
+    for (let it = 0; it < maxIters; it++) {
+      for (const b of active) {
+        if (it >= (b.iters ?? ITERATIONS)) continue;
+        if (b.tether) this.solveTether(b, b.tether);
+        if (b.joint) this.solveJoint(b, b.joint);
+      }
       let change = 0;
-      for (let c = 0; c < nc; c++) change = Math.max(change, this.solveContact(b, contacts[c]!));
-      if (!jt && !b.tether && it >= 1 && change < tol) break;
+      for (let c = 0; c < nc; c++) {
+        const ct = this.contacts[c]!;
+        const b = ct.body!;
+        if (it >= (b.iters ?? ITERATIONS)) continue;
+        change = Math.max(change, this.solveContact(b, ct) * b.invMass);
+      }
+      // Zbieżność: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV. Więzy (zawias, lina) liczą pełną liczbę iteracji.
+      if (!constrained && it >= 1 && change < CONVERGED_DV) break;
     }
+    // Impulsy tego kroku startują następny (mapa podmieniana, bez alokacji krotek dla istniejących kluczy).
+    const next = this.warmNext;
+    next.clear();
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.accN <= 0) continue;
+      const old = this.warm.get(ct.key);
+      if (old) { old[0] = ct.accN; old[1] = ct.accT1; old[2] = ct.accT2; next.set(ct.key, old); }
+      else next.set(ct.key, [ct.accN, ct.accT1, ct.accT2]);
+    }
+    this.warmNext = this.warm;
+    this.warm = next;
+  }
+
+  /** Faza 3 kroku: bezpieczniki prędkości, korekta położenia, całkowanie, udar, zawias, opór toczenia, uśpienie. */
+  private finish(b: Body, dt: number): void {
+    const field = this.getField();
+    const jt = b.joint;
+    const springAngle = b.springAngle ?? 0;
+    const contacts = this.contacts;
+    const base = b.cStart ?? 0;
+    const nc = b.cCount ?? 0;
+    this.cBase = base;
     // Bezpiecznik numeryczny: żaden iteracyjny więz nie może dać ciału prędkości spoza fizycznego zakresu (zgłasza to `checkExtremes`).
     if (b.w.lengthSq() > MAX_OMEGA * MAX_OMEGA) b.w.setLength(MAX_OMEGA);
     if (b.v.lengthSq() > MAX_SPEED * MAX_SPEED) b.v.setLength(MAX_SPEED);
@@ -1639,7 +1717,7 @@ export class FragmentSystem {
     // Podparcie od dołu (diagnostyka `supported`): punkty styku z normalną skierowaną w górę i ich rozstaw w poziomie.
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
     for (let c = 0; c < nc; c++) {
-      const ct = contacts[c]!;
+      const ct = contacts[base + c]!;
       if (ct.depth > PENETRATION_SLOP) {
         const o = ct.other;
         const share = o && !o.asleep && !o.meshPending ? b.invMass / (b.invMass + o.invMass) : 1;
@@ -1652,8 +1730,9 @@ export class FragmentSystem {
         sz0 = Math.min(sz0, ct.p.z); sz1 = Math.max(sz1, ct.p.z);
       }
       if (ct.other) {
-        // Mocne uderzenie budzi uśpiony kawałek (zawias w spoczynku), inaczej ciężki blok przeszedłby przez niego.
-        if (ct.other.asleep && ct.accN > 0.5) {
+        // Uderzenie budzi uśpiony kawałek (zawias w spoczynku), inaczej ciężki blok przeszedłby przez niego. Kryterium to prędkość zbliżania,
+        // nie impuls: przy impulsach pamiętanych między krokami (warm start) sam ciężar leżącego ciała przekraczał dawny próg 0,5 N·s i budził podporę bez końca.
+        if (ct.other.asleep && ct.closing > WAKE_SPEED) {
           ct.other.asleep = false;
           ct.other.calm = 0;
         }
@@ -1709,7 +1788,7 @@ export class FragmentSystem {
   /** Opór toczenia: impuls kątowy do N·e·dt przeciw prędkości kątowej (nie odwraca obrotu, najwyżej go zatrzymuje). */
   private rollingResistance(b: Body, nc: number): void {
     let n = 0;
-    for (let c = 0; c < nc; c++) n += this.contacts[c]!.accN; // impulsy normalne w tym kroku (N·s)
+    for (let c = 0; c < nc; c++) n += this.contacts[this.cBase + c]!.accN; // impulsy normalne w tym kroku (N·s)
     const wl = b.w.length();
     if (n <= 0 || wl < 1e-9) return;
     const axis = this.tmpA.copy(b.w).divideScalar(wl);
@@ -1739,7 +1818,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -1776,6 +1855,14 @@ export class FragmentSystem {
     c.accN = 0;
     c.accT1 = 0;
     c.accT2 = 0;
+    // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia.
+    const w0 = this.warm.get(c.key);
+    if (w0 && vn < BOUNCE_SPEED) {
+      const an = w0[0] * WARM_START, lim = c.mu * an;
+      const a1 = Math.max(-lim, Math.min(lim, w0[1] * WARM_START)), a2 = Math.max(-lim, Math.min(lim, w0[2] * WARM_START));
+      c.accN = an; c.accT1 = a1; c.accT2 = a2;
+      this.applyContact(b, c, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(c.t1, a1).addScaledVector(c.t2, a2));
+    }
   }
 
   /** Kontakty punktów powierzchni ciała z polem gęstości świata. */
@@ -1811,6 +1898,8 @@ export class FragmentSystem {
       c.n.copy(nrm);
       c.other = null;
       c.depth = depth;
+      c.body = b;
+      c.key = b.id * 2 ** 30 + i;
       const mi = Math.min(field.nx - 1, Math.max(0, Math.round(p.x / field.cell))), mj = Math.min(field.ny - 1, Math.max(0, Math.round(p.y / field.cell))), mk = Math.min(field.nz - 1, Math.max(0, Math.round(p.z / field.cell)));
       c.mu = this.pairFriction(b, field.material[field.idx(mi, mj, mk)]!);
       this.finishContact(b, c);
@@ -1827,6 +1916,9 @@ export class FragmentSystem {
       const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
       const rr = b.radius + o.radius + 0.05;
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+      // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
+      // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
+      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b)) this.toWake.push(o);
       const field = o.frag.field;
       const cl = o.frag.comLocal;
       const box = this.solidBox(o);
@@ -1867,10 +1959,24 @@ export class FragmentSystem {
         c.n.copy(nrm);
         c.other = o;
         c.depth = depth;
+        c.body = b;
+        c.key = b.id * 2 ** 30 + ((o.id + 1) % 2 ** 20) * 2 ** 10 + (i % 1024);
         c.mu = this.pairFriction(b, o.frag.materialIdx);
         this.finishContact(b, c);
       }
     }
+  }
+
+  /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
+  private samplesTouch(o: Body, b: Body): boolean {
+    const inv = this.tmpQ2.copy(b.q).invert(), cl = b.frag.comLocal, field = b.frag.field, box = this.solidBox(b);
+    for (const sm of o.samples) {
+      const lp = this.tmpR.copy(sm).applyQuaternion(o.q).add(o.pos).sub(b.pos).applyQuaternion(inv);
+      const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
+      if (fx < box[0]! - field.cell || fy < box[1]! - field.cell || fz < box[2]! - field.cell || fx > box[3]! + field.cell || fy > box[4]! + field.cell || fz > box[5]! + field.cell) continue;
+      if (field.sample(fx, fy, fz) >= ISO * 0.5) return true;
+    }
+    return false;
   }
 
   /** Impuls `P` w punkcie kontaktu: ciało `b` dostaje +P, drugie ciało −P. */

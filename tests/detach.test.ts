@@ -64,7 +64,7 @@ describe("łączność i odrywanie", () => {
     expect(fr.origin.y + fr.comLocal.y).toBeGreaterThan(28 * CELL); // środek masy nad cięciem
     expect(fr.mass).toBeGreaterThan(30); // kilkadziesiąt kg betonu i drewna
     expect(fr.samples.length / 3).toBeGreaterThan(20);
-    expect(fr.samples.length / 3).toBeLessThanOrEqual(128);
+    expect(fr.samples.length / 3).toBeLessThanOrEqual(512); // limit próbek (MAX_SAMPLES, 2026-12-22: 128 → 512)
     // masa przeniosła się z świata do kawałka (z dokładnością do rampy)
     expect(mass(f)).toBeLessThan(before - fr.points * 0.95);
     // po wycięciu nic więcej nie wisi

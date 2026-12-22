@@ -52,7 +52,7 @@
 | Łączność, odrywanie, zawiasy, kołysanie wspornika | `world/detach.ts`, `render/fragments.ts` | `detach` | SŁUPY, WSPORNIKI | ✅ |
 | Belki: deski na podporach, ugięcie, pękanie | `render/beams.ts` | `beams` | stoisko BELKI | 🟡 (bez obciążenia rozłożonego) |
 | Połączenia elementów (nośność styku) | `core/connection.ts`, `data/connections.json` | `connection` | ROZCIĄGANIE I STYKI | ✅ |
-| Ciała sztywne, solver kontaktów, usypianie | `render/fragments.ts` | `bodies`, `debris`, `cleanup`, e2e „luźna cegła” | STOS, GRUZ | ⚠️ działa; bez wtapiania (uśpione ciała z podporą), limit 300 tylko dla uśpionych, tarcie Coulomba + opór toczenia, Euler półjawny, budżet kroków 6 ms (D1–D3); wycięcie atomowe przez blokadę chunków i ciało zawsze z siatką (D4–D5, `cuthold`). Otwarte: opóźniony pęd od wybuchu (D8) |
+| Ciała sztywne, solver kontaktów, usypianie | `render/fragments.ts` | `bodies`, `debris`, `cleanup`, `solver`, e2e „luźna cegła” | STOS, GRUZ | ⚠️ działa; wspólny solver z warm startem (2026-12-22, stos 10 cegieł stoi; ciężkie ciało na lekkich nie zasypia: W2); bez wtapiania (uśpione ciała z podporą), limit 300 tylko dla uśpionych, tarcie Coulomba + opór toczenia, Euler półjawny, budżet kroków 6 ms (D1–D3); wycięcie atomowe przez blokadę chunków i ciało zawsze z siatką (D4–D5, `cuthold`). Otwarte: opóźniony pęd od wybuchu (D8) |
 | Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |
