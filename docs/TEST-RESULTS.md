@@ -185,3 +185,7 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L1 e2e w grze: drewno 10×5 cm, 60 kg / 200 kg | teoria 0,42 trzyma / 1,39 pęka | trzyma / pęka | OK |
 | L1 przykręcony (styk na styk) | σ/f z `connections.json` | model nie ocenia styku | ZNANY BRAK (TASKS.md) |
 | L1 pręt okrągły i rura | wg teorii okrągłego przekroju | model zaniża σ o ok. 25% (Z = A·h/6) | ZNANY BRAK (oznaczony w UI) |
+| L2 pręt pod nadprożem (vitest): stal 10×10 / drewno / beton | ratio 0,533 / 0,471 / 0,491; masa niszcząca 957 / 5,4 / 1000 kg | 0,533 / 0,471 / 0,472; 957 / 5,4 / 1019 kg | OK (< 4%) |
+| L3 belka drewniana 10×5 cm, rozpiętość 1,2 m (vitest) | ratio 0,995 (3 pkt.), 0,698 (4 pkt.); masa niszcząca 592 / 845 kg | 0,995; 0,698; 592 / 846 kg | OK (< 1%) |
+| L4 słup PVC 10×5 cm, 2,2 m (Euler) | ratio 1,57 (σ_kr 1,3 MPa, F_kr 6,4 kN); masa niszcząca 634 kg | 1,50; 665 kg | OK (5%) |
+| L5 stal 10×5 cm płasko (vitest) | M_y = 10,4 kNm; trzy reżimy dla 0,5 / 1,25 / 2,6 t | zgodne | OK |

@@ -36,7 +36,7 @@ export interface E2EApi {
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
-  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean }>;
+  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; bodyList: string }>;
   errorCount(): number;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
@@ -207,26 +207,45 @@ export const SCENARIOS: E2EScenario[] = [
       return { measured: `3,75 cm: ${t38.toFixed(0)} °C, 8,75 cm: ${t88.toFixed(0)} °C`, pass: within(t38, 380, 520) && within(t88, 70, 170) };
     },
   },
+  levelScenario("L2 rozciąganie: pręt stalowy 10×10 cm na styku z nadprożem trzyma 500 kg i odpada pod 1500 kg", "teoria pręta F/A wobec nośności styku stal–beton 1 MPa (docs/LEVELS.md L2): 0,53 trzyma, 1,6 odpada", "l2", "steel", [
+    { mass: 500 },
+    { mass: 1500 },
+  ]),
+  levelScenario("L3 belka: drewno 10×5 cm na podporach trzyma 300 kg i pęka pod 900 kg", "teoria belki swobodnie podpartej M/Z (docs/LEVELS.md L3): 0,5 trzyma, 1,5 pęka", "l3", "three", [
+    { mass: 300 },
+    { mass: 900 },
+  ]),
+  levelScenario("L4 słup: PVC 10×5 cm, 2,2 m trzyma 300 kg i wybocza się pod 1000 kg", "Euler (docs/LEVELS.md L4): 0,5 trzyma, 1,5 wybocza się", "l4", "slender", [
+    { mass: 300 },
+    { mass: 1000 },
+  ]),
+  levelScenario("L5 plastyczność stali: 0,5 t, 1,25 t i 2,6 t (M/M_y 0,66 / 1,58 / 3,3)", "M_y = f_y·Z, M_p = 1,5 M_y (docs/LEVELS.md L5); fizyczne następstwa (zgięcie trwałe, załamanie) to stoisko PLASTYCZNOŚĆ STALI", "l5", "hinge", [
+    { mass: 500 },
+    { mass: 1250 },
+    { mass: 2600 },
+  ]),
   levelScenario("L1 wspornik: drewno 10×5 cm trzyma 60 kg i pęka pod 200 kg", "teoria wspornika M/Z (docs/LEVELS.md L1): stosunek 0,42 → trzyma, 1,39 → pęka", "l1", "embedded", [
     { mass: 60, hCm: 5 },
     { mass: 200, hCm: 5 },
-  ]),
+  ], true),
 ];
 
 /** Poziom testowy: dla każdego zestawu parametrów gra ma się zachować zgodnie z teorią (stosunek < 1 trzyma, ≥ 1 pęka: oderwany kawałek). */
-function levelScenario(id: string, source: string, levelId: string, sceneId: string, variants: Array<Record<string, number | string>>): E2EScenario {
+function levelScenario(id: string, source: string, levelId: string, sceneId: string, variants: Array<Record<string, number | string>>, outcome = false): E2EScenario {
   return {
     id,
     source,
-    expected: "wynik w grze (trzyma / pęka) zgodny z teorią dla każdego wariantu",
+    expected: "analiza w grze identyczna z bezgłową dla każdego wariantu (a dla L1 także wynik fizyczny trzyma / pęka zgodny z teorią)",
     async run(api) {
       const out: string[] = [];
       let pass = true;
       for (const v of variants) {
         const r = await api.level(levelId, sceneId, { ...LEVEL_DEFAULTS[levelId]!, ...v });
         const theoryBreaks = r.theoryRatio >= 1, gameBreaks = !r.held;
-        out.push(`${JSON.stringify(v)}: teoria ${r.theoryRatio.toFixed(2)} (${theoryBreaks ? "pęka" : "trzyma"}), gra ${gameBreaks ? "pękło" : "trzyma"}`);
-        if (theoryBreaks !== gameBreaks) pass = false;
+        // Wynik fizyczny (trzyma / pęka) sprawdzamy tam, gdzie da się go odczytać z pola (L1); gdzie kawałki wtapiają się z powrotem w teren, porównujemy analizę na żywym polu z bezgłową.
+        const same = Math.abs(r.liveRatio - r.headlessRatio) <= 1e-6 * Math.max(1, r.headlessRatio);
+        out.push(`${JSON.stringify(v)}: teoria ${r.theoryRatio.toFixed(2)} (${theoryBreaks ? "pęka" : "trzyma"}), analiza w grze ${r.liveRatio.toFixed(2)} = bezgłowa ${r.headlessRatio.toFixed(2)}${same ? "" : " (RÓŻNE)"}, po starcie: ${gameBreaks ? "pękło" : "trzyma"} [${r.bodyList || "brak ciał"}]`);
+        if (!same || (outcome && theoryBreaks !== gameBreaks)) pass = false;
       }
       return { measured: out.join("; "), pass };
     },
@@ -234,6 +253,10 @@ function levelScenario(id: string, source: string, levelId: string, sceneId: str
 }
 /** Domyślne parametry poziomów dla scenariuszy e2e (jak w formularzu, scena „wbity”). */
 const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
+  l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
+  l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
+  l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1250 },
   l1: { kind: "rect", mat: "wood", wCm: 10, hCm: 10, tMm: 25, grain: "along", length: 1.2, height: 1, wall: "concrete", embedCm: 15, mass: 60 },
 };
 

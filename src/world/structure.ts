@@ -75,6 +75,8 @@ export interface Section {
  * hamowania kawałków, które zderzają się z przeszkodą.
  */
 export interface ScanOptions {
+  /** Najmniejszy stosunek naprężenia do wytrzymałości, który przekrój rozpiętości (`evalSpan`) zgłasza jako kandydata. Domyślnie 1 (tylko pękające); poziomy testowe podają mniejszą wartość, żeby mierzyć margines. */
+  spanMinRatio?: number;
   /** Zasięg zalewania poza okno zniszczeń (w blokach 5 cm): konstrukcja dalej jest uznana za podpartą (jak ponad `MAX_BLOCKS`). Domyślnie bez limitu. */
   reachBlocks?: number;
   /** Punkty styku (współrzędne pola, m) i promień (m): bloki w pobliżu są podporą. Bez tego podporą są teren i dno świata. */
@@ -670,7 +672,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       const rw = [comA[0]! - cen[0]!, 0, comA[2]! - cen[2]!], rR = [rxp - cen[0]!, 0, rzp - cen[2]!];
       const mv = [(-rw[2]! * -Wa + -rR[2]! * Ra) * share, 0, (rw[0]! * -Wa + rR[0]! * Ra) * share];
       const cc = cutCheck(sec, nrm, fr, mv, area, r, d);
-      if (cc.chk.ratio < 1) continue;
+      if (cc.chk.ratio < (opts.spanMinRatio ?? 1)) continue; // domyślnie tylko przekroje, które nie wytrzymują (diagnostyka poziomów testowych zbiera też mniejsze)
       cands.push({
         seed: r, d, ratio: cc.chk.ratio, mass: mTot,
         neck: {

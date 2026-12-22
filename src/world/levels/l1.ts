@@ -4,7 +4,7 @@ import type { Profile, ProfileKind } from "../../core/levels/profile";
 import { G } from "../../core/levels/profile";
 import { linspace, makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { GRAIN, type Grain } from "../field";
-import { C, MATS, blockHeightFor, blockKg, fillAlongX, matOf, n, newField, profileCells, worstSections, GROUND_M } from "./kit";
+import { C, MATS, blockHeightFor, blockKg, fillAlongX, matOf, n, newField, profileCells, worstSections, GROUND_M, sweepTop, failReachable } from "./kit";
 import type { BuiltLevel, LevelDef, LevelScene } from "./types";
 
 /**
@@ -15,15 +15,15 @@ const WALL_T = 0.25, WALL_W = 1.4, ZC = 1.2, BLOCK_SIDE = 12;
 const MATERIALS: Array<[string, string]> = [["wood", "drewno"], ["steel", "stal"], ["concrete", "beton"], ["brick", "cegła"], ["glass", "szkło"], ["pvc", "PVC"]];
 const WALLS: Array<[string, string]> = [["concrete", "beton"], ["brick", "cegła"], ["steel", "stal"], ["wood", "drewno"]];
 
-interface P1 { kind: ProfileKind; wCm: number; hCm: number; tMm: number; mat: string; length: number; height: number; wall: string; embedCm: number; mass: number; grain: string }
-function parse(p: Params): P1 {
+export interface P1 { kind: ProfileKind; wCm: number; hCm: number; tMm: number; mat: string; length: number; height: number; wall: string; embedCm: number; mass: number; grain: string }
+export function parse(p: Params): P1 {
   return { kind: p.kind as ProfileKind, wCm: +p.wCm!, hCm: +p.hCm!, tMm: +p.tMm!, mat: String(p.mat), length: +p.length!, height: +p.height!, wall: String(p.wall), embedCm: +p.embedCm!, mass: +p.mass!, grain: String(p.grain) };
 }
 const grainCode = (g: string): Grain => (g === "along" ? GRAIN.x : GRAIN.z);
 
-interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number }
+export interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number }
 
-function buildGeometry(p: P1, massOverride?: number): Geometry {
+export function buildGeometry(p: P1, massOverride?: number): Geometry {
   const profile = nominal(p);
   const pc = profileCells(profile);
   const mass = massOverride ?? p.mass;
@@ -62,7 +62,7 @@ function nominal(p: P1): Profile {
 }
 
 /** Teoria dla zbudowanego elementu (przekrój i masa tak, jak są w polu). */
-function theoryFor(p: P1, g: Geometry, massKg: number) {
+export function theoryFor(p: P1, g: Geometry, massKg: number) {
   const m = matOf(p.mat);
   const pc = g.props;
   const along = p.mat !== "wood" || p.grain === "along";
@@ -95,7 +95,7 @@ function cantileverOnProps(p: P1, g: Geometry, massKg: number, E: number, streng
 }
 
 /** Pomiar: najgorszy stosunek naprężenia do wytrzymałości w przekrojach od licowania ściany do końca (analiza nośności pola). */
-function measure(p: P1, massOverride?: number): { ratio: number; massKg: number; leverM: number; geom: Geometry } {
+export function measure(p: P1, massOverride?: number): { ratio: number; massKg: number; leverM: number; geom: Geometry } {
   const g = buildGeometry(p, massOverride);
   const secs = worstSections(g.built.field, g.built.windows[0]!);
   const faceX = g.faceI * C;
@@ -109,7 +109,7 @@ function evaluate(_scene: string, params: Params): LevelEval {
   const th0 = theoryFor(p, base.geom, base.massKg);
   const warnings = [...base.geom.props.warnings];
   const failTh = th0.failMassKg;
-  const top = Math.max(failTh * 1.4, p.mass * 1.2, 1);
+  const top = sweepTop(failTh, p.mass);
   const masses = linspace(0, top, 6);
   const measured: Array<[number, number]> = [], theory: Array<[number, number]> = [], defl: Array<[number, number]> = [];
   for (const mm of masses) {
@@ -135,7 +135,7 @@ function evaluate(_scene: string, params: Params): LevelEval {
     checks[0]!.knownGap = "styk na styk (bez wbicia) nie jest oceniany jako łącznik: przekrój analizy leży w pierwszej warstwie elementu (TASKS.md: L1)";
     warnings.push(checks[0]!.knownGap);
   }
-  if (!th0.connNote && Number.isFinite(failMeasured) && failTh > 0) checks.push(makeCheck("masa niszcząca", failTh, failMeasured, "kg", 0.4, 2));
+  if (!th0.connNote && Number.isFinite(failMeasured) && failReachable(failTh)) checks.push(makeCheck("masa niszcząca", failTh, failMeasured, "kg", 0.4, 2));
   if (p.kind !== "rect") {
     const gap = "analiza przekroju liczy Z = A·h/6 (prostokąt): dla przekroju okrągłego i rury zaniża naprężenie o ok. 25% (TASKS.md: L1)";
     for (const c of checks) c.knownGap ??= gap;

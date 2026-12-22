@@ -27,6 +27,15 @@ Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel
 5. Wiersz w docs/FEATURES.md, wpis w docs/TEST-RESULTS.md, opis w tym pliku, `npm run typecheck && npm test && npx vite build`.
 6. Bez progów i wyjątków w kodzie fizyki; braki modelu zapisz w TASKS.md.
 
+## Wnioski z implementacji (2026-12-22)
+- **Okno nasiania i strefa zniszczenia:** analiza traktuje materiał do 6 bloków (30 cm) od okna nasiania jako uszkodzony (osłabiony). Poziomy ustawiają okno na obciążeniu (klocku) i mierzą przekroje dalej niż 30 cm albo styki; minimalne wymiary (wysokość słupa ≥ 0,4 m, pręt ≥ 0,5 m) wynikają z tego.
+- **Rozdzielczość:** przekroje liczą się w blokach 5 cm; styk węższy niż 10 cm ma zawyżone pole, a okrągły przekrój zaniżone naprężenie (Z = A·h/6). Poziomy oznaczają takie porównania jako „znany brak” (⚠), test ich nie wymaga.
+- **Rury:** pierścień z komórek (ścianka ≥ 25 mm), cieńsze ścianki są zaokrąglane w górę z ostrzeżeniem; przekroju zastępczego o tej samej sztywności nie zrobiono (wspólny model bez wyjątków).
+- **Mocowanie przykręcone:** styk na styk nie jest oceniany jako łącznik (przekrój analizy leży w pierwszej warstwie elementu): znany brak, TASKS.md.
+- **Rozpiętość w świetle:** reakcja podpory działa na jej krawędzi (nie w osi), więc teoria L3 używa rozpiętości między wewnętrznymi krawędziami podpór; przy tym wzorze pomiar zgadza się z teorią do < 1%.
+- **Przemiatanie:** wykresy mierzą punkty dla 7 mas (każdy to osobna scena i analiza), masa niszcząca z interpolacji; limit 8 t.
+- **Wynik fizyczny w grze:** kawałki po upadku wtapiają się w teren i nie da się go odczytać z pola; e2e poziomów porównuje analizę w grze z bezgłową, a L1 dodatkowo sprawdza wynik (trzyma / pęka).
+
 ## Specyfikacje poziomów
 Wzory: E modułu Younga i I momentu bezwładności z `data/materials.json`; g = 9,81 m/s².
 

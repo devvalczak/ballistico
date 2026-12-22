@@ -79,5 +79,32 @@ export const blockHeightFor = (mat: string, kg: number, side: number): number =>
 
 /** Najgorsze przekroje (malejąco wg stosunku naprężenia do wytrzymałości) w oknie nasiania. */
 export function worstSections(f: DensityField, win: Bounds): Section[] {
-  return scanSections(f, win, MATS, 1e-3, 1, 0).sort((a, b) => b.neck.ratio - a.neck.ratio);
+  return scanSections(f, win, MATS, 1e-3, 1, 0, { spanMinRatio: 1e-3 }).sort((a, b) => b.neck.ratio - a.neck.ratio);
 }
+
+export interface SweepPoint { massKg: number; measured: number; theory: number }
+/**
+ * Przemiatanie obciążenia: dla mas od 0 do `top` buduje scenę i mierzy stosunek naprężenia do wytrzymałości (`at`), obok wartości teoretycznej.
+ * Zwraca punkty pomiaru/teorii i masę niszczącą z pomiaru (interpolacja liniowa: naprężenie rośnie liniowo z masą).
+ */
+export function sweepMass(at: (mass: number) => SweepPoint, top: number, steps = 6): { measured: Array<[number, number]>; theory: Array<[number, number]>; failMeasured: number } {
+  const measured: Array<[number, number]> = [], theory: Array<[number, number]> = [];
+  for (let i = 0; i <= steps; i++) {
+    const p = at((top * i) / steps);
+    measured.push([p.massKg, p.measured]);
+    theory.push([p.massKg, p.theory]);
+  }
+  theory.sort((a, b) => a[0] - b[0]);
+  let failMeasured = Infinity;
+  for (let i = 1; i < measured.length; i++) {
+    const [m0, r0] = measured[i - 1]!, [m1, r1] = measured[i]!;
+    if (r0 < 1 && r1 >= 1) { failMeasured = m0 + ((1 - r0) / (r1 - r0)) * (m1 - m0); break; }
+  }
+  return { measured, theory, failMeasured };
+}
+
+/** Największa masa w przemiataniu (kg): cięższe klocki to wieże wyższe niż scena, a wynik nie mówi nic nowego. */
+export const MAX_SWEEP_KG = 8000;
+export const sweepTop = (failTheoryKg: number, baseMassKg: number, floorKg = 1): number => Math.min(MAX_SWEEP_KG, Math.max(failTheoryKg * 1.4, baseMassKg * 1.2, floorKg));
+/** Czy masę niszczącą da się zmierzyć w przemiataniu (mieści się w zakresie). */
+export const failReachable = (failTheoryKg: number): boolean => failTheoryKg > 0 && failTheoryKg * 1.05 <= MAX_SWEEP_KG;

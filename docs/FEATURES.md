@@ -80,7 +80,7 @@ OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z 
 Jeden poziom = jeden test, z formularzem parametrów, startem/restartem, informacją „co testujemy” i wykresem teoretycznym vs pomiar.
 0. Szkielet poziomów (panel L, Enter/R, wykres, baza `levels`) ✅ · `render/levelpanel.ts`, `world/levels/*`, `core/levels/*`
 1. Grawitacja na wspornik ✅ (`world/levels/l1.ts`, `core/levels/cantilever.ts`, test `levels-l1`, e2e „L1 wspornik”)
-2. Rozciąganie ⬜ · 3. Zginanie na dwóch podporach ⬜ · 4. Ściskanie i wyboczenie ⬜ · 5. Plastyczność stali ⬜
+2. Rozciąganie ✅ (`l2.ts`, `core/levels/tension.ts`) · 3. Zginanie na dwóch podporach ✅ (`l3.ts`, `core/levels/beam.ts`) · 4. Ściskanie i wyboczenie ✅ (`l4.ts`, `core/levels/column.ts`) · 5. Plastyczność stali ✅ (`l5.ts`)
 6. Upuszczanie i udar ⬜ · 7. Połączenia ⬜ · 8. Penetracja ⬜ · 9. Trajektoria i rozrzut ⬜ · 10. Szkło i szyby pancerne ⬜
 11. Wybuch ⬜ · 12. Fala na panele ⬜ · 13. Ogień ⬜ · 14. Wahadło i łańcuch ⬜ · 15. Cele ⬜ · 16. Łączność i odrywanie ⬜ · 17. Śrut ⬜
 

@@ -27,6 +27,7 @@ import { MapEditor, isTyping } from "./render/editor";
 import { BASES, BASE_LIST, buildMapField } from "./world/maps";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
 import { LevelPanel } from "./render/levelpanel";
+import { scanSections } from "./world/structure";
 import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
 import { FieldWorld } from "./world/raycast";
@@ -1691,20 +1692,31 @@ const e2eApi: E2EApi = {
     levelKey = `${levelId}/${sceneId}`;
     if (mapFile.base !== "levels") switchScene("levels"); else resetScene();
     await new Promise((r) => setTimeout(r, 1500));
+    // Pomiar na żywym polu gry (po całym potoku budowy sceny), przed startem: najgorszy stosunek naprężenia do wytrzymałości w oknach analizy.
+    let liveRatio = 0;
+    for (const w of activeLevel.built!.windows) for (const sec of scanSections(field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) liveRatio = Math.max(liveRatio, sec.neck.ratio);
+    // To samo na świeżo zbudowanym polu bez gry (analiza bezgłowa): wynik musi być identyczny, jeśli potok sceny w grze niczego nie zmienia.
+    const fresh = l.build(sceneId, params);
+    let headlessRatio = 0;
+    for (const w of fresh.windows) for (const sec of scanSections(fresh.field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) headlessRatio = Math.max(headlessRatio, sec.neck.ratio);
     startLevel();
     await new Promise((r) => setTimeout(r, 4500));
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
     const w = activeLevel.built!.windows[0]!;
     let tip = 0;
     for (let k = w.k0; k < w.k1; k++) for (let j = w.j0; j < w.j1; j++) for (let i = w.i0; i < w.i1; i++) if (field.density[field.idx(i, j, k)]! > 0.5) tip++;
-    const kinds = fragments.debugInfo().map((b) => b.kind);
-    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged") };
+    const info = fragments.debugInfo();
+    const kinds = info.map((b) => b.kind);
+    const bend = Math.max(0, ...info.filter((b) => b.kind === "hinged").map((b) => b.bend));
+    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };
 /** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */
 (window as unknown as Record<string, unknown>).__e2e = {
   api: e2eApi,
+  /** Diagnostyka: ciała sztywne (rodzaj, masa, spoczynek, zakres wysokości, zgięcie). */
+  bodies: () => fragments.debugInfo().map((b) => `${b.kind} m=${b.mass.toFixed(0)} asleep=${b.asleep} y=${b.min.y.toFixed(2)}..${b.max.y.toFixed(2)} bend=${b.bend.toFixed(3)} ratio=${b.ratio.toFixed(2)}`),
   /** Diagnostyka: bieżący układ ognia (pomiar czasu plastrów w konsoli). */
   fire: () => fire,
   /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */
