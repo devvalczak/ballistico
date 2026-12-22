@@ -103,6 +103,11 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 - [x] AF16. Energia PG-7: ok. 4 MJ (730 g OKFOL), `airBlastFraction` ok. 0,8 (dziś fala ok. 0,18 kg TNT, 3–5× za mało).
   Zrobione 2026-12-22: 4 MJ, 0,8. Testy mechanizmu krateru (`blast.test.ts`, `damage.test.ts`) mają teraz stały ładunek próbny 1,5 MJ zamiast energii PG-7. Front wybuchu PG-7 przy ścianie: 93 klatki zamiast 35 (koszt klatki bez zmian).
 - [ ] AF17. **Krater: kalibracja absolutna i skalowanie.** Przy 16× większym ładunku objętość rośnie: grunt ×6, beton ×62 (teoria ×16). Dane: kraterowanie w gruncie, UFC 3-340-02 (odprysk i wyrwa płyt). Zastępuje dawne „Kalibracja kraterów do realnych rozmiarów” i pkt 8 listy rozjazdów poziomów.
+  Próba 2026-12-22 (niewdrożona, kod cofnięty). Pomiar `blastField` w litym materiale, 0,1 / 0,4 / 1,6 / 6,4 kg TNT: grunt 27 / 93 / 212 / 498 L, beton 0,8 / 7,5 / 60 / 196 L, czyli na każde ×4 ładunku grunt rośnie ×3,4 / ×2,3 / ×2,4, a beton ×9 / ×8 / ×3,3.
+  - Węzły zniszczone przez promienie nie zgadzają się z budżetem energii η·E/(koszt na m³). Grunt przy 0,1 kg ma 6× więcej, niż pozwala energia, a przy 6,4 kg 1,8×.
+  - Przy małym r stożek promienia (4πr²/N) jest węższy niż komórka, a każdy nowy węzeł ginie w całości za ułamek ceny. Przy dużym r promień płaci za cały stożek, a niszczy jedną komórkę.
+  - Kruszenie tarczą stożka (przy dużym r) nic nie zmieniło. Model z odkładaniem energii w węzłach (węzeł ginie po zebraniu pełnej ceny, koszt rozłożony na tarczę stożka) dał grunt 20 / 46 / 85 / 206 L, nadal ×2,3 / ×1,8 / ×2,4. Ubytek nadal przekracza budżet promieni, więc węzły niszczy też inny etap (fala powierzchniowa, `pulverized`, wygładzanie maską w `apply`). To trzeba rozłożyć osobno.
+  - Każda poprawka bilansu zmniejszy kratery w gruncie 2–6×, więc razem z nią trzeba skalibrować `strengthJPerCm3`/`SPALL_FACTOR` do danych o kraterach (UFC 3-340-02, dane o kraterowaniu w gruncie). Źródła brak w repo: decyzja i dane od użytkownika.
 
 **Metodyka poziomów (§6)**
 - [x] AF18. L8 i L9 porównują grę z tym samym wzorem, który jest w grze. Dodać krzywe z literatury: L8 punkty z tab. 7-2, 7-3 i 7-5 FM 3-06.11 oraz blachy, L9 tablice G7.
