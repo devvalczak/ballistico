@@ -61,11 +61,12 @@ export function airBlastPlates(
     // Zalewanie 6-sąsiedztwem po węzłach szkła.
     const stack = [i0, j0, k0];
     seen.add(start);
-    let nNodes = 0, sx = 0, sy = 0, sz = 0;
+    let nNodes = 0, sx = 0, sy = 0, sz = 0, fillSum = 0;
     let lo = [i0, j0, k0], hi = [i0, j0, k0];
     while (stack.length > 0 && nNodes < MAX_PLATE_NODES) {
       const k = stack.pop()!, j = stack.pop()!, i = stack.pop()!;
       nNodes++;
+      fillSum += f.nodeFill(i, j, k);
       sx += i; sy += j; sz += k;
       if (i < lo[0]!) lo[0] = i; if (j < lo[1]!) lo[1] = j; if (k < lo[2]!) lo[2] = k;
       if (i > hi[0]!) hi[0] = i; if (j > hi[1]!) hi[1] = j; if (k > hi[2]!) hi[2] = k;
@@ -83,6 +84,7 @@ export function airBlastPlates(
     const order = [0, 1, 2].sort((a, b) => dims[a]! - dims[b]!);
     const tAxis = order[0]!, thick = dims[tAxis]!, span = dims[order[1]!]!;
     const area = (nNodes * c ** 3) / thick;
+    const realThick = (fillSum * c ** 3) / area; // rzeczywista grubość tafli z ułamków wypełnienia (szyba 4 mm w komórce 2,5 cm)
     const cx = (sx / nNodes) * c, cy = (sy / nNodes) * c, cz = (sz / nNodes) * c;
     const mat = materials.get(materialIdFromIndex(f.material[start]!));
     if (!mat) continue;
@@ -97,7 +99,7 @@ export function airBlastPlates(
     const pathLen = typeof rt === "number" ? dist : Math.max(dist, rt.length);
     if (t <= 0.02) continue;
     const flexPa = (mat.flexMPa ?? 40) * 1e6;
-    const failPa = plateFailurePa(flexPa, mat.plateThicknessM ?? thick, span);
+    const failPa = plateFailurePa(flexPa, realThick, span);
     // Fala dociera do tafli z kierunku wybuchu; odbicie ×2 tylko dla składowej prostopadłej do tafli.
     const nrm = [0, 0, 0];
     nrm[tAxis] = 1;
@@ -105,7 +107,7 @@ export function airBlastPlates(
     const cosInc = Math.abs((to[0]! * nrm[0]! + to[1]! * nrm[1]! + to[2]! * nrm[2]!) / Math.max(dist, 1e-6));
     const p = airOverpressurePa(blastEnergyJ, pathLen) * t * (1 + (AIR_REFLECTION - 1) * cosInc);
     const longSide = dims[order[2]!]!;
-    const omega = plateNaturalOmega((mat.joint?.youngGPa ?? 70) * 1e9, mat.densityKgM3, mat.plateThicknessM ?? thick, longSide, span);
+    const omega = plateNaturalOmega((mat.joint?.youngGPa ?? 70) * 1e9, mat.densityKgM3, realThick, longSide, span);
     const dlf = dynamicLoadFactor(omega, airPositiveDurationS(blastEnergyJ, Math.max(pathLen, 0.5)));
     const eq = p * dlf;
     if (eq < failPa) continue;

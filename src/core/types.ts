@@ -16,11 +16,8 @@ export interface Material {
    * czy cegle jest hamowany głównie bezwładnością materiału, nie jego wytrzymałością.
    */
   penResistMPa?: number;
-  /**
-   * Gęstość (kg/m³) w członie bezwładnościowym penetracji; domyślnie `densityKgM3`. Dla cienkich tafli rysowanych grubiej niż są
-   * (szyba 4 mm w komórce 2,5 cm) skaluje opór do rzeczywistej masy powierzchniowej: ρ·(grubość rzeczywista / grubość w polu).
-   */
-  penDensityKgM3?: number;
+  /** Typowa grubość tafli z tego materiału (m) przy budowaniu scen (`DensityField.fillPane`): szyba 4 mm jest blachą cieńszą niż komórka siatki, a nie płytą 2,5 cm z przeskalowaną masą. */
+  typicalThicknessM?: number;
   /** 0..1 – jak bardzo materiał „niweluje” przewagę amunicji AP. */
   hardness: number;
   /** 0..1 – skłonność do kruszenia się (większy krater/odpryski). */
@@ -45,8 +42,6 @@ export interface Material {
   crackSpacingM?: number;
   /** Warstwa przylegająca do podłoża (tynk, okładzina): energia (J) potrzebna do odspojenia 1 m² od podłoża. Uderzenie w podłoże odspaja krąg o polu E/G. */
   bondEnergyJPerM2?: number;
-  /** Rzeczywista grubość płyty z tego materiału (m), gdy siatka 2,5 cm jest od niej grubsza (szyba 6 mm): używana do wytrzymałości płyty na ciśnienie fali. */
-  plateThicknessM?: number;
   /** Szkło klejone (folia PVB): pęknięcia osłabiają i bielą taflę, ale kawałki nie tracą spójności (folia je trzyma). */
   crackCohesive?: boolean;
   /**

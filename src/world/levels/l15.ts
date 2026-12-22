@@ -1,4 +1,4 @@
-import { AIR_DENSITY, AMMO, MANNEQUIN_REGIONS, TargetState, createBullet, frontalArea, inertiaRho, kineticEnergy, penetrationExitSpeed, resistPa, simulateShot } from "../../core";
+import { AIR_DENSITY, AMMO, MANNEQUIN_REGIONS, TargetState, createBullet, frontalArea, kineticEnergy, penetrationExitSpeed, resistPa, simulateShot } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { buildMannequin } from "../scene";
 import { FieldWorld } from "../raycast";
@@ -34,7 +34,7 @@ function theory(p: P15) {
   const v = a.muzzleVelocityMs * Math.exp(-k * p.distance);
   const t = reg.max[2] - reg.min[2];
   const m = matOf(z.mat);
-  const vOut = penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, v, resistPa(m, a), inertiaRho(m), t);
+  const vOut = penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, v, resistPa(m, a), m.densityKgM3, t);
   const dep = kineticEnergy(a.massKg, v) - kineticEnergy(a.massKg, vOut);
   return { v, dep, hits: reg.downJ > 0 ? Math.ceil(reg.downJ / Math.max(dep, 1e-9)) : Infinity, downJ: reg.downJ };
 }

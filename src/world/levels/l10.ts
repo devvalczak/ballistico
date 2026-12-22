@@ -1,6 +1,7 @@
 import { AMMO, createBullet, createRng, simulateShot } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { applyImpact } from "../damage";
+import { ARMOR_PITCH } from "../presets";
 import { FieldWorld } from "../raycast";
 import { C, MATS, n, newField } from "./kit";
 import type { BuiltLevel, LevelDef, LevelScene } from "./types";
@@ -30,13 +31,13 @@ function build(p: P10): BuiltLevel {
   const layers = PACKS[p.pack]!;
   const f = newField(3, 3, 1.8);
   const z0 = n(PANE_Z);
-  const w = n(1.2), cx = n(1.5), cy = n(1.5), z1 = z0 + layers.length;
+  const w = n(1.2), cx = n(1.5), cy = n(1.5), z1 = z0 + layers.length * ARMOR_PITCH;
   // Betonowa rama wokół okna 1,2 × 1,2 m.
   f.fillBox(n(0.2), n(0.5), z0, cx - w / 2, n(2.8), z1, "concrete");
   f.fillBox(cx + w / 2, n(0.5), z0, f.nx - n(0.2), n(2.8), z1, "concrete");
   f.fillBox(cx - w / 2, n(0.5), z0, cx + w / 2, cy - w / 2, z1, "concrete");
   f.fillBox(cx - w / 2, cy + w / 2, z0, cx + w / 2, n(2.8), z1, "concrete");
-  layers.forEach((m, k) => f.fillBox(cx - w / 2, cy - w / 2, z0 + k, cx + w / 2, cy + w / 2, z0 + k + 1, m));
+  layers.forEach((m, k) => f.fillPane(cx - w / 2, cy - w / 2, z0 + k * ARMOR_PITCH, cx + w / 2, cy + w / 2, z0 + k * ARMOR_PITCH + 1, m));
   return { field: f, windows: [], notes: [], start: { ...L10_SHOT, yaw: Math.PI, pitch: 0 }, shot: { ammoId: p.ammo, pos: L10_SHOT, yaw: Math.PI, pitch: 0 } };
 }
 

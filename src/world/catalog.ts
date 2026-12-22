@@ -99,7 +99,7 @@ export function buildWindowUnit(panes: 1 | 2, frame: "wood" | "pvc", framed: boo
       fill(0, 2, 0, 2, H - 2, D, frame, g ? GRAIN.y : 0);
       fill(W - 2, 2, 0, W, H - 2, D, frame, g ? GRAIN.y : 0);
     }
-    const pane = (k: number): void => fill(ring, ring, k, W - ring, H - ring, k + 1, "glass");
+    const pane = (k: number): void => f.fillPane(ix + ring, iy + ring, iz + k, ix + W - ring, iy + H - ring, iz + k + 1, "glass");
     if (panes === 1) pane(1);
     else {
       pane(1);

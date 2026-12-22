@@ -112,7 +112,7 @@ RANGE_LABELS.push(
 );
 
 /**
- * Stoisko SZKŁO: betonowa ściana 10 cm z trzema oknami (0,5 × 0,7, 0,7 × 1,0 i 0,9 × 1,2 m) i szyba w każdym (1 komórka grubości, w połowie głębokości
+ * Stoisko SZKŁO: betonowa ściana 10 cm z trzema oknami (0,5 × 0,7, 0,7 × 1,0 i 0,9 × 1,2 m) i szyba w każdym (blacha o grubości typowej dla materiału, w połowie głębokości
  * otworu). Zakres szyb w komórkach pola; `rebuildGlassPanes` wstawia je ponownie (M).
  */
 export interface GlassPane { name: string; material: string; i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }
@@ -133,7 +133,7 @@ export function glassPanes(): GlassPane[] {
 }
 export function rebuildGlassPanes(f: DensityField): Bounds[] {
   return glassPanes().map((g) => {
-    f.fillBox(g.i0, g.j0, g.k0, g.i1, g.j1, g.k1, g.material);
+    f.fillPane(g.i0, g.j0, g.k0, g.i1, g.j1, g.k1, g.material);
     if (f.damage) for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) f.damage.set(f.idx(i, j, k), 0);
     return { i0: g.i0 - 2, j0: g.j0 - 2, k0: g.k0 - 2, i1: g.i1 + 2, j1: g.j1 + 2, k1: g.k1 + 2 };
   });

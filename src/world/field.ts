@@ -171,6 +171,13 @@ export class DensityField {
         }
   }
 
+  /** Tafla z materiału o typowej grubości (`typicalThicknessM`, np. szyba 4 mm): jedna warstwa węzłów (zakres o grubości 1 w jednej osi) jako blacha; materiał bez niej to zwykła pełna warstwa. */
+  fillPane(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, materialId: string, grain: Grain = 0): void {
+    const t = MATERIALS[materialIndex(materialId) - 1]?.typicalThicknessM;
+    if (t !== undefined && t < this.cell) this.fillSheet(i0, j0, k0, i1, j1, k1, t, materialId, grain);
+    else this.fillBox(i0, j0, k0, i1, j1, k1, materialId, grain);
+  }
+
   /**
    * Ułamek objętości komórki węzła (i,j,k) wypełniony materiałem: dla każdej osi suma półodcinków od węzła do powierzchni ISO (do pół komórki, gdy sąsiad jest
    * pełny), iloczyn po osiach. Węzeł o gęstości ≥ 1 ma 1; blacha (obie strony puste) ma t/c, powierzchnia litej bryły 0,5–1.

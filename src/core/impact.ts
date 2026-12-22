@@ -26,7 +26,6 @@ export function penetrationExitSpeed(massKg: number, areaM2: number, v: number, 
   return p <= 0 ? 0 : Math.sqrt((2 * p) / c);
 }
 
-export const inertiaRho = (m: Material): number => m.penDensityKgM3 ?? m.densityKgM3;
 
 export const resistPa = (material: Material, ammo: Ammo): number => {
   const effPenetration = 1 + (ammo.penetration - 1) * material.hardness;
@@ -88,7 +87,7 @@ export function resolveImpact(
   // --- Penetracja (Poncelet: opór statyczny + bezwładnościowy) ---
   const areaM2 = frontalArea(ammo.diameterM) * ammo.expansion;
   const sPa = resistPa(material, ammo);
-  const stopDepth = penetrationStopDepth(bullet.massKg, areaM2, speed, sPa, inertiaRho(material));
+  const stopDepth = penetrationStopDepth(bullet.massKg, areaM2, speed, sPa, material.densityKgM3);
   const entryCrater = radius * (1 + 2 * material.brittleness);
 
   if (hit.thickness >= stopDepth) {
@@ -104,7 +103,7 @@ export function resolveImpact(
     };
   }
 
-  const vExit = penetrationExitSpeed(bullet.massKg, areaM2, speed, sPa, inertiaRho(material), hit.thickness);
+  const vExit = penetrationExitSpeed(bullet.massKg, areaM2, speed, sPa, material.densityKgM3, hit.thickness);
   const fullLoss = eBefore - kineticEnergy(bullet.massKg, vExit);
   const eAfter = eBefore - fullLoss;
   const lossFraction = fullLoss / eBefore;
@@ -127,5 +126,5 @@ export function resolveImpact(
 
 /** Maks. grubość (m), jaką pocisk przebije przy zadanej prędkości – narzędzie diagnostyczne. */
 export function maxPenetrationDepth(ammo: Ammo, material: Material, speed: number): number {
-  return penetrationStopDepth(ammo.massKg, frontalArea(ammo.diameterM) * ammo.expansion, speed, resistPa(material, ammo), inertiaRho(material));
+  return penetrationStopDepth(ammo.massKg, frontalArea(ammo.diameterM) * ammo.expansion, speed, resistPa(material, ammo), material.densityKgM3);
 }

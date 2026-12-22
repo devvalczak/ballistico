@@ -1,4 +1,4 @@
-import { AMMO, frontalArea, inertiaRho, penetrationExitSpeed, penetrationStopDepth, resistPa, createRng, createBullet, simulateShot } from "../../core";
+import { AMMO, frontalArea, penetrationExitSpeed, penetrationStopDepth, resistPa, createRng, createBullet, simulateShot } from "../../core";
 import { linspace, makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { FieldWorld } from "../raycast";
 import { C, MATS, matOf, n, newField } from "./kit";
@@ -30,11 +30,11 @@ function buildGeometry(p: P8): BuiltLevel & { tM: number } {
 function theoryExit(p: P8, tM: number): number {
   const a = AMMO.find((x) => x.id === p.ammo)!, m = matOf(p.mat);
   const cos = Math.cos((p.angle * Math.PI) / 180);
-  return penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), inertiaRho(m), tM / cos);
+  return penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), m.densityKgM3, tM / cos);
 }
 function stopDepth(p: P8): number {
   const a = AMMO.find((x) => x.id === p.ammo)!, m = matOf(p.mat);
-  return penetrationStopDepth(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), inertiaRho(m)) * Math.cos((p.angle * Math.PI) / 180);
+  return penetrationStopDepth(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), m.densityKgM3) * Math.cos((p.angle * Math.PI) / 180);
 }
 /** Pomiar: strzał w polu; zwraca prędkość za tarczą (0 = utknął) i głębokość wejścia. */
 function shootField(p: P8): { vExit: number; depth: number } {

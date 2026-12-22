@@ -42,13 +42,17 @@ export function clear(f: DensityField, i0: number, j0: number, k0: number, i1: n
 export function filler(f: DensityField, ix: number, iy: number, iz: number): Fill {
   return (i0, j0, k0, i1, j1, k1, mat, grain = 0) => f.fillBox(ix + i0, iy + j0, iz + k0, ix + i1, iy + j1, iz + k1, mat, grain);
 }
+/** Tafla jednowarstwowa o typowej grubości materiału (szyba 4 mm jako blacha cieńsza niż komórka). */
+export function paner(f: DensityField, ix: number, iy: number, iz: number) {
+  return (i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, mat: string): void => f.fillPane(ix + i0, iy + j0, iz + k0, ix + i1, iy + j1, iz + k1, mat);
+}
 export function emptier(f: DensityField, ix: number, iy: number, iz: number) {
   return (i0: number, j0: number, k0: number, i1: number, j1: number, k1: number) => clear(f, ix + i0, iy + j0, iz + k0, ix + i1, iy + j1, iz + k1);
 }
 
 /** 1. Okno: dwie szyby z przerwą powietrzną w ramie (lewe: drewno, prawe: PVC) osadzone w betonowej ścianie 10 cm. */
 export function buildWindow(f: DensityField, ix: number, iy: number, iz: number): void {
-  const fill = filler(f, ix, iy, iz), empty = emptier(f, ix, iy, iz);
+  const fill = filler(f, ix, iy, iz), empty = emptier(f, ix, iy, iz); const pane = paner(f, ix, iy, iz);
   fill(0, 0, 0, PRESET_W, 88, 4, "concrete");
   const opening = (x0: number, frame: string, grain: 0 | 1 | 2 | 3 | 4): void => {
     empty(x0, 28, 0, x0 + 24, 64, 4);
@@ -58,8 +62,8 @@ export function buildWindow(f: DensityField, ix: number, iy: number, iz: number)
     fill(x0, 30, 0, x0 + 2, 62, 4, frame, grain === 0 ? 0 : GRAIN.y);
     fill(x0 + 22, 30, 0, x0 + 24, 62, 4, frame, grain === 0 ? 0 : GRAIN.y);
     // Dwie szyby (1 komórka każda) z komórką przerwy między nimi.
-    fill(x0 + 2, 30, 1, x0 + 22, 62, 2, "glass");
-    fill(x0 + 2, 30, 3, x0 + 22, 62, 4, "glass");
+    pane(x0 + 2, 30, 1, x0 + 22, 62, 2, "glass");
+    pane(x0 + 2, 30, 3, x0 + 22, 62, 4, "glass");
   };
   opening(6, "wood", GRAIN.x);
   opening(42, "pvc", 0);
@@ -105,18 +109,23 @@ export function buildFrameWall(f: DensityField, ix: number, iy: number, iz: numb
 
 /** Warstwy szyby pancernej od strony strzelca (jedna komórka każda): szkło, poliwęglan, szkło, poliwęglan. */
 export const ARMOR_GLASS_LAYERS = ["glass", "polycarbonate", "glass", "polycarbonate"] as const;
+/**
+ * Odstęp warstw pakietu w komórkach: między warstwami jest pusta warstwa węzłów (szczelina powietrzna ok. 2 cm), bo tafla cieńsza niż komórka
+ * (blacha o gęstości węzła poniżej 1) sąsiadująca z pełnym węzłem zlewałaby się z nim w interpolacji, a nie miała własnej grubości.
+ */
+export const ARMOR_PITCH = 2;
 
 /**
  * 4. Szyba pancerna: trzy okna w betonowej ścianie, od lewej: pojedyncza szyba, szyba klejona i pakiet szkło/poliwęglan (4 komórki, 10 cm).
  */
 export function buildArmoredGlass(f: DensityField, ix: number, iy: number, iz: number): void {
-  const fill = filler(f, ix, iy, iz), empty = emptier(f, ix, iy, iz);
-  fill(0, 0, 0, PRESET_W, 88, 4, "concrete");
-  const hole = (x0: number): void => empty(x0, 28, 0, x0 + 20, 68, 4);
+  const fill = filler(f, ix, iy, iz), empty = emptier(f, ix, iy, iz); const pane = paner(f, ix, iy, iz);
+  fill(0, 0, 0, PRESET_W, 88, ARMOR_PITCH * ARMOR_GLASS_LAYERS.length, "concrete");
+  const hole = (x0: number): void => empty(x0, 28, 0, x0 + 20, 68, ARMOR_PITCH * ARMOR_GLASS_LAYERS.length);
   hole(2); hole(26); hole(50);
-  fill(2, 28, 1, 22, 68, 2, "glass");
-  fill(26, 28, 1, 46, 68, 2, "laminated_glass");
-  ARMOR_GLASS_LAYERS.forEach((m, k) => fill(50, 28, k, 70, 68, k + 1, m));
+  pane(2, 28, 3, 22, 68, 4, "glass");
+  pane(26, 28, 3, 46, 68, 4, "laminated_glass");
+  ARMOR_GLASS_LAYERS.forEach((m, k) => pane(50, 28, k * ARMOR_PITCH, 70, 68, k * ARMOR_PITCH + 1, m));
 }
 
 /**
@@ -196,7 +205,7 @@ export function buildSandbags(f: DensityField, ix: number, iy: number, iz: numbe
  * w górnej połowie, na progu i słupkach z blachy), z prawej blok silnika (stalowa skrzynia ze ścianami 5 cm) pod błotnikiem.
  */
 export function buildCarBody(f: DensityField, ix: number, iy: number, iz: number): void {
-  const fill = filler(f, ix, iy, iz);
+  const fill = filler(f, ix, iy, iz); const pane = paner(f, ix, iy, iz);
   // Próg, słupki A i B oraz dach nad oknem: pełne profile z blachy zastępczej (4 komórki = zastępcze ścianki skrzynkowe).
   fill(0, 0, 0, 44, 6, 8, "sheet_steel"); // próg
   fill(0, 6, 0, 4, 60, 8, "sheet_steel"); // słupek A
@@ -212,7 +221,7 @@ export function buildCarBody(f: DensityField, ix: number, iy: number, iz: number
   // Rama szyby w komorze drzwi: słupki boczne, parapet i górna belka z blachy; szyba osadzona w niej.
   fill(4, 6, 2, 6, 54, 5, "sheet_steel"); fill(38, 6, 2, 40, 54, 5, "sheet_steel");
   fill(4, 6, 2, 40, 28, 5, "sheet_steel"); fill(4, 52, 2, 40, 54, 5, "sheet_steel");
-  fill(6, 28, 3, 38, 52, 4, "tempered_glass");
+  pane(6, 28, 3, 38, 52, 4, "tempered_glass");
   // Silnik: skrzynia 50 × 60 × 40 cm, ściany 2 komórki (5 cm); błotnik (blacha) przed nią, maska na górze.
   fill(48, 0, 4, 68, 24, 20, "steel");
   clear(f, ix + 50, iy + 2, iz + 6, ix + 66, iy + 22, iz + 18);
@@ -242,7 +251,7 @@ export const PRESETS: Preset[] = [
   { id: "window", title: "OKNO", detail: "dwie szyby z przerwą w ramie: drewno (lewe) i PVC (prawe); wybuch łamie szyby zewnętrzne, strzał robi dziurę w obu", build: buildWindow },
   { id: "rc_beam", title: "BELKA ZBROJONA", detail: "dwa wsporniki z ciężarem na końcu: lewy sam beton, prawy z prętami stali (trafiony lewy pęka, prawy wisi na zbrojeniu)", build: buildReinforcedBeam },
   { id: "frame_wall", title: "ŚCIANA SZKIELETOWA", detail: "deski, OSB, słupki 2x6 z wełną, podwójna płyta g-k", build: buildFrameWall },
-  { id: "armor_glass", title: "SZYBA PANCERNA", detail: "pojedyncza, klejona i pakiet szkło/poliwęglan/szkło/poliwęglan (10 cm)", build: buildArmoredGlass },
+  { id: "armor_glass", title: "SZYBA PANCERNA", detail: "pojedyncza, klejona i pakiet szkło/poliwęglan/szkło/poliwęglan (20 cm, warstwy co 5 cm)", build: buildArmoredGlass },
   { id: "steel_door", title: "DRZWI STALOWE", detail: "dwie blachy 1 mm z wełną, zawiasy i rygiel ze stali w ościeżnicy", build: buildSteelDoor },
   { id: "lintel", title: "MUR Z NADPROŻEM", detail: "cegła z tynkiem; nad lewym otworem żelbetowe nadproże, nad prawym tylko cegły", build: buildLintelWall },
   { id: "slab", title: "STROP ŻELBETOWY", detail: "płyta 15 cm ze zbrojeniem na dwóch ścianach; wysadź jedną podporę", build: buildSlab },

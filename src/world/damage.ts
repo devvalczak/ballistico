@@ -388,7 +388,8 @@ export function applyImpact(
   if (fracture === "ductile" && r.outcome === "stop" && !exitInt) {
     const mid = Math.min(T * 0.5, r.tunnelDepth + 0.5 * T);
     const center: Vec3 = { x: p.x + dir.x * mid, y: p.y + dir.y * mid, z: p.z + dir.z * mid };
-    const R = Math.max(params.bendRadius, a * 2.2);
+    // Zasięg wybrzuszenia rośnie z pierwiastkiem grubości (długość fali zginania płyty): cienka tafla wygina się lokalnie, gruba płyta na większym obszarze.
+    const R = Math.max(params.bendRadius * Math.sqrt(clamp(T / params.bendThickRef, 0.25, 4)), a * 2.2);
     const support = clamp(supportFraction(f, center, dir, R), 0.2, 1);
     const stiff = clamp(T / params.bendThickRef, 0.3, 3) * support;
     const D = clamp((params.bendBase * Math.sqrt(r.energyDeposited / 1000)) / stiff, 0, params.bendMax);

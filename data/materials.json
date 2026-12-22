@@ -289,9 +289,8 @@
     "id": "glass",
     "name": "Szkło",
     "densityKgM3": 2500,
-    "penDensityKgM3": 400,
     "strengthJPerCm3": 120,
-    "penResistMPa": 46,
+    "penResistMPa": 290,
     "hardness": 0.7,
     "brittleness": 1.0,
     "ricochetAngleDeg": 5,
@@ -312,15 +311,14 @@
     "crossCompMPa": 100,
     "friction": 0.4,
     "crackReachMPerSqrtJ": 0.024,
-    "plateThicknessM": 0.006
+    "typicalThicknessM": 0.004
   },
   {
     "id": "tempered_glass",
     "name": "Szkło hartowane",
     "densityKgM3": 2500,
-    "penDensityKgM3": 300,
     "strengthJPerCm3": 120,
-    "penResistMPa": 60,
+    "penResistMPa": 375,
     "hardness": 0.7,
     "brittleness": 1.0,
     "ricochetAngleDeg": 5,
@@ -342,15 +340,14 @@
     "friction": 0.4,
     "crackReachMPerSqrtJ": 0.5,
     "crackSpacingM": 0.1,
-    "plateThicknessM": 0.008
+    "typicalThicknessM": 0.004
   },
   {
     "id": "laminated_glass",
     "name": "Szkło klejone (z folią)",
     "densityKgM3": 2300,
-    "penDensityKgM3": 700,
     "strengthJPerCm3": 120,
-    "penResistMPa": 19,
+    "penResistMPa": 62,
     "hardness": 0.7,
     "brittleness": 1.0,
     "ricochetAngleDeg": 5,
@@ -372,7 +369,7 @@
     "friction": 0.4,
     "crackReachMPerSqrtJ": 0.03,
     "crackCohesive": true,
-    "plateThicknessM": 0.0076
+    "typicalThicknessM": 0.0076
   },
   {
     "id": "soil",
@@ -613,7 +610,7 @@
     "name": "Poliwęglan",
     "densityKgM3": 1200,
     "strengthJPerCm3": 700,
-    "penResistMPa": 1000,
+    "penResistMPa": 1015,
     "hardness": 0.2,
     "brittleness": 0.05,
     "ricochetAngleDeg": 4,

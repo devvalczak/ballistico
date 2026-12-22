@@ -3,7 +3,7 @@ import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src
 import { applyImpact } from "../src/world/damage";
 import { detachFloating, detachOverloaded } from "../src/world/detach";
 import { DensityField, ISO, materialIndex } from "../src/world/field";
-import { PRESETS, PRESET_W } from "../src/world/presets";
+import { ARMOR_PITCH, PRESETS, PRESET_W } from "../src/world/presets";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL, buildRangeLab, standIndex, standOrigin } from "../src/world/scene";
 
@@ -154,7 +154,7 @@ describe("SZYBA PANCERNA: kalibracja do EN 1063 / UL 752", () => {
   it("tylna warstwa to poliwęglan, który nie pęka na odłamki (typ NS: bez odprysków od strony chronionej)", () => {
     const f = buildRangeLab();
     shoot(f, "armor_glass", "556_fmj", 58, 48);
-    const k = Z0("armor_glass") + 3; // tylna komórka pakietu
+    const k = Z0("armor_glass") + 3 * ARMOR_PITCH; // tylna warstwa pakietu
     let pc = 0;
     for (let j = 28; j < 68; j++) for (let i = 50; i < 70; i++) if (f.material[f.idx(X0("armor_glass") + i, Y0 + j, k)] === materialIndex("polycarbonate") && f.density[f.idx(X0("armor_glass") + i, Y0 + j, k)]! >= ISO) pc++;
     expect(pc).toBeGreaterThan(0.9 * 20 * 40); // tylna warstwa została praktycznie cała

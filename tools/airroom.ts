@@ -8,7 +8,7 @@ const f = new DensityField(n(8), n(4), n(14), CELL);
 f.fillBox(0, 0, 0, n(8), n(0.2), n(14), "soil");
 f.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.4), "concrete");       // front
 const win = process.env.WINDOW ? Number(process.env.WINDOW) : 0;           // okno (szkło w polu) o boku w m, zbijane falą
-if (win > 0) f.fillBox(n(4 - win / 2), n(1), n(6), n(4 + win / 2), n(1) + n(win), n(6.4), "glass");
+if (win > 0) f.fillPane(n(4 - win / 2), n(1), n(6), n(4 + win / 2), n(1) + n(win), n(6.4), "glass");
 f.fillBox(n(2.5), n(0.2), n(9), n(5.5), n(2.7), n(9.4), "concrete");        // tył
 f.fillBox(n(2.5), n(0.2), n(6), n(2.8), n(2.7), n(9.4), "concrete");       // boki
 f.fillBox(n(5.2), n(0.2), n(6), n(5.5), n(2.7), n(9.4), "concrete");
