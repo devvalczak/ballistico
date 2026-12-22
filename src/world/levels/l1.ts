@@ -21,9 +21,11 @@ export function parse(p: Params): P1 {
 }
 const grainCode = (g: string): Grain => (g === "along" ? GRAIN.x : GRAIN.z);
 
-export interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number }
+export interface Geometry { built: BuiltLevel; massKg: number; leverM: number; props: ReturnType<typeof profileCells>; faceI: number; /** wymiary bloku obciążającego (m) i jego położenie względem osi elementu: dla teorii energetycznej przegubu (L5) */ block?: { side: number; heightM: number; below: boolean; beamHalfM: number } }
+/** Opcje budowy: masa wisi pod elementem (stabilny układ: ramię maleje przy obrocie) zamiast leżeć na nim; szerokość bloku w komórkach. */
+export interface BuildOpts { below?: boolean; side?: number; /** podnieś mocowanie tak, by element mógł obrócić się swobodnie o 90° (L5: przegub plastyczny) */ clearance?: boolean }
 
-export function buildGeometry(p: P1, massOverride?: number): Geometry {
+export function buildGeometry(p: P1, massOverride?: number, opts: BuildOpts = {}): Geometry {
   const profile = nominal(p);
   const pc = profileCells(profile);
   const mass = massOverride ?? p.mass;
@@ -31,30 +33,36 @@ export function buildGeometry(p: P1, massOverride?: number): Geometry {
   const x0w = n(0.5); // początek ściany
   const face = x0w + wall; // licowanie ściany od strony elementu
   const embed = Math.min(wall - 1, n(p.embedCm / 100));
-  const X = n(GROUND_M) + n(p.height);
-  const hb = mass > 0 ? blockHeightFor(p.mat, mass, BLOCK_SIDE) : 0;
-  const xm = 0.5 + WALL_T + p.length + 0.6, ym = GROUND_M + p.height + (pc.hCells * C) + hb * C + 0.7;
+  const BLOCK = opts.side ?? BLOCK_SIDE, below = !!opts.below;
+  const hb = mass > 0 ? blockHeightFor(p.mat, mass, BLOCK) : 0;
+  // Masa wisząca potrzebuje miejsca pod elementem (blok + zapas na obrót): mocowanie podnosimy, gdy podana wysokość nie wystarcza.
+  const heightCells = below ? Math.max(n(p.height), hb + n(1.4)) : opts.clearance ? Math.max(n(p.height), n(p.length) + n(0.8)) : n(p.height);
+  const X = n(GROUND_M) + heightCells;
+  const xm = 0.5 + WALL_T + p.length + 0.6, ym = GROUND_M + heightCells * C + (pc.hCells * C) + (below ? 0 : hb * C) + 0.7;
   const f = newField(xm, ym, 4.2);
-  const wallTop = X + pc.hCells + hb + n(0.5);
+  const wallTop = X + pc.hCells + (below ? 0 : hb) + n(0.5);
   f.fillBox(x0w, n(GROUND_M), n(ZC - WALL_W / 2), face, wallTop, n(ZC + WALL_W / 2), p.wall);
   const grain = p.mat === "wood" ? grainCode(p.grain) : 0;
   const k0 = n(ZC) - Math.floor(pc.wCells / 2);
   const i1 = face + n(p.length);
   fillAlongX(f, pc, face - embed, i1, X, k0, p.mat, grain);
-  const bx1 = i1 - 1, bx0 = bx1 - BLOCK_SIDE, cz = k0 + Math.floor(pc.wCells / 2);
-  const top = X + pc.hCells + hb;
+  const bx1 = i1 - 1, bx0 = bx1 - BLOCK, cz = k0 + Math.floor(pc.wCells / 2);
+  const top = X + pc.hCells + (below ? 0 : hb);
   let win;
-  if (hb > 0) {
-    f.fillBox(bx0, X + pc.hCells, cz - BLOCK_SIDE / 2, bx1, top, cz + BLOCK_SIDE / 2, p.mat, grain);
+  if (hb > 0 && below) {
+    f.fillBox(bx0, X - hb, cz - BLOCK / 2, bx1, X, cz + BLOCK / 2, p.mat, grain);
+    win = { i0: bx0 + 4, j0: X - hb, k0: cz - 1, i1: bx0 + 8, j1: X - hb + 2, k1: cz + 1 };
+  } else if (hb > 0) {
+    f.fillBox(bx0, X + pc.hCells, cz - BLOCK / 2, bx1, top, cz + BLOCK / 2, p.mat, grain);
     win = { i0: bx0 + 4, j0: top - 2, k0: cz - 1, i1: bx0 + 8, j1: top, k1: cz + 1 };
   } else {
     win = { i0: i1 - 4, j0: top - 2, k0: cz - 1, i1: i1 - 1, j1: top, k1: cz + 1 };
   }
-  const leverM = hb > 0 ? (i1 - face - 1 - BLOCK_SIDE / 2) * C : p.length;
-  const massKg = hb > 0 ? blockKg(p.mat, BLOCK_SIDE, hb) : 0;
+  const leverM = hb > 0 ? (i1 - face - 1 - BLOCK / 2) * C : p.length;
+  const massKg = hb > 0 ? blockKg(p.mat, BLOCK, hb) : 0;
   const notes = [...pc.warnings];
-  const built: BuiltLevel = { field: f, windows: [win], start: { x: xm / 2, y: GROUND_M + p.height + 0.4, z: 3.9, yaw: 0, pitch: -0.05 }, notes };
-  return { built, massKg, leverM, props: pc, faceI: face };
+  const built: BuiltLevel = { field: f, windows: [win], start: { x: xm / 2, y: GROUND_M + heightCells * C + 0.4, z: 3.9, yaw: 0, pitch: -0.05 }, notes };
+  return { built, massKg, leverM, props: pc, faceI: face, block: hb > 0 ? { side: BLOCK * C, heightM: hb * C, below, beamHalfM: (pc.hCells * C) / 2 } : undefined };
 }
 
 function nominal(p: P1): Profile {
@@ -95,8 +103,8 @@ function cantileverOnProps(p: P1, g: Geometry, massKg: number, E: number, streng
 }
 
 /** Pomiar: najgorszy stosunek naprężenia do wytrzymałości w przekrojach od licowania ściany do końca (analiza nośności pola). */
-export function measure(p: P1, massOverride?: number): { ratio: number; massKg: number; leverM: number; geom: Geometry } {
-  const g = buildGeometry(p, massOverride);
+export function measure(p: P1, massOverride?: number, opts: BuildOpts = {}): { ratio: number; massKg: number; leverM: number; geom: Geometry } {
+  const g = buildGeometry(p, massOverride, opts);
   const secs = worstSections(g.built.field, g.built.windows[0]!);
   const faceX = g.faceI * C;
   const ok = secs.filter((s) => s.neck.center.x >= faceX - 1.5 * C);

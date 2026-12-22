@@ -33,7 +33,7 @@
 | Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |
 | Belka na dwóch podporach (`evalSpan`) | `world/structure.ts` | `spans` | ZGINANIE NA DWÓCH PODPORACH | ✅ |
 | Wyboczenie (Euler/Johnson) | `core/section.ts` | `buckling` | ŚCISK I WYBOCZENIE | ✅ |
-| Przegub plastyczny stali | `core/section.ts`, `world/detach.ts`, `render/fragments.ts` | `plastic` | PLASTYCZNOŚĆ STALI | ✅ |
+| Przegub plastyczny stali (sprężysto-idealnie plastyczny, bilans energii) | `core/section.ts`, `core/levels/plastic.ts`, `world/detach.ts`, `render/fragments.ts` | `plastic`, `levels-l5` | PLASTYCZNOŚĆ STALI, poziom L5 | ✅ |
 | Przekrój złożony (żelbet) | `core/section.ts` (`compositeTensionPa`) | `section` | BELKA ZBROJONA | ✅ |
 | Łączność, odrywanie, zawiasy, kołysanie wspornika | `world/detach.ts`, `render/fragments.ts` | `detach` | SŁUPY, WSPORNIKI | ✅ |
 | Belki: deski na podporach, ugięcie, pękanie | `render/beams.ts` | `beams` | stoisko BELKI | 🟡 (bez obciążenia rozłożonego) |

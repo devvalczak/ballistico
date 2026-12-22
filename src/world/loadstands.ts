@@ -146,18 +146,24 @@ export function buildRods(f: DensityField, ix: number, iy: number, iz: number): 
  *  2. ok. 1,25 t: M ≈ 1,05 M_p: przegub plastyczny, wspornik zgina się trwale i zostaje wygięty (stal jest ciągliwa: nie pęka);
  *  3. ok. 2,6 t: M ≈ 2,2 M_p: przegub przekracza zdolność obrotu (`maxBendRad`), wspornik załamuje się i klocek spada.
  */
-const PL_BLOCK = 16, PL_Y = cells(0.6), PL_ARM_END = 68, PL_WALL = 8;
-const PL_MASSES = [500, 1250, 2600];
+/** Trzy wsporniki 10×5 cm (1,5 m): masa wisi pod nimi (stabilny przegub: ramię maleje z obrotem) albo leży na nich (niestabilny: ramię rośnie). */
+const PL_BLOCK = 16, PL_BLOCK_TOP = 20, PL_Y = cells(1.8), PL_ARM_END = 68, PL_WALL = 8;
+const PL_MASSES = [500, 1500, 1800];
+const PL_ON_TOP = [false, false, true];
 const PL_Z0 = [8, 28, 48];
-const plBlockX = PL_ARM_END - PL_BLOCK / 2 - 1;
+const plSide = (i: number): number => (PL_ON_TOP[i] ? PL_BLOCK_TOP : PL_BLOCK);
+const plHb = (i: number): number => steelBlockHeight(PL_MASSES[i]!, plSide(i), plSide(i));
+/** Wysokość (komórki) górnej krawędzi bryły (klocek na belce) albo dolnej (klocek wiszący): tu leży okno analizy. */
+const plWindowY = (i: number): number => (PL_ON_TOP[i] ? PL_Y + 2 + plHb(i) - 2 : PL_Y - plHb(i));
 export function buildPlastic(f: DensityField, ix: number, iy: number, iz: number): void {
   const fill = filler(f, ix, iy, iz);
-  fill(0, 0, 0, PL_WALL, cells(1.6), 58, "concrete");
-  PL_MASSES.forEach((kg, i) => {
-    const z0 = PL_Z0[i]!, cz = z0 + 2;
+  fill(0, 0, 0, PL_WALL, PL_Y + 2 + cells(1.2), 58, "concrete");
+  PL_MASSES.forEach((_kg, i) => {
+    const z0 = PL_Z0[i]!, cz = z0 + 2, sd = plSide(i), hb = plHb(i);
+    const bx = PL_ARM_END - sd / 2 - 1;
     fill(4, PL_Y, z0, PL_ARM_END, PL_Y + 2, z0 + 4, "steel");
-    const hb = steelBlockHeight(kg, PL_BLOCK, PL_BLOCK);
-    fill(plBlockX - PL_BLOCK / 2, PL_Y + 2, cz - PL_BLOCK / 2, plBlockX + PL_BLOCK / 2, PL_Y + 2 + hb, cz + PL_BLOCK / 2, "steel");
+    if (PL_ON_TOP[i]) fill(bx - sd / 2, PL_Y + 2, cz - sd / 2, bx + sd / 2, PL_Y + 2 + hb, cz + sd / 2, "steel");
+    else fill(bx - sd / 2, PL_Y - hb, cz - sd / 2, bx + sd / 2, PL_Y, cz + sd / 2, "steel");
   });
 }
 
@@ -194,11 +200,11 @@ export const LOAD_STANDS: LoadStand[] = [
   },
   {
     id: "load_plastic", title: "PLASTYCZNOŚĆ STALI",
-    detail: "klocek na końcu stalowego wspornika: 0,5 t ugina się i wraca, 1,25 t zgina na stałe (przegub), 2,6 t załamuje wspornik",
+    detail: "stalowy wspornik 1,5 m: masa 0,5 t wisząca ugina się i wraca, 1,5 t wisząca zgina go na stałe (przegub), 1,8 t leżąca na belce załamuje go (ramię rośnie przy obrocie)",
     build: buildPlastic, box: BOX, category: "Nośność", family: "Plastyczność",
-    seeds: (ix, iy, iz) => PL_MASSES.map((kg, i) => {
-      const top = PL_Y + 2 + steelBlockHeight(kg, PL_BLOCK, PL_BLOCK);
-      return { i0: ix + plBlockX - 1, j0: iy + top - 2, k0: iz + PL_Z0[i]! + 1, i1: ix + plBlockX + 1, j1: iy + top, k1: iz + PL_Z0[i]! + 3 };
+    seeds: (ix, iy, iz) => PL_MASSES.map((_kg, i) => {
+      const bx = PL_ARM_END - plSide(i) / 2 - 1, y = plWindowY(i);
+      return { i0: ix + bx - 1, j0: iy + y, k0: iz + PL_Z0[i]! + 1, i1: ix + bx + 1, j1: iy + y + 2, k1: iz + PL_Z0[i]! + 3 };
     }),
   },
 ];

@@ -1429,9 +1429,13 @@ export class FragmentSystem {
         // bezwładności ciała (I⁻¹·τ), a nie przez jedną liczbę ω² dla wszystkich osi: ciężki kawałek na końcu długiego wspornika ugina się wtedy o M/k.
         const kk = (-jt.stiffness * springAngle) / vl;
         const acc = this.invInertia(b, this.tmpA.set(rel.x * kk, rel.y * kk, rel.z * kk), this.tmpB);
-        b.w.x += (acc.x - 2 * jt.damping * jt.omega * b.w.x) * dt;
-        b.w.y += (acc.y - 2 * jt.damping * jt.omega * b.w.y) * dt;
-        b.w.z += (acc.z - 2 * jt.damping * jt.omega * b.w.z) * dt;
+        // Tłumienie drgań dotyczy ruchu sprężystego względem pozycji spoczynkowej: obrót, w którym sama pozycja spoczynkowa podąża za ciałem (płynięcie
+        // plastyczne, `wP`), nie jest drganiem i nie dostaje dodatkowego oporu lepkiego (rozprasza go przegub: M_cap·θ).
+        const ax = rel.x / vl, ay = rel.y / vl, az = rel.z / vl;
+        const dmp = 2 * jt.damping * jt.omega;
+        b.w.x += (acc.x - dmp * (b.w.x - ax * jt.wP)) * dt;
+        b.w.y += (acc.y - dmp * (b.w.y - ay * jt.wP)) * dt;
+        b.w.z += (acc.z - dmp * (b.w.z - az * jt.wP)) * dt;
       } else {
         b.w.multiplyScalar(1 - 2 * jt.damping * jt.omega * dt);
       }
@@ -1709,20 +1713,24 @@ export class FragmentSystem {
     if (j.mode === "ductile") {
       // Przegub plastyczny (`plasticRatio`: M/M_p + (N/N_y)²): powyżej 1 pozycja spoczynkowa podąża za obrotem (szybciej przy większym przeciążeniu),
       // więc zgięcie zostaje po ustaniu obciążenia. Zginanie samo nie zrywa; zrywa rozciąganie osiowe ponad wytrzymałość doraźną i kąt `maxBend`.
-      // Moment zginający przekrój: statyczny moment z analizy nośności (`Neck.load`, ciężar × ramię), malejący z cos(kąta obrotu): wygięty wspornik ma krótsze ramię
-      // (nieliniowość geometryczna), więc zwisa tylko do kąta, przy którym moment spada do nośności plastycznej; sprężynowy moment (uderzenia) bywa większy.
-      const sag = Math.cos(Math.min(Math.PI / 2, b.q.angleTo(IDENTITY_Q)));
-      const mReal = Math.max(j.mStatic * sag, Math.abs(moment));
-      const pr = plasticRatio(j.area, j.depth, Math.max(tension, j.nStatic), mReal, j.yieldPa);
-      // Przegub obraca się pod nadwyżką momentu nad nośnością plastyczną (M − M_p(1 − n²) = (pr − 1)·M_p): α = nadwyżka / I względem zawiasu; poniżej nośności
-      // obrót hamuje (przegub niesie M_p). Pozycja spoczynkowa `q0` goni obrót ciała, więc zgięcie zostaje trwałe.
+      // Sprężysto-idealnie plastyczny przegub (rate-independent return map): moment sprężyny k·θ nie może przekroczyć nośności plastycznej przekroju
+      // M_cap = M_p·(1 − (N/N_y)²) (interakcja z `plasticRatio`). Nadwyżka przesuwa pozycję spoczynkową `q0` ku ciału (trwałe zgięcie), więc przegub niesie
+      // najwyżej M_cap, a ciało obraca się, dopóki ramię (cos kąta) nie zmniejszy momentu ciężaru do M_cap albo praca ciężaru M₀·sinθ nie zrówna się z
+      // rozproszoną M_cap·θ (rozwiązanie energetyczne; test w tests/plastic.test.ts).
       const mp = RECT_SHAPE_FACTOR * j.yieldPa * (j.area * j.depth / 6);
-      const ip = inertia + (b.invMass > 0 ? j.rl.lengthSq() / b.invMass : 0);
-      j.wP = Math.max(0, j.wP + ((pr - 1) * mp / Math.max(ip, 1e-6)) * dt);
-      const step = Math.min(j.wP * dt, j.q0.angleTo(b.q));
-      if (step > 0) j.q0.rotateTowards(b.q, step);
+      const nAx = Math.max(tension, j.nStatic) / Math.max(j.area * j.yieldPa, 1e-9);
+      const mCap = mp * Math.max(0, 1 - nAx * nAx);
+      const mSpring = j.stiffness * springAngle;
+      j.wP = 0;
+      if (mSpring > mCap && j.stiffness > 0) {
+        const step = Math.min((mSpring - mCap) / j.stiffness, j.q0.angleTo(b.q));
+        j.q0.rotateTowards(b.q, step);
+        j.wP = step / dt;
+      }
       if (j.q0.angleTo(j.q00) > j.maxBend) return this.releaseJoint(b);
-      j.ratio = Math.max(ductileRupture(j.area, tension, j.ultimatePa), st.compression / j.compPa);
+      // Zginanie ponad granicę sprężystości to płynięcie (rozproszone w przegubie przez M_cap), a nie zgniecenie: naprężenie sprężyste M/Z nie jest tu miarą
+      // wytrzymałości. Zrywa tylko rozciąganie osiowe ponad wytrzymałość doraźną i osiowe ściskanie ponad wytrzymałość na ściskanie.
+      j.ratio = Math.max(ductileRupture(j.area, tension, j.ultimatePa), Math.max(0, -tension) / Math.max(j.area, 1e-9) / j.compPa);
     }
     j.over = j.ratio > 1 ? j.over + 1 : 0;
     if (j.over >= 2) return this.releaseJoint(b);

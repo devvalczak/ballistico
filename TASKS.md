@@ -221,7 +221,7 @@ Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cie
 - [ ] **Rozjazdy teoria–model wykryte przez poziomy testowe (lista z kontroli końcowej K):**
   1. ~~Styk na styk~~ **naprawione**: styk liczony na poziomie komórek (szereg/równoległość, docs/MATERIALS.md „Styk w przekroju”), więc pręt 5×5 cm w betonie i element przykręcony są oceniane tak samo jak szerokie. Zostaje ścinanie pionowego styku (L7 „ścinanie”).
   2. Z = A·h/6 dla każdego kształtu: przekroje okrągłe i rury mają naprężenie zaniżone o ok. 25% (L1 koło/rura).
-  3. **Do zrobienia (krok 2):** elementy cienkie (blachy 1–20 mm, rury, szyby): pole i Z liczone z liczby komórek 2,5 cm, więc grubość < 2,5 cm jest zaokrąglana; potrzebna grubość efektywna (ułamek wypełnienia komórek). Pole przekroju przy elemencie węższym niż blok 5 cm jest wciąż zawyżone (L2).
+  3. **Do zrobienia (krok 2, na później):** elementy cienkie (blachy 1–20 mm, rury, szyby): pole i Z liczone z liczby komórek 2,5 cm, więc grubość < 2,5 cm jest zaokrąglana; potrzebna grubość efektywna (ułamek wypełnienia komórek). Pole przekroju przy elemencie węższym niż blok 5 cm jest wciąż zawyżone (L2).
   4. Strefa zniszczenia okna analizy (30 cm) osłabia przekroje blisko okna: poziomy mierzą dalej (minimalne wysokości w L2, L4).
   5. `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3: dwa klocki z odstępem ≥ 6 komórek).
   6. Normalna przekroju przy ścianie jest odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1 „w poprzek” zamiast „pionowo”).
@@ -232,3 +232,5 @@ Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cie
   11. Obliczenie wykresów poziomów jest synchroniczne: L12 ok. 3 s, L13 4–10 s blokują wątek gry przy zmianie parametru; do przeniesienia do workera.
   12. Wyniki fizyczne po upadku (czy element pękł) trudno odczytać z pola, bo kawałki wtapiają się z powrotem: e2e poziomów porównuje analizę w grze z bezgłową, a tam gdzie się da (L1, L8, L10, L12) także skutek.
 
+
+- [x] Krok 3 (L5): przegub plastyczny przebudowany (return map, bez zrywania od sprężystego M/Z), stoisko PLASTYCZNOŚĆ STALI z masami wiszącymi, L5 z kątem zgięcia. Do rozważenia: umocnienie stali (400/250 MPa), tłumienie w ruchu plastycznym.

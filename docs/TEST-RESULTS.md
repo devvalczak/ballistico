@@ -203,3 +203,5 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L13 ogień (gra): słup stalowy 5×5 cm | analiza w grze = bezgłowa | 0,12 = 0,12 | OK |
 | L14 wahadło (vitest + gra): tarcza stalowa R 20 cm, łańcuch 0,8 m | T = 2,016 s; θ₀ 0,039 rad | 2,017 s; 0,038 rad; w grze 1 ciało na łańcuchu | OK |
 | Pełny przebieg e2e poziomów w Chrome (L1–L17, 24 scenariusze) | wszystkie zgodne | wszystkie OK (2026-12-22) | OK |
+| L5 plastyczność (vitest + gra 2026-12-22): 0,5 t / 1,5 t wiszące, 2,5 t na belce | sprężyście / kąt 0,66 rad / załamanie | 0 / 0,57 rad, ciało `hinged` w grze / załamanie, brak `hinged` | OK; wykryty błąd: przegub zrywał się od sprężystego M/Z > compPa (naprawione) |
+| Styk w przekroju na poziomie komórek: pręt 5×5 cm w betonie | M/M_y 0,042 | 0,040 (wcześniej 5,37) | OK |

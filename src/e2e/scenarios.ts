@@ -211,7 +211,7 @@ export const SCENARIOS: E2EScenario[] = [
   },
   levelScenario("L2 rozciąganie: pręt stalowy 10×10 cm na styku z nadprożem trzyma 500 kg i odpada pod 1500 kg", "teoria pręta F/A wobec nośności styku stal–beton 1 MPa (docs/LEVELS.md L2): 0,53 trzyma, 1,6 odpada", "l2", "steel", [
     { mass: 500 },
-    { mass: 1500 },
+    { mass: 1500, mount: "below" },
   ]),
   levelScenario("L3 belka: drewno 10×5 cm na podporach trzyma 300 kg i pęka pod 900 kg", "teoria belki swobodnie podpartej M/Z (docs/LEVELS.md L3): 0,5 trzyma, 1,5 pęka", "l3", "three", [
     { mass: 300 },
@@ -342,11 +342,12 @@ export const SCENARIOS: E2EScenario[] = [
     { mass: 5 },
     { mass: 50 },
   ]),
-  levelScenario("L5 plastyczność stali: 0,5 t, 1,25 t i 2,6 t (M/M_y 0,66 / 1,58 / 3,3)", "M_y = f_y·Z, M_p = 1,5 M_y (docs/LEVELS.md L5); fizyczne następstwa (zgięcie trwałe, załamanie) to stoisko PLASTYCZNOŚĆ STALI", "l5", "hinge", [
-    { mass: 500 },
-    { mass: 1250 },
-    { mass: 2600 },
+  levelScenario("L5 plastyczność stali: 0,5 t i 1,5 t wiszące (sprężyście / przegub), 2,5 t na belce (załamanie)", "M_y = f_y·Z, M_p = 1,5 M_y; kąt zgięcia z bilansu energii (docs/LEVELS.md L5, tests/levels-l5.test.ts); dynamikę przegubu sprawdza tests/plastic.test.ts i stoisko PLASTYCZNOŚĆ STALI", "l5", "hinge", [
+    { mass: 500, mount: "below", _ciało: "hinged" },
+    { mass: 1500, mount: "below", _ciało: "hinged" },
+    { mass: 2500, mount: "on", _ciało: "!hinged" },
   ]),
+
   {
     id: "L6 upuszczanie: słup betonowy z 2 m na płot pęka, stalowy pręt się zgina",
     source: "v = √(2gh), udar wspornika (docs/MATERIALS.md „Udar”, docs/LEVELS.md L6); skutki jak w stoisku UDAR",
@@ -372,8 +373,11 @@ function levelScenario(id: string, source: string, levelId: string, sceneId: str
     async run(api) {
       const out: string[] = [];
       let pass = true;
-      for (const v of variants) {
+      for (const v0 of variants) {
+        // `_ciało`: oczekiwany rodzaj ciała po starcie (np. hinged = zawias trwa, !hinged = zawias zerwany; po upadku kawałek może się już wtopić w teren), sprawdzany na żywej grze.
+        const { _ciało: bodyKind, ...v } = v0 as Record<string, number | string>;
         const r = await api.level(levelId, sceneId, { ...LEVEL_DEFAULTS[levelId]!, ...v });
+        if (bodyKind) { const neg = String(bodyKind).startsWith("!"); if (r.bodyList.includes(String(bodyKind).replace("!", "")) === neg) pass = false; }
         const theoryBreaks = r.theoryRatio >= 1, gameBreaks = !r.held;
         // Wynik fizyczny (trzyma / pęka) sprawdzamy tam, gdzie da się go odczytać z pola (L1); gdzie kawałki wtapiają się z powrotem w teren, porównujemy analizę na żywym polu z bezgłową.
         const same = Math.abs(r.liveRatio - r.headlessRatio) <= 1e-6 * Math.max(1, r.headlessRatio);
@@ -401,7 +405,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l8: { ammo: "556_fmj", mat: "concrete", tCm: 5, angle: 0 },
   l7: { dir: "pull", mat: "wood", support: "concrete", wCm: 20, hCm: 20, mass: 5 },
   l6: { mat: "concrete", sideCm: 20, length: 3, drop: 2, target: "concrete" },
-  l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1250 },
+  l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1500, mount: "below" },
   l1: { kind: "rect", mat: "wood", wCm: 10, hCm: 10, tMm: 25, grain: "along", length: 1.2, height: 1, wall: "concrete", embedCm: 15, mass: 60 },
 };
 

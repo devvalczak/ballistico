@@ -222,3 +222,11 @@ Blok analizy ma 5 cm (2×2×2 komórki), więc element węższy lub niewyrównan
 - kolumna z ciągłym materiałem kawałka (pręt w ścianie) to **układ równoległy**: niesie siłę wytrzymałością materiału; ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą obciążenia kawałka i się nie liczy;
 - nośność przekroju = średnia po kolumnach (suma nośności kolumn / liczba kolumn).
 Brak danych na licu (analiza pól granicznych `faces`) zostawia dawną regułę dominującego materiału. Test: `tests/levels-l5.test.ts` (pręt 5×5 cm), stoisko ROZCIĄGANIE I STYKI i L7 pilnują styków w szeregu.
+
+## Przegub plastyczny: sprężysto-idealnie plastyczny z rozwiązaniem energetycznym (poprawka z poziomu L5)
+Wcześniejszy integrator przegubu (`wP` rosnące z nadwyżki momentu) dawał kąt zgięcia malejący z obciążeniem i w grze zrywał przegub od razu: wspornik stalowy z klockiem przekraczał `compPa`, bo kryterium zgniatania używało **sprężystego** naprężenia M/Z, a zginanie ponad granicę sprężystości to płynięcie, nie zgniecenie. Teraz (`updateJoint`, tryb `ductile`):
+- moment sprężyny k·θ nie przekracza nośności plastycznej M_cap = M_p·(1 − (N/N_y)²); nadwyżka przesuwa pozycję spoczynkową `q0` ku ciału (zwrot do powierzchni plastyczności, bez zależności od prędkości);
+- tłumienie lepkie dotyczy tylko ruchu sprężystego względem `q0` (płynięcie `wP` rozprasza przegub, M_cap·θ);
+- rozerwanie: rozciąganie osiowe ponad wytrzymałość doraźną, osiowe ściskanie ponad `compPa` i kąt `maxBend`; samo zginanie nie zrywa.
+Teoria (`core/levels/plastic.ts`, niezależna od symulacji): praca ciężarów Σ wᵢ(dxᵢ sinθ + dyᵢ(1 − cosθ)) = M_p·θ. Masa **pod** osią zawiasu zatrzymuje obrót (ramię maleje z obrotem), masa **nad** osią nie (ramię rośnie: załamanie przy M₀ > M_p; efekt P-delta). Zgodność z symulacją: kąt zgięcia 1,5 t wiszącej 0,57 rad wobec 0,66 teorii (13%), wcześniejsze punkty 7%; większe masy kończy kontakt bloku ze ścianą (kąt z geometrii, uwzględniony w teorii L5). Stoisko PLASTYCZNOŚĆ STALI ma więc masy wiszące (0,5 i 1,5 t) i leżącą na belce (1,8 t).
+Ograniczenie: stal bez umocnienia (M_cap = M_p stałe); bez nagłego pękania kruchego.

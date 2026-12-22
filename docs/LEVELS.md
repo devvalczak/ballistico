@@ -89,3 +89,6 @@ Sceny: ściana/słup na wąskim pasku. Parametry: szerokość paska, materiał, 
 
 ### L17 Śrut
 Sceny: tarcza w 5/15/30 m. Parametry: śrut, odległość. Teoria: wzór 1 cal na jard (`core/pellets.ts`). Wykres: średnica rozrzutu vs odległość.
+
+### L5 (przebudowa 2026-12-22)
+Scena nie testowała plastyczności: pokazywała „pęka”, bo przegub zrywał się od sprężystego naprężenia ściskającego (patrz docs/MATERIALS.md „Przegub plastyczny”). Teraz: masa wisi pod belką (sprężyście / przegub plastyczny) albo leży na niej (załamanie); wykres „kąt zgięcia względem masy” (teoria energetyczna `core/levels/plastic.ts` wobec symulacji `FragmentSystem`); kontrola zgięcia w teście i w grze (ciało `hinged` po starcie).
