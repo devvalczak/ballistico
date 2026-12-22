@@ -239,7 +239,7 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 
 | Punkt | Oczekiwane | Zmierzone | Wynik |
 |---|---|---|---|
-| L1 (3 sceny × 6 materiałów × 3 wymiary) | teoria = pomiar | 44 z 52 w tolerancji; 8 znanych (5×5 cm drewno/szkło/PVC, 15×20 cm beton/cegła ×2 sceny, PVC 15×20 przy dużej masie) | OK z listą znanych |
+| L1 (wbity i przykręcony × 6 materiałów, przyspawany tylko stal; 3 wymiary) | teoria = pomiar | 31 z 39 w tolerancji; 8 znanych (5×5 cm drewno/szkło/PVC, 15×20 cm beton/cegła ×2 sceny, PVC 15×20 przy dużej masie) | OK z listą znanych |
 | L1 stal 10×10 cm w betonie | rządzi słabszy z elementu i ściany | ściana: σ = M/Z − N/A = 0,71 MPa przy 954 kg, pole 0,243, teoria 0,243 | OK (wcześniej pomiar 0: przekrój ściany odfiltrowany) |
 | L2 (3 sceny × 6 × 3) | teoria = pomiar | wszystkie w tolerancji | OK (masa niszcząca z klockiem; wcześniej 4 rozjazdy 3–5×) |
 | L3 (2 × 6 × 3) | teoria = pomiar | 25 z 36; 11 znanych: beton, cegła, szkło (AF2) | OK z listą znanych |
