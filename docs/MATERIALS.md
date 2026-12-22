@@ -89,7 +89,14 @@ Decale otworów, pył (beton, cegła), drzazgi (drewno), iskry (stal), odłamki 
 - Niezmiennik pola: punkt pełny (gęstość ≥ ISO) zawsze ma materiał ≠ 0. `DensityField.warp` (wygięcie stali) przepróbowuje gęstość i przy krawędzi blachy tworzył punkty pełne z materiałem 0; `materialIdFromIndex(0)` rzucał wyjątek w `crumbleThin` i strzał w stal zatrzymywał grę. Teraz materiał pochodzi z najgęstszego z 8 węzłów wokół próbki, a bez źródła punkt zostaje pusty (test w `tests/world.test.ts`, skrypty `tools/shootlab.ts`, `tools/shootsteel.ts`).
 - Kolizje ciało–ciało: próbki ciała A sprawdzamy w polu gęstości ciała B (jego układ lokalny; normalna z gradientu, obrócona do świata). Impuls dzielą oba ciała wg odwrotności mas i bezwładności (ciężki blok prawie nie ustępuje lekkiemu), korekta położenia też. Uśpiony kawałek na zawiasie jest nieruchomą przeszkodą, dopóki uderzenie (impuls > 0,5 N·s) go nie obudzi. Nakładanie głębsze niż 8 cm uznajemy za nałożenie od narodzin (kawałki wycięte obok siebie) i nie rozpychamy. Szybka odrzutka par: kule otaczające. Kawałki nie zderzają się z pociskami w locie.
 - Po uspokojeniu (0,6 s wolnego ruchu **w stabilnym podparciu**: ≥ 3 punkty styku z normalną w górę, środek masy nad ich obrysem; oparty o ścianę lub balansujący kawałek nie wtapia się, tylko dalej się przewraca) lub po 12 s kawałek wtapia się w pole (`bakeFragment`, maksimum gęstości, zagłębienie o 0,6 komórki w podłoże) jako gruz, który można dalej niszczyć. Słoje po obrocie tracą kierunek.
-- Limit 10 ciał jednocześnie (najstarsze wtapiane od razu).
+- Limit 10 swobodnych ciał (przy nadmiarze wtapiany jest najstarszy kawałek z `rest > 0`, czyli wolny choćby przez jeden krok) i twardy 20 (najlżejszy w locie rozsypuje się w pył).
+- **Znany problem (2026-12-22, docs/DEBRIS-ANALYSIS.md):** wtapianie jest źródłem „sklejania”.
+  - Wtopiona cegła jest częścią podłogi: trafiona tylko się kruszy, bez pędu i bez przesunięcia.
+  - Wymuszone wtapianie przy limicie łapie kawałki w trakcie zsuwania.
+  - Próg spoczynku (v < 0,25 m/s) obejmuje powolny ślizg.
+  - Dodatkowe tłumienie przy kontakcie (v·0,97 i ω·0,93 na krok 1/240 s, stała czasowa ok. 0,14 s) gasi ślizg i przewracanie niezależnie od tarcia.
+
+  Kierunek: kawałki w spoczynku zostają uśpionymi ciałami (bez `bakeFragment`), limit liczy tylko ciała aktywne, tłumienie zastąpione tarciem Coulomba i oporem toczenia. Zadania D1–D6 w TASKS.md.
 - Stoisko „SŁUPY” na mapie: słup betonowy 15 cm z drewnianą głowicą; karabin podcina go w 4–9 strzałach, 9 mm nie.
 
 ## Oderwane kawałki jako cele i wahadło

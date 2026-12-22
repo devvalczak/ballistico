@@ -1,6 +1,6 @@
 # Poziomy testowe (levels)
 
-Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel UI, formularz parametrów, start/restart, wykres „teoria vs pomiar”, tekst „co testujemy”. Spis stanu: docs/FEATURES.md sekcja 9; kolejka zadań: TASKS.md „Kolejka: poziomy testowe”; sposób pracy: skill `level-task`.
+Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel UI, formularz parametrów, start/restart, wykres „teoria vs pomiar”, tekst „co testujemy”. Spis stanu: docs/FEATURES.md sekcja 9; kolejka zadań: TASKS.md (otwarte: „Poziomy testowe: rozjazdy” i „Metodyka poziomów” w audycie; zrobione: archiwum „Kolejka poziomów testowych”); sposób pracy: skill `level-task`.
 
 ## Decyzje domyślne (zmień tu, jeśli chcesz inaczej)
 - **Rury cienkościenne:** komórka pola 2,5 cm, analiza 5 cm, więc ścianka 2 mm jest nieprzedstawialna. Profil „rura” = pierścień z komórek, gdy ścianka ≥ 1 komórka; cieńsze ścianki: przekrój zastępczy o tej samej masie na metr i tym samym momencie bezwładności (pełny walec o zmniejszonej gęstości i dobranej wytrzymałości). Poziom pokazuje ostrzeżenie „przekrój zastępczy” oraz wzór. To jedyne uproszczenie; wspólny model przekrojów (`core/section.ts`) zostaje bez wyjątków.
@@ -34,7 +34,7 @@ Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel
 - **Mocowanie przykręcone:** styk na styk nie jest oceniany jako łącznik (przekrój analizy leży w pierwszej warstwie elementu): znany brak, TASKS.md.
 - **Rozpiętość w świetle:** reakcja podpory działa na jej krawędzi (nie w osi), więc teoria L3 używa rozpiętości między wewnętrznymi krawędziami podpór; przy tym wzorze pomiar zgadza się z teorią do < 1%.
 - **Przemiatanie:** wykresy mierzą punkty dla 7 mas (każdy to osobna scena i analiza), masa niszcząca z interpolacji; limit 8 t.
-- **Wynik fizyczny w grze:** kawałki po upadku wtapiają się w teren i nie da się go odczytać z pola; e2e poziomów porównuje analizę w grze z bezgłową, a L1 dodatkowo sprawdza wynik (trzyma / pęka).
+- **Wynik fizyczny w grze:** kawałki po upadku wtapiają się w teren i nie da się go odczytać z pola (po zadaniu D1 z TASKS.md zostaną ciałami, więc wynik będzie czytelny); e2e poziomów porównuje analizę w grze z bezgłową, a L1 dodatkowo sprawdza wynik (trzyma / pęka).
 
 ## Specyfikacje poziomów
 Wzory: E modułu Younga i I momentu bezwładności z `data/materials.json`; g = 9,81 m/s².

@@ -1,247 +1,259 @@
 # Zadania
 
-Legenda: [x] zrobione, [ ] do zrobienia
+Legenda: [x] zrobione, [~] częściowo, [ ] do zrobienia. Najpierw zadania otwarte (pogrupowane tematycznie), na końcu archiwum zrobionych. Źródła danych: docs/SOURCES.md.
 
-## M-1: Koncept i harness (zrobione)
-- [x] Struktura repo, TypeScript, Vitest, tsx
-- [x] Dane: bronie, amunicja, materiały (JSON)
-- [x] Rdzeń: lot pocisku z oporem, penetracja, rykoszet, symulacja ze sweepem
-- [x] Testy: opór, grawitacja, brak tunelowania, penetracja, rykoszet, determinizm
-- [x] `npm run lab` – tabela penetracji
+## Zasady pracy nad kolejką
+- Kolejkę zaczynamy dopiero po poleceniu użytkownika. Bez commitów i pushy, chyba że użytkownik poprosi (wyjątek: gałąź `levels`, commit na poziom). Wygląd ocenia użytkownik.
+- Po poleceniu „działaj do końca kolejki” sesja nie kończy się raportem, dopóki wszystkie punkty nie są zrobione albo oznaczone blokadą z powodem. Zatrzymanie tylko gdy kolejka się skończyła, potrzebna jest decyzja użytkownika (jedno pytanie na końcu, niezależne punkty robimy dalej) albo wymagana jest zgoda (np. pobranie pliku; taki punkt pomijamy).
+- Tryb każdego zadania fizyki (skill `physics-task`):
+  1. literatura (źródło w docs/SOURCES.md i docs/BALLISTICS.md lub MATERIALS.md);
+  2. test vitest z wartością z literatury lub obliczenia ręcznego;
+  3. implementacja we wspólnym modelu, bez progów pod przypadek;
+  4. stoisko w grze (devtools);
+  5. pomiar w Chrome;
+  6. `npm run typecheck && npm test && npx vite build`;
+  7. test e2e w grze;
+  8. dokumenty (w tym docs/FEATURES.md).
 
-## M0: Szkielet gry
-- [x] Vite + Three.js, pętla gry (balistyka ma własny stały krok 1/240 s)
-- [x] Kamera FPS, pointer lock, WASD (noclip; skok i kolizje z podłożem jeszcze nie)
-- [x] Prosta scena z oświetleniem, cieniami i mgłą
+---
 
-## M1: Balistyka w grze
-- [x] Adapter rdzenia do gry (wystrzał, rozrzut z `spreadMoa`)
-- [x] Wizualizacja pocisków (model, slow-mo) i debug toru (smugi/tracery jeszcze nie)
-- [x] Przeładowanie (V), magazynki, rate of fire, odrzut z pędu pocisku i masy broni (`core/weapon.ts`, `tests/weapon.test.ts`); zostaje: animacje i dźwięk
-- [x] Wybór amunicji (klawisze 1–7, HUD)
-- [ ] Rozszerzyć testy: rozrzut statystyczny, trajektoria vs tablice balistyczne
+## Proponowana kolejność (sesja 2026-12-22: audyt fizyki + gruz)
+**Zasada (ustalona z użytkownikiem 2026-12-22): maksymalny realizm przy sensownej optymalizacji.** Wzory i dane z literatury służą do sprawdzania realizmu w zakresie ich stosowalności; rozjazd wskazuje brak w modelu, a nie wartość do dopasowania.
+- Poprawka fizyki nie może pogorszyć wydajności ponad obecne budżety etapów (3–4 ms na porcję, przebudowa chunków, solver).
+- Jeśli poprawka tego wymaga, robimy przy niej tanią optymalizację, która nie zmienia wyniku modelu. Przykłady: siatka ciała w workerze przy D5, faza szeroka dla uśpionych ciał przy D1/D2.
+- Gruba optymalizacja (D8, D9, B2, przenoszenie analizy do workerów, skracanie budżetów) idzie na koniec. Warunek: model jest pokryty testami z wartościami z literatury, więc testy wykażą, czy optymalizacja go nie zepsuła.
+- Każda optymalizacja: przed zmianą i po niej te same testy oraz e2e bez zmian wyników.
 
-## M2: Materiały i penetracja w grze
-- [ ] Świat testowy "range lab": ściany z każdego materiału o różnych grubościach
-- [x] Overlay debug: punkty trafień, energia resztkowa, wynik (stop/przebicie/rykoszet)
-- [ ] Panel strojenia parametrów w locie (hot-reload JSON)
-- [ ] Replay strzału z seedem
+Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośności, potem testy, które pokażą skutki dalszych zmian, a na końcu duże zmiany modelu.
+1. **D1 + D2 + D3** (jedna zmiana): bez wtapiania, limit tylko aktywnych ciał, tarcie zamiast tłumienia. Usuwa sklejanie, przyklejoną cegłę i większość znikania.
+2. **D4 + D5:** wycięcie atomowe i ciało zawsze z siatką; koniec znikania.
+3. **D7** (NaN szyb) i **AF3** (`evenCells`): drobne błędy, szybkie.
+4. **AF19, część testowa:** pętle po materiałach i wymiarach w testach L1–L4 oraz teoria nominalna obok siatkowej. Daje miarę dla kroków 5–7.
+5. **AF1** (wyboczenie) i **AF2** (strefa zniszczenia): błędy w analizie nośności, liczbowo potwierdzone.
+6. **AF5** (Z blachy bezwzględnie) i **AF12** (dane materiałów z literaturą).
+7. **AF13 + AF14 + AF16** (odbicie fali, β(a/b), energia PG-7): proste wzory w czystych funkcjach.
+8. **AF18** (punkty FM 3-06.11 w L8, tablice G7 w L9), potem **AF7 + AF8** (deformacja pocisku, przebicie cienkich płyt) i **AF10**: duża zmiana balistyki, kalibrowana do tych punktów.
+9. **AF4** (pręty i deski cieńsze niż komórka): duża zmiana reprezentacji.
+10. **D6** (gruz jako podpora, luźne przedmioty w edytorze), **AF6** (kotwy na obwodzie), **AF9** (Cd(M)), **AF15** (impuls fali dla ciał), **AF17** (krater), **AF11**, **AF20**, **AF21**.
+11. Gruba optymalizacja na końcu, po pokryciu modelu testami: D8, D9 / B2 i reszta „Wydajność i pamięć”. Każda zmiana weryfikowana tymi samymi testami i e2e (wyniki fizyczne bez zmian).
 
-## M3: Pole gęstości i destrukcja
-- [x] Prototyp: siatka gęstości + Surface Nets, render w Three.js, strzały przez rdzeń balistyki (`npm run dev`) – czeka na ocenę wyglądu i wydajności (go/no-go)
-- [ ] Przeniesienie meshowania do web workera
-- [x] Struktura chunków (32³, komórka 2,5 cm), puste/pełne chunki bez meshowania, brak szwów (test szczelności)
-- [ ] Materiały per komórka, tekstury triplanarne, normalne z gradientu
-- [x] `World.raycast`: marsz 1/4 komórki + bisekcja, grubość ciągłej bryły wzdłuż toru (do optymalizacji: DDA)
-- [x] Ubytki gęstości: tunel, krater wejścia, odprysk wyjścia, żłobek po rykoszecie
-- [x] Przebudowa tylko dotkniętych chunków (+ sąsiedzi)
-- [x] Budżet czasu na klatkę dla przebudowy (4 ms)
-- [x] Łączność (przeszukiwanie od fundamentu) i odrywanie fragmentów jako osobne gładkie ciała (własna fizyka bryły sztywnej, wtapianie jako gruz); stoisko „SŁUPY”
-- [x] Wytrzymałość połączeń: kawałek na cienkim mostku (< 3 komórki) odpada; oderwane kawałki są celami (zniszczenia, pęd); naprawa podskakiwania kawałków na ziemi
-- [x] Stoisko „WAHADŁO”: stalowa tarcza na łańcuchu (symulowany, trafialny, zrywany ogniwo po ogniwie), spada po zerwaniu łańcucha lub zniszczeniu zaczepu
-- [x] Przeciążone mostki odpadają pod ciężarem (`holdMPa`), wtapianie kawałków tylko w stabilnym podparciu, trafienia w spadające kawałki w układzie lokalnym, strzał w łańcuch buja tarczą
-- [x] Kawałki na zawiasie: wiszące na wąskim przekroju uginają się i bujają (sprężyna obrotowa), pękają wg materiału (kruche / włókniste ze słojami / ciągliwe)
-- [x] Stoisko BELKI: deski na podporach (ugięcie i pękanie wg wzorów belki, słoje wzdłuż/w poprzek), stalowe kostki, K dokłada obciążenie
-- [x] RPG-7: głowica kumulacyjna (wybuch + strumień), `data/warheads.json`, `tests/blast.test.ts`, `tools/blast.ts`, `tools/jet.ts`
-- [x] Stoisko WYBUCHY (domek, osłona, skrzynie), wybuch przyrostowy (krater rośnie falą w klatkach), osłanianie ciał terenem
-- [ ] Wybuch: fala ciśnienia w powietrzu, dym/pył, osłanianie ciał przez inne ciała, samozniszczenie rakiety po dystansie
-- [x] Stabilność oparcia: zgniatanie, mimośród (przewracanie spójnych konstrukcji), poślizg z tarciem w jednym `sectionCheck` (`tests/section.test.ts`, `tests/support.test.ts`, `tools/scanlab.ts`)
-- [x] **Obciążenia dynamiczne (udar)** (zrobione: patrz docs/MATERIALS.md „Udar”, stoisko UDAR; zostaje: limit siły nośnością gruntu, udar pocisk-ciało, skrócenie zgniecionego słupa): upadek lub uderzenie ciała nie niszczy ani ciała, ani celu (np. słup 3 m z 2 m na płot: słup powinien pęknąć, płot się uszkodzić). Plan: impuls kontaktu → siła zastępcza → `sectionCheck` na przekrojach ciała i `applyImpact`-podobne zniszczenie po stronie celu z energią kinetyczną
-- [ ] Zgniatanie: skracanie słupka zamiast odcinania kawałka; nośność gruntu
-- [x] Kolizje ciało–ciało i solver impulsów skumulowanych (ciężkie bloki nie podskakują, nie przenikają; `tests/bodies.test.ts`, `tools/drop.ts`, `tools/pile.ts`)
-- [ ] Belki: obciążenie od kostki leżącej na kostce; belki spoza sceny (dowolna deska/płyta w świecie); obciążenie rozłożone
-- [x] Jeden model nośności (`core/section.ts`, `world/structure.ts`): naprężenie od ciężaru w przekroju netto, wytrzymałość wg materiału i słojów; ściana EU na pasku, wspornik, belka i zawias liczą tym samym; wykrywanie bez progów szerokości
-- [x] Tryb debugowania (F3): odblokowany kursor, menu, wydajność/symulacja na żywo, siatka, bez mgły, FOV, pauza/krok/skala czasu, obwiednie i zawiasy ciał, wyniki analizy nośności po strzałach, inspektor punktu i sucha analiza nośności (podgląd), zrzut ekranu (F2)
-- [ ] Kalibracja zawiasów (omega, holdMPa, yieldMPa) na wrażenie z gry; stal nie pęka od 9 mm; zawias ciągliwy bez testu wizualnego
-- [ ] Kalibracja zerwania drutu łańcucha: 9 mm i slug 12 ga nie zrywają ogniwa 6 mm (model penetracji), realnie zerwałyby
-- [ ] Łańcuch: przenoszenie obciążenia i obracające się ogniwa (teraz ciężar niesie lina)
-- [x] Gruz: pociski w locie liczą tor od nowa, gdy ruchome ciało wejdzie im w drogę (`FlightHooks`, stoisko GRUZ). Pociski wbite w kawałek jadą razem z nim, przenieść szukanie odciętych brył do workera, jeśli wydłuży klatki (do 9 ms)
-- [x] Cząsteczki per materiał (odłamki, drzazgi, pył, iskry); decale jeszcze nie
-- [ ] Ocena Dual Contouring, jeśli rogi ścian będą zbyt zaokrąglone
-- [ ] Testy: raycast i grubość, łączność, tunel vs grubość, wydajność przebudowy chunka
+## Otwarte
 
-- [x] Podział ciała po zniszczeniu (`FragmentSystem.split`): przestrzelona tarcza dzieli się, odcięta połówka spada
-- [x] Stoisko „DESKI PIONOWE” (słoje pionowe / poziome) i kołysanie wspornika z odpowiedzi na pęd (bez progów smukłości)
-- [ ] Stabilność oparcia: sprawdzanie ściskania, przewracania wokół krawędzi podparcia i poślizgu po skośnym pęknięciu (teraz tylko rozciąganie/zginanie/ścinanie od ciężaru)
-- [ ] Obciążenia dynamiczne (udar, bezwładność uderzającego ciała) w analizie nośności, nie tylko statyczny ciężar
-- [ ] Rozdzielczość analizy poniżej 5 cm (cienkie przekroje 1 komórki widzi tylko wykrywanie spójności); dowolne powierzchnie cięcia zamiast jednego frontu odległości
-- [ ] Lita ściana drewniana jest fizycznie sztywna (ugięcie ~2 mm od karabinu): rozważyć stoisko z cieńszą ścianą, żeby pokazać granicę widocznego kołysania
-- [ ] Debug: histogram czasu klatek, eksport zrzutu z nakładkami i metadanymi (seed, stan), zapis/odczyt stanu sceny
+### Audyt fizyki 2026-12-22 (docs/PHYSICS-AUDIT.md)
+Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdziały w nawiasach).
 
-## Zrobione po przeglądzie prototypu
-- [x] Okrągłe wgłębienia (czasza kulista, min. promień 2,2 komórki), poprawiony koniec tunelu
-- [x] Deformacja po drugiej stronie bez przebicia: wybrzuszenie (stal) i odprysk (beton, cegła, drewno)
-- [x] Pocisk jako obiekt 3D lecący po torze z symulacji (T – prędkość/slow-mo), zniszczenia w chwili trafienia, przy penetracji leci dalej
-- [x] Podpisy ścian na mapie; ściany referencyjne USA (sklejka + słupki + wełna + płyta g-k) i EU (pustak + tynk cementowy)
-- [x] Raycast dzielący bryłę na warstwy według materiału (ściany warstwowe)
-- [ ] Przebudowa chunków w workerze: strzał przez ścianę EU przebudowuje ~16 chunków (~40 ms, hitch w głównym wątku)
-- [x] Realistyczne zniszczenia wg materiału: kruszenie (beton/cegła), pękanie wzdłuż słojów (drewno), krzyż i rozwarstwienie (sklejka), pył, wgniecenie (stal)
-- [x] Naprawa błędu: zniszczenia rosły z kątem padania (pełna kula zamiast czaszy po stronie materiału); ~30 l na strzał -> ~0,5 l
-- [x] Pociski zostają w scenie po zatrzymaniu (wbite w materiał, spadają po jego zniszczeniu); odłamki zależne od materiału
-- [ ] Kalibracja kraterów do realnych rozmiarów (teraz 5.56 w beton ~0,5 l; ograniczenie: siatka 2,5 cm wymusza kratery >= 2 komórki)
-- [x] Szkło: promieniste i pierścieniowe pęknięcia, odpadające odłamki (stoisko SZKŁO, `tests/glass.test.ts`); szkło hartowane i klejone też są; zostaje: wybuch na szyby z dużej odległości, drobnica hartowanego jako ciała zamiast pyłu
-- [ ] Szkło/okno w ścianie, drzwi, ściana nośna z zbrojeniem
-- [ ] Rozmieszczenie wybrzuszeń/odprysków dla ukośnych trafień (teraz zakłada prostą ścianę)
-- [ ] Smuga/ślad pocisku, gilzy, iskry i pył przy trafieniu
+**Nośność i przekroje**
+- [ ] AF1. **Wyboczenie: błąd r_min i długości członka (§1.3).** Słup niewyrównany do bloków 5 cm dostaje `thinDim = area/max(bbox)`, czyli połowę grubości: σ_kr jest 4× za małe (stal 5×5 cm, 1 m: 36 zamiast 212 MPa; drewno 3,5×, PVC 10×10 cm 2,9×). `memberLength` zwraca 0,1–0,2 m albo nie jest wołane (próg `-axial/area > 0,3·crit0`). Poprawka w `structure.ts: cutCheck`:
+  - r_min z momentu bezwładności komórek przekroju;
+  - `memberLength` liczona na komórkach i zawsze przy ściskaniu.
 
-## M4: Zawartość MVP
-- [ ] Mapa strzelnica + budynek (cegła, beton, drewno, szkło, stal, ziemia)
-- [ ] 4 bronie z animacjami i dźwiękiem
-- [ ] 7 rodzajów amunicji, UI wyboru
-- [ ] Cele strzeleckie (tarcze, butelki) i prosty licznik
+  Test: słup przesunięty o 1 komórkę ma to samo σ_kr co wyrównany; L4 dla stali, drewna i PVC w 5, 10 i 15 cm.
+- [ ] AF2. **Strefa zniszczenia bez uszkodzenia (§1.2).** `DAMAGE_ZONE_BLOCKS` = 6 i strata 0,8·kruchość osłabiają nietknięty materiał przy oknie analizy: beton w L3 2,25×, drewno 1,3–1,67×. Zastąpić rzeczywistym polem `damage` (pocisk zapisuje uszkodzenie wokół tunelu jak wybuch) i przekrojem netto. Test: L3 dla betonu i drewna w tolerancji ≤ 15%. Zamyka też pkt 4 listy rozjazdów poziomów i stałą `DAMAGE_ZONE_BLOCKS` z „Niezweryfikowanych stałych”.
+- [ ] AF3. **`evenCells`: 7,5 cm → 5 cm (§1.1).** Błąd zmiennoprzecinkowy (0,075/0,025 = 2,9999…) zaokrągla w dół; dodać epsilon w `world/levels/kit.ts`.
+- [ ] AF4. **Elementy cieńsze niż komórka: pręty, deski, kantówki 1–25 mm (§1.1, §7.4).** Dziś każdy przekrój < 5 cm to blok 5×5 cm (pręt stalowy 1×1 cm jako wspornik 144× za mocny, 2×2 cm 17×). Reprezentacja jak blacha (`fillSheet`/`nodeFill`) w dwóch osiach (pręt = węzeł z ułamkiem t₁·t₂/c²), A, I i Z z ułamków; formularze L1–L4 od 1 mm. Zawiera dawne „Rozdzielczość analizy poniżej 5 cm” i „elementy < 10×5 cm to nitka (`STRONG_SOLID_COUNT`)”.
+- [ ] AF5. **Moduł Z blachy bezwzględnie (§1.5).** Wspornik z blachy 10 i 20 mm ma w polu σ o połowę mniejsze niż M/(w·t²/6) (pole przekroju się zgadza). `tests/sheet.test.ts` sprawdza tylko stosunek 2/5 mm; dodać test wartości bezwzględnej i poprawić `thinDepthFactor`.
+- [ ] AF6. **Kotwy i pręty w betonie (§1.4, §5).** `connections.json` smuguje nośność na pole czoła (stal–beton 1 MPa). Przyczepność działa na obwodzie × długość zakotwienia (EC2 f_bd ≈ 2–3 MPa): pręt Ø12 na 40 cm to ok. 30–40 kN, a w modelu ok. 0,1 kN. Dotyczy kotew, prętów pod nadprożem i żelbetu.
 
-## M5: Wydajność i polish
-- [ ] Meshowanie i destrukcja w web workerze
-- [ ] Profilowanie (cel: 60 FPS przy intensywnym ostrzale)
-- [ ] Dźwięk (strzały, trafienia per materiał, rykoszety)
-- [ ] Menu, ustawienia, mobile-off, build produkcyjny
+**Balistyka**
+- [ ] AF7. **Deformacja pocisku przy dużej prędkości (§2.2).** Dodać do amunicji wytrzymałość pocisku `Y_p`. Gdy S + ½ρv² > Y_p, pocisk grzybkuje albo eroduje (Tate). Cel z FM 3-06.11 (7.62 ball):
 
-## Otwarte decyzje
-- [x] Rozmiar komórki: 2,5 cm (5 cm = kwadratowe dziury). Pomiar: 14,5 M punktów, 72 MB, pełne meshowanie ~460 ms, ~694 tys. trójkątów, przebudowa po strzale 2–9 ms
-- [ ] Redukcja trójkątów na płaskich ścianach (greedy/adaptacyjne meshowanie), jeśli FPS będzie za niski
-- [ ] Czy gruz kolizyjny ma wpływ na pociski
-- [ ] Śrut strzelby (wiele pocisków vs uproszczenie)
-- [ ] Kalibracja drewna i pistoletu (patrz docs/BALLISTICS.md)
-- [x] Optymalizacja renderu: mapa cieni tylko po zmianie geometrii, przebudowa chunków z budżetem 4 ms/klatkę, współdzielone zasoby (bez alokacji na strzał), rozgrzewka shaderów, HUD 4 Hz, pomiar najgorszej klatki
+  | ośrodek | 25 m | 200 m | model dziś |
+  |---|---|---|---|
+  | suchy piasek | 13 cm | 18 cm | 51 cm |
+  | sosna | 33 cm | 104 cm | 49 cm |
+  | beton | 5 cm | 5 cm | 6 cm (bez zmian) |
 
-- [x] Wybuch: pole uszkodzeń, odprysk od tyłu, fala powierzchniowa, mur z cegieł na zaprawie (docs/BALLISTICS.md). Do oceny w grze: wygląd ścian po serii trafień; najgorsza klatka po wybuchu w domek: front ≤ 6,5 ms, kruszenie/odrywanie warstwami ≤ 9 ms; została analiza przeciążeń (50–150 ms, zalewanie całej konstrukcji).
-- [ ] Analiza przeciążeń (`scanSections`) wznawialna w porcjach, żeby ostatnia długa klatka po wybuchu zniknęła.
-- [ ] Belka na dwóch podporach w `scanSections` (nadproże, dach między ścianami): zginanie w środku rozpiętości jest dziś niewidoczne; próba z płatami i obszarem przypisanym dała fałszywe awarie (sztywne połączenie dach–mur) i 4× koszt; patrz docs/MATERIALS.md „Znane ograniczenie: rozpiętość między podporami”.
-- [x] Stoisko DACH (tools/roof.ts, tests/roof.test.ts): dach 5 cm, wspornik pęka, bez podparcia spada.
-- [x] Pył i dym po wybuchu (render/dust.ts); sprzątanie: kawałki w locie nie wtapiają się w powietrze, odłamki w spoczynku spadają gdy zniknie podłoże, pociski wbite w znikający materiał spadają okresowo. Do oceny w grze: wygląd i gęstość chmur, brak wiszących obiektów.
-- [x] Koszt solvera ciał: próbki kolizji z rozstawem 2 komórek (stoisko STOS, `tools/brickpile.ts`): 20 cegieł p95 11 → 1,8 ms. Usypianie swobodnych ciał w spoczynku jest; zostaje: wyższy limit ciał.
-- [x] Łapanie błędów w pętli gry, zapis do `logs/` i watchdog zawieszeń (`src/render/crashlog.ts`, `vite.config.ts`). Otwarte: nieskończona pętla w kodzie synchronicznym jest tylko wykrywana (po zawieszeniu), nie przerywana; ewentualnie dodać limity iteracji w `BlastJob`/`detach`.
-- [ ] Przejrzeć logi `extreme` z gry i poprawić model tam, gdzie wartości są nierealne. Z pierwszego pomiaru (ściana EU, 3 strzały): prędkość kątowa małych kawałków do ok. 100 rad/s po kilku kontaktach (artefakt solvera?), kawałki 1–5 kg po 17–40 m/s od ładunku (zgodne z modelem energii, do oceny).
-- [ ] `FragmentSystem.blast` kosztuje ok. 7 ms na małe ciało (marsz 1500 promieni + `split`/`remesh`); zniszczenia ciał idą teraz do kolejki `work` (po jednym ciele na etap). Dalsza optymalizacja: ograniczyć marsz do okolicy ładunku.
+  Potem `penResistMPa` stali (dziś 6,2 GPa), poliwęglanu i `sheet_steel` do wartości fizycznych, a heurystyka `penetration × hardness` do usunięcia. Zastępuje dawne „Kalibracja drewna i pistoletu”.
+- [ ] AF8. **Przebicie cienkich płyt (§2.3).** Drugi mechanizm w `resolveImpact` (ścięcie korka lub rozerwanie płatkowe), bierzemy łatwiejszy z dwóch, bez progu grubości. Dziś:
+  - 9 mm i slug stają na 2 mm stali, a 00 buck na 1 mm;
+  - 5.56 i 7.62 FMJ stają na 3/8″, a według FM przebija ją 1 pocisk.
 
-## Zrobione 2026-12-19 (wieczór)
-- [x] Hartowane szkło jako drobnica na ziemi (`DebrisSystem.cullet`), pęd pocisku z jednego wzoru (`projectileImpulse`) i masa utkniętego pocisku, fala wybuchu w powietrzu (szyby, osłanianie przez ciała), tynk jako osobny materiał z odspajaniem, stoisko CELE (manekiny).
-- [ ] Pocisk w locie nie oddaje pędu ciałom przez rykoszet od ciała w drugim ciele (kolejne trafienia liczone osobno); fala w powietrzu nie przewraca lekkich ciał (tylko szyby); manekiny nie ruszają się same (nie ma przeciwników z AI).
+  Zamyka „łańcuch: 9 mm i slug nie zrywają ogniwa 6 mm” i pozwala usunąć zastępczą `sheet_steel`.
+- [ ] AF9. **Cd(M) z tablicy G7 (§2.1)** zamiast stałego Cd (błąd rośnie poza ok. 400 m, w zakresie okołodźwiękowym). L9 z krzywą z opublikowanych tablic (M855, M80). Zastępuje dawne „trajektoria vs tablice balistyczne”.
+- [ ] AF10. **Gips: `penResistMPa` 0,5 (§2.4).** 9 mm przechodzi 72 cm litego gipsu. Sprawdzić, czy ściany g-k są budowane `fillSheet` z prawdziwą grubością; jeśli tak, przeliczyć opór jak dla szkła (krok 2d), jeśli nie, przejść na `fillSheet`.
+- [ ] AF11. Odrzut: współczynnik gazów z masy prochu (`chargeMassKg` w `ammo.json`) zamiast stałej 1,25 (§2.4).
 
-## Zrobione 2026-12-19 (noc 2)
-- [x] Presety materiałów złożonych (10 stoisk), nowe materiały (pvc, poliwęglan, blacha zastępcza, piasek, tkanina, szamot), przekrój złożony w analizie nośności (żelbet), dwa materiały na blok analizy, scalanie płaskich ścian w siatce (11× mniej trójkątów), `airBlastFraction`.
-- [ ] Belka na dwóch podporach (zginanie w środku rozpiętości) i nadproże z przewagą nad samymi cegłami; ogień i temperatura (komin, drewno); rozwarstwienie szyby pancernej; drzwi wyrywane z zawiasów wybuchem.
+**Dane materiałów (§3)**
+- [ ] AF12. Poprawki danych z literaturą (źródła w docs/SOURCES.md):
+  - g-k `flexMPa` ok. 2–5 MPa (dziś `holdMPa` 0,2, czyli 10–30× za mało);
+  - para cegła–cegła 0,5 MPa (EC6 f_xk1) i ewentualnie f_xk2 jako drugi kierunek (dziś 2 MPa: dwie reprezentacje muru dają różne wyniki);
+  - stal `maxBendRad` do ok. π przy zginaniu bez rozciągania (próba zginania 180°);
+  - osobna tabela k_E(θ) stali (dziś E spada jak f_y: wyboczenie w ogniu ok. 1,5× za optymistyczne);
+  - c_a(θ) stali według EN 1993-1-2;
+  - tabela ogniowa cegły (dziś kopia betonu);
+  - szkło f_c ok. 1000 MPa;
+  - szew roboczy beton–beton poniżej monolitu.
 
-## Edytor mapy (2026-12-19)
-- [x] Edytor w grze (Tab): narzędzia, prefaby, presety, cofanie, zapis/wczytanie (docs/EDITOR.md).
-- [x] Podgląd półprzezroczysty (siatka z materiałami), katalog z kategoriami i wariantami, elementy długie (belki, płoty), scena „Ulica”, devtools w akordeonach z przyciskami zamiast skrótów klawiszowych (2026-12-19).
-- [ ] Do oceny w grze i poprawy: ergonomia sterowania, zapis zniszczeń (tylko operacje edytora), większe płaszczyzny (limit pamięci), skrzynki/ciała/obiekty ruchome w edytorze (nie ma), przesuwanie zaznaczenia.
+**Wybuch i fala (§4)**
+- [ ] AF13. Współczynnik odbicia z Rankine’a–Hugoniota zamiast stałej `AIR_REFLECTION` = 2 (2,2–8×).
+- [ ] AF14. β(a/b) płyty według Roarka zamiast stałego 0,5 (panele kwadratowe pękają dziś przy ok. 1,7× za niskim ciśnieniu).
+- [ ] AF15. Pęd ciał od fali z impulsu i_s(Z) (Kinney–Graham / Kingery–Bulmash) zamiast E/c i 5% energii (`blastBodyVelocity`).
+- [ ] AF16. Energia PG-7: ok. 4 MJ (730 g OKFOL), `airBlastFraction` ok. 0,8 (dziś fala ok. 0,18 kg TNT, 3–5× za mało).
+- [ ] AF17. **Krater: kalibracja absolutna i skalowanie.** Przy 16× większym ładunku objętość rośnie: grunt ×6, beton ×62 (teoria ×16). Dane: kraterowanie w gruncie, UFC 3-340-02 (odprysk i wyrwa płyt). Zastępuje dawne „Kalibracja kraterów do realnych rozmiarów” i pkt 8 listy rozjazdów poziomów.
 
-## Runda naprężeń (2026-12-19 – 2026-12-21)
-- [x] Wyboczenie (Euler/Johnson, `bucklingStressPa`), belka na dwóch podporach (`evalSpan`), nietknięty materiał poza oknem analizy (`DAMAGE_ZONE_BLOCKS`)
-- [x] Przegub plastyczny stali (`plasticRatio`, `ductileRupture`, `ductileHolds`, `updateJoint`), sprężyna zawiasu k = I·ω² z prawdziwym tensorem bezwładności i wstępnym napięciem
-- [x] Naprawa „kwadratowych” kraterów HEAT (jitter addytywny w `carveSphere`)
-- [x] Stoiska nośności: ŚCISK I WYBOCZENIE, ZGINANIE NA DWÓCH PODPORACH, WSPORNIKI, ROZCIĄGANIE I STYKI, PLASTYCZNOŚĆ STALI (`world/loadstands.ts`, `tests/loadstands.test.ts`)
-- [x] Układ stoisk w trzech grupach (3×2) za starą linią ścian, `standOrigin`/`standIndex`, przyciski „IDŹ DO: grupa”, wał za pierwszym rzędem
-- [ ] Skrócenie słupa przy zgniataniu (zamiast odcinania kawałka); nośność gruntu
-- [ ] Dach/strop na pierścieniu ścian jako rozpiętość (przypadek obciążenia grawitacją w `AirPanelJob`); ścinanie i przebicie
-- [ ] `beams.ts` kontra wspólny model (belka deski liczona osobno)
-- [ ] Niezweryfikowane stałe: `K = 1` (wyboczenie), `MEMBER_END_AREA_RATIO = 2`, `DAMAGE_ZONE_BLOCKS = 6`; elementy < 10×5 cm to nitka dla łączności (`STRONG_SOLID_COUNT`)
-- [ ] Skok ω w kontakcie ciało–ciało, narost sterty, 1-komórkowe skórki tynku po cięciu paneli
-- [ ] Pamięć: pole sceny 136 M komórek (było 95 M); jeśli przeglądarka ma kłopot, zmniejszyć głębokość (jeden rząd na grupę) lub zrzedzić pole
+**Metodyka poziomów (§6)**
+- [ ] AF18. L8 i L9 porównują grę z tym samym wzorem, który jest w grze. Dodać krzywe z literatury: L8 punkty z tab. 7-2, 7-3 i 7-5 FM 3-06.11 oraz blachy, L9 tablice G7.
+- [ ] AF19. L1–L4: krzywa teorii nominalnej (prawdziwy wymiar) obok teorii siatkowej; testy w pętli po materiałach formularza (dziś np. L3 tylko drewno) i 2–3 wymiarach; tolerancja nachylenia L11 (dziś ±0,55) ciaśniej.
+- [ ] AF20. L15: opisać próg powalenia manekina z energii jako mechanikę gry, nie fizykę.
+- [ ] AF21. Tarcie w kontaktach ciał z `friction` materiałów (dziś 0,7 dla wszystkich par).
 
-## M6: Sesja testowa w grze (następna)
-Plan: docs/TEST-PLAN.md, sposób pracy: skill `game-test` (`.claude/skills/game-test/SKILL.md`), wyniki: docs/TEST-RESULTS.md. Wymaga połączonego Chrome (`/chrome`, rozszerzenie „Claude in Chrome”).
-- [ ] 0. Przygotowanie: dev, F3, baza pamięci i klatek, puste `__crashes`
-- [ ] 1. Penetracja vs tabela z literatury (beton, cegła, drewno, piasek; 9 mm / 5.56 / 7.62; PG-7)
-- [ ] 2. Wybuchy i fala (progi TNO, TBG-7V ≈ 5,5 kg TNT, domek, połączenia, pył)
-- [ ] 3. Pięć stoisk nośności (wyniki z obliczeń ręcznych)
-- [ ] 4. Presety (grupy OSŁONY I OTWORY, KONSTRUKCJE)
-- [ ] 5. Stare stoiska + regresja po naprawie sprężyny zawiasu (szyjki mogą pękać wcześniej)
-- [ ] 6. Układ grup, cień, wał, pamięć, edytor
-- [ ] 7. Wyniki do docs/TEST-RESULTS.md, poprawki modelu (nie progów), nowe testy, aktualizacja TASKS
-- [ ] Niesprawdzone po ostatnich zmianach: `tools/roof.ts`, `tools/airpanels.ts`, `tools/perfprobe.ts` (uruchomić przed sesją)
+### Gruz i ciała sztywne: sklejanie, znikanie, opóźniony pęd (docs/DEBRIS-ANALYSIS.md, 2026-12-22)
+Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kawałki znikają i pojawiają się po „sklejeniu”; leżąca luźna cegła po trafieniu tylko się kruszy, bez przesunięcia; opadający element przykleja się w trakcie osuwania.
 
-## Po sesji testowej 2026-12-21 (docs/TEST-RESULTS.md, docs/FIX-PLAN.md)
-- [x] Wał ziemny 0,6 m (zatrzymuje 5.56, 7.62, slug), fałszywe `late` z devtools, poliwęglan `penResistMPa` 1000 (pakiet szyby pancernej zatrzymuje 5.56 FMJ), pamięć podręczna `findFloating` bez tablicy 136 MB
-- [ ] Pamięć: `damage` i `grain` per chunk (pierwszy strzał +136 MB), gęstość w mniejszym typie; cel < 1500 MB po serii wybuchów
-- [ ] Wydajność po wybuchu: pojedyncze porcje pracy > budżet (139 ms etap następstw, 294 ms ciała sztywne po termobarycznym): etykiety porcji w `work`, profilowanie, cel ≤ 9 ms
-- [ ] Po `detachOverloaded` uruchamiać `detachFloating` na sumie `bounds` wyników (audyt dziś wycina 3–15 brył po wybuchu w domek)
-- [ ] Przejść punkty niesprawdzone w grze (docs/FIX-PLAN.md „Niesprawdzone w grze”)
+**Poprawki zachowania (teraz)**
+- [ ] D1. **Bez wtapiania swobodnych kawałków w pole** (`FragmentSystem.settle` → `bakeFragment`, obniżenie o 0,6 komórki). Kawałek w spoczynku zostaje uśpionym ciałem (`asleep`); trafienie (`kick`, `projectileImpulse`) go budzi i przesuwa, a kruszenie idzie w jego polu (`hitFragment`, `split`). Test: cegła 2,5 kg na podłodze po 10 s jest ciałem; po impulsie 5.56 przesuwa się o ok. 14 cm (s = v²/(2μg)). Zastępuje dawne „Czy gruz kolizyjny ma wpływ na pociski” w części dotyczącej gruzu z ciał.
+- [ ] D2. **Limit ciał liczy tylko ciała aktywne.**
+  - Usunąć wymuszone wtapianie najstarszego kawałka z `rest > 0` w `addBody`, bo łapie kawałki w trakcie zsuwania.
+  - Usunąć rozsypywanie najlżejszego kawałka w locie przy `HARD_MAX_BODIES`.
+  - Ciało w ruchu nie znika nigdy, także po `MAX_AGE`.
+  - Przy limicie wszystkich ciał (pamięć, rysowanie; ok. 300) w pył idą najpierw drobne uśpione kawałki daleko od gracza.
 
-- [x] Szyby od fali w powietrzu liczone z DLF (jak panele ścian), nie z progu statycznego (test w `tests/airblast.test.ts`).
-- [ ] B2: dalej pociąć `auditRegion`/`hangingComponents` i `detachFloating` na plastry; cel najgorszej klatki po wybuchu ≤ 9 ms (stan: ok. 250 ms, patrz docs/FIX-PLAN.md).
-- [x] B1: `damage` w stronach (`DamageStore`), pierwszy strzał nie dodaje już 136 MB; [ ] to samo dla `grain`.
+  Test: 30 ciał w locie, żadne nie znika ani nie zostaje wtopione.
+- [ ] D3. **Tłumienie przy kontakcie zamiast tarcia.** Mnożniki v·0,97 i ω·0,93 na krok 1/240 s gaszą ślizg w ok. 0,14 s. Zastąpić je tarciem Coulomba (solver już je ma) i oporem toczenia. Próg spoczynku (v < 0,25 m/s) liczyć tylko dla faktycznego bezruchu. Test: klocek na równi stromszej niż arctan μ zsuwa się do końca.
+- [ ] D4. **Wycięcie z pola i utworzenie ciała w jednym kroku.** Dziś `detachFloating` i `detachPointsGen` usuwają węzły od razu, a ciało powstaje w `spawnQueue` dopiero po wielu klatkach; przebudowa chunka w międzyczasie pokazuje dziurę bez kawałka. Do wyboru:
+  - usunięcie z pola w zadaniu tworzenia ciała;
+  - blokada przebudowy chunków z oczekującym wycięciem.
 
-## Kolejne zadania (ustalone 2026-12-21)
-Tryb pracy dla każdego: 1) literatura (wzory, dane; źródło w docs/MATERIALS.md lub BALLISTICS.md), 2) testy `vitest` z wartością z literatury lub obliczenia ręcznego, 3) implementacja we wspólnym modelu (bez progów pod przypadek), 4) stoisko testowe w grze (devtools), 5) test w Chrome (pomiar, nie ocena wyglądu), 6) weryfikacja (`npm run typecheck && npm test && npx vite build`), 7) test e2e w grze na zgodność zachowania z literaturą.
-- [~] 1. Nośność gruntu ZROBIONA (siła styku ≤ q_ult·A, Prandtl–Terzaghi; tests/impact.test.ts, docs/MATERIALS.md „Udar”). OTWARTE: skrócenie słupa przy zgniataniu (wymaga przesuwania węzłów górnej części) i podparcie całą powierzchnią styku zamiast kilku próbek (patrz „Znane braki” w „Udar”)
-- [~] 2. Przewracanie wokół krawędzi podparcia jest już w modelu (reakcja w punkcie płatu najbliższym środkowi masy + nośność styku z `connections.json`; tests/roof.test.ts, tests/support.test.ts), poślizg: kryterium `slide` (tarcie μ·σ_n). OTWARTE: poślizg po skośnym pęknięciu (przekroje to tylko fronty osiowe)
-- [~] 3. Obciążenia dynamiczne są w modelu (udar: V = v·√(k·m_eff), `core/collision.ts`, `resolveImpact`; fala: DLF płyty, `world/airblast.ts`, `airload.ts`; tests/impact.test.ts, tests/airblast.test.ts); doszło ograniczenie nośnością gruntu. OTWARTE: udar pocisk–ciało
-- [~] 4. Belka na dwóch podporach jest w `scanSections` (`evalSpan`: M = w·L²/8 w środku rozpiętości; tests/spans.test.ts, stoisko ZGINANIE NA DWÓCH PODPORACH). OTWARTE: płyta (dach/strop) na pierścieniu ścian jako rozpiętość dwuwymiarowa: zginanie w środku rozpiętości
-- [x] 5. Ogień i temperatura (komin, drewno, stal): `core/fire.ts`, `world/fire.ts`, tabele `Material.fire`, materiał `char`, ubytek wytrzymałości w `scanSections`, devtools „Ogień i temperatura”, testy (tests/fire.test.ts, 9+1) i e2e (drewno 30 min, beton 60 min); zależy od niego jeszcze zapis „komin w ogniu” jako osobne stoisko (do oceny wyglądu przez użytkownika): spadek wytrzymałości z temperaturą, palenie drewna
-- [x] 6. Szyba pancerna: kalibracja do EN 1063 / UL 752 (klasa BR5 dla pakietu 58 mm, seria 3 trafień, tył NS; testy + e2e). Geometryczne rozwarstwienie (szczelina) świadomie niemodelowane, patrz docs/BALLISTICS.md
-- [x] 7. Śrut strzelby 00 buck: 9 kulek, wzór 1 cal/jard, osobna penetracja każdej (tests/pellets.test.ts, e2e, docs/BALLISTICS.md)
-- [x] 8. Meshowanie w web workerach: `world/meshjob.ts` (wycinek pola z marginesem → ta sama `meshChunk`, siatka bitowo identyczna: tests/meshjob.test.ts), `render/meshworker.ts`, `ChunkManager.enableWorkers` (kolejka w locie, ponowne zabrudzenie w trakcie nie ginie: tests/chunkworker.test.ts). Chrome: etap „przebudowa chunków” po TBG-7V nie przekracza już progu 40 ms; zostaje solver ciał (131 ms) i tworzenie kawałków (56 ms)
-- [ ] Wcześniej otwarte (kolejka bieżąca): B2 wydajność po wybuchu (cel ≤ 9 ms), B1 `grain` w stronach, węzły z materiałem 0 po wybuchu, deski pionowe i wahadło (pomiary), testy e2e w grze dla przypadków już uznanych za zgodne z literaturą
+  Test: w żadnej klatce węzły kawałka nie znikają jednocześnie z pola i z ciał. Dodać też pomiar opóźnienia detonacja → ciało (zgłoszenie `late` z `addFromBlast`).
+- [ ] D5. **Ciało nigdy nie jest bez siatki.** Kawałek > `DEFER_MESH_CELLS` dostaje dziś pustą grupę, a siatka buduje się 4 ms na klatkę; może spaść i zostać wtopiony niewidoczny. Na teraz: do czasu siatki materiał zostaje w siatce świata (chunk nieprzebudowany, wspólne z D4). Szybsza wersja (siatka w workerze) w D8.
+- [ ] D6. **Gruz i luźne przedmioty:**
+  - uśpione ciała przenoszą nacisk na konstrukcję przez kontakty (`contactSink`, belki); sprawdzić stos gruzu na stropie;
+  - przedmioty „luźne” z edytora i scen (cegła na podłodze) powstają jako uśpione ciała, a nie jako pole.
+- [ ] D7. **Błąd: szyby od fali OG-7V z DLF = NaN i progiem 0 kPa** (log 2026-12-22 11:17, 11 tafli), więc pękają niezależnie od ciśnienia. Przyczyna nieznana; podejrzenie: zerowa grubość lub rozpiętość tafli z `fillPane` w `airBlastPlates` (`world/airblast.ts`).
 
-## Co zrobić przed zatrzymaniem sesji (kolejność obowiązuje; start dopiero po poleceniu użytkownika)
-Sesja nie kończy się raportem, dopóki wszystkie punkty nie są zrobione albo oznaczone blokadą z powodem. Zatrzymanie tylko gdy: skończyła się kolejka, albo potrzebna jest decyzja użytkownika (jedno pytanie, potem następny punkt niezależny od niej), albo wymagana jest zgoda (np. pobranie pliku; ten punkt pomijamy). Bez commitów i pushy; wygląd ocenia użytkownik.
-Tryb każdego punktu: literatura → testy → implementacja → stoisko testowe → test w Chrome → weryfikacja → test e2e w grze na zgodność z literaturą.
-- [ ] A. B2: wydajność po wybuchu (solver ciał, `addFromBlast`, przebudowa chunków), cel ≤ 9 ms
-- [ ] B. B1: `grain` w stronach jak `damage`
-- [ ] C. Węzły z materiałem 0 po wybuchu: przyczyna, test (dziś tylko łatka `matByIdx`)
-- [x] D. Deski pionowe i wahadło: okres wahadła zgodny z T = 2π√((r²/4+d²)/(g·d)) (test), pulsacja zawiasu skorygowana wg Rayleigha (`hingeOmega`, test w tests/section.test.ts)
-- [x] E. Framework e2e w grze (`src/e2e/scenarios.ts`, `window.__e2e.run()`, przycisk w devtools): 9/9 scenariuszy zaliczonych w Chrome (penetracja beton/cegła, drewno, szyba pancerna, cele, szyba od fali)
-- [~] 1. Nośność gruntu zrobiona; skrócenie słupa otwarte (patrz wyżej)
-- [~] 2. Stabilność oparcia: część w modelu, poślizg po skośnym pęknięciu otwarty (patrz wyżej)
-- [~] 3. Obciążenia dynamiczne: w modelu, udar pocisk–ciało otwarty (patrz wyżej)
-- [~] 4. Belka na dwóch podporach: w modelu, płyta na pierścieniu ścian otwarta (patrz wyżej)
-- [x] 5. Ogień i temperatura (komin, drewno, stal)
-- [x] 6. Szyba pancerna: kalibracja do EN 1063 / UL 752 (patrz wyżej)
-- [x] 7. Śrut strzelby: wiele kulek z rozrzutem, osobna penetracja każdej
-- [x] 8. Meshowanie w web workerze (patrz wyżej)
-- [x] F. (zrobione 2026-12-21: typecheck, 337 testów, vite build OK; docs zaktualizowane) Kontrola końcowa (`npm run typecheck && npm test && npx vite build`), aktualizacja docs/FIX-PLAN.md, TEST-RESULTS.md, TASKS.md, zamknięcie mojego serwera i karty Chrome
+**Optymalizacja (później, na polecenie użytkownika)**
+- [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
+  - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;
+  - odrywanie przed kruszeniem resztek;
+  - analiza przeciążeń okna wybuchu bez `OVERLOAD_DELAY_MS`.
+- [ ] D9. **Decyzja użytkownika:** budżet „chwili wybuchu” (ok. 0,3 s po detonacji, następstwa 20–25 ms na klatkę zamiast ok. 12 ms) kontra cel 8,3 ms. Docelowo `detachFloating`, `hangingComponents` i `scanSections` w workerze (patrz B2 w „Wydajność i pamięć”).
 
+### Nośność, udar, ciała (sprzed audytu)
+- [ ] Skrócenie słupa przy zgniataniu (przesuwanie węzłów górnej części zamiast odcinania kawałka) i podparcie całą powierzchnią styku zamiast kilku próbek.
+- [ ] Poślizg po skośnym pęknięciu (dziś przekroje to tylko fronty osiowe w `scanSections`).
+- [ ] Udar pocisk–ciało (dziś tylko zderzenia ciał).
+- [ ] Płyta (dach, strop) na pierścieniu ścian jako rozpiętość 2D (przypadek grawitacji w `AirPanelJob`); ścinanie i przebicie płyty.
+- [ ] Rury i pręty okrągłe: Z z rzeczywistego momentu bezwładności (dziś Z = A·h/6, naprężenie zaniżone o ok. 25%). Dwie próby wycofane, bo fronty odległości (metryka Manhattan) tną smukłe elementy ukośnie. Potrzebne: front przekroju wzdłuż osi elementu i moduł liczony osobno dla spójnych składowych przekroju; czynnik kształtu: rura ≈ 1,5, pręt ≈ 0,75 względem A·h/6.
+- [ ] Zerwanie przegubu stali przy f_u dopiero po wyczerpaniu rotacji (dziś `maxBendRad`), pęknięcie szyjki (patrz też AF12).
+- [ ] Dowolne powierzchnie cięcia zamiast jednego frontu odległości.
+- [ ] Niezweryfikowane stałe: `K = 1` (wyboczenie), `MEMBER_END_AREA_RATIO = 2` (patrz AF1), `DAMAGE_ZONE_BLOCKS = 6` (patrz AF2).
+- [ ] `beams.ts` (deska na podporach) kontra wspólny model: belka deski liczona osobno; obciążenie od kostki leżącej na kostce, belki spoza sceny, obciążenie rozłożone.
+- [ ] Kalibracja zawiasów (omega, holdMPa, yieldMPa) na wrażenie z gry; zawias ciągliwy bez testu wizualnego.
+- [ ] Łańcuch: przenoszenie obciążenia i obracające się ogniwa (dziś ciężar niesie lina).
+- [ ] Logi `extreme`: prędkość kątowa małych kawałków do ok. 100–650 rad/s po kilku kontaktach (artefakt solvera; skok ω w kontakcie ciało–ciało); kawałki 1–5 kg po 17–40 m/s od ładunku (do oceny).
+- [ ] Pocisk nie oddaje pędu ciałom przez rykoszet od ciała w drugim ciele; fala w powietrzu nie przewraca lekkich ciał (tylko szyby).
+- [ ] Węzły z materiałem 0 po wybuchu: przyczyna i test (dziś łatka `matByIdx` w `spawnDetached`).
+- [ ] Po `detachOverloaded` uruchamiać `detachFloating` na sumie `bounds` wyników (audyt dziś wycina 3–15 brył po wybuchu w domek).
+- [ ] 1-komórkowe skórki tynku po cięciu paneli.
 
-## Stan na koniec sesji 2026-12-21 i plan na kolejne sesje
-Zrobione: D, E, 5 (ogień), 6 (szyba pancerna), 7 (śrut), 8 (workery siatki), nośność gruntu. Weryfikacja: typecheck, 337 testów, `vite build` OK; e2e w Chrome zaliczone (penetracja, szyba, cele, fala, ogień, śrut).
-Otwarte, w kolejności sugerowanej:
-- [ ] **Decyzja użytkownika:** budżet przebudowy chunków 60 ms przy zaległości (tańsze klatki, wolniejsze odświeżanie siatki) czy niższy (wolniejsze zanikanie zaległości po wybuchu).
-- [ ] A. B2 wydajność po TBG-7V: najgorsza klatka ≈ 122 ms, cel ≤ 9 ms. Winni: solver ciał (do ~190 ms przy nagłym przyroście ciał; limit miękki 10 / twardy 20), `tworzenie kawałka` (~56 ms), kopiowanie wycinków w `snapshotChunk` (główny wątek). Pomysły: plasterkowanie solvera, szybsze `snapshotChunk` (kopiowanie wierszami), mniejszy limit zadań w locie, sprawdzenie, czy 33 klatek > 50 ms po zmianie `maxInFlight = 4·workery` to regres.
-- [ ] B. B1 `grain` w stronach jak `damage`.
-- [ ] C. Węzły z materiałem 0 po wybuchu: znaleźć przyczynę, test (dziś łatka `matByIdx`).
-- [ ] 1b. Skrócenie słupa przy zgniataniu (przesuwanie węzłów górnej części) i podparcie całą powierzchnią styku zamiast próbek.
-- [ ] 2b. Poślizg po skośnym pęknięciu (dziś tylko fronty osiowe w `scanSections`).
-- [ ] 3b. Udar pocisk–ciało (dziś tylko zderzenia ciał).
-- [ ] 4b. Płyta (dach/strop) na pierścieniu ścian jako rozpiętość 2D.
-- [ ] Przejść w grze rzeczy oceniane wizualnie przez użytkownika: kolor `char`, wygląd pożaru, szyba pancerna, śrut.
+### Balistyka i wybuch (sprzed audytu)
+- [ ] Samozniszczenie rakiety po dystansie.
+- [ ] Rozwarstwienie szyby pancernej (świadomie niemodelowane; okno kalibracji wąskie z natury); drzwi wyrywane z zawiasów wybuchem.
+- [ ] Rozmieszczenie wybrzuszeń i odprysków dla ukośnych trafień (dziś zakłada prostą ścianę).
+- [ ] Testy: rozrzut statystyczny broni w grze (dziś rozrzut MOA to tylko teoria w L9).
 
+### Poziomy testowe: rozjazdy z kontroli końcowej K (otwarte)
+Pozostałe punkty listy K są w AF2, AF4, AF17 i AF19 albo zostały naprawione.
+- [ ] `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3 używa dwóch klocków z odstępem ≥ 6 komórek).
+- [ ] Normalna przekroju przy ścianie odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1).
+- [ ] Zwęglenie drewna ma rozdzielczość 2,5 cm ≈ 38 min (L13).
+- [ ] Ścinanie pionowego styku: brak analizy (L7 „ścinanie”).
+- [ ] Obliczenie wykresów poziomów jest synchroniczne (L12 ok. 3 s, L13 4–10 s): przenieść do workera.
+- [ ] Wynik „pękło” po upadku trudno odczytać z pola (kawałki się wtapiają). e2e porównuje analizę żywą z bezgłową.
 
-## Kolejka: poziomy testowe (docs/LEVELS.md, skill `level-task`; start po poleceniu „działaj do końca kolejki”)
-Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cienkościenne = przekrój zastępczy itd.): docs/LEVELS.md.
-- [x] P0. Szkielet (panel `render/levelpanel.ts`, rejestr `world/levels`, baza `levels`, L/Enter/R, wykres canvas, e2e `api.level`): `core/levels/types.ts`, baza `levels` w `maps.ts`, `world/levels/elements.ts`, panel `render/levelpanel.ts`, wykres `render/levelchart.ts`, skróty Enter/R/L, rejestr poziomów, test szkieletu
-- [x] L1 Grawitacja na wspornik (wbity / przykręcony / przyspawany do stali; rura jako pierścień ≥ 1 komórka). Znane braki modelu wykryte przez poziom: (a) styk na styk (embed 0) nie jest oceniany jako łącznik z `connections.json` (przekrój leży w pierwszej warstwie elementu); (b) `Z = A·h/6` zaniża naprężenie okrągłych przekrojów o ok. 25%; (c) normalna przekroju przy ścianie jest pochylona o ok. 27° (wpływ pionu ściany), więc słoje pionowe są osłabiane tylko częściowo; (d) rura ze ścianką < 2,5 cm ma w polu ściankę 2,5 cm.
-- [x] L2 Rozciąganie (styk pręt–nadproże i klocek–pręt; pręt ≥ 10×10 cm: przekrój styku liczy się w blokach 5 cm i dla węższych jest zawyżony 2–4×) · [x] L3 Zginanie na dwóch podporach (teoria = analiza `evalSpan` z dokładnością < 1%; rozpiętość w świetle podpór, bo reakcja działa na krawędzi podpory) · [x] L4 Ściskanie i wyboczenie (słup PVC: 1,50 vs 1,57) · [x] L5 Plastyczność stali (reżimy sprężysty / zawias / przegub / załamanie; fizyczne następstwa: stoisko PLASTYCZNOŚĆ STALI)
-- [x] Z poziomów L1–L5 (opisane też w liście rozjazdów K): `scanSections` zgłasza przekroje rozpiętości (`evalSpan`) tylko gdy ratio ≥ 1 (dodano `ScanOptions.spanMinRatio` dla diagnostyki); strefa zniszczenia okna analizy (6 bloków = 30 cm) osłabia przekroje blisko okna, więc poziomy mierzą dalej niż 30 cm od okna; kawałki po upadku wtapiają się w teren, więc wynik „pękło” nie da się odczytać z pola (e2e poziomów porównuje analizę żywą z bezgłową)
-- [x] L6 Upuszczanie i udar · [x] L7 Połączenia (odrywanie zmierzone; ścinanie pionowego styku: znany brak analizy, teoria z connections.json) · [x] L16 Łączność i odrywanie (szyjka pod mimośrodową płytą: σ = N/A ± M/Z, zgodne w 5%; odpadanie w grze sprawdza stoisko, nie poziom)
-- [x] L8 Penetracja (teoria = rozwiązanie zamknięte Ponceleta, pomiar = `simulateShot` na polu; zgodne w 4%, głębokość zatrzymania na siatce 2,5 cm) · [x] L9 Trajektoria i rozrzut (porównanie z niezależnym RK4; pole 2,5 cm nie mieści strzelnicy, więc tor poza polem, brak pomiaru rozrzutu w grze: rozrzut tylko teoria) · [x] L17 Śrut (pomiar 1000 kulek: średni promień ⅔R w 2%) · [x] L10 Szkło i szyby pancerne (klasa z grubości pakietu: wymagane grubości to przybliżenie EN 1063, nie norma 1:1) · [x] L15 Cele (energia oddana: teoria Poncelet kontra pole, 1–3%)
-- [x] L11 Wybuch (tylko skalowanie V ∝ W w granicach ±55% nachylenia i wykres fali; brak kalibracji absolutnej krateru do literatury) · [x] L12 Fala na panele (znaleziony i naprawiony błąd: panel osłaniał sam siebie, bo droga fali liczyła się do jego środka; teraz do lica) · [x] L13 Ogień (stal i drewno; beton pominięty, bo model skupiony jest dla niego błędny; zwęglenie drewna ma rozdzielczość 2,5 cm = knownGap; w grze sprawdzany tylko stan początkowy, przebieg pożaru to stoisko; obliczenie wykresu trwa 4–10 s i blokuje wątek gry: do przeniesienia do workera) · [x] L14 Wahadło i łańcuch (okres i amplituda w 1–5%)
-- [x] K. Kontrola końcowa: typecheck, 413 testów, `vite build` OK; FEATURES/LEVELS/TEST-RESULTS aktualne; lista rozjazdów poniżej
-- [ ] **Rozjazdy teoria–model wykryte przez poziomy testowe (lista z kontroli końcowej K):**
-  1. ~~Styk na styk~~ **naprawione**: styk liczony na poziomie komórek (szereg/równoległość, docs/MATERIALS.md „Styk w przekroju”), więc pręt 5×5 cm w betonie i element przykręcony są oceniane tak samo jak szerokie. Zostaje ścinanie pionowego styku (L7 „ścinanie”).
-  2. Z = A·h/6 dla każdego kształtu: przekroje okrągłe i rury mają naprężenie zaniżone o ok. 25% (L1 koło/rura).
-  3. **Do zrobienia (krok 2, na później):** elementy cienkie (blachy 1–20 mm, rury, szyby): pole i Z liczone z liczby komórek 2,5 cm, więc grubość < 2,5 cm jest zaokrąglana; potrzebna grubość efektywna (ułamek wypełnienia komórek). Pole przekroju przy elemencie węższym niż blok 5 cm jest wciąż zawyżone (L2).
-  4. Strefa zniszczenia okna analizy (30 cm) osłabia przekroje blisko okna: poziomy mierzą dalej (minimalne wysokości w L2, L4).
-  5. `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3: dwa klocki z odstępem ≥ 6 komórek).
-  6. Normalna przekroju przy ścianie jest odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1 „w poprzek” zamiast „pionowo”).
-  7. Zwęglenie drewna ma rozdzielczość 2,5 cm ≈ 38 min (L13 drewno).
-  8. Krater wybuchu: tylko skalowanie V ∝ W (nachylenie 0,65–1,5 zamiast 1), brak kalibracji absolutnej do literatury (L11).
-  9. Rozrzut broni (MOA) i śrutu w grze mierzony tylko dla śrutu; rozrzut MOA to teoria (pole 2,5 cm nie mieści strzelnicy 300 m) (L9).
-  10. **Naprawiono:** panel pod falą osłaniał sam siebie (droga fali do środka panelu), więc w grze wolnostojące ściany nie pękały od wybuchu (L12; docs/MATERIALS.md).
-  11. Obliczenie wykresów poziomów jest synchroniczne: L12 ok. 3 s, L13 4–10 s blokują wątek gry przy zmianie parametru; do przeniesienia do workera.
-  12. Wyniki fizyczne po upadku (czy element pękł) trudno odczytać z pola, bo kawałki wtapiają się z powrotem: e2e poziomów porównuje analizę w grze z bezgłową, a tam gdzie się da (L1, L8, L10, L12) także skutek.
+### Wydajność i pamięć
+- [ ] B2: wydajność po wybuchu, cel ≤ 9 ms na klatkę (stan: po TBG-7V najgorsza ok. 122 ms; wcześniej mierzono też ok. 250 ms). Winni:
+  - solver ciał (do ok. 190 ms przy nagłym przyroście ciał);
+  - tworzenie kawałka (ok. 56 ms);
+  - `addFromBlast` (11–30 ms na kawałek);
+  - `snapshotChunk` w głównym wątku;
+  - `auditRegion`, `hangingComponents` i `detachFloating` do pocięcia na plastry.
 
+  Pomysły: plasterkowanie solvera, szybsze kopiowanie wycinków, `blastShield` z cache, mniejszy limit zadań w locie (sprawdzić, czy `maxInFlight = 4·workery` to regres).
+- [ ] Analiza przeciążeń (`scanSections`) wznawialna w porcjach (50–150 ms po wybuchu w domek).
+- [ ] `FragmentSystem.blast` ok. 7 ms na małe ciało (marsz 1500 promieni + `split`/`remesh`): ograniczyć marsz do okolicy ładunku.
+- [ ] B1: `grain` w stronach jak `damage`; gęstość w mniejszym typie; cel < 1500 MB po serii wybuchów; pole sceny 136 M komórek (w razie kłopotów: jeden rząd na grupę albo rzadsze pole).
+- [ ] Nieskończona pętla w kodzie synchronicznym jest tylko wykrywana (watchdog), nie przerywana: limity iteracji w `BlastJob` i `detach`.
+- [ ] Profilowanie: cel 60 FPS przy intensywnym ostrzale, budżet najgorszej klatki 8,3 ms.
 
-- [x] Krok 3 (L5): przegub plastyczny przebudowany (return map, bez zrywania od sprężystego M/Z), stoisko PLASTYCZNOŚĆ STALI z masami wiszącymi, L5 z kątem zgięcia. Do rozważenia: umocnienie stali (400/250 MPa), tłumienie w ruchu plastycznym.
-- [ ] Umocnienie stali w przegubie plastycznym: dziś M_cap = M_p stałe (stal idealnie plastyczna), więc klocek leżący na belce zawsze się załamuje po uplastycznieniu, a w rzeczywistości umocnienie odkształceniowe (f_u/f_y = 400/250 MPa w `data/materials.json`) pozwala zatrzymać obrót przy niewielkim przeciążeniu. Wzór ogólny z danych materiału (M_cap rosnące z obrotem plastycznym do M_u), bez stałych per przypadek; zgodność z teorią energetyczną z umocnieniem (`core/levels/plastic.ts`), test w `tests/plastic.test.ts`, stoisko PLASTYCZNOŚĆ STALI i L5.
-- [ ] Krok 2 (cienkie elementy, blachy 1–20 mm, rury, szyby): etap 1 zrobiony (reprezentacja `fillSheet`/`nodeFill`, raycast, masa i pole przekroju z ułamków wypełnienia; docs/MATERIALS.md „Cienkie elementy”). Etapy: (a) łączność blachy w `findFloating`; (b) Z z rzeczywistego momentu bezwładności przekroju; (c) edytor/katalog; (d) szkło bez `penDensityKgM3`/`plateThicknessM` + kalibracja EN 1063; (e) siatkowanie, ogień, wybuch, niszczenie.
-  - Etap (a) zbadany, bez zmiany kodu: `findFloating` jest „wszystko albo nic”: skupiska punktów wytrzymałych (≥ 36 w kostce 5×5×5) bez wytrzymałego połączenia z gruntem są oderwane, niezależnie od masy i materiału mostka. Obniżenie progu do 25 uczyniło wytrzymałymi węzły płotu metalowego przy słupkach, a słupki (2×2) i tak zostały słabym mostkiem, więc płot „odpadał” (catalog.test, ulica) i szkło `slug 12 ga` nie tworzyło odłamków. Przyczyna to nie próg, tylko że zasada „nitka” dubluje to, co robi `detachOverloaded`. Propozycja: mostek słaby przepuszcza łączność, a o oderwaniu decyduje nośność przekroju mostka wobec ciężaru wiszącej części (ta sama `sectionCheck`), bez progu liczby węzłów. Wymaga przejrzenia testów „nitka” (`loadstands`, `detach`).
-  - Etap (a) wdrożony (łączność przez słabe mostki, nośność z przekrojów; docs/MATERIALS.md „Łączność (etap 1c)”). Zostają (c)–(e).
-  - Etap (d) zrobiony: szkło na wspólnej ścieżce (`fillPane`, bez `penDensityKgM3`/`plateThicknessM`), kalibracja EN 1063 powtórzona (docs/BALLISTICS.md). Zostają (c) edytor/katalog, (e) siatkowanie, ogień, wybuch, niszczenie, rury. Znane: okno kalibracji pakietu jest wąskie; `warp` rozmywa jedną warstwę węzłów przy dużym przesunięciu.
-  - Etap (e) zrobiony częściowo: siatka (test), ogień i wybuch na ułamkach wypełnienia. Niezweryfikowane wzrokowo: wygląd blachy stalowej 2 mm i krawędzie szyb (tylko szyba w Chrome). Zostaje (c) edytor/katalog (blacha o zadanej grubości) i rury/pręty okrągłe.
-  - Etap (c) zrobiony: katalog „Blachy” (1–20 mm), prefaby zachowują grubość. Zostają rury i pręty okrągłe (Z z momentu bezwładności).
-  - Rury i pręty okrągłe (Z z rzeczywistego momentu bezwładności): próba zakończona wycofaniem. Współczynnik kształtu h = 6·I/(e_max·A) z rozkładu węzłów względem jednorodnego pasa o tej samej projekcji dawał poprawne 1 dla prostokąta, ale: (1) przekroje ukośne frontu odległości (artefakt analizy) i zginanie po przekątnej siatki dają rozkład trójkątny (czynnik 0,48 dla pełnych kwadratów), więc czynnik wolno stosować tylko przy normalnej i kierunku zginania zgodnych z osiami; (2) przekroje poprzeczne całych ścian z otworami (okno, drzwi) dają 0,6–1,2 i psuły preset MUR Z NADPROŻEM (przekrój przez otwór faktycznie ma mniejszy moduł, ale nośność nadproża rządzi osobny model złożony). Do zrobienia: liczyć moduł osobno dla spójnych składowych przekroju (jedna rura / jeden pręt), nie dla całego frontu; dopiero wtedy wprowadzić czynnik kształtu (rura cienkościenna ≈ 1,5, pręt okrągły ≈ 0,75 względem A·h/6).
-  - Umocnienie stali w przegubie plastycznym: zrobione (docs/MATERIALS.md „Umocnienie stali”). Zostaje: zerwanie w przegubie przy f_u dopiero po wyczerpaniu rotacji (dziś maxBendRad), pęknięcie szyjki.
-  - `warp` na cienkich warstwach: naprawione (warstwa < 2 węzły przesuwa się o całkowite komórki). Okno kalibracji szyby pancernej nie poszerzyło się (wąskie z natury: 5.56 vs 7.62 w pakiecie 58 mm).
-  - Zdolność obrotu przegubu a rozciąganie: zrobione. Rury i pręty okrągłe: wycofane po próbie 2 (fronty odległości tną smukłe elementy poziome ukośnie, czynnik kształtu nie działa). Do zrobienia: front przekroju wzdłuż osi elementu zamiast metryki Manhattan.
+### Weryfikacja w grze (Chrome, skill `game-test`)
+Plan: docs/TEST-PLAN.md; niesprawdzone punkty: docs/FIX-PLAN.md „Niesprawdzone w grze”; wyniki: docs/TEST-RESULTS.md.
+- [ ] Penetracja vs literatura (beton, cegła, drewno, piasek; 9 mm / 5.56 / 7.62; PG-7); po AF7 i AF8 ponownie.
+- [ ] Wybuchy i fala (progi TNO, TBG-7V ≈ 5,5 kg TNT, domek, połączenia, pył: gęstość chmur).
+- [ ] Pięć stoisk nośności, presety (BELKA ZBROJONA, MUR Z NADPROŻEM, STROP ŻELBETOWY, KOMIN, ŚCIANA SZKIELETOWA), regresja starych stoisk po naprawie sprężyny zawiasu.
+- [ ] Plastyczność stali: kąt zgięcia ≈ 0,5 rad i brak podskakiwania; deski pionowe i wahadło w ruchu (amplituda).
+- [ ] Układ grup, cień słońca w drugim rzędzie, podpisy, alejki ≥ 2 m, wał, pamięć, edytor (prefaby, zapis i wczytanie w grze).
+- [ ] Niesprawdzone po ostatnich zmianach: `tools/roof.ts`, `tools/airpanels.ts`, `tools/perfprobe.ts`.
+- [ ] Ocena wyglądu przez użytkownika: kratery, tunel HEAT, bujanie, kolor `char`, pożar, szyba pancerna, śrut, blacha 2 mm, krawędzie szyb.
+
+### Render, edytor, treść gry
+- [ ] Materiały per komórka, tekstury triplanarne; decale otworów; smuga pocisku, gilzy, iskry i pył przy trafieniu.
+- [ ] Ocena Dual Contouring, jeśli rogi ścian będą zbyt zaokrąglone.
+- [ ] Edytor: ergonomia sterowania, zapis zniszczeń (dziś tylko operacje edytora), większe płaszczyzny (limit pamięci), skrzynki i ciała w edytorze, przesuwanie zaznaczenia.
+- [ ] Narzędzia: panel strojenia parametrów w locie (hot-reload JSON), replay strzału z seedem; debug: histogram czasu klatek, eksport zrzutu z nakładkami i metadanymi, zapis i odczyt stanu sceny.
+- [ ] Testy: raycast i grubość, łączność, tunel vs grubość, wydajność przebudowy chunka.
+- [ ] Stoisko z cieńszą ścianą drewnianą, żeby pokazać granicę widocznego kołysania (lita ściana 10 cm ugina się od karabinu tylko ok. 2 mm).
+- [ ] MVP (M4/M5):
+  - mapa strzelnica + budynek;
+  - 4 bronie z animacjami i dźwiękiem;
+  - UI wyboru amunicji;
+  - cele strzeleckie (tarcze, butelki) z licznikiem;
+  - dźwięk (strzały, trafienia per materiał, rykoszety);
+  - menu, ustawienia, build produkcyjny;
+  - skok i kolizje gracza z podłożem;
+  - przeciwnicy (poza zakresem MVP).
+
+### Decyzje użytkownika
+- [ ] Budżet przebudowy chunków 60 ms przy zaległości (tańsze klatki, wolniejsze odświeżanie) czy niższy; ekran ładowania zamiast długiego rozruchu (B9).
+- [ ] Czy gruz kolizyjny ma wpływ na pociski.
+- [ ] HUD przy „stop” z przelotowym odpryskiem od tyłu (cegła 20 cm): pokazywać „stop + odprysk”? (B5)
+- [ ] Balans rykoszetu (B11).
+
+---
+
+## Archiwum: zrobione
+
+### M-1 – M3: harness, szkielet, balistyka, pole gęstości
+- [x] Struktura repo, TypeScript, Vitest, tsx; dane JSON (bronie, amunicja, materiały); rdzeń: lot z oporem, penetracja, rykoszet, symulacja ze sweepem; testy (opór, grawitacja, brak tunelowania, penetracja, rykoszet, determinizm); `npm run lab`.
+- [x] Vite + Three.js, pętla gry (stały krok balistyki 1/240 s), kamera FPS, scena ze światłem, cieniami i mgłą.
+- [x] Adapter rdzenia do gry (rozrzut z `spreadMoa`), pociski 3D i slow-mo, przeładowanie, magazynki, szybkostrzelność, odrzut (`core/weapon.ts`), wybór amunicji, overlay debug trafień.
+- [x] Pole gęstości (komórka 2,5 cm, chunki 32³, Surface Nets, puste/pełne chunki bez siatki, brak szwów), raycast z grubością i warstwami materiałów, ubytki (tunel, krater, odprysk, żłobek po rykoszecie), przebudowa tylko dotkniętych chunków z budżetem.
+- [x] Łączność i odrywanie fragmentów jako ciała sztywne (stoisko SŁUPY); kawałki jako cele; przeciążone mostki odpadają; wtapianie tylko w stabilnym podparciu.
+- [x] Kawałki na zawiasie (kruche, włókniste ze słojami, ciągliwe); stoiska WAHADŁO (łańcuch), BELKI, DESKI PIONOWE; podział ciała po zniszczeniu (`split`).
+- [x] Jeden model nośności (`core/section.ts`, `world/structure.ts`); stabilność oparcia (zgniatanie, mimośród, poślizg w `sectionCheck`); udar (`core/collision.ts`, stoisko UDAR); kolizje ciało–ciało i solver impulsów skumulowanych.
+- [x] RPG-7 (PG-7, OG-7V, TBG-7V), stoisko WYBUCHY, wybuch przyrostowy, pole uszkodzeń, odprysk od tyłu, fala powierzchniowa, mur z cegieł na zaprawie, pył i dym, sprzątanie wiszących obiektów, koszt solvera (próbki co 2 komórki).
+- [x] Tryb debugowania F3 (devtools w akordeonach), łapanie błędów i watchdog (`render/crashlog.ts`, `logs/`).
+- [x] Po przeglądzie prototypu: okrągłe wgłębienia, wybrzuszenie i odprysk bez przebicia, pociski zostają w scenie, zniszczenia wg materiału, naprawa zniszczeń rosnących z kątem, podpisy i ściany referencyjne USA/EU, szkło (zwykłe, hartowane, klejone), cząsteczki per materiał.
+- [x] Decyzja: komórka 2,5 cm (5 cm = kwadratowe dziury); optymalizacja renderu (mapa cieni po zmianie geometrii, budżet przebudowy, rozgrzewka shaderów); scalanie płaskich ścian (11× mniej trójkątów).
+
+### 2026-12-19
+- [x] Hartowane szkło jako drobnica, pęd pocisku z `projectileImpulse`, fala w powietrzu na szyby z osłanianiem przez ciała, tynk z odspajaniem, stoisko CELE.
+- [x] Presety materiałów złożonych (10 stoisk), nowe materiały, przekrój złożony (żelbet), dwa materiały na blok analizy, `airBlastFraction`.
+- [x] Edytor mapy (Tab): narzędzia, prefaby, presety, cofanie, zapis/wczytanie, podgląd półprzezroczysty, katalog z kategoriami, elementy długie, scena „Ulica”.
+- [x] Stoisko DACH (`tools/roof.ts`, `tests/roof.test.ts`).
+
+### Runda naprężeń 2026-12-19 – 2026-12-21
+- [x] Wyboczenie (Euler/Johnson), belka na dwóch podporach (`evalSpan`), materiał nietknięty poza oknem analizy (patrz AF2).
+- [x] Przegub plastyczny stali, sprężyna zawiasu k = I·ω² z tensorem bezwładności i wstępnym napięciem; naprawa „kwadratowych” kraterów HEAT.
+- [x] Stoiska nośności (ŚCISK I WYBOCZENIE, ZGINANIE NA DWÓCH PODPORACH, WSPORNIKI, ROZCIĄGANIE I STYKI, PLASTYCZNOŚĆ STALI); układ stoisk w trzech grupach, wał za pierwszym rzędem.
+
+### Sesja testowa i poprawki 2026-12-21 (docs/TEST-RESULTS.md, docs/FIX-PLAN.md)
+- [x] Wał ziemny 0,6 m, fałszywe `late` z devtools, poliwęglan (szyba pancerna zatrzymuje 5.56 FMJ), `findFloating` bez tablicy 136 MB, `damage` w stronach (`DamageStore`), szyby od fali z DLF.
+- [x] Nośność gruntu (Prandtl–Terzaghi), przewracanie wokół krawędzi podparcia, obciążenia dynamiczne (udar, DLF płyt), belka na dwóch podporach w `scanSections` (pozostałe części: „Nośność, udar, ciała”).
+- [x] Ogień i temperatura (`core/fire.ts`, `world/fire.ts`, materiał `char`, devtools, e2e).
+- [x] Szyba pancerna wg EN 1063 / UL 752; śrut 00 buck; meshowanie w web workerach (`world/meshjob.ts`, `render/meshworker.ts`).
+- [x] Okres wahadła i pulsacja zawiasu wg Rayleigha (`hingeOmega`); framework e2e (`src/e2e/scenarios.ts`, `window.__e2e.run()`); kontrola końcowa (typecheck, testy, vite build).
+
+### Kolejka poziomów testowych (docs/LEVELS.md, gałąź `levels`)
+- [x] P0 szkielet (panel, rejestr, baza `levels`, wykres, e2e `api.level`).
+- [x] L1 wspornik, L2 rozciąganie, L3 zginanie na dwóch podporach, L4 ściskanie i wyboczenie, L5 plastyczność stali (przebudowany: przegub return map, kąt zgięcia, stoisko PLASTYCZNOŚĆ STALI z masami wiszącymi).
+- [x] L6 udar, L7 połączenia, L8 penetracja, L9 trajektoria, L10 szkło i szyby pancerne, L11 wybuch, L12 fala na panele (naprawione samoosłanianie panelu), L13 ogień, L14 wahadło, L15 cele, L16 łączność, L17 śrut.
+- [x] Kontrola końcowa K; styk na styk liczony na poziomie komórek (szereg/równoległość); `ScanOptions.spanMinRatio`.
+
+### Cienkie elementy (krok 2)
+- [x] Etap 1: reprezentacja `fillSheet`/`nodeFill`, raycast, masa i pole przekroju z ułamków; moduł zginania blachy (`thinDepthFactor`, patrz AF5).
+- [x] (a) Łączność przez słabe mostki (nośność z przekrojów zamiast progu liczby węzłów).
+- [x] (c) Katalog „Blachy” 1–20 mm, prefaby zachowują grubość.
+- [x] (d) Szkło na wspólnej ścieżce (`fillPane`), kalibracja EN 1063 powtórzona.
+- [x] (e) Siatka, ogień i wybuch na ułamkach wypełnienia; `warp` na cienkich warstwach (przesunięcie o całkowite komórki).
+- [x] Umocnienie stali w przegubie (`hardeningFactor`); zdolność obrotu przegubu malejąca z rozciąganiem.

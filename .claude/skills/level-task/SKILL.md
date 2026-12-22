@@ -1,6 +1,6 @@
 ---
 name: level-task
-description: Implementacja jednego poziomu testowego (levelu) w ballistic-fps wg docs/LEVELS.md: wzór teoretyczny, test, scena, formularz, wykres, e2e, dokumenty. Użyj przy zadaniach z TASKS.md „Kolejka: poziomy testowe”.
+description: Implementacja jednego poziomu testowego (levelu) w ballistic-fps wg docs/LEVELS.md: wzór teoretyczny, test, scena, formularz, wykres, e2e, dokumenty. Użyj przy zadaniach z TASKS.md (otwarte: „Poziomy testowe: rozjazdy” i „Metodyka poziomów” w audycie; zrobione: archiwum „Kolejka poziomów testowych”).
 ---
 
 # Poziom testowy (ballistic-fps)

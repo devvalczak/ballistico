@@ -38,7 +38,7 @@
 | Łączność, odrywanie, zawiasy, kołysanie wspornika | `world/detach.ts`, `render/fragments.ts` | `detach` | SŁUPY, WSPORNIKI | ✅ |
 | Belki: deski na podporach, ugięcie, pękanie | `render/beams.ts` | `beams` | stoisko BELKI | 🟡 (bez obciążenia rozłożonego) |
 | Połączenia elementów (nośność styku) | `core/connection.ts`, `data/connections.json` | `connection` | ROZCIĄGANIE I STYKI | ✅ |
-| Ciała sztywne, solver kontaktów, usypianie | `render/fragments.ts` | `bodies` | STOS, GRUZ | ✅ |
+| Ciała sztywne, solver kontaktów, usypianie | `render/fragments.ts` | `bodies` | STOS, GRUZ | ⚠️ działa; znane problemy: wtapianie gruzu w pole („sklejanie”), sztuczne tłumienie ślizgu, opóźniony pęd od wybuchu, znikające kawałki (docs/DEBRIS-ANALYSIS.md, TASKS D1–D9) |
 | Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |

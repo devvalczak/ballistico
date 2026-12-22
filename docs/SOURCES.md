@@ -1,0 +1,91 @@
+# Źródła danych z rzeczywistości
+
+Spis źródeł, z którymi porównujemy model (balistyka, materiały, nośność, wybuch, ogień). Każda zmiana danych w `data/*.json` lub modelu powinna wskazywać wpis z tej listy (albo dopisać nowy). Audyt, który z nich korzysta: docs/PHYSICS-AUDIT.md. Wcześniejsze źródła kalibracji są też opisane w docs/BALLISTICS.md („Kalibracja do danych z literatury”, „Źródła”) i docs/MATERIALS.md.
+
+Oznaczenia wiarygodności: **[A]** norma lub publikacja wojskowa/naukowa; **[B]** materiał producenta lub branżowy; **[C]** test amatorski, orientacyjnie; **[P]** wartość podana z pamięci, do sprawdzenia przed użyciem.
+
+## 1. Balistyka: penetracja materiałów budowlanych
+
+### FM 3-06.11 *Combined Arms Operations in Urban Terrain*, rozdz. 7 [A]
+Kopia lokalna: `docs/sources/FM-3-06-11-ch7.pdf` (publikacja US Army, domena publiczna). Online: https://www.theblackvault.com/documents/fm/fm30611/ch7.pdf
+
+Dane odczytane z tekstu PDF (pojedynczy pocisk, trafienie prostopadłe, chyba że zaznaczono inaczej):
+
+**Tab. 7-3, 7.62 mm ball, głębokość penetracji [cale]**
+
+| odległość | sosna | suchy luźny piasek | pustak (cinder block) | beton |
+|---|---|---|---|---|
+| 25 m | 13 | 5 | 8 | 2 |
+| 100 m | 18 | 4,5 | 10 | 2 |
+| 200 m | 41 | 7 | 8 | 2 |
+
+Tekst obok tabeli: 7.62 ball z 50 m nie przebija pewnie jednej warstwy dobrze ubitych worków z piaskiem; jedną warstwę przebija z 200 m, podwójnej nie. Pocisk AP przebija do 10″ z 600 m. Penetracja 7.62 jest najlepsza na ok. 600 m. Kaliber .50 (ball i AP) przebija 14″ piasku albo 28″ ubitej ziemi z 200 m.
+
+**Osłony przed 5.56 mm z odległości < 50 m** (akapit przed tab. 7-2): jedna warstwa dobrze ubitych worków z piaskiem; ściana z betonu bez zbrojenia 2″; beczka 55 gal z wodą lub piaskiem; mała skrzynka amunicyjna z piaskiem; pustak wypełniony piaskiem (prawdopodobnie pęknie); szyba pod kątem 45° (odłamki mogą polecieć za szybę); okładzina z cegły; karoseria samochodu (5.56 przebija, ale nie zawsze wychodzi).
+
+**Tab. 7-2, 5.56 mm, liczba pocisków (25–100 m)**
+
+| cel | pierwsze przebicie | strzelnica (ok. 7″) | wyrwa |
+|---|---|---|---|
+| żelbet 8″ | 35 | 250 | — |
+| potrójna cegła 14″ | 90 | 160 | — |
+| pustak 12″ z okładziną z cegły | — | 60 | 250 |
+| podwójna cegła 9″ | 70 | 120 | — |
+| pień lub ściana z bali 16″ | 1–3 (tylko przebicie) | — | — |
+| pustak 12″ wypełniony piaskiem | — | 35 | — |
+| podwójna ściana z worków 24″ | 220 (tylko przebicie) | — | — |
+| drzwi z miękkiej stali 3/8″ | 1 (tylko przebicie) | — | — |
+
+Uwaga z tekstu: 5.56 nie przecina prętów zbrojeniowych w żelbecie.
+
+**Tab. 7-5, 7.62 mm NATO ball, 25 m** (grubość [″] / średnica otworu [″] / liczba pocisków): żelbet 8 / 7 / 100; potrójna cegła 14 / 7 / 170; pustak z okładziną z cegły 12 / 6 i 24 / 30 i 200; pustak wypełniony 12 / – / 18; podwójna cegła 9 / – / 45; podwójna ściana z worków 24 / – / 110; ściana z bali 16 / – / 1; drzwi z miękkiej stali 3/8 / – / 1.
+
+**Tab. 7-4, kaliber .50 w żelbet pod kątem 25°** (grubość [ft]: pociski ze 100 m / 200 m): 2: 300 / 1200; 3: 450 / 1800; 4: 600 / 2400.
+
+Inne zdania z rozdziału: 7.62 przebija szybę pod kątem 45°, pusty pustak i obie strony karoserii, łatwo przebija budynki szkieletowe drewniane; ściany działowe, tynk, stropy i meble przebijają zarówno 7.62, jak i .50.
+
+### ATP 3-37.34 *Survivability Operations* [A]
+https://www.scribd.com/doc/147963808/ATP-3-37x34 (kopia niepełna; tabela grubości osłon przed bronią strzelecką odczytana tylko częściowo, nagłówki kolumn nieczytelne). Do pobrania pełnej wersji z oficjalnej strony publikacji US Army.
+
+### Forrestal i in., penetracja betonu przez pociski ostrołukowe (rozszerzanie wnęki) [A]
+- Forrestal, Altman, Cargile, Hanchak, *An empirical equation for penetration depth of ogive-nose projectiles into concrete targets*, Int. J. Impact Eng. 15 (1994) 395–405. OSTI: https://www.osti.gov/servlets/purl/6721599
+- Sjøl, Teland, *Prediction of Concrete Penetration Using Forrestal’s Formula*, FFI 2000: https://kudos.dfo.no/documents/50842/files/33290.pdf
+
+### Przebicie miękkiej stali przez 5.56 [C]
+- Kommandoblog, *Practical Material Penetration of M855 and M193* (M193 i M855 przebijają 1/4″, M855 nie przebija 1/2″): https://kommandoblog.com/?p=8726
+- Ammoman, *M855 vs M193* (A36 ze 100 yd; grubość nie podana): https://www.ammoman.com/blog/?p=1922
+
+## 2. Materiały i nośność
+
+### Mur: wytrzymałość na zginanie (Eurokod 6) [A/B]
+- Brick Development Association, *Eurocode 6: masonry lateral resistance*: f_xk1 (płaszczyzna zniszczenia równoległa do spoin wspornych) dla ceramiki grupy 1–2, nasiąkliwość < 7%: 0,7 / 0,5 / 0,4 MPa (zaprawa M12 / M6–M4 / M2). https://www.brick.org.uk/uploads/downloads/d-eurocode-6-masonry-lateral-resistance.pdf
+- Marshalls, *Characteristic Flexural Strength*: f_xk2 (płaszczyzna prostopadła do spoin wspornych) 2,0 / 1,5 / 1,2 MPa. Źródło podaje to jako wartości z projektu EC6, nie z wersji końcowej. https://media.marshalls.co.uk/image/upload/v1612168706/Characteristic-Flexural-Strength-BTB16.pdf
+
+### Płyta gipsowo-kartonowa [B]
+Gypsum Association, *Gypsum Board Properties* (ASTM C1396), minimalny efektywny MOR: 3/8″ ok. 6,7 MPa (wzdłuż) / 2,4 MPa (w poprzek); 1/2″ ok. 5,2 / 1,8 MPa. https://inspectapedia.com/interiors/Gypsum-Board-Properties-Gypsum-Association.pdf
+
+### Normy i podręczniki przywołane z pamięci [P]
+Do sprawdzenia przed zmianą danych:
+- EN 1993-1-2 (stal w pożarze: k_y,θ, k_E,θ, c_a(θ));
+- EN 1992-1-2 (beton w pożarze);
+- EN 1995-1-2 (zwęglanie β₀);
+- EN 1996-1-1 i EN 1996-1-2 (mur, mur w pożarze);
+- EN 1992-1-1 §8.4 (przyczepność i zakotwienie prętów, f_bd);
+- EN 1992-1-1 §6.2.5 (styk betonów, szew roboczy);
+- EN ISO 7438 (próba zginania metali);
+- EN 338 (klasy drewna, np. C24);
+- Wood Handbook (USDA FPL, drewno bez wad);
+- Roark’s Formulas for Stress and Strain (płyty prostokątne, β(a/b)).
+
+## 3. Wybuch i fala
+
+Przywołane z pamięci [P] (część jest też w docs/BALLISTICS.md):
+- Kinney i Graham, *Explosive Shocks in Air* (1985): nadciśnienie, czas fazy dodatniej, impuls;
+- Kingery–Bulmash / UFC 3-340-02 (odbicie fali, impuls, odprysk i wyrwa płyt betonowych);
+- równania Rankine’a–Hugoniota (współczynnik odbicia);
+- TNO (Mercx, Weerheijm, Verhagen): progi zniszczeń.
+
+Kalibracja krateru wymaga jeszcze danych z kraterowania w gruncie i wykresów odprysku i wyrwy płyt (nie pobrane).
+
+## 4. Ogień
+ISO 834 (krzywa pożaru normowego), EN 1991-1-2 (konwekcja α_c = 25 W/(m²K), emisyjność). Patrz docs/MATERIALS.md „Ogień i temperatura”.
