@@ -16,6 +16,7 @@ import { applyImpact } from "./world/damage";
 import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./world/blast";
 import { airBlastPlates } from "./world/airblast";
 import { AirPanelJob, yieldLinePieces } from "./world/airload";
+import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
 import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, warmDetach } from "./world/detach";
@@ -196,6 +197,9 @@ const projectiles = new ProjectileSystem(scene, inWorld, solidAt);
 const debris = new DebrisSystem(scene, solidAt);
 // Oderwane fragmenty: po uspokojeniu zasypiają jako ciała (bez wtapiania w pole); udar kruszy teren, więc chunki wokół trzeba przemeshować.
 const fragments = new FragmentSystem(scene, terrainMaterial, () => field, (b) => chunks.markBounds(b));
+// Siatki ciał w workerach chunków (B7): dodanie kawałka nie liczy siatki na wątku głównym, ciało rusza od razu, siatka dochodzi w 1–3 klatki.
+const remoteMesh: NonNullable<typeof fragments.meshRemote> = (f, cx, cy, cz) => chunks.meshRemote(f, cx, cy, cz) ?? Promise.resolve(meshChunk(f, cx, cy, cz));
+fragments.meshRemote = remoteMesh;
 fragments.viewer = camera.position; // limit ciał: najpierw znikają drobne uśpione kawałki daleko od gracza
 fragments.stepBudgetMs = 6; // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
@@ -455,7 +459,7 @@ function blastShield(a: { x: number; y: number; z: number }, b: { x: number; y: 
 const airWaves: Array<{ at: number; run: () => void }> = [];
 const AIR_BLAST_RANGE_M = 40;
 // Panele ścienne pod falą (`world/airload.ts`): analiza przyrostowa po detonacji, upadek panelu w chwili nadejścia fali.
-interface PanelRun { job: AirPanelJob; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field }
+interface PanelRun { job: AirPanelJob; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field; ms?: number; frames?: number; start?: number; taken?: number; scheduled?: number }
 const panelJobs: PanelRun[] = [];
 const PANEL_BUDGET_MS = 4;
 const MAX_PANELS_PER_BLAST = 40;
@@ -463,13 +467,26 @@ function processAirPanels(): void {
   const run = panelJobs[0];
   if (!run) return;
   if (run.field !== field) { panelJobs.shift(); return; }
+  const ts = performance.now();
+  if (run.start === undefined) run.start = ts;
   run.job.step(PANEL_BUDGET_MS);
-  if (!run.job.done) return;
-  panelJobs.shift();
+  run.ms = (run.ms ?? 0) + performance.now() - ts;
+  run.frames = (run.frames ?? 0) + 1;
+  if (run.job.done) {
+    panelJobs.shift();
+    note(`fala w powietrzu: analiza paneli ${run.ms.toFixed(0)} ms obliczeń (ocena ${run.job.evalMs.toFixed(0)} ms) w ${run.frames} klatkach (${((performance.now() - run.start) / 1000).toFixed(2)} s; od detonacji ${((performance.now() - run.t0) / 1000).toFixed(2)} s)`);
+    if (run.job.rooms.length > 0) note(`fala w powietrzu: ${run.job.rooms.length} paneli w zamkniętych pomieszczeniach (ciśnienie wewnątrz do ${(Math.max(...run.job.rooms.map((r) => r.peakPa)) / 1000).toFixed(1)} kPa)`);
+    note(`fala w powietrzu: ${run.job.panels} paneli ściennych, pęka ${run.job.hits.length}${run.job.hits.length > (run.scheduled ?? 0) ? ` (rozpatrzone ${run.scheduled ?? 0})` : ""}`);
+  }
+  // Panele zgłoszone przez analizę idą od razu (B9), nie po przejrzeniu całego zasięgu: analiza trwa 0,3 s obliczeń w ok. 50 klatkach, a ciała
+  // paneli czekały na jej koniec (opóźnienie detonacja → ciało ok. 1,1 s). Limit MAX_PANELS_PER_BLAST na wybuch.
+  const taken = run.taken ?? 0;
+  if (run.job.hits.length <= taken) return;
+  run.taken = run.job.hits.length;
+  const room = Math.max(0, MAX_PANELS_PER_BLAST - (run.scheduled ?? 0));
+  const hits = run.job.hits.slice(taken).sort((a, b) => a.distance - b.distance).slice(0, room);
+  run.scheduled = (run.scheduled ?? 0) + hits.length;
   const { c, energyJ } = run;
-  const hits = [...run.job.hits].sort((a, b) => a.distance - b.distance).slice(0, MAX_PANELS_PER_BLAST);
-  if (run.job.rooms.length > 0) note(`fala w powietrzu: ${run.job.rooms.length} paneli w zamkniętych pomieszczeniach (ciśnienie wewnątrz do ${(Math.max(...run.job.rooms.map((r) => r.peakPa)) / 1000).toFixed(1)} kPa)`);
-  note(`fala w powietrzu: ${run.job.panels} paneli ściennych, pęka ${run.job.hits.length}${run.job.hits.length > hits.length ? ` (rozpatrzone ${hits.length} najbliższych)` : ""}`);
   for (const h of hits) {
     note(`fala w powietrzu: panel ${h.materialId} ${(h.thicknessM * 100).toFixed(0)} cm, rozpiętość ${h.spanM.toFixed(1)} m, w ${h.distance.toFixed(1)} m: ${(h.pressurePa / 1000).toFixed(1)} kPa × ${h.dlf.toFixed(2)} (próg ${(h.failPa / 1000).toFixed(1)} kPa)`);
     airWaves.push({
@@ -516,6 +533,8 @@ function processAirPanels(): void {
     });
   }
 }
+/** Opóźnienia detonacja → ciało kawałka (s), ostatnie 500: diagnostyka B10 (`__game.spawnDelays`). */
+const spawnDelays: number[] = [];
 /** Materiał o indeksie bajtu pola; indeks 0 (brak materiału: węzły z gęstością bez przypisanego materiału) daje undefined zamiast wyjątku. */
 function matByIdx(idx: number): Material | undefined { return idx > 0 ? materials.get(materialIdFromIndex(idx)) : undefined; }
 function queueAirBlast(c0: THREE.Vector3, energyJ: number): void {
@@ -524,9 +543,13 @@ function queueAirBlast(c0: THREE.Vector3, energyJ: number): void {
   const tDet = performance.now();
   const c = c0.clone();
   const fld = field;
-  work.unshift(() => { if (field === fld) queueAirBlastNow(c, energyJ, tDet); });
+  // Panele ruszają od razu (B9), równolegle z szybami; otwory ze zbitych szyb dochodzą przed przebiegiem pomieszczeń (`setOpenings`).
+  const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
+  const panel: PanelRun = { job: new AirPanelJob(field, materials, c, energyJ, route).awaitOpenings(), t0: tDet, c: c.clone(), energyJ, field };
+  panelJobs.push(panel);
+  work.unshift(() => { if (field === fld) queueAirBlastNow(c, energyJ, tDet, panel); else panel.job.setOpenings([]); });
 }
-function queueAirBlastNow(c: THREE.Vector3, energyJ: number, tDet: number): void {
+function queueAirBlastNow(c: THREE.Vector3, energyJ: number, tDet: number, panel: PanelRun): void {
   const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
   const tg = performance.now();
   const seeds = chunks.glassNear(c, AIR_BLAST_RANGE_M).slice(0, 600);
@@ -546,16 +569,14 @@ function queueAirBlastNow(c: THREE.Vector3, energyJ: number, tDet: number): void
       at += 4;
     }
     if (at < seeds.length) { work.unshift(step); return; }
-    finishAirBlast(c, energyJ, tDet, seeds.length, hits);
+    finishAirBlast(c, energyJ, tDet, seeds.length, hits, panel);
   };
   const fld0 = field;
-  if (seeds.length > 0) step(); else finishAirBlast(c, energyJ, tDet, 0, hits);
+  if (seeds.length > 0) step(); else finishAirBlast(c, energyJ, tDet, 0, hits, panel);
 }
-function finishAirBlast(c: THREE.Vector3, energyJ: number, tDet: number, nSeeds: number, hits: ReturnType<typeof airBlastPlates>): void {
-  const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
+function finishAirBlast(c: THREE.Vector3, energyJ: number, tDet: number, nSeeds: number, hits: ReturnType<typeof airBlastPlates>, panel: PanelRun): void {
   // Zbite szyby to otwory, którymi fala napełnia zamknięte pomieszczenia (ciśnienie wewnątrz w `AirPanelJob`).
-  const openings = hits.map((h) => ({ center: h.center, areaM2: h.areaM2, pressurePa: h.pressurePa, distance: h.distance }));
-  panelJobs.push({ job: new AirPanelJob(field, materials, c, energyJ, route, { openings }), t0: tDet, c: c.clone(), energyJ, field });
+  panel.job.setOpenings(hits.map((h) => ({ center: h.center, areaM2: h.areaM2, pressurePa: h.pressurePa, distance: h.distance })));
   if (nSeeds === 0) { note("fala w powietrzu: brak szyb w zasięgu"); return; }
   note(`fala w powietrzu: ${nSeeds} punktów szkła w zasięgu, pęka ${hits.length} tafli`);
   for (const h of hits) {
@@ -1500,6 +1521,8 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
           const tA = performance.now();
           fragments.addFromBlast(r.fragment, c, e.blast.energyJ, (a, b, self) => blastShield(a, b, e.blast!.energyJ, self));
           // Pęd od fali przychodzi dopiero z ciałem: opóźnienie od detonacji (cel ok. 0,1 s; dziś 0,5–3 s, optymalizacja D8).
+          if (lastDetonationAt > 0) spawnDelays.push(+((performance.now() - lastDetonationAt) / 1000).toFixed(3));
+          if (spawnDelays.length > 500) spawnDelays.splice(0, spawnDelays.length - 500);
           if (lastDetonationAt > 0) extreme("wybuch: opóźnienie detonacja → ciało kawałka [s]", (performance.now() - lastDetonationAt) / 1000, 0, 0.3, () => ({ mass: +r.fragment.mass.toFixed(1), spawnQueue: spawnQueue.length, work: work.length, overloadQueue: overloadQueue.length }));
           if (performance.now() - tA > 8) note(`kawałek z wybuchu (${r.fragment.mass.toFixed(1)} kg, pole ${r.fragment.field.nx}×${r.fragment.field.ny}×${r.fragment.field.nz}): addFromBlast ${(performance.now() - tA).toFixed(0)} ms`);
         } else {
@@ -1832,7 +1855,7 @@ const e2eApi: E2EApi = {
   },
   async freshRange() {
     if (mapFile.base !== "range") switchScene("range"); else resetScene();
-    await new Promise((r) => setTimeout(r, 2500));
+    await settleScene(2500);
   },
   async level(levelId, sceneId, params) {
     const l = LEVELS.find((x) => x.id === levelId)!;
@@ -1840,7 +1863,7 @@ const e2eApi: E2EApi = {
     setActiveLevel(levelId, sceneId, params);
     levelKey = `${levelId}/${sceneId}`;
     if (mapFile.base !== "levels") switchScene("levels"); else resetScene();
-    await new Promise((r) => setTimeout(r, 1500));
+    await settleScene(1500);
     // Pomiar na żywym polu gry (po całym potoku budowy sceny), przed startem: najgorszy stosunek naprężenia do wytrzymałości w oknach analizy.
     let liveRatio = 0;
     for (const w of activeLevel.built!.windows) for (const sec of scanSections(field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) liveRatio = Math.max(liveRatio, sec.neck.ratio);
@@ -1870,6 +1893,22 @@ const e2eApi: E2EApi = {
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };
+/**
+ * Czekanie e2e na gotową scenę: co najmniej `minMs`, potem aż kolejki następstw, wycięć, siatek chunków i paneli są puste (do 20 s). Stałe opóźnienie
+ * nie wystarczało po ciężkim scenariuszu (przebudowa trwała dłużej) i kolejny test startował na niegotowej scenie: porażki zależne od kolejności.
+ */
+async function settleScene(minMs: number): Promise<void> {
+  await new Promise((r) => setTimeout(r, minMs));
+  const t0 = performance.now();
+  let quiet = 0;
+  while (performance.now() - t0 < 20000) {
+    const idle = work.length === 0 && !genBusy && genQueue.length === 0 && chunks.pending === 0 && panelJobs.length === 0;
+    quiet = idle ? quiet + 1 : 0;
+    if (quiet >= 5) return; // pięć kolejnych sprawdzeń (ok. 0,5 s) bez pracy w tle
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  note("E2E: scena nie uspokoiła się w 20 s, test startuje mimo to");
+}
 /** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */
 (window as unknown as Record<string, unknown>).__e2e = {
   api: e2eApi,
@@ -1888,4 +1927,4 @@ const e2eApi: E2EApi = {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }) };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }) };

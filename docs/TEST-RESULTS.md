@@ -391,3 +391,14 @@ Powtórzenie po resecie: ten sam panel 2318 i 2279 kPa (pierwszy strzał w sesji
 ## W5–W6: ciężkie na lekkich, panel w częściach, Chrome (port 5199), 2026-12-22
 - Ściana 2,25 t na 4 / 9 cegłach (skrypt, bez grafiki): zasypia po 0,52 s (przed W5 nigdy), cegły bez ruchu (przed: 0,5–0,8 m/s).
 - PG-7 w domek (to samo ujęcie co w W4): krater 3478 komórek; panele: cegła 20 cm w 1,5 m (1260 kPa średnio z lica, wcześniej 2318 kPa z jednego promienia) w 4 częściach (11 600 / 10 368 / 25 288 / 31 264 węzłów), dwa panele drewniane po 4 części. Zrzut: dach i pozostałe ściany stoją, części ściany leżą obok. Wygląd do oceny przez użytkownika.
+
+## Część B (D8): opóźnienie detonacja → ciało, Chrome (port 5199), 2026-12-22
+PG-7 w domek (ujęcie z W4), `__game.spawnDelays` (s, wszystkie ciała z jednego strzału):
+| Wariant | Opóźnienia |
+|---|---|
+| przed (siatka na wątku głównym) | 5 ciał, mediana 2,63, maks. 2,81 |
+| siatki ciał w workerach | 1,14–1,20 |
+| + panele odrywane od razu po zgłoszeniu | 0,43–1,20 |
+| + analiza paneli od detonacji, równolegle z szybami | 0,63–0,79 (mur) |
+| + ocena od najbliższego, dwa przebiegi | 0,44–0,93 |
+Cel 0,3 s nieosiągnięty. Analiza paneli: 410 ms obliczeń (ocena 77 ms, reszta to zbieranie przebiegów) w ok. 70 klatkach po 4 ms.

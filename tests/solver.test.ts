@@ -117,3 +117,27 @@ describe("ciężkie ciało na lekkich (W5: sprzężenie jednostronne)", () => {
     for (let i = 0; i < 4; i++) expect(all[i]!.pos.distanceTo(p0[i]!)).toBeLessThan(0.005);
   });
 });
+
+describe("siatka ciała w workerach (B7/B8)", () => {
+  it("ciało rusza od razu (pęd przy dodaniu), a `whenMeshed` czeka na siatkę z workera", async () => {
+    const s = world(false);
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((r) => { release = r; });
+    let calls = 0;
+    s.meshRemote = async (f, cx, cy, cz) => { calls++; await gate; const { meshChunk } = await import("../src/world/surfaceNets"); return meshChunk(f, cx, cy, cz); };
+    s.add(block(0.25, 0.075, 0.125, "brick", 2, GROUND + 1, 2), new THREE.Vector3(3, 0, 0));
+    const b = bodies(s)[0]! as BV & { group: THREE.Group };
+    let meshed = false;
+    s.whenMeshed(b.id, () => { meshed = true; });
+    const x0 = b.pos.x;
+    run(s, 0.1);
+    expect(calls).toBeGreaterThan(0);
+    expect(b.pos.x - x0).toBeGreaterThan(0.25); // 3 m/s przez 0,1 s, bez czekania na siatkę
+    expect(meshed).toBe(false);
+    expect(b.group.children.length).toBe(0);
+    release!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(meshed).toBe(true);
+    expect(b.group.children.length).toBeGreaterThan(0);
+  });
+});

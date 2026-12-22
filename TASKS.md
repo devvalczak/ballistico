@@ -171,10 +171,12 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 - [x] W6. **Panel wylatuje w częściach, ciśnienie średnie z lica (otwarte W4, 2026-12-22).** Linie załomów Johansena (`yieldLinePieces`, 4 części), ciśnienie średnie z 5 punktów lica zamiast jednego promienia (196 kPa / 2,3 MPa → 1,26 MPa). Chrome: PG-7 w domek, dach i ściany stoją, ściana 20 cm w 1,5 m wylatuje w 4 częściach. Nacisk z góry w kryterium przewrócenia świadomie pominięty (dach domku ok. 5% ciężaru ściany).
 
 **Optymalizacja (później, na polecenie użytkownika)**
-- [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
-  - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;
-  - odrywanie przed kruszeniem resztek;
-  - analiza przeciążeń okna wybuchu bez `OVERLOAD_DELAY_MS`.
+- [~] D8. Skrócenie opóźnienia pędu od wybuchu (część B planu, 2026-12-22). Zrobione:
+  - siatka ciała w workerach chunków (`FragmentSystem.meshRemote`, `ChunkManager.meshRemote`, klucze ujemne): ciało jest symulowane od razu (pęd przy dodaniu), siatka dochodzi w 1–3 klatki, blokada chunku trzyma materiał w starym miejscu do jej przyjścia (`whenMeshed` czeka na `meshArriving`); `remesh` też w workerach (stara siatka do podmiany);
+  - analiza paneli startuje w chwili detonacji, równolegle z szybami (otwory podawane przez `setOpenings` przed przebiegiem pomieszczeń);
+  - panele zgłaszane przez analizę idą od razu, nie po jej końcu; ocena od najbliższego ładunku; dwa przebiegi (bliski zasięg: > 20 kPa + 2 m, potem pełny bez paneli już ocenionych).
+  - Pomiar w grze (PG-7 w domek, `__game.spawnDelays`): przed 2,6 s (mediana, ciała z paneli), siatki w workerach 1,1–1,2 s, panele od razu 0,43–1,2 s, po dwóch przebiegach 0,44–0,93 s. **Cel 0,3 s nieosiągnięty.** Reszta czasu: bliski przebieg analizy paneli dostaje 4 ms na klatkę przy klatkach 18–25 ms w trakcie wybuchu (ok. 0,4 s), plus wycięcie w plastrach. Dalej: analiza paneli i wycięcie w workerze (B2) albo większy budżet „chwili wybuchu” (D9, decyzja).
+  Otwarte jak wcześniej: odrywanie przed kruszeniem resztek; analiza przeciążeń okna wybuchu bez `OVERLOAD_DELAY_MS`.
 - [ ] D9. **Decyzja użytkownika:** budżet „chwili wybuchu” (ok. 0,3 s po detonacji, następstwa 20–25 ms na klatkę zamiast ok. 12 ms) kontra cel 8,3 ms. Docelowo `detachFloating`, `hangingComponents` i `scanSections` w workerze (patrz B2 w „Wydajność i pamięć”).
 
 ### Nośność, udar, ciała (sprzed audytu)

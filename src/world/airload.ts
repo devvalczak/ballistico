@@ -111,6 +111,14 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
   return parts.filter((p) => p.length > 0);
 }
 
+export interface AirPanelOpts {
+  minPa?: number;
+  maxRangeM?: number;
+  maxHeightM?: number;
+  /** Dodatkowe otwory (zbite szyby): środek, powierzchnia, ciśnienie na otworze, odległość od ładunku. */
+  openings?: Array<{ center: { x: number; y: number; z: number }; areaM2: number; pressurePa: number; distance: number }>;
+}
+
 export class AirPanelJob {
   done = false;
   hits: PanelHit[] = [];
@@ -122,6 +130,12 @@ export class AirPanelJob {
   private cands: Cand[] = [];
   /** Diagnostyka pomieszczeń: kubatura, liczba otworów, szczytowe nadciśnienie wewnątrz (Pa). */
   rooms: Array<{ volumeM3: number; openings: number; peakPa: number }> = [];
+  /** Otwory (zbite szyby) znane: domyślnie od razu z `opts.openings`; `awaitOpenings()` wstrzymuje przebieg pomieszczeń do `setOpenings`. */
+  private openingsReady = true;
+  /** Czas oceny paneli (ms, bez zbierania przebiegów): diagnostyka B9. */
+  evalMs = 0;
+  awaitOpenings(): this { this.openingsReady = false; return this; }
+  setOpenings(list: NonNullable<AirPanelOpts["openings"]>): void { this.opts.openings = list; this.openingsReady = true; }
   private gen: Generator<void, void, void>;
   constructor(
     private f: DensityField,
@@ -129,7 +143,7 @@ export class AirPanelJob {
     private center: { x: number; y: number; z: number },
     private energyJ: number,
     private route: Route,
-    private opts: { minPa?: number; maxRangeM?: number; maxHeightM?: number; /** Dodatkowe otwory (zbite szyby): środek, powierzchnia, ciśnienie na otworze, odległość od ładunku. */ openings?: Array<{ center: { x: number; y: number; z: number }; areaM2: number; pressurePa: number; distance: number }> } = {},
+    private opts: AirPanelOpts = {},
   ) {
     this.gen = this.run();
   }
@@ -154,9 +168,19 @@ export class AirPanelJob {
     const dims = [f.nx, f.ny, f.nz];
     const cen = [center.x, center.y, center.z];
     const maxH = this.opts.maxHeightM ?? 9;
+    // Dwa przebiegi (B9): najpierw bliski zasięg (nadciśnienie > 20 kPa i 2 m zapasu na rozpiętość panelu), potem pełny bez paneli już ocenionych.
+    // Zbieranie przebiegów materiału w pełnym zasięgu to ok. 2/3 czasu analizy; panele, które pękają, leżą blisko i są gotowe po ułamku tego czasu.
+    let Rn = 1;
+    while (Rn < R && airOverpressurePa(energyJ, Rn) > 20e3) Rn += 0.5;
+    Rn = Math.min(R, Rn + 2);
+    const passes = Rn < R ? [Rn, R] : [R];
+    const seen = new Set<string>();
+    for (const Rp of passes) {
     // Zakres (w komórkach próbkowania) wzdłuż każdej osi świata; wysokość od gruntu do `maxH`.
-    const rangeLo = (p: number, st: number): number => (p === 1 ? 0 : Math.max(0, Math.floor((cen[p]! - R) / (st * c))));
-    const rangeHi = (p: number, st: number): number => (p === 1 ? Math.min(Math.ceil(dims[1]! / st) - 1, Math.ceil(maxH / (st * c))) : Math.min(Math.ceil(dims[p]! / st) - 1, Math.ceil((cen[p]! + R) / (st * c))));
+    const rangeLo = (p: number, st: number): number => (p === 1 ? 0 : Math.max(0, Math.floor((cen[p]! - Rp) / (st * c))));
+    const rangeHi = (p: number, st: number): number => (p === 1 ? Math.min(Math.ceil(dims[1]! / st) - 1, Math.ceil(maxH / (st * c))) : Math.min(Math.ceil(dims[p]! / st) - 1, Math.ceil((cen[p]! + Rp) / (st * c))));
+    // Panele ze wszystkich osi oceniamy razem, od najbliższego ładunku: bliskie panele są gotowe najwcześniej, a gra odrywa je od razu.
+    const pending: Array<{ d2: number; key: string; run: () => void }> = [];
     for (const axis of [0, 2, 1] as const) {
       const { uAxis, vAxis } = AXES[axis];
       const a0 = rangeLo(axis, SA), a1 = rangeHi(axis, SA), u0 = rangeLo(uAxis, s), u1 = rangeHi(uAxis, s), v0 = rangeLo(vAxis, s), v1 = rangeHi(vAxis, s);
@@ -208,15 +232,30 @@ export class AirPanelJob {
       const groups = new Map<number, number[]>();
       for (let r = 0; r < nr; r++) { const g = find(r); const l = groups.get(g); if (l) l.push(r); else groups.set(g, [r]); }
       yield;
-      // 3) Ocena każdego panelu.
-      let evalN = 0;
+      // 3) Panele do oceny (kolejność wg odległości środka grupy od ładunku, po zebraniu wszystkich osi).
       for (const members of groups.values()) {
-        this.evalPanel(axis, members, rStart, rLen, rU, rV, u0, u1, v0, v1);
-        this.panels++;
-        if (++evalN % 1 === 0) yield; // ocena jednego panelu to kilka ms (grubość, materiały, połączenia)
+        let sa = 0, su = 0, sv = 0;
+        for (const r of members) { sa += rStart[r]! + rLen[r]! / 2; su += rU[r]!; sv += rV[r]!; }
+        const m = members.length, pos = [0, 0, 0];
+        pos[axis] = ((sa / m) * SA + (SA >> 1)) * c; pos[uAxis] = ((su / m) * s + half) * c; pos[vAxis] = ((sv / m) * s + half) * c;
+        const d2 = (pos[0]! - cen[0]!) ** 2 + (pos[1]! - cen[1]!) ** 2 + (pos[2]! - cen[2]!) ** 2;
+        const key = `${axis}:${Math.round(pos[0]! * 10)}:${Math.round(pos[1]! * 10)}:${Math.round(pos[2]! * 10)}`;
+        pending.push({ d2, key, run: () => this.evalPanel(axis, members, rStart, rLen, rU, rV, u0, u1, v0, v1) });
       }
       yield;
     }
+    pending.sort((a, b) => a.d2 - b.d2);
+    for (const pnl of pending) {
+      if (seen.has(pnl.key)) continue;
+      const te = performance.now(), n0 = this.cands.length;
+      pnl.run();
+      this.evalMs += performance.now() - te;
+      if (this.cands.length > n0) { seen.add(pnl.key); this.panels++; } // panel przycięty bliskim zasięgiem czeka na pełny przebieg
+      yield; // ocena jednego panelu to kilka ms (grubość, materiały, połączenia)
+    }
+    }
+    // Otwory ze zbitych szyb przychodzą z osobnej analizy (gra: start analizy paneli w chwili detonacji, szyby równolegle, B9).
+    while (!this.openingsReady) yield;
     yield* this.interiorPass();
   }
 

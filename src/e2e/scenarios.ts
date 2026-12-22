@@ -358,14 +358,14 @@ export const SCENARIOS: E2EScenario[] = [
     },
   },
   {
-    id: "L12 fala na panel: beton 10 cm, 1 kg TNT z 8 m (pęka) i z 18 m (stoi): ciało panelu wylatuje tylko w pierwszym",
-    source: "AirPanelJob (docs/LEVELS.md L12)",
-    expected: "z 8 m dziennik gry zgłasza pęknięcie panelu (pęka 1), z 18 m: pęka 0",
+    id: "L12 fala na panel: beton 10 cm, 1 kg TNT z 2 m (przewraca się) i z 18 m (stoi): ciało panelu wylatuje tylko w pierwszym",
+    source: "AirPanelJob, płyta + impuls przewrócenia m·√(g·t) (docs/LEVELS.md L12, docs/BALLISTICS.md W4)",
+    expected: "z 2 m dziennik gry zgłasza zerwanie panelu (pęka 1), z 18 m: pęka 0 (z 8 m panel pęka od zginania, ale za mały impuls, by się przewrócił)",
     async run(api) {
       const cracks = (r: { notes: string[] }): number => { const m = r.notes.filter((x) => x.includes("paneli ściennych")).pop()?.match(/pęka (\d+)/); return m ? +m[1]! : -1; };
-      const near = await api.level("l12", "concrete", { ...LEVEL_DEFAULTS.l12!, distance: 8 });
+      const near = await api.level("l12", "concrete", { ...LEVEL_DEFAULTS.l12!, distance: 2 });
       const far = await api.level("l12", "far", { ...LEVEL_DEFAULTS.l12!, distance: 18 });
-      return { measured: `z 8 m pęka ${cracks(near)} paneli (ubytek ${near.lostCm3.toFixed(0)} cm³), z 18 m pęka ${cracks(far)}`, pass: cracks(near) === 1 && cracks(far) === 0 };
+      return { measured: `z 2 m pęka ${cracks(near)} paneli (ubytek ${near.lostCm3.toFixed(0)} cm³), z 18 m pęka ${cracks(far)}`, pass: cracks(near) === 1 && cracks(far) === 0 };
     },
   },
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [

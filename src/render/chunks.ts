@@ -254,6 +254,13 @@ export class ChunkManager {
       w.onmessage = (e: MessageEvent<{ key: number; data: MeshData | null; ms: number }>) => {
         this.workerMs += e.data.ms;
         this.workerJobs++;
+        if (e.data.key < 0) {
+          // Siatka ciała (`meshRemote`): odpowiedź do obietnicy, poza kolejką chunków świata.
+          const res = this.remote.get(e.data.key);
+          this.remote.delete(e.data.key);
+          res?.(e.data.data);
+          return;
+        }
         this.ready.push({ key: e.data.key, data: e.data.data });
       };
       this.workers.push(w);
@@ -261,8 +268,28 @@ export class ChunkManager {
     return true;
   }
 
+  private remote = new Map<number, (d: MeshData | null) => void>();
+  private remoteSeq = 0;
+  /**
+   * Siatka chunku dowolnego pola (ciała: B7) w workerach chunków świata; null, gdy workerów nie ma (wtedy siatkowanie synchroniczne).
+   * Klucze ujemne odróżniają te zadania od chunków świata.
+   */
+  meshRemote(f: DensityField, cx: number, cy: number, cz: number): Promise<MeshData | null> | null {
+    if (this.workers.length === 0) return null;
+    const key = -(++this.remoteSeq);
+    const snap = snapshotChunk(f, key, cx, cy, cz);
+    const transfer: ArrayBuffer[] = [snap.density.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
+    if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
+    return new Promise((resolve) => {
+      this.remote.set(key, resolve);
+      this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
+    });
+  }
+
   /** Kończy workery i zwalnia geometrie chunków (zmiana sceny: nowy `ChunkManager`). Wyniki w drodze są odrzucane. */
   dispose(): void {
+    for (const res of this.remote.values()) res(null);
+    this.remote.clear();
     for (const w of this.workers) w.terminate();
     this.workers = [];
     this.inFlight.clear();

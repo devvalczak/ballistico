@@ -57,6 +57,7 @@
 | Ciężkie ciało na lekkich: sprzężenie jednostronne z podpartym ciałem, kontakty wyprzedzające, przenoszenie nacisku do belek (W5) | `render/fragments.ts` (`fixA`/`fixB`, `carryLoads`, `SPECULATIVE_D`), `world/detach.ts` (próbki na powierzchni) | `solver` (W5), `beams` | gruz, STOS, belki | ✅ |
 | Przewrócenie zarysowanej ściany kruchej falą: impuls m·√(g·t) (W4) | `core/blast.ts` (`rockingCollapseImpulse`, `friedlanderImpulse`), `world/airload.ts`, poziom L12 | `airload`, `connection`, `levels-l11-l12` | domek (PG-7), L12 | ✅ |
 | Zerwany panel w 4 częściach wzdłuż linii załomów; ciśnienie na panel średnie z 5 punktów lica (W6) | `world/airload.ts` (`yieldLinePieces`, `pressureAt`), `main.ts` (`processAirPanels`) | `airload` (Johansen) | domek (PG-7) | ✅ |
+| Siatki ciał w workerach (ciało symulowane od razu), panele od chwili detonacji, ocena od najbliższego, dwa przebiegi (B7–B9, D8 częściowo) | `render/fragments.ts` (`meshRemote`, `startRemoteMesh`), `render/chunks.ts` (`meshRemote`), `world/airload.ts` (`awaitOpenings`/`setOpenings`, przebiegi), `main.ts` (`processAirPanels`, `__game.spawnDelays`, `meshWorkers`) | `solver` (B7) | każdy wybuch | ⚠️ opóźnienie 0,44–0,93 s, cel 0,3 s |
 | Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |

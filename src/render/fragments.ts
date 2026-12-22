@@ -12,7 +12,7 @@ import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { BlastJob } from "../world/blast";
 import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass, maxSoilContactForce, soilBearingCapacityPa } from "../core/collision";
-import { CHUNK, meshChunk } from "../world/surfaceNets";
+import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
 import { addChunkMeshes } from "./chunks";
 
 const STEP = 1 / 240;
@@ -330,6 +330,12 @@ interface Body {
    * widać w siatce świata (blokada chunków, D5). Pęd nadany w tym czasie (fala) działa od chwili odbioru siatki.
    */
   meshPending: boolean;
+  /**
+   * Siatka liczy się w workerach (`meshRemote`), a ciało już jest symulowane (B7/B8: pęd od razu, bez czekania w kolejce). Do jej przyjścia blokada
+   * chunków świata pokazuje materiał w starym miejscu (`whenMeshed` czeka też na to). `meshGen` odrzuca spóźnione siatki po `remesh`.
+   */
+  meshArriving?: boolean;
+  meshGen?: number;
   /** Wołane raz, gdy ciało ma siatkę albo znika (zdjęcie blokady chunków świata). */
   onMeshed: Array<() => void>;
   /** Ciało trwałe (np. kostka na belce): nie zasypia i nigdy nie znika przy limicie ciał. */
@@ -605,8 +611,10 @@ export class FragmentSystem {
 
   private addBody(frag: Fragment, v0: THREE.Vector3): Body | null {
     let group: THREE.Group | null;
-    const deferred = frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
-    if (deferred) {
+    const remote = this.meshRemote !== null;
+    const deferred = !remote && frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
+    if (remote) group = new THREE.Group();
+    else if (deferred) {
       group = new THREE.Group();
       this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group), t: performance.now() });
     } else group = this.buildMesh(frag);
@@ -658,8 +666,34 @@ export class FragmentSystem {
     };
     this.bodies.push(body);
     this.lastAddedId = body.id;
+    if (remote) this.startRemoteMesh(body);
     this.enforceTotalLimit();
     return body;
+  }
+
+  /**
+   * Siatkowanie w workerach (gra: te same workery co chunki świata, `ChunkManager.meshRemote`); null = synchronicznie (testy, brak workerów).
+   * Dodanie dużego kawałka kosztowało na wątku głównym 8–65 ms za ciało, a ciała czekały w kolejce do 5 s (odrzut po wybuchu z opóźnieniem).
+   */
+  meshRemote: ((f: DensityField, cx: number, cy: number, cz: number) => Promise<MeshData | null>) | null = null;
+
+  /** Wysyła wszystkie chunki pola ciała do workerów; siatka trafia do grupy ciała, gdy przyjdą wszystkie (bez migotania częściowej bryły). */
+  private startRemoteMesh(b: Body): void {
+    const f = b.frag.field, frag = b.frag, gen = (b.meshGen = (b.meshGen ?? 0) + 1), group = b.group;
+    b.meshArriving = true;
+    const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
+    const jobs: Array<Promise<MeshData | null>> = [];
+    for (let cz = 0; cz < ncz; cz++) for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) jobs.push(this.meshRemote!(f, cx, cy, cz).catch(() => meshChunk(f, cx, cy, cz)));
+    void Promise.all(jobs).then((datas) => {
+      if (b.meshGen !== gen || !this.bodies.includes(b)) return; // ciało zniknęło albo ma już nowszą siatkę
+      for (const data of datas) {
+        if (!data) continue;
+        const meshes = addChunkMeshes(group, data, this.material, this.glassMaterial, (g) => g.translate(-frag.comLocal.x, -frag.comLocal.y, -frag.comLocal.z));
+        for (const m of meshes) m.castShadow = false;
+      }
+      b.meshArriving = false;
+      this.meshed(b);
+    });
   }
 
   /** Id ostatnio dodanego ciała (po `add`, `addFromBlast`, `addHinged`, ...). */
@@ -668,12 +702,13 @@ export class FragmentSystem {
   /** Woła `cb`, gdy ciało `id` ma siatkę (od razu, jeśli już ma albo nie istnieje). */
   whenMeshed(id: number, cb: () => void): void {
     const b = this.bodies.find((x) => x.id === id);
-    if (!b || !b.meshPending) cb();
+    if (!b || (!b.meshPending && !b.meshArriving)) cb();
     else b.onMeshed.push(cb);
   }
 
   private meshed(b: Body): void {
     b.meshPending = false;
+    b.meshArriving = false;
     const cbs = b.onMeshed;
     b.onMeshed = [];
     for (const cb of cbs) cb();
@@ -1050,6 +1085,7 @@ export class FragmentSystem {
     if (!b) return;
     b.areas = null; // pole się zmieniło: rzuty do ponownego policzenia
     this.meshJobs = this.meshJobs.filter((j) => j.group !== b.group); // niedokończona siatka jest nieaktualna
+    b.meshGen = (b.meshGen ?? 0) + 1; // siatka z workera w drodze jest nieaktualna
     const dropOld = (): void => {
       for (const child of [...b.group.children]) {
         if (child.userData.embedded) continue; // wbity pocisk zostaje na ciele
@@ -1057,7 +1093,23 @@ export class FragmentSystem {
         if (child instanceof THREE.Mesh) child.geometry.dispose();
       }
     };
-    if (b.frag.field.nx * b.frag.field.ny * b.frag.field.nz > DEFER_MESH_CELLS) {
+    if (this.meshRemote) {
+      // Workery: stara siatka zostaje do przyjścia nowej (podmiana naraz, bez migotania).
+      const gen = b.meshGen, frag = b.frag, f = frag.field;
+      const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
+      const jobs: Array<Promise<MeshData | null>> = [];
+      for (let cz = 0; cz < ncz; cz++) for (let cy = 0; cy < ncy; cy++) for (let cx = 0; cx < ncx; cx++) jobs.push(this.meshRemote(f, cx, cy, cz).catch(() => meshChunk(f, cx, cy, cz)));
+      void Promise.all(jobs).then((datas) => {
+        if (b.meshGen !== gen || !this.bodies.includes(b)) return;
+        dropOld();
+        for (const data of datas) {
+          if (!data) continue;
+          const meshes = addChunkMeshes(b.group, data, this.material, this.glassMaterial, (g) => g.translate(-frag.comLocal.x, -frag.comLocal.y, -frag.comLocal.z));
+          for (const m of meshes) m.castShadow = false;
+        }
+        if (b.meshPending || b.meshArriving) this.meshed(b);
+      });
+    } else if (b.frag.field.nx * b.frag.field.ny * b.frag.field.nz > DEFER_MESH_CELLS) {
       // Duży kawałek: nowa siatka powstaje obok starej w plastrach, a podmiana następuje dopiero po jej zbudowaniu (bez migotania ciała).
       const fresh = new THREE.Group();
       this.meshJobs.push({
@@ -1074,7 +1126,7 @@ export class FragmentSystem {
       const fresh = this.buildMesh(b.frag);
       if (!fresh) return this.remove(b); // kawałek został całkiem zniszczony
       for (const child of [...fresh.children]) b.group.add(child);
-      if (b.meshPending) this.meshed(b);
+      if (b.meshPending || b.meshArriving) this.meshed(b);
     }
     b.frag.samples = surfaceSamples(b.frag.field, b.frag.comLocal);
     b.samples = [];
