@@ -15,11 +15,11 @@ import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/
 import { applyImpact } from "./world/damage";
 import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./world/blast";
 import { airBlastPlates } from "./world/airblast";
-import { AirPanelJob } from "./world/airload";
+import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
 import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, warmDetach } from "./world/detach";
-import { ISO, materialIdFromIndex, materialIndex } from "./world/field";
+import { ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
 import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
 import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
@@ -482,17 +482,35 @@ function processAirPanels(): void {
           if (!all) return;
           const alive = all.filter((q) => field.density[q]! >= ISO);
           if (alive.length < 0.4 * all.length) return;
-          // Wycięcie panelu (kilkadziesiąt tysięcy punktów, ok. 40–100 ms naraz) idzie w plastrach w budżecie klatki.
-          const pre = nodeBounds(alive);
-          holdCut(pre); // wycięcie w plastrach: blokada przed pierwszym plastrem
-          stepGen(detachPointsGen(field, alive, materials), (res) => {
-            moveCutHold(pre, res.bounds);
-            const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
-            spawnDetached([res], ev, true);
-            work.push(() => releaseFloating(res.bounds, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
-            // Okładziny (tynk, cienka warstwa na murze) przylegające do wyciętego panelu zostają same: zwykły audyt spójności je zbiera od razu.
-            work.push(() => auditRegion(res.bounds, ev.blast));
-          });
+          // Płyta zniszczona zginaniem rozpada się wzdłuż linii załomów (dwa trapezy i dwa trójkąty, `yieldLinePieces`); panel zerwany na połączeniu
+          // odchodzi w całości. Części wycinamy po kolei, a odrywanie pozostałości i audyt spójności dopiero po ostatniej.
+          const pieces: Int32Array[] = h.mode === "plyta" ? yieldLinePieces(field, alive, h.axis).map((p) => Int32Array.from(p)) : [alive];
+          note(`fala w powietrzu: panel ${h.materialId} wylatuje w ${pieces.length} częściach (${pieces.map((p) => p.length).join(", ")} węzłów)`);
+          const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
+          let union: Bounds | null = null;
+          const next = (n: number): void => {
+            if (n >= pieces.length) {
+              const ub = union;
+              if (!ub) return;
+              work.push(() => releaseFloating(ub, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
+              // Okładziny (tynk, cienka warstwa na murze) przylegające do wyciętego panelu zostają same: zwykły audyt spójności je zbiera od razu.
+              work.push(() => auditRegion(ub, ev.blast));
+              return;
+            }
+            const part = pieces[n]!.filter((q) => field.density[q]! >= ISO);
+            if (part.length === 0) { next(n + 1); return; }
+            // Wycięcie części (do kilkudziesięciu tysięcy punktów) idzie w plastrach w budżecie klatki.
+            const pre = nodeBounds(part);
+            holdCut(pre); // wycięcie w plastrach: blokada przed pierwszym plastrem
+            stepGen(detachPointsGen(field, part, materials), (res) => {
+              moveCutHold(pre, res.bounds);
+              spawnDetached([res], ev, true);
+              const b = res.bounds;
+              union = union ? { i0: Math.min(union.i0, b.i0), j0: Math.min(union.j0, b.j0), k0: Math.min(union.k0, b.k0), i1: Math.max(union.i1, b.i1), j1: Math.max(union.j1, b.j1), k1: Math.max(union.k1, b.k1) } : { ...b };
+              work.push(() => next(n + 1));
+            });
+          };
+          next(0);
         });
       },
     });

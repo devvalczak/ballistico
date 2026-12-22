@@ -56,6 +56,7 @@
 | Udar ciężkiego ciała na podparte lekkie: masa podłoża, kruszenie słabszej strony, limit siły `bodyContactCap` (W3) | `render/fragments.ts` (`resolveImpact`, `impactBody`) | `solver` (udar) | gruz, STOS | ✅ |
 | Ciężkie ciało na lekkich: sprzężenie jednostronne z podpartym ciałem, kontakty wyprzedzające, przenoszenie nacisku do belek (W5) | `render/fragments.ts` (`fixA`/`fixB`, `carryLoads`, `SPECULATIVE_D`), `world/detach.ts` (próbki na powierzchni) | `solver` (W5), `beams` | gruz, STOS, belki | ✅ |
 | Przewrócenie zarysowanej ściany kruchej falą: impuls m·√(g·t) (W4) | `core/blast.ts` (`rockingCollapseImpulse`, `friedlanderImpulse`), `world/airload.ts`, poziom L12 | `airload`, `connection`, `levels-l11-l12` | domek (PG-7), L12 | ✅ |
+| Zerwany panel w 4 częściach wzdłuż linii załomów; ciśnienie na panel średnie z 5 punktów lica (W6) | `world/airload.ts` (`yieldLinePieces`, `pressureAt`), `main.ts` (`processAirPanels`) | `airload` (Johansen) | domek (PG-7) | ✅ |
 | Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |

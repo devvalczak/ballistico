@@ -387,3 +387,7 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Ubytek komórek w polu łącznie | 191 496 | 98 756 |
 | Ciała po strzale | 58 | 25 |
 Powtórzenie po resecie: ten sam panel 2318 i 2279 kPa (pierwszy strzał w sesji przed zmianą: 196 kPa, różna droga fali, niewyjaśnione). Wyglądu nie oceniano (bez zrzutów); stosu i gruzu w tej sesji nie sprawdzano w Chrome (pokryte testami `solver`).
+
+## W5–W6: ciężkie na lekkich, panel w częściach, Chrome (port 5199), 2026-12-22
+- Ściana 2,25 t na 4 / 9 cegłach (skrypt, bez grafiki): zasypia po 0,52 s (przed W5 nigdy), cegły bez ruchu (przed: 0,5–0,8 m/s).
+- PG-7 w domek (to samo ujęcie co w W4): krater 3478 komórek; panele: cegła 20 cm w 1,5 m (1260 kPa średnio z lica, wcześniej 2318 kPa z jednego promienia) w 4 częściach (11 600 / 10 368 / 25 288 / 31 264 węzłów), dwa panele drewniane po 4 części. Zrzut: dach i pozostałe ściany stoją, części ściany leżą obok. Wygląd do oceny przez użytkownika.

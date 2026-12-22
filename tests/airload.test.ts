@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
-import { AirPanelJob } from "../src/world/airload";
+import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN } from "../src/world/field";
 import { buildBrickWall } from "../src/world/builders";
@@ -245,5 +245,21 @@ describe("przewrócenie zarysowanej ściany (rocking, Doherty i in. 2002)", () =
     expect(rockingCollapseImpulse(360, 0.2)).toBeCloseTo(504, -1);
     expect(rockingCollapseImpulse(1800 * 0.4, 0.4)).toBeGreaterThan(2.5 * rockingCollapseImpulse(360, 0.2));
     expect(friedlanderImpulse(100e3, 0.002)).toBeCloseTo(73.6, 0);
+  });
+});
+
+describe("zerwany panel rozpada się wzdłuż linii załomów (Johansen)", () => {
+  it("płyta 3 × 2,5 m podparta na obwodzie: dwa trójkąty przy krótszych bokach (b²/4 = 1,56 m² każdy) i dwa trapezy (a·b/2 − b²/4 = 2,19 m²)", () => {
+    const f = solid((g) => g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
+    const h = hitsAt(f, E3, 1).hits[0]!;
+    expect(h.mode).toBe("plyta");
+    const nodes = h.nodes()!;
+    const parts = yieldLinePieces(f, nodes, h.axis).map((p) => p.length / nodes.length).sort((a, b) => a - b);
+    expect(parts).toHaveLength(4);
+    const tri = 2.5 ** 2 / 4 / 7.5, trap = (7.5 / 2 - 2.5 ** 2 / 4) / 7.5;
+    expect(parts[0]!).toBeCloseTo(tri, 1);
+    expect(parts[1]!).toBeCloseTo(tri, 1);
+    expect(parts[2]!).toBeCloseTo(trap, 1);
+    expect(parts[3]!).toBeCloseTo(trap, 1);
   });
 });

@@ -82,6 +82,35 @@ interface Contact {
 
 type Route = (to: { x: number; y: number; z: number }) => number | { t: number; length: number };
 
+/**
+ * Podział zerwanego panelu na części wzdłuż linii załomów (teoria linii załomów Johansena, płyta prostokątna podparta na obwodzie pod obciążeniem
+ * równomiernym): linie pod 45° od narożników i grzbiet wzdłuż dłuższego boku dzielą płytę na dwa trapezy i dwa trójkąty. Każdy węzeł trafia do części
+ * przy najbliższej krawędzi panelu (szkielet prostokąta). Panel z dziurami (okno) może dać części niespójne; resztę rozbija udar przy upadku.
+ * `axis` – normalna panelu (0 = x, 1 = y, 2 = z). Zwraca niepuste listy węzłów.
+ */
+export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis: number): number[][] {
+  const nx = f.nx, nxy = f.nx * f.ny;
+  const uv = (q: number): [number, number] => {
+    const k = Math.floor(q / nxy), j = Math.floor((q - k * nxy) / nx), i = q - k * nxy - j * nx;
+    return axis === 0 ? [k, j] : axis === 1 ? [i, k] : [i, j];
+  };
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let n = 0; n < nodes.length; n++) {
+    const [u, v] = uv(nodes[n]!);
+    if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+  }
+  const parts: number[][] = [[], [], [], []];
+  for (let n = 0; n < nodes.length; n++) {
+    const q = nodes[n]!;
+    const [u, v] = uv(q);
+    const d = [u - u0, u1 - u, v - v0, v1 - v];
+    let best = 0;
+    for (let e = 1; e < 4; e++) if (d[e]! < d[best]!) best = e;
+    parts[best]!.push(q);
+  }
+  return parts.filter((p) => p.length > 0);
+}
+
 export class AirPanelJob {
   done = false;
   hits: PanelHit[] = [];
@@ -309,11 +338,31 @@ export class AirPanelJob {
     face[faceKey] = ctr[faceKey] - faceSign * (thick / 2 + 1.5 * c);
     const to = { x: face.x - center.x, y: face.y - center.y, z: face.z - center.z };
     const dist = Math.hypot(to.x, to.y, to.z);
-    const rt = this.route(face);
-    const t = typeof rt === "number" ? rt : rt.t;
-    const len = typeof rt === "number" ? dist : rt.length;
-    const cosInc = Math.abs((axis === 0 ? to.x : axis === 1 ? to.y : to.z) / Math.max(dist, 1e-6));
-    const p = t <= 0.02 ? 0 : reflectedPressurePa(airOverpressurePa(energyJ, len) * t, cosInc);
+    // Ciśnienie w punkcie lica: droga fali (osłonięcie, objazd) i kąt padania.
+    const pressureAt = (fp: { x: number; y: number; z: number }): { p: number; len: number } => {
+      const tv = { x: fp.x - center.x, y: fp.y - center.y, z: fp.z - center.z };
+      const dd = Math.hypot(tv.x, tv.y, tv.z);
+      const rt = this.route(fp);
+      const tt = typeof rt === "number" ? rt : rt.t;
+      const ll = typeof rt === "number" ? dd : rt.length;
+      const ci = Math.abs((axis === 0 ? tv.x : axis === 1 ? tv.y : tv.z) / Math.max(dd, 1e-6));
+      return { p: tt <= 0.02 ? 0 : reflectedPressurePa(airOverpressurePa(energyJ, ll) * tt, ci), len: ll };
+    };
+    let { p, len } = pressureAt(face);
+    // Panel obciążony istotnie: ciśnienie średnie z lica (środek i cztery punkty w ćwiartkach), nie z jednego promienia do środka. Jeden promień
+    // dawał wynik zależny od tego, czy prosta do środka lica mija narożnik o kilka cm: ten sam panel w domku dostawał 196 kPa albo 2,3 MPa.
+    if (p >= 0.1 * failPa) {
+      let ps = p, ls = len;
+      for (const [fu, fv] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]] as const) {
+        const q = { ...face };
+        const uk = uAxis === 0 ? "x" : uAxis === 1 ? "y" : "z", vk = vAxis === 0 ? "x" : vAxis === 1 ? "y" : "z";
+        q[uk] = ((umin + fu * (umax - umin)) * s + half) * c;
+        q[vk] = ((vmin + fv * (vmax - vmin)) * s + half) * c;
+        const r = pressureAt(q);
+        ps += r.p; ls += r.len;
+      }
+      p = ps / 5; len = ls / 5;
+    }
     const rho = rhoSum / total;
     const omega = plateNaturalOmega(eSum / structW, rho, thick, longSide, span);
     const dur = airPositiveDurationS(energyJ, Math.max(len, 0.5));

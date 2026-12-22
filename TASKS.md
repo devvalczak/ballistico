@@ -168,6 +168,8 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 
 - [x] W5. **Ciężkie ciało na lekkich (otwarte W2a, 2026-12-22).** Sprzężenie jednostronne z podpartym ciałem pod spodem, kontakty wyprzedzające, korekta wnikania par w solverze, przenoszenie nacisku do pomiaru belek, próbki wyciętych kawałków na powierzchni (docs/MATERIALS.md „Solver kontaktów”). Ściana 2,25 t na 4 i 9 cegłach: zasypia po 0,52 s (wcześniej nigdy), cegły bez ruchu (wcześniej wyciskane z 0,5–0,8 m/s). Test `tests/solver.test.ts` (W5).
 
+- [x] W6. **Panel wylatuje w częściach, ciśnienie średnie z lica (otwarte W4, 2026-12-22).** Linie załomów Johansena (`yieldLinePieces`, 4 części), ciśnienie średnie z 5 punktów lica zamiast jednego promienia (196 kPa / 2,3 MPa → 1,26 MPa). Chrome: PG-7 w domek, dach i ściany stoją, ściana 20 cm w 1,5 m wylatuje w 4 częściach. Nacisk z góry w kryterium przewrócenia świadomie pominięty (dach domku ok. 5% ciężaru ściany).
+
 **Optymalizacja (później, na polecenie użytkownika)**
 - [ ] D8. Skrócenie opóźnienia pędu od wybuchu (dziś 0,5–3 s od detonacji):
   - siatka ciała w workerach (`meshChunk` jest czysty): `addBody` spada z 10–43 ms do ok. 1 ms;
