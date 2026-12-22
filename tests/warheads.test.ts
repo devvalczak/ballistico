@@ -80,3 +80,14 @@ describe("źródło wybuchu o skończonym promieniu (chmura termobaryczna)", () 
     expect(cloud.damaged + cloud.destroyed).toBeGreaterThan(0.5 * (point.damaged + point.destroyed)); // strefa pęknięć pozostaje szeroka (energia ta sama)
   });
 });
+
+describe("AF16: energia PG-7", () => {
+  it("730 g OKFOL ≈ 4 MJ; fala w powietrzu 0,8 energii (ok. 0,76 kg TNT; strumień i obudowa biorą resztę)", () => {
+    const wh = getWarhead("pg7");
+    expect(wh.blastEnergyJ).toBeGreaterThan(3.5e6);
+    expect(wh.blastEnergyJ).toBeLessThan(5e6);
+    const tnt = (wh.blastEnergyJ * (wh.airBlastFraction ?? 1)) / 4.184e6;
+    expect(tnt).toBeGreaterThan(0.6);
+    expect(tnt).toBeLessThan(1);
+  });
+});

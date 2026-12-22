@@ -1,4 +1,4 @@
-import { AIR_REFLECTION, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../../core";
+import { plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { AirPanelJob } from "../airload";
 import { DensityField } from "../field";
@@ -40,8 +40,8 @@ function theory(p: P12, E: number, d: number) {
   const young = (m.joint?.youngGPa ?? 10) * 1e9, ft = (m.flexMPa ?? m.holdMPa ?? 1) * 1e6;
   const omega = plateNaturalOmega(young, m.densityKgM3, t, B, A);
   const dur = airPositiveDurationS(E, Math.max(d, 0.5));
-  const eq = airOverpressurePa(E, d) * AIR_REFLECTION * dynamicLoadFactor(omega, dur);
-  return { eq, failPa: plateFailurePa(ft, t, A), omega, dur };
+  const eq = reflectedPressurePa(airOverpressurePa(E, d), 1) * dynamicLoadFactor(omega, dur);
+  return { eq, failPa: plateFailurePa(ft, t, Math.min(A, B), plateBeta(A, B)), omega, dur };
 }
 const theoryFar = (p: P12, E: number): number => { let far = 0; for (let d = 1; d <= 80; d += 0.5) if (theory(p, E, d).eq >= theory(p, E, d).failPa) far = d; return far; };
 

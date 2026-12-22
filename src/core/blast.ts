@@ -172,12 +172,37 @@ export function airOverpressurePa(blastEnergyJ: number, r: number): number {
 /** Czas dojścia fali do odległości r (s): prędkość dźwięku (przy słabej fali), bo to wystarcza do kolejności zdarzeń. */
 export const airArrivalS = (r: number): number => r / AIR_SOUND_SPEED;
 
-/** Odbicie fali od sztywnej tafli ustawionej prostopadle do kierunku nadejścia: ok. 2× nadciśnienie przy słabej fali. */
-export const AIR_REFLECTION = 2;
+/**
+ * Współczynnik odbicia normalnego fali od sztywnej przegrody (Rankine–Hugoniot, gaz doskonały γ = 1,4):
+ * P_r/P_s = 2·(7p₀ + 4P_s)/(7p₀ + P_s). Słaba fala ok. 2 (akustycznie), 100 kPa 2,75, granica silnej fali 8 (AF13; wcześniej stała 2).
+ */
+export function reflectionFactor(incidentPa: number): number {
+  const p0 = 101325, ps = Math.max(0, incidentPa);
+  return (2 * (7 * p0 + 4 * ps)) / (7 * p0 + ps);
+}
+
+/**
+ * Ciśnienie na przegrodzie (Pa) przy kącie padania o cosinusie `cosInc` względem normalnej: od padającego (fala ślizgowa, cos = 0) do odbitego
+ * normalnie (cos = 1), liniowo w cos. Przybliżenie: pomija odbicie Macha (kąty 40–55°, gdzie P_r bywa wyższe niż normalne).
+ */
+export function reflectedPressurePa(incidentPa: number, cosInc: number): number {
+  return incidentPa * (1 + (reflectionFactor(incidentPa) - 1) * Math.min(1, Math.max(0, cosInc)));
+}
+
+/** β prostokątnej płyty swobodnie podpartej pod równomiernym ciśnieniem (Roark, tab. 11.4 przypadek 1a, ν = 0,3): σ_max = β·q·b²/t², b = krótszy bok. */
+const ROARK_BETA: ReadonlyArray<readonly [number, number]> = [[1, 0.2874], [1.2, 0.3762], [1.4, 0.453], [1.6, 0.5172], [1.8, 0.5688], [2, 0.6102], [3, 0.7134], [4, 0.741], [5, 0.7476], [1e9, 0.75]];
+export function plateBeta(longSideM: number, shortSideM: number): number {
+  const r = Math.max(1, Math.max(longSideM, shortSideM) / Math.max(1e-6, Math.min(longSideM, shortSideM)));
+  for (let i = 1; i < ROARK_BETA.length; i++) {
+    const [r1, b1] = ROARK_BETA[i]!;
+    if (r <= r1) { const [r0, b0] = ROARK_BETA[i - 1]!; return b0 + ((b1 - b0) * (r - r0)) / (r1 - r0); }
+  }
+  return 0.75;
+}
 
 /**
  * Równomierne ciśnienie (Pa), przy którym prostokątna płyta swobodnie podparta o krótszym boku `span` i grubości `thickness`
- * przekracza wytrzymałość na zginanie: σ = β·q·(b/t)² (Roark, β ≈ 0,5 dla płyty prawie kwadratowej).
+ * przekracza wytrzymałość na zginanie: σ = β·q·(b/t)² (Roark; β z `plateBeta(a, b)`: 0,287 kwadrat … 0,75 pas; AF14, wcześniej stałe 0,5).
  */
 export function plateFailurePa(flexStrengthPa: number, thicknessM: number, spanM: number, beta = 0.5): number {
   return (flexStrengthPa * thicknessM * thicknessM) / (beta * Math.max(spanM, 1e-3) ** 2);

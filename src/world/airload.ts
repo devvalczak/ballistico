@@ -1,4 +1,4 @@
-import { AIR_REFLECTION, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
+import { plateBeta, reflectedPressurePa, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
 import { FIELD_DAMAGE_TENSION_LOSS, compositeTensionPa, sectionStrengthPa } from "../core/section";
 import { connectionSpec, releaseUnderLoad } from "../core/connection";
 import type { Material } from "../core";
@@ -20,6 +20,8 @@ export interface PanelHit {
   failPa: number;
   thicknessM: number;
   spanM: number;
+  /** Dłuższy bok panelu (m): β(a/b) płyty (Roark). */
+  longM: number;
   areaM2: number;
   distance: number;
   /** Oś normalnej panelu: 0 = x, 1 = y (strop, dach, podłoga), 2 = z. */
@@ -51,7 +53,7 @@ const NEIGH: ReadonlyArray<[number, number, number]> = [[1, 0, 0], [-1, 0, 0], [
 const AXES: Record<0 | 1 | 2, { uAxis: 0 | 1 | 2; vAxis: 0 | 1 | 2 }> = { 0: { uAxis: 2, vAxis: 1 }, 1: { uAxis: 0, vAxis: 2 }, 2: { uAxis: 0, vAxis: 1 } };
 
 interface Cand {
-  axis: 0 | 1 | 2; ctr: { x: number; y: number; z: number }; thick: number; span: number; area: number; failPa: number; omega: number;
+  axis: 0 | 1 | 2; ctr: { x: number; y: number; z: number }; thick: number; span: number; longSide: number; area: number; failPa: number; omega: number;
   /** Szczyt obciążenia zewnętrznego (z odbiciem i osłonięciem) i czas trwania fazy dodatniej; dist = odległość od ładunku. */
   pExt: number; dur: number; dist: number; failed: boolean; materialId: string;
   build: (withOverlap?: boolean) => Int32Array | null;
@@ -86,7 +88,7 @@ export class AirPanelJob {
   /** Liczba przeanalizowanych paneli (diagnostyka). */
   panels = 0;
   /** Diagnostyka: każdy oceniony panel (także ten, który wytrzymał). */
-  trace: Array<{ axis: 0 | 1 | 2; materialId: string; thicknessM: number; spanM: number; areaM2: number; failPa: number; equivalentPa: number; distance: number }> = [];
+  trace: Array<{ axis: 0 | 1 | 2; materialId: string; thicknessM: number; spanM: number; longM: number; areaM2: number; failPa: number; equivalentPa: number; distance: number }> = [];
   /** Wszystkie ocenione panele (także te, które wytrzymały): wejście do drugiego przebiegu (ciśnienie wewnątrz pomieszczeń). */
   private cands: Cand[] = [];
   /** Diagnostyka pomieszczeń: kubatura, liczba otworów, szczytowe nadciśnienie wewnątrz (Pa). */
@@ -293,7 +295,7 @@ export class AirPanelJob {
     const avgDmg = dmg / total;
     // Zbrojenie (materiał plastyczny) pracuje równolegle z betonem (E·A); w murze bez zbrojenia decyduje najsłabsze ogniwo (zaprawa).
     const tensionPa = (ductile && parts.length > 1 ? compositeTensionPa(parts, grainDom, nrm, avgDmg) : weakest * (1 - FIELD_DAMAGE_TENSION_LOSS * Math.min(1, avgDmg)));
-    const failPa = plateFailurePa(tensionPa, thick, span);
+    const failPa = plateFailurePa(tensionPa, thick, span, plateBeta(longSide, span));
     // Obciążenie: nadciśnienie na środku panelu po osłonięciu; odbicie rośnie z kątem padania względem normalnej panelu.
     const mean = [0, 0, 0];
     mean[axis] = ((sumA / n) * SA + (SA >> 1)) * c; mean[uAxis] = ((sumU / n) * s + half) * c; mean[vAxis] = ((sumV / n) * s + half) * c;
@@ -311,14 +313,14 @@ export class AirPanelJob {
     const t = typeof rt === "number" ? rt : rt.t;
     const len = typeof rt === "number" ? dist : rt.length;
     const cosInc = Math.abs((axis === 0 ? to.x : axis === 1 ? to.y : to.z) / Math.max(dist, 1e-6));
-    const p = t <= 0.02 ? 0 : airOverpressurePa(energyJ, len) * t * (1 + (AIR_REFLECTION - 1) * cosInc);
+    const p = t <= 0.02 ? 0 : reflectedPressurePa(airOverpressurePa(energyJ, len) * t, cosInc);
     const rho = rhoSum / total;
     const omega = plateNaturalOmega(eSum / structW, rho, thick, longSide, span);
     const dur = airPositiveDurationS(energyJ, Math.max(len, 0.5));
     const dlf = dynamicLoadFactor(omega, dur);
     const eq = p * dlf;
     const materialId = materialIdFromIndex(dominant || 1);
-    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, areaM2: area, failPa, equivalentPa: eq, distance: dist });
+    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: eq, distance: dist });
     // Węzły panelu: ciągły materiał wokół próbki w każdej kolumnie członków (pełna grubość, także krawędzie poza próbkami).
     const columnNodes = (list: number[], u: number, v: number, fa: number): boolean => {
       for (let dv = 0; dv < s; dv++) for (let du = 0; du < s; du++) {
@@ -426,7 +428,7 @@ export class AirPanelJob {
     };
     const uw = axis === 1 ? -1 : (Math.sign(axis === 0 ? to.x : to.z) || 1);
     const massKg = rho * thick * area;
-    const cand: Cand = { axis, ctr, thick, span, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact };
+    const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact };
     this.cands.push(cand);
     if (p >= 0.2 * failPa && eq >= failPa) this.fail(cand, p, eq, dlf);
     else if (p >= CONNECTION_MIN_PA) {
@@ -439,7 +441,7 @@ export class AirPanelJob {
     let memo: Int32Array | null | undefined;
     const nodes = (): Int32Array | null => (memo === undefined ? (memo = c.build(mode === "polaczenie")) : memo);
     c.failed = true;
-    this.hits.push({ center: c.ctr, pressurePa: p, equivalentPa: eq, failPa: c.failPa, thicknessM: c.thick, spanM: c.span, areaM2: c.area, distance: c.dist, axis: c.axis, nodes, materialId: c.materialId, durationS: c.dur, dlf, mode });
+    this.hits.push({ center: c.ctr, pressurePa: p, equivalentPa: eq, failPa: c.failPa, thicknessM: c.thick, spanM: c.span, longM: c.longSide, areaM2: c.area, distance: c.dist, axis: c.axis, nodes, materialId: c.materialId, durationS: c.dur, dlf, mode });
   }
 
   /**

@@ -90,10 +90,13 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
   Zrobione 2026-12-22: g-k `flexMPa` 5,2 / `crossFlexMPa` 1,8 (ASTM C1396, 1/2″); cegła–cegła, cegła–zaprawa, cegła–beton 0,5 / ścinanie 0,3 MPa (EC6 f_xk1; f_vk0 z pamięci [P]); osobna `youngTable` (k_E,θ) i `specificHeatTable` (c_a(θ)) stali z EN 1993-1-2 (wartości z pamięci, zgodne z interpolacjami tab. 3.1 w NSC 04/2024); szkło f_c 1000 MPa; szew beton–beton 0,6 MPa (EN 1992-1-1 §6.2.5, powierzchnia gładka c = 0,2). Skutki: ściana EU na pasku 75 cm ma 0,57 zamiast < 0,5 (trzyma); L1 cegła 15×20 zgodne z teorią (rządzi styk). **Otwarte:** stal `maxBendRad` → π (czeka na decyzję: zmienia scenę L5 „Załamanie” i stoisko PLASTYCZNOŚĆ, pełny pręt składa się do pionu zamiast zerwać); tabela ogniowa cegły (nie znalazłem źródła z wartościami EN 1996-1-2 zał. D; nadal kopia betonu).
 
 **Wybuch i fala (§4)**
-- [ ] AF13. Współczynnik odbicia z Rankine’a–Hugoniota zamiast stałej `AIR_REFLECTION` = 2 (2,2–8×).
-- [ ] AF14. β(a/b) płyty według Roarka zamiast stałego 0,5 (panele kwadratowe pękają dziś przy ok. 1,7× za niskim ciśnieniu).
+- [x] AF13. Współczynnik odbicia z Rankine’a–Hugoniota zamiast stałej `AIR_REFLECTION` = 2 (2,2–8×).
+  Zrobione 2026-12-22: `reflectionFactor`/`reflectedPressurePa` w `core/blast.ts`, używane przez szyby, panele i L12 (test w `blast.test.ts`). Test dachu w `connection.test.ts` przestawiony z 30 na 34 kg (patrz AF14).
+- [x] AF14. β(a/b) płyty według Roarka zamiast stałego 0,5 (panele kwadratowe pękają dziś przy ok. 1,7× za niskim ciśnieniu).
+  Zrobione 2026-12-22: `plateBeta(a, b)` (Roark tab. 11.4, 1a) w szybach, panelach i L12. Ściana betonowa 40 cm 2,4×2,5 m pęka przy 272 kPa zamiast 167 kPa.
 - [ ] AF15. Pęd ciał od fali z impulsu i_s(Z) (Kinney–Graham / Kingery–Bulmash) zamiast E/c i 5% energii (`blastBodyVelocity`).
-- [ ] AF16. Energia PG-7: ok. 4 MJ (730 g OKFOL), `airBlastFraction` ok. 0,8 (dziś fala ok. 0,18 kg TNT, 3–5× za mało).
+- [x] AF16. Energia PG-7: ok. 4 MJ (730 g OKFOL), `airBlastFraction` ok. 0,8 (dziś fala ok. 0,18 kg TNT, 3–5× za mało).
+  Zrobione 2026-12-22: 4 MJ, 0,8. Testy mechanizmu krateru (`blast.test.ts`, `damage.test.ts`) mają teraz stały ładunek próbny 1,5 MJ zamiast energii PG-7. Front wybuchu PG-7 przy ścianie: 93 klatki zamiast 35 (koszt klatki bez zmian).
 - [ ] AF17. **Krater: kalibracja absolutna i skalowanie.** Przy 16× większym ładunku objętość rośnie: grunt ×6, beton ×62 (teoria ×16). Dane: kraterowanie w gruncie, UFC 3-340-02 (odprysk i wyrwa płyt). Zastępuje dawne „Kalibracja kraterów do realnych rozmiarów” i pkt 8 listy rozjazdów poziomów.
 
 **Metodyka poziomów (§6)**
@@ -168,6 +171,7 @@ Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kaw
 Pozostałe punkty listy K są w AF2, AF4, AF17 i AF19 albo zostały naprawione.
 - [ ] `evalSpan` pomija przekrój pod pojedynczym środkowym klockiem (L3 używa dwóch klocków z odstępem ≥ 6 komórek).
 - [ ] Normalna przekroju przy ścianie odchylona o ok. 27°, więc pionowe słoje słabo osłabiają wspornik (L1). Ten sam front przy licu: dla elementu 15×20 cm z betonu i cegły normalna odchylona o 37°, pomiar 0,65× teorii; dla elementu 5×5 cm (drewno, szkło, PVC) front obejmuje beton kieszeni ściany, pomiar 1,3–3,8× teorii (`tests/levels-l1.test.ts`, lista znanych).
+- [ ] **Wydajność wybuchu PG-7 po AF16:** 4 MJ niszczy ok. 2× więcej (krater 11 tys. węzłów, 4 panele, 3 kawałki do 1 t); w grze najgorsza klatka 106 ms zamiast 63 ms, front wybuchu 93 klatki zamiast 35. Etapy następstw (wycięcie paneli, `addFromBlast`) są pojedynczo w budżecie, ale trafiają do tych samych klatek; do rozłożenia w czasie razem z D8–D9.
 - [ ] **Izolacja scenariuszy e2e:** pełny `window.__e2e.run()` po 2026-12-22 daje 28/31; „szyba pancerna: trzy trafienia”, „drewno w ogniu” i „L6 upuszczanie” przechodzą osobno na świeżej scenie, a w przebiegu zależą od stanu po poprzednich (przestrzeliny w tej samej tafli, ciała, kolejki). Każdy scenariusz powinien zaczynać od resetu swojej sceny.
 - [ ] **Dach z desek jako lity materiał** (stoisko DACH, `tests/roof.test.ts` `it.fails`): deski 5 cm wysunięte 4 m w poprzek włókien w rzeczywistości nie mają ciągłości (osobne deski) i dach odpada; w polu to lity materiał z rozciąganiem w poprzek włókien 2,5 MPa (stosunek 0,68). Potrzebna reprezentacja styku deska–deska (np. `connections.json` między pasami desek albo słoje „deskowanie”). Do AF2 test przechodził dzięki założonemu osłabieniu.
 - [ ] L1: przemiatanie mas klockiem z materiału elementu: dla PVC 1,3–4 t to wieża wysoka na metry (pomiar nie dotyczy już wspornika). Klocek stalowy jak w L3/L4 (sprawdzić styk klocek–element przy masie wiszącej z L5).

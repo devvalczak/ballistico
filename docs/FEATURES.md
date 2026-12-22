@@ -32,6 +32,7 @@
 | Naprężenia w przekroju (N/A ± M/Z, ścinanie z tarciem), słoje, osłabienie uszkodzeniem z pola (AF2) | `core/section.ts` | `section`, `support` | devtools: inspektor | ✅ |
 | Moduł zginania blachy bezwzględnie z węzłów (AF5) | `world/structure.ts` (`thinDepthM`) | `sheet` | wsporniki z blachy | ✅ |
 | Dane z literatury (AF12): k_E,θ i c_a(θ) stali, g-k MOR, szkło f_c, spoina EC6, szew betonu | `data/materials.json`, `data/connections.json`, `core/fire.ts` (`fireYoungFactor`, `specificHeatAt`) | `fire`, `connection` | ogień, mury, L13 | ✅ (bez `maxBendRad` i ognia cegły) |
+| Fala: odbicie Rankine’a–Hugoniota (AF13), β(a/b) płyty wg Roarka (AF14), PG-7 4 MJ / 0,8 (AF16) | `core/blast.ts` (`reflectionFactor`, `reflectedPressurePa`, `plateBeta`), `data/warheads.json` | `blast`, `airload`, `warheads` | szyby, panele, L12, RPG | ✅ |
 | Strefa spękań wokół tunelu pocisku (rozszerzanie wnęki, d = 1 − (r/c)²) | `core/crackzone.ts`, `world/damage.ts` | `crackzone` | każdy strzał w beton, cegłę, drewno | ✅ |
 | Wyboczenie: r_min z momentu bezwładności węzłów, długość członka w obie strony (AF1) | `world/structure.ts` (`minRadius`, `memberLength`) | `levels-l4` (AF1), `buckling` | ŚCISK I WYBOCZENIE, L4 | ✅ |
 | Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |

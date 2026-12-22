@@ -272,3 +272,15 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Ściana EU na pasku 75 cm | trzyma | 0,57 (wcześniej < 0,5) | OK |
 | L1 cegła 15×20 (osadzony, przykręcony) | teoria = pomiar | zgodne, rządzi styk 0,5 MPa | OK (znany rozjazd zamknięty) |
 | e2e: ogień drewno/beton, L12, cegła ×4 | wszystkie | OK (cegła na świeżej scenie; po L12 w jednym przebiegu „brak trafienia”: zależność od kolejności) | OK |
+
+## AF13, AF14, AF16 (fala), 2026-12-22
+
+| Punkt | Oczekiwane | Zmierzone | Wynik |
+|---|---|---|---|
+| Odbicie R–H (vitest) | 2 / 2,16 (20 kPa) / 2,75 (100 kPa) / ≤ 8 | zgodne | OK |
+| β(a/b) Roark (vitest) | 0,287 / 0,610 / 0,75 | zgodne | OK |
+| Dom z oknem (airload): ściana 40 cm, dach na łącznikach | ściana pęka przy 272 kPa (β 0,30) | 33 kg: ściana pęka; 34 kg z oknem: dach odrywa się na łącznikach, bez okna nie | OK (próg przesunięty z 30 kg) |
+| PG-7: równoważnik fali | 0,6–1 kg TNT | 0,76 kg | OK |
+| Koszt wybuchu PG-7 przy ścianie (`tools/blastframes.ts`) | klatka bez pogorszenia | najgorsza 5,7 ms (przed 16,9 ms, szum); front 93 klatki zamiast 35 (0,8 s zamiast 0,3 s przy 120 Hz); kruszenie 16,5 ms, odrywanie 13,4 ms (18 wyników zamiast 8) | klatka OK, czas frontu dłuższy |
+| e2e: szyba od fali, L12, L11 | OK | OK | OK |
+| Strzał PG-7 w grunt przy domku (gra, rAF przez 12 s) | bez pogorszenia | 1,5 MJ: najgorsza klatka 63 ms, 2 > 50 ms (razem 114 ms), 1 panel, 6045 węzłów; 4 MJ: 106 ms, 4 > 50 ms (316 ms), 4 panele, 11 237 węzłów, 3 kawałki | **gorzej** (więcej zniszczeń; TASKS: wydajność większego wybuchu) |

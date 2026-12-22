@@ -1,4 +1,4 @@
-import { AIR_REFLECTION, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../core/blast";
+import { plateBeta, reflectedPressurePa, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, plateFailurePa, plateNaturalOmega } from "../core/blast";
 import type { Material } from "../core";
 import { shatterPlate } from "./damage";
 import { extreme } from "../core/extremes";
@@ -107,13 +107,13 @@ export function airBlastPlates(
     const pathLen = typeof rt === "number" ? dist : Math.max(dist, rt.length);
     if (t <= 0.02) continue;
     const flexPa = (mat.flexMPa ?? 40) * 1e6;
-    const failPa = plateFailurePa(flexPa, realThick, span);
+    const failPa = plateFailurePa(flexPa, realThick, span, plateBeta(dims[order[2]!]!, span));
     // Fala dociera do tafli z kierunku wybuchu; odbicie ×2 tylko dla składowej prostopadłej do tafli.
     const nrm = [0, 0, 0];
     nrm[tAxis] = 1;
     const to = [cx - center.x, cy - center.y, cz - center.z];
     const cosInc = Math.abs((to[0]! * nrm[0]! + to[1]! * nrm[1]! + to[2]! * nrm[2]!) / Math.max(dist, 1e-6));
-    const p = airOverpressurePa(blastEnergyJ, pathLen) * t * (1 + (AIR_REFLECTION - 1) * cosInc);
+    const p = reflectedPressurePa(airOverpressurePa(blastEnergyJ, pathLen) * t, cosInc);
     const longSide = dims[order[2]!]!;
     const omega = plateNaturalOmega((mat.joint?.youngGPa ?? 70) * 1e9, mat.densityKgM3, realThick, longSide, span);
     const dlf = dynamicLoadFactor(omega, airPositiveDurationS(blastEnergyJ, Math.max(pathLen, 0.5)));

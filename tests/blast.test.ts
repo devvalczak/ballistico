@@ -8,7 +8,7 @@ import { DensityField, ISO, materialIdFromIndex } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 const mats = materialMap();
-const E = getWarhead("pg7").blastEnergyJ;
+const E = 1.5e6; // ładunek próbny 1,5 MJ (ok. 0,36 kg TNT): testy mechanizmu krateru, nie głowicy PG-7 (jej energia w data/warheads.json, AF16; skala krateru AF17)
 
 /** Pole z płytą z `material` (grubość `thick` m) w płaszczyźnie z = 1 m; wybuch 1 komórkę przed nią. */
 function slab(material: string, thick: number, extra?: (f: DensityField) => void) {
@@ -288,7 +288,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
   });
 });
 
-import { AIR_REFLECTION, airArrivalS, airOverpressurePa, plateFailurePa } from "../src/core";
+import { airArrivalS, plateBeta, reflectedPressurePa, reflectionFactor, airOverpressurePa, plateFailurePa } from "../src/core";
 
 describe("fala w powietrzu", () => {
   const rpg = 1.5e6;
@@ -308,7 +308,21 @@ describe("fala w powietrzu", () => {
     expect(fail).toBeLessThan(15e3);
     expect(plateFailurePa(40e6, 0.012, 0.7)).toBeCloseTo(4 * fail, 6); // t²
     expect(plateFailurePa(40e6, 0.006, 0.35)).toBeCloseTo(4 * fail, 6); // 1/b²
-    expect(AIR_REFLECTION).toBe(2);
     expect(airArrivalS(343)).toBeCloseTo(1, 6);
+  });
+  it("AF13: odbicie z Rankine’a–Hugoniota: słaba fala 2×, 20 kPa 2,16×, 100 kPa 2,75×, granica 8×; fala ślizgowa bez odbicia", () => {
+    expect(reflectionFactor(1)).toBeCloseTo(2, 3);
+    expect(reflectionFactor(20e3)).toBeCloseTo(2.165, 3);
+    expect(reflectionFactor(101325)).toBeCloseTo(2.75, 2);
+    expect(reflectionFactor(1e9)).toBeGreaterThan(7.9);
+    expect(reflectionFactor(1e9)).toBeLessThanOrEqual(8);
+    expect(reflectedPressurePa(50e3, 0)).toBe(50e3);
+  });
+  it("AF14: β(a/b) płyty swobodnie podpartej wg Roarka: kwadrat 0,287, a/b = 2 0,610, pas 0,75; kwadrat pęka przy 1,74× wyższym ciśnieniu niż przy β = 0,5", () => {
+    expect(plateBeta(1, 1)).toBeCloseTo(0.2874, 4);
+    expect(plateBeta(2, 1)).toBeCloseTo(0.6102, 4);
+    expect(plateBeta(1, 2)).toBeCloseTo(0.6102, 4);
+    expect(plateBeta(100, 1)).toBeGreaterThan(0.745);
+    expect(plateFailurePa(40e6, 0.006, 0.7, plateBeta(0.7, 0.7)) / plateFailurePa(40e6, 0.006, 0.7)).toBeCloseTo(0.5 / 0.2874, 3);
   });
 });

@@ -2,8 +2,8 @@
   {
     "id": "pg7",
     "name": "PG-7 (kumulacyjna)",
-    "blastEnergyJ": 1500000,
-    "airBlastFraction": 0.5,
+    "blastEnergyJ": 4000000,
+    "airBlastFraction": 0.8,
     "jet": {
       "massKg": 0.035,
       "diameterM": 0.012,

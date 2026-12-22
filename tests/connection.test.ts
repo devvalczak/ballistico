@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TNT_J_PER_KG, airOverpressurePa, connectionSpec, materialMap, releaseUnderLoad } from "../src/core";
+import { TNT_J_PER_KG, airOverpressurePa, connectionSpec, materialMap, reflectedPressurePa, releaseUnderLoad } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
 import { DensityField } from "../src/world/field";
 
@@ -60,7 +60,7 @@ describe("dach i ściany: połączenia panelu z podporą (airload)", () => {
   };
   const run = (f: DensityField, kg: number, window: boolean) => {
     const E = kg * TNT_J_PER_KG, c = { x: 4, y: 1, z: -8 };
-    const opening = { center: { x: 4, y: 1.75, z: 6.2 }, areaM2: 2.25, pressurePa: 2 * airOverpressurePa(E, 14), distance: 14 };
+    const opening = { center: { x: 4, y: 1.75, z: 6.2 }, areaM2: 2.25, pressurePa: reflectedPressurePa(airOverpressurePa(E, 14), 1), distance: 14 };
     const job = new AirPanelJob(f, mats, c, E, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500, openings: window ? [opening] : [] });
     while (!job.done) job.step(1000);
     return job;
@@ -77,17 +77,18 @@ describe("dach i ściany: połączenia panelu z podporą (airload)", () => {
     expect(ct.overlap.length).toBeGreaterThan(50);
   });
 
+  // 34 kg: przednia ściana 40 cm pęka przy β(a/b) Roarka (AF14: próg 272 kPa; przy dawnym β = 0,5 pękała już od 30 kg); dach odrywa się dopiero z oknem.
   it("ciśnienie wewnątrz unosi dach: puszcza połączenie, a nie płyta; sam podmuch z zewnątrz (bez otworu) dachu nie unosi", () => {
     const f = house("wood");
-    expect(run(f, 30, false).hits.filter((h) => h.axis === 1)).toHaveLength(0);
-    const hit = run(f, 30, true).hits.filter((h) => h.axis === 1);
+    expect(run(f, 34, false).hits.filter((h) => h.axis === 1)).toHaveLength(0);
+    const hit = run(f, 34, true).hits.filter((h) => h.axis === 1);
     expect(hit.length).toBe(1);
     expect(hit[0]!.mode).toBe("polaczenie");
     expect(hit[0]!.nodes()!.length).toBeGreaterThan(20000); // panel razem z zakładką nad koroną ściany
   });
 
   it("mocniejsze łączniki (dach betonowy na betonie) nie odrywają się od ścian przy tym samym obciążeniu: najwyżej pęka płyta, nie połączenie", () => {
-    expect(run(house("concrete"), 30, true).hits.filter((h) => h.axis === 1 && h.mode === "polaczenie")).toHaveLength(0);
+    expect(run(house("concrete"), 34, true).hits.filter((h) => h.axis === 1 && h.mode === "polaczenie")).toHaveLength(0);
   });
 });
 

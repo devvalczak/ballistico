@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { getWarhead, materialMap, sectionCheck } from "../src/core";
+import { materialMap, sectionCheck } from "../src/core";
 import { BlastJob } from "../src/world/blast";
 import { detachFloating } from "../src/world/detach";
 import { DensityField, ISO, materialIndex } from "../src/world/field";
 import { CELL, HOUSE_ORIGIN, buildRangeLab } from "../src/world/scene";
 
 const mats = materialMap();
-const E = getWarhead("pg7").blastEnergyJ;
+const E = 1.5e6; // ładunek próbny 1,5 MJ (ok. 0,36 kg TNT): testy mechanizmu krateru, nie głowicy PG-7 (jej energia w data/warheads.json, AF16; skala krateru AF17)
 const run = (f: DensityField, x: number, y: number, z: number) => {
   const job = new BlastJob(f, mats, x, y, z, E);
   while (!job.done) job.step(Infinity);

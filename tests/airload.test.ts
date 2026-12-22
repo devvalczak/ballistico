@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AIR_REFLECTION, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
+import { plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob } from "../src/world/airload";
 import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN } from "../src/world/field";
@@ -39,8 +39,8 @@ describe("fala w powietrzu a panele ścienne", () => {
     const h = near.hits[0]!;
     expect(h.thicknessM).toBeGreaterThan(0.2);
     expect(h.thicknessM).toBeLessThan(0.32);
-    // Próg to dokładnie plateFailurePa(najsłabsze ogniwo = zaprawa 0,3 MPa) dla rozpiętości 2,5 m.
-    expect(h.failPa).toBeCloseTo(plateFailurePa(0.3e6, h.thicknessM, h.spanM), -2);
+    // Próg to dokładnie plateFailurePa(najsłabsze ogniwo = zaprawa 0,3 MPa) dla rozpiętości 2,5 m, β(a/b) z Roarka (AF14).
+    expect(h.failPa).toBeCloseTo(plateFailurePa(0.3e6, h.thicknessM, h.spanM, plateBeta(h.longM, h.spanM)), -2);
     expect(h.equivalentPa).toBeGreaterThanOrEqual(h.failPa);
     expect(hitsAt(f, E3, 80).hits).toHaveLength(0);
     // Zgodność z tabelami TNO: częściowa rozbiórka domu przy 7 kPa (tu: pęka w zakresie 3–15 kPa nadciśnienia padającego).
@@ -80,7 +80,7 @@ describe("fala w powietrzu a panele ścienne", () => {
     expect(d8 / d1).toBeGreaterThan(1.4);
     expect(d8 / d1).toBeLessThan(2.8);
     const h = hitsAt(f, E3, 3).hits[0]!;
-    expect(h.pressurePa).toBeLessThanOrEqual(airOverpressurePa(E3, h.distance) * AIR_REFLECTION * 1.001);
+    expect(h.pressurePa).toBeLessThanOrEqual(reflectedPressurePa(airOverpressurePa(E3, h.distance), 1) * 1.001);
     expect(h.equivalentPa).toBeCloseTo(h.pressurePa * h.dlf, 0);
   });
 });
@@ -107,7 +107,7 @@ describe("stropy i dachy pod falą (panele poziome)", () => {
     const t = horizontal[0]!;
     expect(t.spanM).toBeGreaterThan(2.5);
     expect(t.spanM).toBeLessThan(3.2);
-    expect(t.failPa).toBeCloseTo(plateFailurePa(3e6, t.thicknessM, t.spanM), -2);
+    expect(t.failPa).toBeCloseTo(plateFailurePa(3e6, t.thicknessM, t.spanM, plateBeta(t.longM, t.spanM)), -2);
   });
 
   it("płyta leżąca na gruncie (fundament, jezdnia) jest podparta ciągle i nie jest panelem", () => {
