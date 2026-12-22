@@ -45,3 +45,13 @@ describe("L1: pętla po materiałach i wymiarach (AF19)", () => {
     "embedded/pvc/15x20": "klocek z materiału elementu (PVC) przy 1,3–4 t to wieża wysoka na metry: przemiatanie L1 do zmiany na klocek stalowy (TASKS: rozjazdy poziomów)",
   }, { skip: (sc, mat) => sc === "welded" && mat !== "steel" });
 });
+
+describe("AF4: L1 z prętem i pasem cieńszym niż komórka", () => {
+  const L = levelById("l1")!;
+  for (const mat of ["steel", "wood"]) for (const [w, h] of [[0.5, 0.5], [1, 1], [2, 2], [10, 1], [1, 10]] as const) {
+    it(`osadzony ${mat} ${w}×${h} cm: pole zgodne z teorią siatkową i nominalną`, () => {
+      const ev = L.evaluate("embedded", { ...sceneParams(L, "embedded"), mat, wCm: w, hCm: h, kind: "rect" });
+      for (const c of ev.checks) if (!c.knownGap) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
+    });
+  }
+});

@@ -42,3 +42,13 @@ describe("L3: pętla po materiałach i wymiarach (AF19)", () => {
     }
   });
 });
+
+describe("AF4: L3 z pasem cieńszym niż komórka (wysokość 1 cm)", () => {
+  const L = levelById("l3")!;
+  for (const mat of ["steel", "wood"]) for (const sc of ["three", "four"]) {
+    it(`${sc} ${mat} 10×1 cm`, () => {
+      const ev = L.evaluate(sc, { ...sceneParams(L, sc), mat, wCm: 10, hCm: 1 });
+      for (const c of ev.checks) if (!c.knownGap) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
+    });
+  }
+});

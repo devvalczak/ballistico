@@ -36,12 +36,33 @@ export interface ProfileCells {
   inertia: number;
   section: number;
   warnings: string[];
+  /**
+   * Przekrój cieńszy niż komórka (AF4): `both` = pręt kwadratowy t × t (jedna linia węzłów, `fillRod`), `h`/`w` = pas blachy grubości t
+   * (jedna warstwa węzłów, `fillSheet`). Węzły mają ułamek wypełnienia, a pole, I i Z są liczone z prawdziwej grubości.
+   */
+  thin?: { axis: "both" | "h" | "w"; t: number };
 }
 
 /** Przekrój zapisany w komórkach pola: prostokąt, walec lub rura (ścianka zaokrąglona w górę do komórki). */
 export function profileCells(p: Profile): ProfileCells {
   const warnings: string[] = [];
   const cells: Array<[number, number]> = [];
+  if (p.kind === "rect" && (p.w < C - 1e-9 || p.h < C - 1e-9)) {
+    // AF4: pręt albo pas cieńszy niż komórka. Krawędzie pasa (węzły bez sąsiada w szerokości) sięgają t/2 zamiast pół komórki, więc szerokość w polu = (n − 1)·c + t.
+    if (p.w < C - 1e-9 && p.h < C - 1e-9) {
+      const t = Math.sqrt(p.w * p.h);
+      if (Math.abs(p.w - p.h) > 1e-6) warnings.push(`pręt ${(p.w * 1000).toFixed(0)}×${(p.h * 1000).toFixed(0)} mm w polu jest kwadratem ${(t * 1000).toFixed(1)} mm o tym samym polu (jedna linia węzłów)`);
+      return { cells: [[0, 0]], hCells: 1, wCells: 1, area: t * t, inertia: t ** 4 / 12, section: t ** 3 / 6, warnings, thin: { axis: "both", t } };
+    }
+    if (p.h < C - 1e-9) {
+      const wC = evenCells(p.w), t = p.h, W = (wC - 1) * C + t;
+      for (let k = 0; k < wC; k++) cells.push([0, k]);
+      return { cells, hCells: 1, wCells: wC, area: W * t, inertia: (W * t ** 3) / 12, section: (W * t * t) / 6, warnings, thin: { axis: "h", t } };
+    }
+    const hC = evenCells(p.h), t = p.w, H = (hC - 1) * C + t;
+    for (let j = 0; j < hC; j++) cells.push([j, 0]);
+    return { cells, hCells: hC, wCells: 1, area: H * t, inertia: (t * H ** 3) / 12, section: (t * H * H) / 6, warnings, thin: { axis: "w", t } };
+  }
   let hC: number, wC: number;
   if (p.kind === "rect") {
     hC = evenCells(p.h); wC = evenCells(p.w);
@@ -70,6 +91,11 @@ export function profileCells(p: Profile): ProfileCells {
 
 /** Wypełnia element o przekroju `pc` wzdłuż osi x od i0 do i1, dolna krawędź na j0, początek szerokości na k0. */
 export function fillAlongX(f: DensityField, pc: ProfileCells, i0: number, i1: number, j0: number, k0: number, mat: string, grain: Grain): void {
+  if (pc.thin) {
+    if (pc.thin.axis === "both") f.fillRod(i0, j0, k0, i1, j0 + 1, k0 + 1, pc.thin.t, mat, grain);
+    else f.fillSheet(i0, j0, k0, i1, j0 + pc.hCells, k0 + pc.wCells, pc.thin.t, mat, grain);
+    return;
+  }
   for (const [j, k] of pc.cells) f.fillBox(i0, j0 + j, k0 + k, i1, j0 + j + 1, k0 + k + 1, mat, grain);
 }
 

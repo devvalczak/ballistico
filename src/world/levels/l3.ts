@@ -112,8 +112,8 @@ export const L3: LevelDef = {
   params(): ParamSpec[] {
     return [
       { id: "mat", label: "materiał belki", kind: "select", options: MATERIALS, def: "wood" },
-      { id: "wCm", label: "szerokość", kind: "number", min: 5, max: 30, step: 5, unit: "cm", def: 10 },
-      { id: "hCm", label: "wysokość", kind: "number", min: 5, max: 30, step: 5, unit: "cm", def: 5 },
+      { id: "wCm", label: "szerokość (min. 5 cm: klocek na pręcie opiera się na jednej linii węzłów, TASKS AF4)", kind: "number", min: 5, max: 30, step: 5, unit: "cm", def: 10 },
+      { id: "hCm", label: "wysokość", kind: "number", min: 0.1, max: 30, step: 0.1, unit: "cm", def: 5 },
       { id: "grain", label: "słoje drewna", kind: "select", options: [["along", "wzdłuż belki"], ["across", "w poprzek"]], def: "along" },
       { id: "span", label: "rozpiętość w świetle podpór", kind: "number", min: 0.6, max: 2.4, step: 0.2, unit: "m", def: 1.4 },
       { id: "mass", label: "masa obciążenia", kind: "number", min: 0, max: 1500, step: 25, unit: "kg", def: 600 },

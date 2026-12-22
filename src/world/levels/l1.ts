@@ -206,8 +206,8 @@ export const L1: LevelDef = {
     return [
       { id: "kind", label: "profil", kind: "select", options: [["rect", "prostokąt"], ["round", "pręt okrągły"], ["tube", "rura"]], def: "rect" },
       { id: "mat", label: "materiał elementu", kind: "select", options: MATERIALS, def: "wood" },
-      { id: "wCm", label: "szerokość / średnica", kind: "number", min: 5, max: 30, step: 5, unit: "cm", def: 10 },
-      { id: "hCm", label: "wysokość (prostokąt)", kind: "number", min: 5, max: 30, step: 5, unit: "cm", def: 10 },
+      { id: "wCm", label: "szerokość / średnica (prostokąt od 1 mm: pręt lub pas blachy)", kind: "number", min: 0.1, max: 30, step: 0.1, unit: "cm", def: 10 },
+      { id: "hCm", label: "wysokość (prostokąt)", kind: "number", min: 0.1, max: 30, step: 0.1, unit: "cm", def: 10 },
       { id: "tMm", label: "ścianka rury", kind: "number", min: 2, max: 50, step: 1, unit: "mm", def: 25 },
       { id: "grain", label: "słoje drewna", kind: "select", options: [["along", "wzdłuż elementu"], ["across", "poziomo w poprzek"]], def: "along" },
       { id: "length", label: "długość od ściany", kind: "number", min: 0.4, max: 2.5, step: 0.1, unit: "m", def: 1.2 },

@@ -303,3 +303,15 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Płyta g-k w ścianie USA (promień) | 12,5 mm | 17,9 mm (przy wełnie; wcześniej 25 mm) | częściowo (ograniczenie blachy przy pełnym sąsiedzie) |
 | 9 mm / 5.56 w litym gipsie (`npm run lab`) | — | 62 / 114 cm (wcześniej 73 / 128) | opór ×2 |
 | AF7: dopasowanie deformacji do FM 3-06.11 | ±30% | 16 punktów FMJ w ±30% | niewdrożone: AP 7.62 w betonie 28 cm (dziś 9), 9 mm w sklejce 109 cm (43); TASKS AF7 |
+
+## AF4: pręty i pasy cieńsze niż komórka, 2026-12-22
+
+| Punkt | Teoria | Pole | Wynik |
+|---|---|---|---|
+| Pręt stalowy 8/12/20 mm, wspornik 0,8 m (vitest) | σ = M/(t³/6) | ±20% | OK |
+| L1 osadzony, stal 1×1 cm | stosunek 17,2 | 16,8 | OK |
+| L1 osadzony, drewno 0,5×0,5 cm | 819 | 799 | OK |
+| L1 osadzony, stal 1×10 cm (pas pionowy) | 0,252 | 0,197 | OK (tolerancja) |
+| L3 pas 10×1 cm (stal, drewno; trzy- i czteropunktowe) | 4,12 / 29,1 | 4,12 / 29,1 | OK |
+| L3 pręt 1×1 cm pod klockiem | 34,7 | 173 | rozjazd (styk klocka), formularz L3 od 5 cm szerokości |
+| Gra (Chrome): L1 stal 1×1 cm, 2 kg | 8,66 | na żywo 8,48 = bez gry 8,48 | OK |

@@ -171,6 +171,17 @@ export class DensityField {
         }
   }
 
+  /**
+   * Pręt o przekroju kwadratowym t × t cieńszym niż komórka (AF4): jedna linia węzłów (zakres o grubości 1 w dwóch osiach) o tej samej gęstości
+   * co blacha grubości t. Przy pustych sąsiadach w obu osiach poprzecznych `nodeFill` = (t/c)², a zasięg w każdej z nich t/c, więc pole, masa,
+   * I i Z przekroju (`thinDepthM`) wychodzą z tych samych wzorów co dla blachy. Pręt okrągły o średnicy d: t = d·√π/2 (to samo pole).
+   */
+  fillRod(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, sideM: number, materialId: string, grain: Grain = 0): void {
+    const ones = [i1 - i0, j1 - j0, k1 - k0].filter((d) => d === 1).length;
+    if (ones < 2) throw new Error("fillRod: dwie osie muszą mieć jedną warstwę węzłów");
+    this.fillSheet(i0, j0, k0, i1, j1, k1, sideM, materialId, grain);
+  }
+
   /** Tafla z materiału o typowej grubości (`typicalThicknessM`, np. szyba 4 mm): jedna warstwa węzłów (zakres o grubości 1 w jednej osi) jako blacha; materiał bez niej to zwykła pełna warstwa. */
   fillPane(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, materialId: string, grain: Grain = 0): void {
     const t = MATERIALS[materialIndex(materialId) - 1]?.typicalThicknessM;

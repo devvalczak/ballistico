@@ -206,3 +206,23 @@ describe("warp: cienka warstwa nie rozmywa się przy przesunięciu o ułamek kom
     expect(frac).toBeGreaterThan(0);
   });
 });
+
+describe("AF4: pręt cieńszy niż komórka (fillRod)", () => {
+  const mats = materialMap();
+  // Wspornik stalowy t × t wbity w ścianę betonową, długość 0,8 m, z kostką stalową na końcu; σ przy ścianie = M/(t³/6) z momentu analizy.
+  for (const tMm of [8, 12, 20]) {
+    it(`pręt ${tMm} × ${tMm} mm: pole t², σ = M/(t³/6) + N/t² (±20%)`, () => {
+      const f = new DensityField(120, 80, 40, C);
+      f.fillBox(1, 1, 1, 119, 10, 39, "soil");
+      f.fillBox(5, 10, 5, 22, 60, 35, "concrete");
+      f.fillRod(12, 40, 20, 55, 41, 21, tMm / 1000, "steel");
+      f.fillBox(53, 39, 19, 56, 42, 22, "steel"); // kostka 7,5 cm na końcu
+      const secs = scanSections(f, { i0: 5, j0: 35, k0: 15, i1: 70, j1: 50, k1: 25 }, mats, 1e-3, 1, 0);
+      const s = secs.filter((x) => x.neck.load && Math.abs(x.neck.load.moment) > 0).sort((a, b) => b.neck.ratio - a.neck.ratio)[0]!;
+      const t = tMm / 1000;
+      const sigma = Math.abs(s.neck.load!.moment) / (t ** 3 / 6) + s.neck.load!.axial / (t * t);
+      expect(s.neck.load!.sigma / sigma).toBeGreaterThan(0.8);
+      expect(s.neck.load!.sigma / sigma).toBeLessThan(1.2);
+    });
+  }
+});
