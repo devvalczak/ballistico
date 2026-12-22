@@ -11,6 +11,8 @@ export interface BuiltLevel {
   notes: string[];
   /** Ciała tworzone przy starcie (Enter), nie w polu. */
   spawn?: LevelSpawn[];
+  /** Strzał oddawany przy starcie (Enter): amunicja, miejsce i kierunek kamery. */
+  shot?: { ammoId: string; pos: { x: number; y: number; z: number }; yaw: number; pitch: number };
 }
 export interface LevelScene { id: string; title: string; hint: string; preset?: Params }
 export interface LevelDef {

@@ -5,6 +5,8 @@
  * Wynik ma sens tylko na świeżej scenie (Poligon): scenariusze strzelają w ściany range lab i stoiska, więc po nich zostają dziury.
  */
 
+import { AMMO } from "../core/data";
+
 export interface E2EImpact {
   materialId: string;
   thicknessM: number;
@@ -36,7 +38,7 @@ export interface E2EApi {
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
-  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
+  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
@@ -219,6 +221,28 @@ export const SCENARIOS: E2EScenario[] = [
     { mass: 300 },
     { mass: 1000 },
   ]),
+  {
+    id: "L8 penetracja: 5.56 FMJ w betonie 5 cm i 2,5 cm; 7.62 w drewnie 30 cm (strzał z poziomu, prędkość za tarczą)",
+    source: "Poncelet (docs/BALLISTICS.md), docs/LEVELS.md L8; w grze strzał oddaje Enter na poziomie",
+    expected: "prędkość za tarczą w grze w 20% (albo 25 m/s) od teorii dla każdego wariantu",
+    async run(api) {
+      const out: string[] = [];
+      let pass = true;
+      const variants: Array<Record<string, string | number>> = [{ tCm: 5 }, { tCm: 2.5 }, { ammo: "762_fmj", mat: "wood", tCm: 30 }];
+      for (const v of variants) {
+        const params = { ...LEVEL_DEFAULTS.l8!, ...v };
+        const r = await api.level("l8", "concrete", params);
+        const first = r.shot[0];
+        const a = AMMO.find((x) => x.id === String(params.ammo))!;
+        const vGame = first && first.outcome === "penetrate" ? Math.sqrt((2 * first.energyAfterJ) / a.massKg) : 0;
+        const vTh = r.theoryRatio;
+        const ok = Math.abs(vGame - vTh) <= Math.max(0.2 * vTh, 25);
+        if (!ok) pass = false;
+        out.push(`${JSON.stringify(v)}: teoria ${vTh.toFixed(0)} m/s, gra ${vGame.toFixed(0)} m/s (${first?.outcome ?? "chybiony"})`);
+      }
+      return { measured: out.join("; "), pass };
+    },
+  },
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -270,6 +294,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l8: { ammo: "556_fmj", mat: "concrete", tCm: 5, angle: 0 },
   l7: { dir: "pull", mat: "wood", support: "concrete", wCm: 20, hCm: 20, mass: 5 },
   l6: { mat: "concrete", sideCm: 20, length: 3, drop: 2, target: "concrete" },
   l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1250 },

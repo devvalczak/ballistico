@@ -26,9 +26,9 @@ export function penetrationExitSpeed(massKg: number, areaM2: number, v: number, 
   return p <= 0 ? 0 : Math.sqrt((2 * p) / c);
 }
 
-const inertiaRho = (m: Material): number => m.penDensityKgM3 ?? m.densityKgM3;
+export const inertiaRho = (m: Material): number => m.penDensityKgM3 ?? m.densityKgM3;
 
-const resistPa = (material: Material, ammo: Ammo): number => {
+export const resistPa = (material: Material, ammo: Ammo): number => {
   const effPenetration = 1 + (ammo.penetration - 1) * material.hardness;
   return ((material.penResistMPa ?? material.strengthJPerCm3) / Math.max(effPenetration, 0.05)) * 1e6;
 };

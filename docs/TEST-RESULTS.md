@@ -189,3 +189,6 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L3 belka drewniana 10×5 cm, rozpiętość 1,2 m (vitest) | ratio 0,995 (3 pkt.), 0,698 (4 pkt.); masa niszcząca 592 / 845 kg | 0,995; 0,698; 592 / 846 kg | OK (< 1%) |
 | L4 słup PVC 10×5 cm, 2,2 m (Euler) | ratio 1,57 (σ_kr 1,3 MPa, F_kr 6,4 kN); masa niszcząca 634 kg | 1,50; 665 kg | OK (5%) |
 | L5 stal 10×5 cm płasko (vitest) | M_y = 10,4 kNm; trzy reżimy dla 0,5 / 1,25 / 2,6 t | zgodne | OK |
+| L6 upuszczanie (gra, Chrome): beton 20×20×3 m z 2 m na płot / stal 5×5 cm | v = 6,26 m/s, pęknięcie / zgięcie plastyczne | v 6,29 m/s; cut / bend (3,6°) | OK |
+| L7 odrywanie (gra): płyta drewno–beton 5 kg i 50 kg | stosunek 0,24 / 1,35 | analiza w grze = bezgłowa (0,22 / 1,34) | OK; ścinanie = znany brak |
+| L8 penetracja (gra): 5.56 w betonie 5 i 2,5 cm; 7.62 w drewnie 30 cm | v za tarczą 220 / 613 / 388 m/s | 212 / 608 / 386 m/s | OK (< 4%) |

@@ -857,6 +857,15 @@ function startLevel(): void {
     frag.origin = { ...sp.origin };
     fragments.add(frag, new THREE.Vector3(sp.velocity?.x ?? 0, sp.velocity?.y ?? 0, sp.velocity?.z ?? 0));
   }
+  const sh = activeLevel.built.shot;
+  if (sh) {
+    const ai = AMMO.findIndex((a) => a.id === sh.ammoId);
+    if (ai >= 0) ammoIdx = ai;
+    camera.position.set(sh.pos.x, sh.pos.y, sh.pos.z);
+    yaw = sh.yaw;
+    pitch = sh.pitch;
+    shoot();
+  }
   note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: start (analiza nośności w ${activeLevel.built.windows.length} oknach, ${activeLevel.built.spawn?.length ?? 0} ciał)`);
 }
 function restartLevel(): void {
@@ -1708,13 +1717,13 @@ const e2eApi: E2EApi = {
     startLevel();
     await new Promise((r) => setTimeout(r, 4500));
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
-    const w = activeLevel.built!.windows[0]!;
+    const w = activeLevel.built!.windows[0] ?? { i0: 0, j0: 0, k0: 0, i1: 0, j1: 0, k1: 0 };
     let tip = 0;
     for (let k = w.k0; k < w.k1; k++) for (let j = w.j0; j < w.j1; j++) for (let i = w.i0; i < w.i1; i++) if (field.density[field.idx(i, j, k)]! > 0.5) tip++;
     const info = fragments.debugInfo();
     const kinds = info.map((b) => b.kind);
     const bend = Math.max(0, ...info.filter((b) => b.kind === "hinged").map((b) => b.bend));
-    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
+    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, shot: lastImpacts, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };
