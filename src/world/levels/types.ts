@@ -2,11 +2,15 @@ import type { LevelEval, ParamSpec, Params } from "../../core/levels/types";
 import type { DensityField, Bounds } from "../field";
 
 /** Zbudowana scena poziomu: pole, okna nasiania analizy (start = analiza nośności w tych oknach), kamera, ostrzeżenia. */
+/** Ciało do zrzucenia przy starcie (np. element spadający na cel): małe pole z bryłą, położenie narożnika (m), prędkość początkowa. */
+export interface LevelSpawn { mini: DensityField; origin: { x: number; y: number; z: number }; velocity?: { x: number; y: number; z: number } }
 export interface BuiltLevel {
   field: DensityField;
   windows: Bounds[];
   start: { x: number; y: number; z: number; yaw: number; pitch: number };
   notes: string[];
+  /** Ciała tworzone przy starcie (Enter), nie w polu. */
+  spawn?: LevelSpawn[];
 }
 export interface LevelScene { id: string; title: string; hint: string; preset?: Params }
 export interface LevelDef {

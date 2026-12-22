@@ -852,7 +852,12 @@ function startLevel(): void {
     const c = field.cell;
     overloadQueue.push({ due: now, b, e: { dir: { x: 0, y: -1, z: 0 }, result: { energyDeposited: 0 }, hit: { point: { x: (b.i0 + b.i1) / 2 * c, y: (b.j0 + b.j1) / 2 * c, z: (b.k0 + b.k1) / 2 * c } } } as OverloadJob["e"] });
   }
-  note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: start (analiza nośności w ${activeLevel.built.windows.length} oknach)`);
+  for (const sp of activeLevel.built.spawn ?? []) {
+    const frag = fragmentFromField(sp.mini, materials);
+    frag.origin = { ...sp.origin };
+    fragments.add(frag, new THREE.Vector3(sp.velocity?.x ?? 0, sp.velocity?.y ?? 0, sp.velocity?.z ?? 0));
+  }
+  note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: start (analiza nośności w ${activeLevel.built.windows.length} oknach, ${activeLevel.built.spawn?.length ?? 0} ciał)`);
 }
 function restartLevel(): void {
   if (mapFile.base !== "levels") return;
@@ -1699,6 +1704,7 @@ const e2eApi: E2EApi = {
     const fresh = l.build(sceneId, params);
     let headlessRatio = 0;
     for (const w of fresh.windows) for (const sec of scanSections(fresh.field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) headlessRatio = Math.max(headlessRatio, sec.neck.ratio);
+    fragments.impactLog.length = 0;
     startLevel();
     await new Promise((r) => setTimeout(r, 4500));
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
@@ -1708,7 +1714,7 @@ const e2eApi: E2EApi = {
     const info = fragments.debugInfo();
     const kinds = info.map((b) => b.kind);
     const bend = Math.max(0, ...info.filter((b) => b.kind === "hinged").map((b) => b.bend));
-    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
+    return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
 };

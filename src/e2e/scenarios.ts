@@ -36,7 +36,7 @@ export interface E2EApi {
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
-  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; bodyList: string }>;
+  level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
   /** Ogień: współrzędna z pierwszej bryły na linii (x, y) od strony strzelającego (z rośnie ku ścianie), zapłon, przesunięcie czasu pożaru o `seconds` s (1:1), temperatura i materiał w punkcie. */
   surfaceZ(x: number, y: number): number;
@@ -224,6 +224,16 @@ export const SCENARIOS: E2EScenario[] = [
     { mass: 1250 },
     { mass: 2600 },
   ]),
+  {
+    id: "L6 upuszczanie: słup betonowy z 2 m na płot pęka, stalowy pręt się zgina",
+    source: "v = √(2gh), udar wspornika (docs/MATERIALS.md „Udar”, docs/LEVELS.md L6); skutki jak w stoisku UDAR",
+    expected: "beton: przekroje pękają (cut); stal: zgięcie plastyczne bez pęknięcia (bend)",
+    async run(api) {
+      const c = await api.level("l6", "fence", { ...LEVEL_DEFAULTS.l6! });
+      const s = await api.level("l6", "steel", { ...LEVEL_DEFAULTS.l6!, mat: "steel", sideCm: 5 });
+      return { measured: `beton: skutki ${c.impact.join("/")} [${c.bodyList || "kawałki wtopione w teren"}]; stal: skutki ${s.impact.join("/")} [${s.bodyList}]`, pass: c.impact.includes("cut") && !s.impact.includes("cut") && s.impact.includes("bend") };
+    },
+  },
   levelScenario("L1 wspornik: drewno 10×5 cm trzyma 60 kg i pęka pod 200 kg", "teoria wspornika M/Z (docs/LEVELS.md L1): stosunek 0,42 → trzyma, 1,39 → pęka", "l1", "embedded", [
     { mass: 60, hCm: 5 },
     { mass: 200, hCm: 5 },
@@ -256,6 +266,7 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l6: { mat: "concrete", sideCm: 20, length: 3, drop: 2, target: "concrete" },
   l5: { wCm: 10, hCm: 5, length: 1.5, height: 1, embedCm: 10, mass: 1250 },
   l1: { kind: "rect", mat: "wood", wCm: 10, hCm: 10, tMm: 25, grain: "along", length: 1.2, height: 1, wall: "concrete", embedCm: 15, mass: 60 },
 };
