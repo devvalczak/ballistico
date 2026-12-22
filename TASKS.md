@@ -240,3 +240,4 @@ Gałąź `levels`, commit na poziom, bez pushowania. Decyzje domyślne (rury cie
   - Etap (a) wdrożony (łączność przez słabe mostki, nośność z przekrojów; docs/MATERIALS.md „Łączność (etap 1c)”). Zostają (c)–(e).
   - Etap (d) zrobiony: szkło na wspólnej ścieżce (`fillPane`, bez `penDensityKgM3`/`plateThicknessM`), kalibracja EN 1063 powtórzona (docs/BALLISTICS.md). Zostają (c) edytor/katalog, (e) siatkowanie, ogień, wybuch, niszczenie, rury. Znane: okno kalibracji pakietu jest wąskie; `warp` rozmywa jedną warstwę węzłów przy dużym przesunięciu.
   - Etap (e) zrobiony częściowo: siatka (test), ogień i wybuch na ułamkach wypełnienia. Niezweryfikowane wzrokowo: wygląd blachy stalowej 2 mm i krawędzie szyb (tylko szyba w Chrome). Zostaje (c) edytor/katalog (blacha o zadanej grubości) i rury/pręty okrągłe.
+  - Etap (c) zrobiony: katalog „Blachy” (1–20 mm), prefaby zachowują grubość. Zostają rury i pręty okrągłe (Z z momentu bezwładności).

@@ -116,7 +116,6 @@ describe("cienka blacha: ogień i wybuch", () => {
   });
 });
 
-import { blastTransmission } from "../src/world/blast";
 describe("cienka blacha: przepuszczanie fali wybuchu", () => {
   it("fala przechodzi przez blachę 4 mm z mniejszą stratą niż przez pełną warstwę 2,5 cm tego samego materiału", () => {
     const thin = sheetField(4), thick = new DensityField(20, 12, 20, C);
@@ -130,3 +129,38 @@ describe("cienka blacha: przepuszczanie fali wybuchu", () => {
   });
 });
 const mats3 = materialMap();
+
+import { CATALOG, CATEGORIES } from "../src/world/catalog";
+describe("katalog: blachy o zadanej grubości", () => {
+  it("kategoria Blachy ma warianty 1–20 mm, a promień mierzy zadaną grubość", () => {
+    expect(CATEGORIES).toContain("Blachy");
+    const items = CATALOG.filter((p) => p.category === "Blachy");
+    expect(items.map((p) => p.variant)).toEqual(["1 mm", "2 mm", "5 mm", "10 mm", "20 mm"]);
+    for (const p of items) {
+      const mm = parseFloat(p.variant!);
+      const f = new DensityField(60, 80, 20, C);
+      f.fillBox(0, 0, 0, 60, 10, 20, "soil");
+      p.build(f, 5, 10, 5);
+      const hit = new FieldWorld(f).raycast(v3(10 * C, 20 * C, 0.1), v3(0, 0, 1), 2);
+      expect(hit, p.id).not.toBeNull();
+      expect(hit!.thickness * 1000, p.id).toBeGreaterThan(mm * 0.85);
+      expect(hit!.thickness * 1000, p.id).toBeLessThan(mm * 1.15 + 0.3);
+      expect(detachFloating(f, { i0: 3, j0: 8, k0: 3, i1: 50, j1: 62, k1: 12 }, materialMap()), `${p.id} stoi`).toHaveLength(0);
+    }
+  });
+});
+
+import { capturePrefab, decodePrefab, encodePrefab, pastePrefab } from "../src/world/mapedit";
+describe("blacha w edytorze: prefab (RLE) zachowuje grubość", () => {
+  it("blacha 2 mm po zapisie, odczycie i wklejeniu ma tę samą gęstość węzłów i grubość z promienia", () => {
+    const f = new DensityField(40, 40, 20, C);
+    f.fillSheet(2, 2, 5, 22, 30, 6, 0.002, "steel");
+    const p = decodePrefab(encodePrefab(capturePrefab(f, { i0: 0, j0: 0, k0: 0, i1: 30, j1: 40, k1: 20 })));
+    const g = new DensityField(40, 40, 20, C);
+    pastePrefab(g, p, 0, 0, 0, true);
+    expect(g.density[g.idx(10, 10, 5)]).toBeCloseTo(f.density[f.idx(10, 10, 5)]!, 2);
+    const hit = new FieldWorld(g).raycast(v3(10 * C, 10 * C, 0.05), v3(0, 0, 1), 1);
+    expect(hit!.thickness * 1000).toBeGreaterThan(1.7);
+    expect(hit!.thickness * 1000).toBeLessThan(2.3);
+  });
+});

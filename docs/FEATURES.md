@@ -92,3 +92,4 @@ Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecio
 | Łączność przez słabe mostki (blacha, pręt, słupek): nośność z przekroju zamiast progu węzłów | `world/detach.ts` (`findFloating`) | `sheet` | wszędzie | ✅ |
 | Szyby jako prawdziwe blachy (4 mm), `fillPane`, bez skalowania masy | `world/field.ts`, `world/presets.ts`, `world/scene.ts`, `world/airblast.ts`, `data/materials.json` | `sheet`, `glass`, `presets`, `levels-l10` | SZKŁO, SZYBA PANCERNA, L10 | ✅ |
 | Ogień i wybuch na ułamkach wypełnienia węzłów (blacha) | `world/fire.ts`, `world/blast.ts`, `world/field.ts` (`nodeExtentAlong`) | `sheet` | wszędzie | ✅ |
+| Katalog edytora: Blachy stalowe 1–20 mm | `world/catalog.ts` (`buildSheet`) | `sheet`, `catalog` | edytor (Tab) → Blachy | ✅ |

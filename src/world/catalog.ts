@@ -166,6 +166,18 @@ export function buildBrickFence(f: DensityField, ix: number, iy: number, iz: num
   filler(f, ix, iy, iz)(0, 46, 0, L, 48, 10, "concrete");
 }
 
+// ---------------- blachy ----------------
+
+/**
+ * Blacha 1 × 1,2 m stojąca pionowo na terenie, o grubości `mm` (1–20 mm, cieńsza niż komórka 2,5 cm): jedna warstwa węzłów o gęstości z `sheetNodeDensity`
+ * (`DensityField.fillSheet`), więc masa, przekrój, penetracja i ogień liczą prawdziwą grubość tym samym kodem co każdy inny element.
+ */
+export function buildSheet(mm: number, mat: string) {
+  return (f: DensityField, ix: number, iy: number, iz: number): void => {
+    f.fillSheet(ix, iy, iz + 1, ix + 40, iy + 48, iz + 2, mm / 1000, mat);
+  };
+}
+
 // ---------------- miasto ----------------
 
 /** Skrzynka na listy: słupek drewniany 10 × 10 cm i blaszana skrzynka (ścianki 5 mm zastępczo 2 komórki) na wysokości 1 m. */
@@ -294,6 +306,12 @@ export const CATALOG: Preset[] = [
   { id: "fence_wood", category: "Ogrodzenia", family: "Płot", variant: "drewniany", title: "PŁOT DREWNIANY", detail: "słupki, poprzeczki i sztachety; dwa kliknięcia = długość", build: buildWoodFence, linear: lin(8, 128, 800), box: [128, 56, 10] },
   { id: "fence_metal", category: "Ogrodzenia", family: "Płot", variant: "metalowy", title: "PŁOT METALOWY", detail: "słupki i pręty ze stali; dwa kliknięcia = długość", build: buildMetalFence, linear: lin(8, 128, 800), box: [128, 56, 6] },
   { id: "fence_brick", category: "Ogrodzenia", family: "Płot", variant: "murowany", title: "PŁOT MUROWANY", detail: "mur z cegły z betonowym wieńcem; dwa kliknięcia = długość", build: buildBrickFence, linear: lin(10, 128, 800), box: [128, 56, 14] },
+
+  { id: "sheet_steel_1", category: "Blachy", family: "Blacha stalowa", variant: "1 mm", title: "BLACHA STALOWA 1 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 1 mm (cieńsza niż komórka siatki)", build: buildSheet(1, "steel"), box: [40, 48, 3] },
+  { id: "sheet_steel_2", category: "Blachy", family: "Blacha stalowa", variant: "2 mm", title: "BLACHA STALOWA 2 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 2 mm (cieńsza niż komórka siatki)", build: buildSheet(2, "steel"), box: [40, 48, 3] },
+  { id: "sheet_steel_5", category: "Blachy", family: "Blacha stalowa", variant: "5 mm", title: "BLACHA STALOWA 5 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 5 mm (cieńsza niż komórka siatki)", build: buildSheet(5, "steel"), box: [40, 48, 3] },
+  { id: "sheet_steel_10", category: "Blachy", family: "Blacha stalowa", variant: "10 mm", title: "BLACHA STALOWA 10 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 10 mm (cieńsza niż komórka siatki)", build: buildSheet(10, "steel"), box: [40, 48, 3] },
+  { id: "sheet_steel_20", category: "Blachy", family: "Blacha stalowa", variant: "20 mm", title: "BLACHA STALOWA 20 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 20 mm (cieńsza niż komórka siatki)", build: buildSheet(20, "steel"), box: [40, 48, 3] },
 
   { id: "mailbox", category: "Miasto", family: "Skrzynka na listy", variant: "na słupku", title: "SKRZYNKA NA LISTY", detail: "blaszana skrzynka na drewnianym słupku", build: buildMailbox, box: [24, 60, 18] },
   { id: "bin", category: "Miasto", family: "Kosz uliczny", variant: "blaszany", title: "KOSZ ULICZNY", detail: "walec z blachy, średnica 45 cm", build: buildTrashBin, box: [24, 40, 24] },

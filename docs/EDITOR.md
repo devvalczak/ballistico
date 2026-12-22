@@ -22,3 +22,6 @@ localStorage `bfps.maps` (zapis przez Ctrl+S), plik (Pobierz/Wczytaj), autozapis
 
 ## Fizyka po edycji
 Edycja nie uruchamia fizyki. Po wyjściu z edytora (albo przyciskiem „Sprawdź podparcie teraz”) obszar zmian idzie do tego samego audytu co po wybuchu: bryły bez połączenia z gruntem odpadają jako ciała.
+
+## Blachy (kategoria „Blachy”)
+Pięć wariantów blachy stalowej 1 × 1,2 m o grubości 1, 2, 5, 10 i 20 mm (`buildSheet` w `world/catalog.ts`): jedna warstwa węzłów o ułamkowej gęstości (`DensityField.fillSheet`), więc grubość jest prawdziwa, mimo że komórka ma 2,5 cm. Prefaby RLE zapisują gęstość w bajcie, więc grubość przeżywa zapis i wklejenie (test `sheet.test.ts`); stare mapy ładują się bez zmian.
