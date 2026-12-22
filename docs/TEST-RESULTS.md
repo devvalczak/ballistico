@@ -192,3 +192,5 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L6 upuszczanie (gra, Chrome): beton 20×20×3 m z 2 m na płot / stal 5×5 cm | v = 6,26 m/s, pęknięcie / zgięcie plastyczne | v 6,29 m/s; cut / bend (3,6°) | OK |
 | L7 odrywanie (gra): płyta drewno–beton 5 kg i 50 kg | stosunek 0,24 / 1,35 | analiza w grze = bezgłowa (0,22 / 1,34) | OK; ścinanie = znany brak |
 | L8 penetracja (gra): 5.56 w betonie 5 i 2,5 cm; 7.62 w drewnie 30 cm | v za tarczą 220 / 613 / 388 m/s | 212 / 608 / 386 m/s | OK (< 4%) |
+| L9 tor 5.56 FMJ, 300 m (vitest) | spadek RK4 z oporem | gra (Euler 1/240 s) w 3% | OK |
+| L17 śrut 12ga 00 Buck, 15 m (vitest + gra) | średni promień ⅔R = 13,9 cm; w grze 9 kulek, maks. promień 21 cm = R | 13,8 cm; 21 cm | OK |

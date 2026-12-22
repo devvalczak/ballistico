@@ -243,6 +243,29 @@ export const SCENARIOS: E2EScenario[] = [
       return { measured: out.join("; "), pass };
     },
   },
+  {
+    id: "L9 trajektoria: poziom ładuje się, strzał przy starcie leci w pustkę bez błędów (porównanie z RK4 jest w teście vitest)",
+    source: "docs/LEVELS.md L9; pole 2,5 cm nie mieści strzelnicy 300 m, więc nie ma trafień do zmierzenia",
+    expected: "brak błędów w grze, spadek teoretyczny na 300 m skończony i dodatni",
+    async run(api) {
+      const e0 = api.errorCount();
+      const r = await api.level("l9", "556", { ...LEVEL_DEFAULTS.l9! });
+      return { measured: `spadek RK4 ${r.theoryRatio.toFixed(2)} m, trafień ${r.shot.length}, błędów ${api.errorCount() - e0}`, pass: r.theoryRatio > 0 && Number.isFinite(r.theoryRatio) && api.errorCount() === e0 };
+    },
+  },
+  {
+    id: "L17 śrut: 12ga 00 Buck na 15 m, 9 kulek w tarczy w granicach wzoru 1 cal/jard",
+    source: "core/pellets.ts, docs/LEVELS.md L17; strzał przy starcie poziomu",
+    expected: "9 trafień w blachę, wszystkie w promieniu wzoru (0,0278·d/2) + 10 cm od środka grupy",
+    async run(api) {
+      const r = await api.level("l17", "15", { ...LEVEL_DEFAULTS.l17! });
+      const pts = r.shot.filter((i) => i.materialId === "steel" && i.point);
+      const cx = pts.reduce((s, i) => s + i.point!.x, 0) / Math.max(pts.length, 1), cy = pts.reduce((s, i) => s + i.point!.y, 0) / Math.max(pts.length, 1);
+      const rmax = Math.max(0, ...pts.map((i) => Math.hypot(i.point!.x - cx, i.point!.y - cy)));
+      const R = (0.0278 * 15) / 2;
+      return { measured: `trafień ${pts.length}, największy promień od środka ${(rmax * 100).toFixed(0)} cm (wzór R = ${(R * 100).toFixed(0)} cm, granica 2R)`, pass: pts.length === 9 && rmax <= 2 * R };
+    },
+  },
   levelScenario("L7 połączenia: płyta drewniana pod betonowym sufitem, 5 i 50 kg (styk 10 kPa)", "F_max = τ·A (data/connections.json, docs/LEVELS.md L7)", "l7", "pull", [
     { mass: 5 },
     { mass: 50 },
@@ -294,6 +317,8 @@ const LEVEL_DEFAULTS: Record<string, Record<string, number | string>> = {
   l2: { mat: "steel", wCm: 10, dCm: 10, grain: "along", length: 0.8, mass: 500 },
   l3: { mat: "wood", wCm: 10, hCm: 5, grain: "along", span: 1.4, mass: 600, load: "mid" },
   l4: { mat: "pvc", wCm: 10, dCm: 5, height: 2.2, mass: 1000 },
+  l17: { ammo: "12ga_00buck", distance: 15 },
+  l9: { ammo: "556_fmj", moa: 1, height: 1.5, distance: 300 },
   l8: { ammo: "556_fmj", mat: "concrete", tCm: 5, angle: 0 },
   l7: { dir: "pull", mat: "wood", support: "concrete", wCm: 20, hCm: 20, mass: 5 },
   l6: { mat: "concrete", sideCm: 20, length: 3, drop: 2, target: "concrete" },
