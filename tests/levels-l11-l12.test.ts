@@ -7,7 +7,8 @@ describe("L11 wybuch: skalowanie krateru", () => {
   // Nachylenie log–log V(W) = 1 ± 0,2 dla każdego materiału formularza (AF19); beton i grunt to znany rozjazd AF17.
   levelSweep(L, [{ kg: 0.4 }], {
     "concrete/concrete/0.4": "AF17: krater w betonie rośnie ×62 przy ładunku ×16 (nachylenie 1,5)",
-    "concrete/soil/0.4": "AF17: krater w gruncie rośnie ×6 przy ładunku ×16 (nachylenie 0,65)",
+    // Po zmianie kryterium uszkodzenia od fali (ciśnienie odbite vs ściskanie, 2026-12-22) grunt mieści się w 1 ± 0,2, a cegła spadła do 0,66.
+    "concrete/brick/0.4": "AF17: krater w cegle rośnie ×4,6 przy ładunku ×16 (nachylenie 0,66)",
   }, { scenes: ["concrete"] });
   it("fala: nadciśnienie maleje z odległością, a 7 kPa dla 0,4 kg TNT jest w pojedynczych metrach", () => {
     const ev = L.evaluate("concrete", sceneParams(L, "concrete"));

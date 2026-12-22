@@ -141,6 +141,29 @@ export const BLAST_DECAY = 0.25;
 /** Stosunek fluencji do energii pękania, od którego kruchy materiał (crumble/powder) rozpada się w pył zamiast tylko pękać. */
 export const BLAST_PULVERIZE = 20;
 
+/**
+ * Uszkodzenie powierzchni od fali w powietrzu (2026-12-22, zastępuje kryterium energii pękania 3 cm warstwy, które przy PG-7 dawało pełne uszkodzenie
+ * w kuli o promieniu 1,5–2 m). Faza dodatnia fali trwa milisekundy, a fala naprężeń przechodzi przez ścianę w ok. 0,1 ms, więc lico jest obciążone
+ * quasi-statycznie ciśnieniem odbitym p_r: materiał ściskany, bez odbicia rozciągania od tylnej powierzchni (odprysk liczą promienie, nie ten etap).
+ * Mikropęknięcia w betonie i murze zaczynają się przy ok. 30–50% wytrzymałości na ściskanie (Neville, „Properties of Concrete”: początek
+ * pękania na styku kruszywa przy ok. 30% f_c), zgniecenie przy f_c. Stąd uszkodzenie 0 przy p/f_c = `MICROCRACK_ONSET`, 1 przy p/f_c = 1, a rozkruszenie
+ * powyżej `BLAST_CRUSH_RATIO`. W głąb ciśnienie słabnie wykładniczo (`BLAST_DECAY`).
+ */
+export const MICROCRACK_ONSET = 0.3;
+export const BLAST_CRUSH_RATIO = 1;
+/** Wytrzymałość na ściskanie (Pa): `compMPa`, bez danych 5 × zginanie, bez niczego 10 MPa. */
+export function compressiveStrengthPa(m: { compMPa?: number; flexMPa?: number; holdMPa?: number } | undefined): number {
+  return ((m?.compMPa ?? ((m?.flexMPa ?? m?.holdMPa) !== undefined ? 5 * (m?.flexMPa ?? m?.holdMPa)! : 10)) * 1e6);
+}
+/** Stosunek ciśnienia na głębokości `depth` pod licem do wytrzymałości na ściskanie. */
+export function surfacePressureRatio(pressurePa: number, compPa: number, depth: number): number {
+  return (pressurePa * Math.exp(-Math.max(depth, 0) / BLAST_DECAY)) / Math.max(compPa, 1);
+}
+/** Uszkodzenie 0..1 z `surfacePressureRatio`: liniowo od progu mikropęknięć do zgniecenia. */
+export function pressureDamage(ratio: number): number {
+  return Math.min(1, Math.max(0, (ratio - MICROCRACK_ONSET) / (1 - MICROCRACK_ONSET)));
+}
+
 /** Energia pękania na powierzchnię (J/m²) materiału o wytrzymałości `strengthJPerCm3` i stosunku rozciąganie/ściskanie `tensile`. */
 export function crackFluence(strengthJPerCm3: number, tensile: number): number {
   return ((strengthJPerCm3 * 1e6) / SPALL_FACTOR) * tensile * BLAST_LAYER;

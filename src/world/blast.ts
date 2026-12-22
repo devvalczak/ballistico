@@ -9,7 +9,7 @@
  * jednorazowego `blastField`.
  */
 import { SPALL_FACTOR } from "../core/collision";
-import { BLAST_COUPLING, BLAST_PULVERIZE, BLAST_RAYS, CRACK_COST_RATIO, DAMAGE_MIN, blastDirections, blastStepCost, crackFluence, energyPerRay, surfaceDamageRatio, tensileRatio } from "../core/blast";
+import { BLAST_COUPLING, BLAST_CRUSH_RATIO, BLAST_RAYS, CRACK_COST_RATIO, DAMAGE_MIN, MICROCRACK_ONSET, airOverpressurePa, blastDirections, blastStepCost, compressiveStrengthPa, energyPerRay, pressureDamage, reflectedPressurePa, surfacePressureRatio, tensileRatio } from "../core/blast";
 import type { Material } from "../core/types";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "./field";
 
@@ -342,11 +342,10 @@ export class BlastJob {
     this.lastRemoved = { i0: Math.max(0, b.i0 - 1), j0: Math.max(0, b.j0 - 1), k0: Math.max(0, b.k0 - 1), i1: Math.min(f.nx - 1, b.i1 + 1), j1: Math.min(f.ny - 1, b.j1 + 1), k1: Math.min(f.nz - 1, b.k1 + 1) };
   }
 
-  private crackFluenceOf(mi: number): number {
+  private compOf(mi: number): number {
     let v = this.crackFl.get(mi);
     if (v === undefined) {
-      const m = mi === 0 ? undefined : this.materials.get(materialIdFromIndex(mi));
-      v = crackFluence(m?.strengthJPerCm3 ?? 100, tensileRatio(m));
+      v = compressiveStrengthPa(mi === 0 ? undefined : this.materials.get(materialIdFromIndex(mi)));
       this.crackFl.set(mi, v);
     }
     return v;
@@ -402,9 +401,8 @@ export class BlastJob {
   private surfDist: number[] = [];
 
   /**
-   * Etap fluencji: każdy widoczny z punktu detonacji węzeł powierzchni dostaje falę o gęstości energii F = η·E/(4π r²); w głąb
-   * (po prostej od środka) słabnie wykładniczo. Węzeł dostaje uszkodzenie F/F_c (do 1), a kruchy materiał przy F/F_c ≥
-   * `BLAST_PULVERIZE` rozpada się w pył. Pokrywa to powierzchnię równomiernie (także pod kątem ślizgowym) i obejmuje cienkie
+   * Etap fali powierzchniowej: każdy widoczny z punktu detonacji węzeł powierzchni dostaje ciśnienie odbite p_r (kąt padania względem normalnej);
+   * w głąb (po prostej od środka) słabnie wykładniczo. Uszkodzenie z p/f_c (`pressureDamage`), kruchy materiał przy p ≥ f_c rozpada się w pył. Pokrywa to powierzchnię równomiernie (także pod kątem ślizgowym) i obejmuje cienkie
    * spoiny zaprawy, których rzadkie promienie kruszące nie próbkują. Węzły sąsiednie liczone wg własnego materiału.
    */
   private surfaceBatch(budgetMs: number): Bounds | null {
@@ -429,7 +427,11 @@ export class BlastJob {
       const r = Math.max(Math.hypot(dx0, dy0, dz0), c);
       const dx = dx0 / r, dy = dy0 / r, dz = dz0 / r;
       const re = Math.hypot(r, this.sourceRadiusM);
-      const fluence = (BLAST_COUPLING * this.blastEnergyJ) / (4 * Math.PI * re * re);
+      // Ciśnienie na licu: padające z Kinneya–Grahama, odbite wg kąta padania względem normalnej powierzchni (gradient pola).
+      const g = f.gradient(px, py, pz);
+      const gl = Math.hypot(g[0], g[1], g[2]);
+      const cosInc = gl > 1e-9 ? Math.abs((g[0] * dx + g[1] * dy + g[2] * dz) / gl) : 1;
+      const pressure = reflectedPressurePa(airOverpressurePa(this.blastEnergyJ, re), cosInc);
       for (let x = 0; x < 0.6; x += step) {
         const i = Math.round((px + dx * x) / c), j = Math.round((py + dy * x) / c), k = Math.round((pz + dz * x) / c);
         if (!f.inRange(i, j, k)) break;
@@ -442,14 +444,16 @@ export class BlastJob {
               const q = f.idx(ii, jj, kk);
               if (f.density[q]! < ISO) continue;
               const mq = f.material[q]!;
-              const ratio = surfaceDamageRatio(fluence, this.crackFluenceOf(mq), x);
-              if (ratio < 0.05) continue;
+              const ratio = surfacePressureRatio(pressure, this.compOf(mq), x);
+              if (ratio < MICROCRACK_ONSET) continue;
               any = true;
               const mm = mq === 0 ? undefined : this.materials.get(materialIdFromIndex(mq));
               const frac = mm?.fracture;
+              if (frac === "powder") continue; // sypki materiał: pomijamy (patrz niżej), także uszkodzenie: nie ma wiązań, które mogłyby pęknąć
               // Rozpad w rozciąganiu: koszt węzła = koszt kruszenia × (rozciąganie/ściskanie), płacony ze wspólnej puli energii wybuchu.
               const nodeCost = ((mm?.strengthJPerCm3 ?? 100) * 1e6 / SPALL_FACTOR) * tensileRatio(mm) * c * c * c;
-              if (ratio >= BLAST_PULVERIZE && (frac === "crumble" || frac === "powder" || frac === "shatter") && this.surfaceBudgetJ >= nodeCost) {
+              // Sypki materiał (grunt, piasek) pod ciśnieniem fali jest ściskany i zagęszczany, a nie rozkruszany: krater w nim robią tylko promienie.
+              if (ratio >= BLAST_CRUSH_RATIO && (frac === "crumble" || frac === "shatter") && this.surfaceBudgetJ >= nodeCost) {
                 this.surfaceBudgetJ -= nodeCost;
                 f.density[q] = 0;
                 if (f.damage) f.damage.set(q, 0);
@@ -462,7 +466,7 @@ export class BlastJob {
                 touch(ii, jj, kk);
               } else {
                 const before = f.getDamage(q);
-                const v = Math.min(1, ratio);
+                const v = pressureDamage(ratio);
                 if (v >= DAMAGE_MIN && v > before + 0.02) {
                   if (before === 0) this.damaged++;
                   f.raiseDamage(q, v);
@@ -482,9 +486,12 @@ export class BlastJob {
   /** Zasięg etapu fluencji: dalej od środka nawet najsłabszy materiał nie osiąga progu uszkodzenia. */
   private maxSurfaceRange(): number {
     let weakest = Infinity;
-    for (const m of this.materials.values()) weakest = Math.min(weakest, crackFluence(m.strengthJPerCm3, tensileRatio(m)));
-    const r = Math.sqrt((BLAST_COUPLING * this.blastEnergyJ * 0.05) / (4 * Math.PI * Math.max(weakest, 1e-6))); // 5% progu: ogon wykładniczy
-    return Math.min(this.maxRangeAll, r);
+    for (const m of this.materials.values()) weakest = Math.min(weakest, compressiveStrengthPa(m));
+    // Najdalej, gdzie ciśnienie odbite (padanie prostopadłe) jeszcze przekracza próg mikropęknięć najsłabszego materiału (bisekcja, p maleje z r).
+    let lo = 0.01, hi = this.maxRangeAll;
+    if (reflectedPressurePa(airOverpressurePa(this.blastEnergyJ, hi), 1) >= MICROCRACK_ONSET * weakest) return hi;
+    for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (reflectedPressurePa(airOverpressurePa(this.blastEnergyJ, m), 1) >= MICROCRACK_ONSET * weakest) lo = m; else hi = m; }
+    return hi;
   }
   private maxRangeAll = 1.5;
 

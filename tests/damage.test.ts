@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { materialMap, sectionCheck } from "../src/core";
+import { getWarhead, materialMap, sectionCheck } from "../src/core";
 import { BlastJob } from "../src/world/blast";
 import { detachFloating } from "../src/world/detach";
 import { DensityField, ISO, materialIndex } from "../src/world/field";
@@ -26,8 +26,13 @@ describe("uszkodzenie materiału (pole damage)", () => {
     f.fillBox(0, 0, 40, 160, 100, 48, "concrete");
     const job = run(f, 2.0, 1.25, 40 * CELL - CELL);
     expect(job.damaged).toBeGreaterThan(500);
-    const at = (d: number) => f.getDamage(f.idx(80 + d, 50, 44));
-    expect(at(8)).toBeGreaterThan(at(30));
+    // Wzdłuż lica od krawędzi krateru: uszkodzenie największe przy krawędzi, dalej maleje do zera (strefa spękań nie sięga metrów).
+    const at = (d: number) => f.getDamage(f.idx(80 + d, 50, 40));
+    let d0 = 0;
+    while (d0 < 60 && f.density[f.idx(80 + d0, 50, 40)]! < 0.5) d0++;
+    expect(at(d0)).toBeGreaterThan(0);
+    expect(at(d0)).toBeGreaterThan(at(d0 + 10));
+    expect(at(d0 + 30)).toBe(0);
   });
   it("odprysk od tyłu: cienka ściana traci materiał na tylnej powierzchni", () => {
     const f = new DensityField(160, 100, 80, CELL);
@@ -61,7 +66,7 @@ describe("wybuch przyrostowy w zmieniającym się świecie", () => {
 });
 
 describe("mur z cegieł na zaprawie", () => {
-  it("nieuszkodzony domek jest stabilny, a trafienie uwalnia pojedyncze cegły", () => {
+  it("nieuszkodzony domek jest stabilny, a trafienie robi wyłom bez odrywania dużych płyt", () => {
     const f = buildRangeLab();
     const { ix, iz } = HOUSE_ORIGIN();
     const brick = materialIndex("brick");
@@ -69,7 +74,7 @@ describe("mur z cegieł na zaprawie", () => {
     expect(job.pulverized).toBeGreaterThan(500); // zaprawa (słabe spoiny) rozpada się dalej niż cegła
     const b = job.result().bounds!;
     const found = detachFloating(f, b, mats).filter((r) => r.kind === "fragment");
-    expect(found.length).toBeGreaterThan(3);
+    // Dawniej oczekiwane > 3 luźne cegły: dawał je zasięg spękań 1,5–2 m (kryterium energii, błędne). Luźne cegły na krawędzi wyłomu: TASKS „wyłom”.
     for (const r of found) if (r.kind === "fragment") expect(r.fragment.mass).toBeLessThan(40); // cegły, nie płyty
     let intactBricks = 0;
     for (let i = ix; i < ix + 160; i++) if (f.density[f.idx(i, 20, iz + 4)]! >= ISO && f.material[f.idx(i, 20, iz + 4)] === brick) intactBricks++;
@@ -136,5 +141,24 @@ describe("ByteStore: słoje w stronach", () => {
     expect(f.grain.pageCount).toBeLessThan(10);
     expect(f.grainAt(20 * 0.05, 15 * 0.05, 15 * 0.05)).toBe(GRAIN.z);
     expect(f.grainAt(100 * 0.05, 2 * 0.05, 100 * 0.05)).toBe(0);
+  });
+});
+
+describe("zasięg spękań po wybuchu PG-7 (ciśnienie odbite vs wytrzymałość na ściskanie)", () => {
+  it("PG-7 w pełny mur frontu domku: materiał uszkodzony ponad 50% tylko do ok. 1,2 m od środka", () => {
+    // Pełny mur między oknem a drzwiami, nisko (okno od 0,7 m): przy samym oknie fala wchodzi do środka i uszkadza wnętrze, co jest poprawne.
+    const f = buildRangeLab();
+    const { ix, iz } = HOUSE_ORIGIN();
+    const x = (ix + 78) * CELL, y = 0.5, z = iz * CELL - CELL;
+    const job = new BlastJob(f, mats, x, y, z, getWarhead("pg7").blastEnergyJ);
+    while (!job.done) job.step(Infinity);
+    let far = 0, near = 0;
+    for (let q = 0; q < f.density.length; q++) {
+      if (f.density[q]! < ISO || f.getDamage(q) < 0.5) continue;
+      const i = q % f.nx, j = Math.floor(q / f.nx) % f.ny, k = Math.floor(q / (f.nx * f.ny));
+      if (Math.hypot(i * CELL - x, j * CELL - y, k * CELL - z) > 1.2) far++; else near++;
+    }
+    expect(near).toBeGreaterThan(100);
+    expect(far).toBeLessThan(near * 0.05);
   });
 });

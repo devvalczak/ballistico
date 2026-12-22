@@ -56,7 +56,7 @@
 | Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |
-| Pole uszkodzeń po wybuchu | `world/blast.ts`, `DensityField.damage` | `damage` | WYBUCHY | ✅ |
+| Pole uszkodzeń po wybuchu (fala na lico: ciśnienie odbite vs f_c, `pressureDamage`, 2026-12-22) | `world/blast.ts`, `core/blast.ts`, `DensityField.damage` | `damage` (zasięg spękań PG-7) | WYBUCHY, domek | ✅ |
 | Stoiska nośności (5) | `world/loadstands.ts` | `loadstands` | grupa NOŚNOŚĆ I MECHANIKA | ✅ |
 
 ## 4. Wybuchy i fala
