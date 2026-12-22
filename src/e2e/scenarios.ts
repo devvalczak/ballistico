@@ -42,6 +42,8 @@ export interface E2EApi {
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
   level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** objętość materiału usuniętego z pola od startu poziomu (cm³): krater, panel, który wyleciał */ lostCm3: number; /** ostatnie okruszki dziennika gry (np. „pęka N” paneli) */ notes: string[]; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
+  /** Liczba zgłoszeń `extreme` z nazwą zaczynającą się od `prefix` (np. „ciało:”): prędkości ciał poza zakresem fizycznym to błąd, nie ostrzeżenie. */
+  extremeCount?(prefix: string): number;
   /** Luźna cegła (25×7,5×12,5 cm) jako ciało swobodne położona na powierzchni w (x, z); zwraca id ciała, wysokość środka masy i masę. */
   dropBrick(x: number, z: number): { id: number; y: number; massKg: number };
   /** Stan ciała: położenie środka masy, uśpienie (null = ciało zniknęło). */
@@ -447,6 +449,7 @@ export async function runScenarios(api: E2EApi, filter?: string): Promise<E2ERes
     // Scenariusze poziomów (L…) budują własną scenę; pozostałe zaczynają od świeżego poligonu (wcześniej strzelały w scenę po poprzednim teście).
     if (!/^L\d/.test(s.id)) await api.freshRange?.();
     const errors0 = api.errorCount();
+    const extremes0 = api.extremeCount?.("ciało:") ?? 0;
     let r: { measured: string; pass: boolean };
     try {
       r = await s.run(api);
@@ -455,6 +458,9 @@ export async function runScenarios(api: E2EApi, filter?: string): Promise<E2ERes
     }
     const newErrors = api.errorCount() - errors0;
     if (newErrors > 0) r = { measured: `${r.measured}; nowe błędy gry: ${newErrors}`, pass: false };
+    // Ciało z prędkością spoza fizycznego zakresu (sztuczna energia w solverze) oblewa scenariusz, nawet gdy jego własny pomiar się zgadza.
+    const newExtremes = (api.extremeCount?.("ciało:") ?? 0) - extremes0;
+    if (newExtremes > 0) r = { measured: `${r.measured}; nowe ekstrema ciał: ${newExtremes}`, pass: false };
     out.push({ id: s.id, source: s.source, expected: s.expected, measured: r.measured, pass: r.pass });
   }
   return out;

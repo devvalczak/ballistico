@@ -509,9 +509,10 @@ function processAirPanels(): void {
             if (n >= pieces.length) {
               const ub = union;
               if (!ub) return;
-              work.push(() => releaseFloating(ub, ev, true)); // odrywanie pozostałości osobnym etapem (następna klatka)
-              // Okładziny (tynk, cienka warstwa na murze) przylegające do wyciętego panelu zostają same: zwykły audyt spójności je zbiera od razu.
-              work.push(() => auditRegion(ub, ev.blast));
+              // Odrywanie pozostałości osobnym etapem (następna klatka); audyt spójności (okładziny, tynk przy wyciętym panelu) dopiero
+              // po jego ostatnim plastrze. Wcześniej audyt stał w kolejce przed plastrami odrywania, więc zgłaszał jako „przeoczony” dach,
+              // który odrywanie zaraz wycinało (ekstremum 47 tys. węzłów, logs/ 2026-12-22 21:06).
+              work.push(() => releaseFloating(ub, ev, true, undefined, () => auditRegion(ub, ev.blast)));
               return;
             }
             const part = pieces[n]!.filter((q) => field.density[q]! >= ISO);
@@ -712,18 +713,20 @@ function runAudit(): void {
  * Wycina z okolicy `b` bryły bez połączenia z gruntem (zwykła spójność 6-sąsiedztwem). Woła się to dwa razy: zaraz po wybuchu
  * (pierwszy etap kolejki, żeby wiszące cegły spadły od razu, a nie po kilku sekundach pracy reszty kolejki) i po jej opróżnieniu.
  */
-function auditRegion(b: FieldBounds, blast?: { center: { x: number; y: number; z: number }; energyJ: number }): void {
+/** `missed` = siatka bezpieczeństwa (każda znaleziona bryła to przeoczenie odrywania, zgłoszenie `extreme`); audyty na froncie wybuchu
+ *  są zwykłą drogą odrywania (krater odcina bryły na bieżąco), więc ich znaleziska nie są błędem i nie trafiają do logów. */
+function auditRegion(b: FieldBounds, blast?: { center: { x: number; y: number; z: number }; energyJ: number }, missed = true): void {
   // Po wszystkich etapach bryła bez połączenia z gruntem (zwykła spójność) nie ma prawa zostać w polu: odrywanie w oknie trafienia
   // jej nie widziało (np. resztka po wycięciu kawałka albo po kruszeniu). Wycinamy ją tym samym mechanizmem co każdy oderwany
   // kawałek (duża spada jako ciało, drobna rozsypuje się w pył) i zgłaszamy, żeby widzieć, jak często następstwa coś przeoczą.
   // Wykrywanie idzie w plastrach (`hangingComponentsGen`), żeby jedna zalewka dużego okna nie zajmowała klatki.
   const f0 = field;
-  stepGen(hangingComponentsGen(f0, b, 6), (hang) => { if (field === f0) afterHang(hang, b, blast); });
+  stepGen(hangingComponentsGen(f0, b, 6), (hang) => { if (field === f0) afterHang(hang, b, blast, missed); });
 }
-function afterHang(hang: ReturnType<typeof hangingComponents>, b: FieldBounds, blast?: { center: { x: number; y: number; z: number }; energyJ: number }): void {
+function afterHang(hang: ReturnType<typeof hangingComponents>, b: FieldBounds, blast?: { center: { x: number; y: number; z: number }; energyJ: number }, missed = true): void {
   if (hang.length === 0) return;
   const total = hang.reduce((s, h) => s + h.points, 0);
-  extreme("pole: materiał bez połączenia z gruntem po wybuchu [węzły]", total, 0, 0, () => ({
+  if (missed) extreme("pole: materiał bez połączenia z gruntem po wybuchu [węzły]", total, 0, 0, () => ({
     components: hang.length,
     biggest: [...hang].sort((x, y) => y.points - x.points).slice(0, 8).map((h) => ({ points: h.points, strongPoints: h.strongPoints, center: [h.center.x, h.center.y, h.center.z].map((v) => +v.toFixed(2)), bounds: h.bounds })),
     bounds: b,
@@ -776,7 +779,7 @@ function finishBlast(run: BlastRun): void {
   releaseFloating(res.removedBounds ?? res.bounds, { dir: { x: -n.x, y: -n.y, z: -n.z }, result: { energyDeposited: run.energy }, blast: { center: at, energyJ: run.energy }, hit: { point: hit } }, true, res.bounds);
   // Wiszące bryły widać od razu po wybuchu: wycinamy je przed resztą następstw (warstwy kruszenia i odrywania idą potem).
   const early = run.pendingRemoved ?? res.removedBounds ?? res.bounds;
-  work.unshift(() => auditRegion(early, { center: run.center, energyJ: run.energy }));
+  work.unshift(() => auditRegion(early, { center: run.center, energyJ: run.energy }, false));
 }
 
 // J: zrzut do logu, co trzyma bryłę pod celownikiem (zwykła spójność od gruntu, erozja, uszkodzenia). Do cegieł, które „wiszą”.
@@ -1180,7 +1183,8 @@ function hitFragment(e: Parameters<typeof fragments.localEvent>[0], ammo: Ammo):
 let lastDetachMs = 0;
 type ReleaseEvent = { dir: { x: number; y: number; z: number }; result: { energyDeposited: number }; blast?: { center: { x: number; y: number; z: number }; energyJ: number }; hit: { point: { x: number; y: number; z: number } } };
 type FieldBounds = Parameters<typeof chunks.markBounds>[0];
-function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, cracked?: FieldBounds): void {
+/** `done` wołane po ostatnim plastrze odrywania (pole ma już wycięte wszystkie oderwane bryły): np. audyt spójności. */
+function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, cracked?: FieldBounds, done?: () => void): void {
   // Kruszenie jest lokalne (okno 5×5×5), więc dzieli się na warstwy wzdłuż najdłuższej osi; każda warstwa to osobny etap (klatka).
   const CRUMBLE_CELLS_PER_SLICE = 5000;
   const crumbleStage = (): void => {
@@ -1249,8 +1253,10 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
           spawnDetached(heldResults(detachFloating(field, sb, materials)), e, true);
         });
       }
+      if (done) work.push(done);
     } else {
       spawnDetached(detachFloating(field, around, materials), e, false);
+      done?.();
     }
     // Wybuch: analiza przeciążeń obejmuje całą strefę spękań (uszkodzony materiał jest słabszy), w większym promieniu niż strzał.
     if (cracked) queueOverload(e, cracked, BLAST_OVERLOAD_RADIUS_CELLS);
@@ -1645,7 +1651,7 @@ function frame(now: number): void {
       const pb = run.pendingRemoved;
       run.pendingRemoved = null;
       run.nextAudit = performance.now() + AUDIT_STEP_MS;
-      guard("wybuch: wiszące bryły na froncie fali", () => auditRegion(pb, { center: run.center, energyJ: run.energy }));
+      guard("wybuch: wiszące bryły na froncie fali", () => auditRegion(pb, { center: run.center, energyJ: run.energy }, false));
     }
     if (!ok) { blasts.splice(n, 1); continue; } // wybuch z błędem porzucamy (bez tego wywalałby się w każdej klatce)
     if (run.job.done) {
@@ -1892,6 +1898,7 @@ const e2eApi: E2EApi = {
     return { theoryRatio: ev.checks.find((c) => !c.knownGap)?.theory ?? NaN, bodies: kinds.length, held: tip > 0 || kinds.includes("hinged"), bend, liveRatio, headlessRatio, lostCm3, notes: recentNotes(40), shot: lastImpacts, impact: fragments.impactLog.flatMap((r) => r.sections.map((sec) => sec.effect)), bodyList: info.map((b) => `${b.kind} ${b.mass.toFixed(0)} kg`).join(", ") };
   },
   errorCount: () => ((window as unknown as { __crashes?: Array<{ kind: string }> }).__crashes ?? []).filter((c) => c.kind === "error").length,
+  extremeCount: (prefix: string) => ((window as unknown as { __crashes?: Array<{ kind: string; stage?: string }> }).__crashes ?? []).filter((c) => c.kind === "extreme" && (c.stage ?? "").startsWith(prefix)).length,
 };
 /**
  * Czekanie e2e na gotową scenę: co najmniej `minMs`, potem aż kolejki następstw, wycięć, siatek chunków i paneli są puste (do 20 s). Stałe opóźnienie

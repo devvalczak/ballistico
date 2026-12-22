@@ -402,3 +402,13 @@ PG-7 w domek (ujęcie z W4), `__game.spawnDelays` (s, wszystkie ciała z jednego
 | + analiza paneli od detonacji, równolegle z szybami | 0,63–0,79 (mur) |
 | + ocena od najbliższego, dwa przebiegi | 0,44–0,93 |
 Cel 0,3 s nieosiągnięty. Analiza paneli: 410 ms obliczeń (ocena 77 ms, reszta to zbieranie przebiegów) w ok. 70 klatkach po 4 ms.
+
+## Ekstrema z logów po W5–B9 (2026-12-22, wieczór; bez grafiki)
+Logi od 18:00: prędkości ciał do 6e20 m/s i 9,4e20 rad/s (port 5199, moje sesje 19:23–20:49), do 100 m/s (limit) i 760 rad/s (sesja użytkownika 21:05–21:06), wszystkie przy PG-7 w domek. Odtworzone bez grafiki (krater + panele w częściach + ciała, 3 s, `tests/house-blast.test.ts`):
+| Wariant solvera | Maks. prędkość ciała | Maks. ω |
+|---|---|---|
+| przed W5 (W4) | 6,6 m/s | 35 rad/s |
+| W5–B9 (z błędem) | 80–214 m/s | 776 rad/s |
+| podpora nieruchoma tylko w spoczynku | 34,7 m/s | 167 rad/s |
+| + warm start 90% z limitem | 7,9 m/s | 51 rad/s |
+Przyczyny i poprawka: docs/MATERIALS.md „Solver kontaktów”. Ściana 2,25 t na 4 i 9 cegłach dalej zasypia po 0,52 s. Nowy test zawodzi na wersji z błędem (214 m/s) i przechodzi po poprawce. Dalej: „materiał bez połączenia z gruntem” do 47 785 węzłów to dach, który odrywanie po panelach wycinało kilka klatek po audycie (audyt stał w kolejce przed plastrami odrywania); audyt po panelach rusza teraz po ostatnim plastrze, a audyty frontu wybuchu (zwykła droga odrywania) nie zgłaszają ekstremum. Sterta JS > 1500 MB: od rana przy każdym wczytaniu poligonu (1,65–1,95 GB, skoki do 2,7 GB), nie regresja; otwarte w „Wydajność i pamięć”. e2e: scenariusz z nowym ekstremum prędkości ciała jest teraz oblany (`extremeCount`).

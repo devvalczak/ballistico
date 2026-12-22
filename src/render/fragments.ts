@@ -48,7 +48,9 @@ const ITERATIONS = 8;
 /** Zbieżność solvera: zmiana prędkości ciała od kontaktu w iteracji poniżej tego (m/s, 0,1 mm/s) kończy iteracje. */
 const CONVERGED_DV = 1e-4;
 /** Ułamek impulsu kontaktu z poprzedniego kroku, od którego startuje solver (warm start; < 1 tłumi przeskoki przy zmianie zbioru kontaktów). */
-const WARM_START = 1.0;
+const WARM_START = 0.9;
+/** Limit impulsu startowego (warm start) w krokach ciężaru: (prędkość zbliżania + WARM_CAP_G·g·dt) / masa efektywna styku. */
+const WARM_CAP_G = 4;
 /** Prędkość (m/s) ruchomego ciała, od której budzi uśpione ciała w swoim zasięgu. */
 const WAKE_SPEED = 0.25;
 /** Składowa pionowa normalnej udaru, od której ciało uderzone z góry liczy się jako podparte (przenosi udar na podporę). */
@@ -59,6 +61,8 @@ const SHOCK_UP = 0.5;
  * i znikał co krok: ściana 2,25 t na czterech cegłach miała 2–5 punktów styku naraz, podskakiwała z prędkością 0,16 m/s i wyciskała cegły.
  */
 const SPECULATIVE_D = 0.15;
+/** Prędkość (m/s), poniżej której podparte ciało jest podporą nieruchomą (sprzężenie jednostronne, `backs`): spoczynek z drganiami solvera. */
+const BACK_SPEED = 0.1;
 /** Korekta wnikania ciało–ciało w solverze (Baumgarte): ułamek głębokości ponad PENETRATION_SLOP usuwany w jednym kroku, i jej górna granica (m/s). */
 const PAIR_BAUMGARTE = 0.2;
 const MAX_PAIR_BIAS = 0.3;
@@ -2033,7 +2037,10 @@ export class FragmentSystem {
     // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia.
     const w0 = this.warm.get(c.key);
     if (w0 && vn < BOUNCE_SPEED) {
-      const an = w0[0] * WARM_START, lim = c.mu * an;
+      // Limit: impuls startowy nie większy niż potrzebny do zatrzymania bieżącego zbliżania i utrzymania ciężaru przez kilka kroków.
+      // Bez niego ciało zakleszczone między terenem a nieruchomym kawałkiem zbierało impuls krok po kroku (46 → 253 tys. N·s)
+      // i wyskakiwało z 30 m/s (PG-7 w domek: ciała do 80–100 m/s i 800 rad/s).
+      const an = Math.min(w0[0] * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * dt) / c.kN), lim = c.mu * an;
       const a1 = Math.max(-lim, Math.min(lim, w0[1] * WARM_START)), a2 = Math.max(-lim, Math.min(lim, w0[2] * WARM_START));
       c.accN = an; c.accT1 = a1; c.accT2 = a2;
       this.applyContact(b, c, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(c.t1, a1).addScaledVector(c.t2, a2));
@@ -2135,8 +2142,11 @@ export class FragmentSystem {
         c.rB.copy(p).sub(o.pos);
         c.n.copy(nrm);
         c.other = o;
-        c.fixB = nrm.y > SHOCK_UP && o.supported && !o.joint && !o.tether;
-        c.fixA = !c.fixB && nrm.y < -SHOCK_UP && b.supported && !b.joint && !b.tether;
+        // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
+        // Bez tego warunku poruszające się „podparte” ciało odbijało górne jak ściana, samo nie tracąc pędu, i sterta gruzu pompowała energię
+        // (PG-7 w domek: ciała rozpędzały się w 2 s do 80–100 m/s i 800 rad/s).
+        c.fixB = nrm.y > SHOCK_UP && this.backs(o);
+        c.fixA = !c.fixB && nrm.y < -SHOCK_UP && this.backs(b);
         c.depth = depth;
         c.body = b;
         c.key = b.id * 2 ** 30 + ((o.id + 1) % 2 ** 20) * 2 ** 10 + (i % 1024);
@@ -2144,6 +2154,11 @@ export class FragmentSystem {
         this.finishContact(b, c);
       }
     }
+  }
+
+  /** Ciało jest nieruchomą podporą dla leżącego na nim (W5): podparte od dołu, swobodne i w spoczynku (prędkość punktów < BACK_SPEED). */
+  private backs(b: Body): boolean {
+    return b.supported && !b.joint && !b.tether && b.v.lengthSq() < BACK_SPEED * BACK_SPEED && b.w.lengthSq() * b.radius * b.radius < BACK_SPEED * BACK_SPEED;
   }
 
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
