@@ -4,6 +4,7 @@ import { DensityField } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { materialMap } from "../src/core";
 import { scanSections } from "../src/world/structure";
+import { detachFloating, detachOverloaded } from "../src/world/detach";
 
 const C = 0.025;
 const sheetField = (tMm: number) => {
@@ -49,5 +50,33 @@ describe("cienka blacha: przekrój wspornika (wspólna analiza)", () => {
     const r2 = ratioFor(2), r5 = ratioFor(5);
     expect(r2 / r5).toBeGreaterThan(6.25 * 0.8);
     expect(r2 / r5).toBeLessThan(6.25 * 1.25);
+  });
+});
+
+describe("cienka blacha: łączność i nośność mostka", () => {
+  const mats2 = materialMap();
+  const build = (block: boolean): DensityField => {
+    const f = new DensityField(120, 80, 40, C);
+    f.fillBox(1, 1, 1, 119, 10, 39, "soil");
+    f.fillBox(5, 10, 5, 22, 60, 35, "concrete");
+    f.fillSheet(12, 40, 12, 55, 41, 28, 0.002, "steel");
+    if (block) f.fillBox(49, 41, 12, 55, 47, 28, "concrete");
+    return f;
+  };
+  const win = { i0: 5, j0: 35, k0: 5, i1: 70, j1: 55, k1: 35 };
+  it("blacha 2 mm wbita w ścianę z ciężarem na końcu nie jest „oderwana” (łączność przez słaby mostek), o jej losie rozstrzyga przekrój", () => {
+    const f = build(true);
+    expect(detachFloating(f, win, mats2)).toHaveLength(0);
+    const res = detachOverloaded(f, win, mats2).filter((r) => r.kind === "fragment");
+    expect(res).toHaveLength(1);
+    const r = res[0]!;
+    if (r.kind !== "fragment") throw new Error();
+    expect((r.failed ?? r.neck)!.ratio).toBeGreaterThan(10); // ciężar 40 kg na blasze 2 mm: daleko ponad granicą (stal przejdzie w zawias plastyczny)
+  });
+  it("sama lekka blacha stoi: przekrój niedociążony", () => {
+    const f = build(false);
+    expect(detachFloating(f, win, mats2)).toHaveLength(0);
+    const res = detachOverloaded(f, win, mats2).filter((r) => r.kind === "fragment");
+    for (const r of res) if (r.kind === "fragment") expect((r.failed ?? r.neck)!.ratio).toBeLessThan(1);
   });
 });

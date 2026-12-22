@@ -89,3 +89,4 @@ Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecio
 
 | Styk w przekroju: szereg/równoległość na poziomie komórek | `world/structure.ts` (`faceCells`, `classifyFace`) | `tests/levels-l5.test.ts` (pręt 5×5 cm), L7, stoisko ROZCIĄGANIE I STYKI | każdy przekrój z `scanSections` | ✅ |
 | Cienkie elementy: blacha o grubości < komórki (etap 1) | `world/field.ts` (`fillSheet`, `nodeFill`), `world/raycast.ts`, `world/structure.ts` | `sheet`, `presets` | brak jeszcze w edytorze | ⚠ częściowo |
+| Łączność przez słabe mostki (blacha, pręt, słupek): nośność z przekroju zamiast progu węzłów | `world/detach.ts` (`findFloating`) | `sheet` | wszędzie | ✅ |

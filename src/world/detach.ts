@@ -246,7 +246,7 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
               anchored = true;
               break search;
             }
-            if (s !== 0 || !isStrong(ni, nj, nk, m)) continue;
+            if (s !== 0) continue; // mostek słaby też przewodzi łączność: o jego nośności rozstrzyga analiza przekrojów (`detachOverloaded`), nie próg liczby węzłów
             st[m] = 1;
             touched.push(m);
             visited.push(m);
