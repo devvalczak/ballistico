@@ -143,3 +143,26 @@ describe("gruz jako ciała (D1–D3)", () => {
     expect(b.pos.y).toBeLessThan(y0 - 0.1);
   });
 });
+
+describe("AF21: tarcie pary materiałów w kontaktach ciał", () => {
+  // Ten sam klocek z tą samą prędkością początkową: droga ślizgu s = v²/(2μg), μ = √(μ₁·μ₂) z `friction` materiałów.
+  const slideOn = (floorMat: string, blockMat: string) => {
+    const f = new DensityField(200, 60, 120, CELL);
+    f.fillBox(1, 1, 1, 199, 10, 119, floorMat);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    sys.materials = mats;
+    sys.add(block(0.25, 0.075, 0.125, blockMat, 1, GROUND, 1));
+    run(sys, 2);
+    const b = bodies(sys)[0]!;
+    const x0 = b.pos.x, v0 = 2;
+    b.v.set(v0, 0, 0);
+    b.asleep = false;
+    run(sys, 3);
+    return { s: b.pos.x - x0, theory: (v0 * v0) / (2 * Math.sqrt(mats.get(floorMat)!.friction! * mats.get(blockMat)!.friction!) * G) };
+  };
+  it("stal po stali (μ 0,4) ślizga się dalej niż cegła po betonie (μ ≈ 0,62), obie zgodnie z v²/(2μg) ±35%", () => {
+    const st = slideOn("steel", "steel"), br = slideOn("concrete", "brick");
+    expect(st.s).toBeGreaterThan(br.s * 1.3);
+    for (const r of [st, br]) expect(Math.abs(r.s - r.theory) / r.theory).toBeLessThan(0.35);
+  });
+});

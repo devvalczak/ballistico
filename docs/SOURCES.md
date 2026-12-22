@@ -94,3 +94,6 @@ Kalibracja krateru wymaga jeszcze danych z kraterowania w gruncie i wykresów od
 
 ## 4. Ogień
 ISO 834 (krzywa pożaru normowego), EN 1991-1-2 (konwekcja α_c = 25 W/(m²K), emisyjność). Patrz docs/MATERIALS.md „Ogień i temperatura”.
+
+## Odrzut (AF11, 2026-12-22)
+- Bilans pędu m_f·v_f = m_b·v₀ + m_c·v_g (metoda SAAMI wg opisu w https://en.wikipedia.org/wiki/Free_recoil i https://docs.rs/crate/ballistics-engine/0.31.0/source/src/recoil.rs); v_g = 4700 ft/s to reguła kciuka, nie wartość SAAMI. Masy prochu: typowe elaboracje (do potwierdzenia danymi producentów).

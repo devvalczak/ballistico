@@ -85,7 +85,7 @@ Sceny: słup stalowy, słup drewniany, ściana. Parametry: krzywa gazów (ISO 83
 Sceny: tarcza na łańcuchu, zerwanie ogniwa. Parametry: masa, długość, drut, amunicja. Teoria: T = 2π√((r²/4+d²)/(g·d)) (test istnieje). Wykres: kąt vs czas.
 
 ### L15 Cele i manekiny
-Sceny: manekin, strefy ciała. Parametry: amunicja, odległość, strefa. Teoria: tabela stref z `core/targets.ts`. Wykres: tabela skutku trafienia (bez krzywej).
+Sceny: manekin, strefy ciała. Parametry: amunicja, odległość, strefa. Teoria: tabela stref z `core/targets.ts`. Wykres: tabela skutku trafienia (bez krzywej). Progi powalenia (głowa 120 J, tułów 450 J, noga 700 J) to mechanika gry, nie fizyka: literatura ranoznawcza nie wiąże skutku z energią oddaną, tylko z trafioną strukturą (AF20); poziom sprawdza energię oddaną i spadek prędkości, a próg traktuje jako umowę.
 
 ### L16 Łączność i odrywanie
 Sceny: ściana/słup na wąskim pasku. Parametry: szerokość paska, materiał, masa nad. Teoria: ściana EU na pasku (test istnieje), ratio = σ/R. Wykres: ratio vs szerokość paska.

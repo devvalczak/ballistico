@@ -245,6 +245,8 @@ interface Contact {
   accN: number;
   accT1: number;
   accT2: number;
+  /** Współczynnik tarcia pary (AF21): √(μ₁·μ₂) z `friction` materiałów obu stron (ciało, drugie ciało albo teren w punkcie styku). */
+  mu: number;
 }
 
 interface Body {
@@ -1702,11 +1704,27 @@ export class FragmentSystem {
     b.w.addScaledVector(axis, -dw);
   }
 
+  /** Tarcie materiału o indeksie `idx` (`friction`, brak danych: `FRICTION`); pamięć podręczna po indeksie. */
+  private frictionOf(idx: number): number {
+    if (!this.materials || idx <= 0) return FRICTION;
+    let m = this.muCache[idx];
+    if (m === undefined) {
+      m = this.materials.get(materialIdFromIndex(idx))?.friction ?? FRICTION;
+      this.muCache[idx] = m;
+    }
+    return m;
+  }
+  /** Współczynnik tarcia pary (AF21): średnia geometryczna √(μ₁·μ₂) tarcia materiału ciała i drugiej strony styku. */
+  private pairFriction(b: Body, otherIdx: number): number {
+    return Math.sqrt(this.frictionOf(b.frag.materialIdx) * this.frictionOf(otherIdx));
+  }
+  private muCache: number[] = [];
+
   /** Nowy kontakt z puli (bez alokacji w kroku). */
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, closing: 0, accN: 0, accT1: 0, accT2: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -1778,6 +1796,8 @@ export class FragmentSystem {
       c.n.copy(nrm);
       c.other = null;
       c.depth = depth;
+      const mi = Math.min(field.nx - 1, Math.max(0, Math.round(p.x / field.cell))), mj = Math.min(field.ny - 1, Math.max(0, Math.round(p.y / field.cell))), mk = Math.min(field.nz - 1, Math.max(0, Math.round(p.z / field.cell)));
+      c.mu = this.pairFriction(b, field.material[field.idx(mi, mj, mk)]!);
       this.finishContact(b, c);
     }
   }
@@ -1832,6 +1852,7 @@ export class FragmentSystem {
         c.n.copy(nrm);
         c.other = o;
         c.depth = depth;
+        c.mu = this.pairFriction(b, o.frag.materialIdx);
         this.finishContact(b, c);
       }
     }
@@ -1863,7 +1884,7 @@ export class FragmentSystem {
     const dn = accN - c.accN;
     c.accN = accN;
     if (dn !== 0) this.applyContact(b, c, this.tmpA.copy(c.n).multiplyScalar(dn));
-    const lim = FRICTION * c.accN;
+    const lim = c.mu * c.accN;
     const lt1 = -this.relVel(b, o, c).dot(c.t1) / c.kT1;
     const a1 = Math.max(-lim, Math.min(lim, c.accT1 + lt1));
     const d1 = a1 - c.accT1;

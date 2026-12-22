@@ -5,7 +5,7 @@
  * Wynik ma sens tylko na świeżej scenie (Poligon): scenariusze strzelają w ściany range lab i stoiska, więc po nich zostają dziury.
  */
 
-import { AMMO } from "../core/data";
+import { AMMO, MATERIALS } from "../core/data";
 
 export interface E2EImpact {
   materialId: string;
@@ -88,7 +88,7 @@ export const SCENARIOS: E2EScenario[] = [
   {
     // D1–D3 (docs/DEBRIS-ANALYSIS.md): luźna cegła jest ciałem (nie wtopioną częścią podłogi), więc trafienie ją przesuwa; drogę hamowania daje tarcie Coulomba.
     id: "luźna cegła: 9 mm przesuwa ją o s = v²/(2μg)",
-    source: "zasada pędu (pocisk zatrzymany: v = m_p·v_p/M) i tarcie Coulomba μ = 0,7: s = v²/(2μg)",
+    source: "zasada pędu (pocisk zatrzymany: v = m_p·v_p/M) i tarcie Coulomba pary cegła–gleba μ = √(0,65·0,5): s = v²/(2μg)",
     expected: "cegła śpi jako ciało po upadku; po trafieniu przesunięcie w ±50% s (kruszenie zmienia masę i punkt przyłożenia)",
     async run(api) {
       const x = 39.4, z = 2.9; // stoisko STOS (pusta ziemia przed ścianą)
@@ -98,7 +98,9 @@ export const SCENARIOS: E2EScenario[] = [
       if (!s0) return { measured: "cegła zniknęła po upadku", pass: false };
       const ammo = AMMO.find((a) => a.id === "9x19_fmj")!;
       const v = (ammo.massKg * ammo.muzzleVelocityMs) / b.massKg;
-      const theory = (v * v) / (2 * 0.7 * 9.81);
+      const fr = (id: string) => MATERIALS.find((m) => m.id === id)!.friction ?? 0.7;
+      const mu = Math.sqrt(fr("brick") * fr("soil")); // AF21: tarcie pary materiałów (cegła na glebie)
+      const theory = (v * v) / (2 * mu * 9.81);
       const hits = await api.shoot({ x: s0.x, y: s0.y, z: s0.z - 1.0 }, PI, 0, "9x19_fmj");
       await api.sleep(1500);
       const s1 = api.body(b.id);

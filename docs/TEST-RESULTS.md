@@ -315,3 +315,13 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | L3 pas 10×1 cm (stal, drewno; trzy- i czteropunktowe) | 4,12 / 29,1 | 4,12 / 29,1 | OK |
 | L3 pręt 1×1 cm pod klockiem | 34,7 | 173 | rozjazd (styk klocka), formularz L3 od 5 cm szerokości |
 | Gra (Chrome): L1 stal 1×1 cm, 2 kg | 8,66 | na żywo 8,48 = bez gry 8,48 | OK |
+
+## AF20, AF21, AF11, 2026-12-22
+
+| Punkt | Teoria | Wynik | Status |
+|---|---|---|---|
+| Ślizg stal–stal i cegła–beton (vitest, s = v²/(2μg), μ = √(μ₁μ₂)) | ±35% | w tolerancji, stal ≥ 1,3× dalej | OK |
+| Gra (Chrome) e2e „luźna cegła” (μ cegła–gleba 0,57) | 4,2 cm | 3,9 cm | OK |
+| Odrzut M16 (m_b·v₀ + m_c·1433 m/s) | ok. 4 ft·lbf ≈ 5,4 J | 5,5 J, 1,8 m/s | OK |
+| Odrzut śrutu 00 (9 kulek) | ≈ loftka | 4,83 m/s = loftka | OK (wcześniej 9× za słaby) |
+| L15: ostrzeżenie „próg powalenia to mechanika gry” | — | w panelu | OK |

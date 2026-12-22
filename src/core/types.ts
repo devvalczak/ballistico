@@ -105,6 +105,8 @@ export interface Ammo {
   massKg: number;
   diameterM: number;
   muzzleVelocityMs: number;
+  /** Masa ładunku prochowego (kg) do pędu gazów w odrzucie (AF11); brak = `GAS_MOMENTUM_FACTOR` (np. granatnik bezodrzutowy). */
+  chargeMassKg?: number;
   dragCoefficient: number;
   /** Mnożnik penetracji – działa proporcjonalnie do twardości materiału. */
   penetration: number;

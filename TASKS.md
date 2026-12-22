@@ -78,7 +78,7 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
 - [ ] AF9. **Cd(M) z tablicy G7 (§2.1)** zamiast stałego Cd (błąd rośnie poza ok. 400 m, w zakresie okołodźwiękowym). L9 z krzywą z opublikowanych tablic (M855, M80). Zastępuje dawne „trajektoria vs tablice balistyczne”.
 - [x] AF10. **Gips: `penResistMPa` 0,5 (§2.4).** 9 mm przechodzi 72 cm litego gipsu. Sprawdzić, czy ściany g-k są budowane `fillSheet` z prawdziwą grubością; jeśli tak, przeliczyć opór jak dla szkła (krok 2d), jeśli nie, przejść na `fillSheet`.
   Zrobione 2026-12-22: ściany g-k nie były blachą. Ściana USA: `fillPane` 12,5 mm (`typicalThicknessM`), ŚCIANA SZKIELETOWA: podwójna płyta = jedna komórka 2,5 cm (była 5 cm); `penResistMPa` 1,0 (×2 jak szkło). 9 mm w litym gipsie: 73 → 62 cm (5.56: 128 → 114 cm; człon bezwładnościowy dominuje). Ograniczenie: blacha przy pełnym sąsiedzie (wełna) ma w promieniu 17,9 mm zamiast 12,5 (strona sąsiada liczy się do pół komórki).
-- [ ] AF11. Odrzut: współczynnik gazów z masy prochu (`chargeMassKg` w `ammo.json`) zamiast stałej 1,25 (§2.4).
+- [x] AF11. Odrzut: współczynnik gazów z masy prochu (`chargeMassKg` w `ammo.json`) zamiast stałej 1,25 (§2.4). Zrobione 2026-12-22: m_b·v₀ + m_c·1433 m/s (`shotMomentum`); przy okazji śrut liczy masę wszystkich kulek (był 9× za słaby). Masy prochu to typowe elaboracje, bez jednego źródła na każdą amunicję.
 
 **Dane materiałów (§3)**
 - [ ] AF12. Poprawki danych z literaturą (źródła w docs/SOURCES.md):
@@ -107,8 +107,8 @@ Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdz
   Zrobione 2026-12-22: `core/levels/literature.ts` (FM 3-06.11 tab. 7-3, osłony 5.56, drzwi 3/8″; tablice M80). L8: beton zgodny, sosna/piasek (AF7), stal 3/8″ (AF8), 5.56 w 2″ betonu (siatka 2,5 cm, AF4) jako znane rozjazdy. L9: v/v0 M80 w ±5% do 500 jd. Brak tablicy M855 (AF9).
 - [x] AF19. L1–L4: krzywa teorii nominalnej (prawdziwy wymiar) obok teorii siatkowej; testy w pętli po materiałach formularza (dziś np. L3 tylko drewno) i 2–3 wymiarach; tolerancja nachylenia L11 (dziś ±0,55) ciaśniej.
   Zrobione 2026-12-22 (część testowa): krzywa nominalna (przerywana) w L1–L4, testy macierzowe `tests/levelsweep.ts` (L1 39 kombinacji, L2–L4 po 36, L11 4 materiały), L11 ±0,2. Przy okazji poprawione dwie teorie poziomów: L1 liczy przekrój ściany (stal 10×10 cm: rządzi ściana, pole miało rację), L2 masę niszczącą ze stykiem klocek–pręt (była zawyżona 3–5×). Znane rozjazdy (miara dla kolejnych kroków): L3 beton, cegła, szkło (masa niszcząca 2–6× za mała) → AF2; L4 smukłe drewno, PVC, wełna i PVC 15×10 → AF1; L1 elementy 5×5 cm z drewna, szkła, PVC i 15×20 cm z betonu i cegły → rozjazdy L1 niżej; L11 beton i grunt → AF17. Formularze od 1 mm to AF4.
-- [ ] AF20. L15: opisać próg powalenia manekina z energii jako mechanikę gry, nie fizykę.
-- [ ] AF21. Tarcie w kontaktach ciał z `friction` materiałów (dziś 0,7 dla wszystkich par).
+- [x] AF20. L15: opisać próg powalenia manekina z energii jako mechanikę gry, nie fizykę. Zrobione 2026-12-22: ostrzeżenie w panelu L15, opis poziomu, docs/LEVELS.md.
+- [x] AF21. Tarcie w kontaktach ciał z `friction` materiałów (dziś 0,7 dla wszystkich par). Zrobione 2026-12-22: μ = √(μ₁·μ₂) (ciało × drugie ciało albo materiał terenu w punkcie styku), test ślizgu w `debris.test.ts`.
 
 ### Gruz i ciała sztywne: sklejanie, znikanie, opóźniony pęd (docs/DEBRIS-ANALYSIS.md, 2026-12-22)
 Objawy zgłoszone w grze: odrzut kawałka po RPG dopiero po kilku sekundach; kawałki znikają i pojawiają się po „sklejeniu”; leżąca luźna cegła po trafieniu tylko się kruszy, bez przesunięcia; opadający element przykleja się w trakcie osuwania.

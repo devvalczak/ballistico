@@ -70,7 +70,7 @@ function evaluate(_s: string, params: Params): LevelEval {
     `energia oddana strefie ≈ ${th.dep.toFixed(0)} J (próg powalenia ${th.downJ > 0 ? th.downJ + " J" : "brak: ręka nie powala"})`,
     th.downJ > 0 ? `trafień do powalenia: ${th.hits}` : "strefa nie powala",
   ];
-  return { expected, warnings: [], charts, checks };
+  return { expected, warnings: ["próg powalenia z energii oddanej strefie to mechanika gry, nie fizyka: w ranoznawstwie skutek zależy od trafionej struktury (OUN, duże naczynia, kości), a nie od energii (AF20). Fizyką są tu tylko energia oddana (Poncelet) i spadek prędkości z dystansem."], charts, checks };
 }
 
 const SCENES: LevelScene[] = [
@@ -81,7 +81,7 @@ const SCENES: LevelScene[] = [
 export const L15: LevelDef = {
   id: "l15",
   title: "L15 Cele i manekiny",
-  what: "Strzał w strefę ciała manekina: energia oddana strefie sumuje się do progu powalenia (głowa 120 J, tułów 450 J, noga 700 J). Sprawdza podział na strefy, energię oddaną i spadek prędkości z dystansem.",
+  what: "Strzał w strefę ciała manekina: energia oddana strefie sumuje się do progu powalenia (głowa 120 J, tułów 450 J, noga 700 J). Sprawdza podział na strefy, energię oddaną i spadek prędkości z dystansem. Progi powalenia to umowa gry, nie wynik z literatury.",
   formula: "v = v0·exp(−ρC_dA·d/2m);  E_oddana = E_przed − E_po (Poncelet);  trafień = ⌈próg/E⌉",
   scenes: SCENES,
   params(): ParamSpec[] {

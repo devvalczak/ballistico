@@ -36,6 +36,9 @@
 | Punkty z literatury w L8 (FM 3-06.11) i L9 (tablice M80) (AF18) | `core/levels/literature.ts`, `world/levels/l8.ts` (`literatureChecks`), `l9.ts` (`gameRetention`) | `levels-l8`, `levels-l9` | panel poziomów L8, L9 | ✅ |
 | Płyta g-k jako blacha 12,5 mm (AF10) | `data/materials.json` (`typicalThicknessM`), `world/scene.ts` (`buildUsWall`), `world/presets.ts` | `walls`, `presets` | ściana USA, ŚCIANA SZKIELETOWA | ✅ |
 | Pręt cieńszy niż komórka (`fillRod`), formularz L1 od 1 mm (AF4) | `world/field.ts`, `world/levels/kit.ts` (`profileCells.thin`) | `sheet` (AF4), `levels-l1`, `levels-l3` | L1, L3 | ✅ (L3 pręt, L2, L4: otwarte) |
+| Tarcie kontaktów ciał z materiałów (√(μ₁·μ₂), AF21) | `render/fragments.ts` (`pairFriction`) | `debris` (AF21) | GRUZ, STOS | ✅ |
+| Odrzut z masy prochu (m_b·v₀ + m_c·v_g, AF11) | `core/weapon.ts` (`shotMomentum`), `ammo.json: chargeMassKg` | `weapon` | każda broń | ✅ |
+| L15: próg powalenia opisany jako mechanika gry (AF20) | `world/levels/l15.ts` | — | L15 | ✅ |
 | Strefa spękań wokół tunelu pocisku (rozszerzanie wnęki, d = 1 − (r/c)²) | `core/crackzone.ts`, `world/damage.ts` | `crackzone` | każdy strzał w beton, cegłę, drewno | ✅ |
 | Wyboczenie: r_min z momentu bezwładności węzłów, długość członka w obie strony (AF1) | `world/structure.ts` (`minRadius`, `memberLength`) | `levels-l4` (AF1), `buckling` | ŚCISK I WYBOCZENIE, L4 | ✅ |
 | Analiza całej konstrukcji (`scanSections`) | `world/structure.ts` | `support`, `spans` | po trafieniu | ✅ |
