@@ -1,4 +1,5 @@
 import { AIR_DENSITY, AMMO, GRAVITY, WEAPONS, createBullet, frontalArea, simulateShot } from "../../core";
+import { RETENTION_POINTS } from "../../core/levels/literature";
 import { linspace, makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { MATS, newField } from "./kit";
 import type { BuiltLevel, LevelDef, LevelScene } from "./types";
@@ -42,6 +43,14 @@ function gameDrops(ammoId: string, v0: number, height: number, distances: number
     return NaN;
   });
 }
+/** Ułamek zachowanej prędkości v/v0 w grze na odległościach `distances` (krok gry stały: prędkość z długości odcinków toru). */
+export function gameRetention(ammoId: string, distances: number[]): number[] {
+  const a = AMMO.find((x) => x.id === ammoId)!;
+  const tr = simulateShot({ raycast: () => null }, a, createBullet(a, { x: 0, y: 1000, z: 0 }, { x: 1, y: 0, z: 0 }, a.muzzleVelocityMs), { rng: () => 0.5, materials: MATS, maxTime: 4, minSpeed: 5 });
+  const seg = (i: number) => Math.hypot(tr.path[i]!.x - tr.path[i - 1]!.x, tr.path[i]!.y - tr.path[i - 1]!.y);
+  const s0 = seg(2);
+  return distances.map((d) => { for (let i = 2; i < tr.path.length; i++) if (tr.path[i]!.x >= d) return seg(i) / s0; return NaN; });
+}
 const muzzle = (id: string): number => { const a = AMMO.find((x) => x.id === id)!; return a.muzzleVelocityMs * (WEAPONS.find((w) => w.caliber === a.caliber)?.velocityFactor ?? 1); };
 
 function build(p: P9): BuiltLevel {
@@ -68,6 +77,13 @@ function evaluate(_s: string, params: Params): LevelEval {
   const checks = [
     makeCheck("opadanie toru na dystansie celu", thD!, gmD!, "m", 0.03, 0.01),
   ];
+  // AF18: dane zmierzone (tablice producentów), nie to samo równanie: zachowana prędkość v/v0 na 100–500 jd.
+  const ret = RETENTION_POINTS.filter((r) => r.ammo === p.ammo);
+  if (ret.length) {
+    const got = gameRetention(p.ammo, ret.map((r) => r.rangeM));
+    charts.push({ title: "Zachowana prędkość v/v0 (tablice producentów)", xLabel: "dystans [m]", yLabel: "v/v0", curves: [{ label: "tablice M80 (średnia 2 źródeł)", kind: "theory", points: ret.map((r) => [r.rangeM, r.ratio] as [number, number]) }, { label: "lot w grze", kind: "measured", points: ret.map((r, i) => [r.rangeM, got[i]!] as [number, number]) }] });
+    ret.forEach((r, i) => checks.push(makeCheck(`v/v0 na ${r.rangeM.toFixed(0)} m (${r.source})`, r.ratio, got[i]!, "", 0.05, r.spread)));
+  }
   const expected = [
     `${a.name}: v0 = ${v0.toFixed(0)} m/s, lufa ${p.height} m nad gruntem, strzał poziomy`,
     `spadek na ${p.distance} m: ${thD!.toFixed(2)} m (z oporem; bez oporu ${(0.5 * GRAVITY * (p.distance / v0) ** 2).toFixed(2)} m)`,

@@ -51,6 +51,11 @@ https://www.scribd.com/doc/147963808/ATP-3-37x34 (kopia niepełna; tabela grubo�
 - Forrestal, Altman, Cargile, Hanchak, *An empirical equation for penetration depth of ogive-nose projectiles into concrete targets*, Int. J. Impact Eng. 15 (1994) 395–405. OSTI: https://www.osti.gov/servlets/purl/6721599
 - Sjøl, Teland, *Prediction of Concrete Penetration Using Forrestal’s Formula*, FFI 2000: https://kudos.dfo.no/documents/50842/files/33290.pdf
 
+### Tablice lotu 7.62×51 M80 147 gr [B]
+- MilitarySpot, M80 147 gr FMJBT, 2800 ft/s (24″), G1 0,389: 2572 / 2356 / 2151 / 1772 ft/s na 100 / 200 / 300 / 500 jd. https://www.militaryspot.com/?p=103
+- PMC X-TAC 7.62×51 147 gr FMJ-BT, 2800 ft/s, BC 0,398: 2593 / 2397 / 2210 / 1866 ft/s (karta producenta, odczyt przez wyszukiwarkę). https://pmcammo.com/product/x-tac-7-62x/
+Używa L9 (`RETENTION_POINTS`, ułamek v/v0). Dla M855 nie znalazłem pełnej tablicy (TM 43-0001-27 tylko we fragmentach na forach).
+
 ### Przebicie miękkiej stali przez 5.56 [C]
 - Kommandoblog, *Practical Material Penetration of M855 and M193* (M193 i M855 przebijają 1/4″, M855 nie przebija 1/2″): https://kommandoblog.com/?p=8726
 - Ammoman, *M855 vs M193* (A36 ze 100 yd; grubość nie podana): https://www.ammoman.com/blog/?p=1922

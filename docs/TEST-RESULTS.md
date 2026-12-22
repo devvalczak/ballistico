@@ -284,3 +284,14 @@ Uwagi: etap „przebudowa chunków” nie przekracza już praktycznie progu 40 m
 | Koszt wybuchu PG-7 przy ścianie (`tools/blastframes.ts`) | klatka bez pogorszenia | najgorsza 5,7 ms (przed 16,9 ms, szum); front 93 klatki zamiast 35 (0,8 s zamiast 0,3 s przy 120 Hz); kruszenie 16,5 ms, odrywanie 13,4 ms (18 wyników zamiast 8) | klatka OK, czas frontu dłuższy |
 | e2e: szyba od fali, L12, L11 | OK | OK | OK |
 | Strzał PG-7 w grunt przy domku (gra, rAF przez 12 s) | bez pogorszenia | 1,5 MJ: najgorsza klatka 63 ms, 2 > 50 ms (razem 114 ms), 1 panel, 6045 węzłów; 4 MJ: 106 ms, 4 > 50 ms (316 ms), 4 panele, 11 237 węzłów, 3 kawałki | **gorzej** (więcej zniszczeń; TASKS: wydajność większego wybuchu) |
+
+## AF18: literatura w L8 i L9, 2026-12-22
+
+| Punkt | Literatura | Gra | Wynik |
+|---|---|---|---|
+| 7.62 ball w betonie, 25/100/200 m | 5,1 cm | 5,9 / 5,3 / 4,7 cm | OK (±30%) |
+| 7.62 ball w sośnie, 25/100/200 m | 33 / 46 / 104 cm | 48 / 45 / 41 cm | znany rozjazd (AF7) |
+| 7.62 ball w suchym piasku, 25/100/200 m | 13 / 11 / 18 cm | 50 / 49 / 47 cm | znany rozjazd (AF7) |
+| 5.56 w betonie 2″ z < 50 m | zatrzymuje | przebija (płyta 5 cm w siatce, głębokość 5,5 cm) | znany rozjazd (AF4) |
+| 5.56 / 7.62 w stali 3/8″ | przebija | zatrzymuje | znany rozjazd (AF8) |
+| 7.62 M80 v/v0 na 100/200/300/500 jd | 0,923 / 0,849 / 0,778 / 0,650 | 0,927 / 0,852 / 0,784 / 0,666 | OK (±5%) |

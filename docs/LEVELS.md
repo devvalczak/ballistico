@@ -63,9 +63,11 @@ Sceny: wyrywanie kotwy, ścinanie przykręconej płyty, dach na murłacie. Param
 
 ### L8 Balistyka: penetracja
 Sceny: tarcza grubości t, strzał pod kątem. Parametry: broń, amunicja, materiał, grubość, kąt, odległość. Teoria: wartości z `npm run lab` i literatury (docs/BALLISTICS.md „Kalibracja do danych z literatury”). Wykres: v rezydualna vs t, próg przebicia.
+Literatura (AF18, 2026-12-22): drugi wykres „głębokość kontra odległość” z punktami FM 3-06.11 tab. 7-3 (7.62 ball w sośnie, piasku, betonie z 25/100/200 m; prędkość przy tarczy z oporu gry) i sprawdzenia przebicia: 2″ betonu zatrzymuje 5.56, drzwi z miękkiej stali 3/8″ (płyta `fillSheet`) przebija 1 pocisk 5.56/7.62. Dane w `core/levels/literature.ts`. Beton zgodny ±30%; sosna, piasek, stal i 2″ betonu to znane rozjazdy (`LITERATURE_GAPS`: AF7, AF8, AF4), test pilnuje, że nie znikną po cichu. Sceny „FM 3-06.11: 7.62 w piasku” i „drzwi stalowe 3/8″”.
 
 ### L9 Trajektoria i rozrzut
 Sceny: strzelnica 0–300 m, tarcze co 50 m. Parametry: amunicja, MOA, wysokość lufy. Teoria: tablice balistyczne dla G1/G7 (całkowanie niezależne od gry). Wykres: spadek toru vs dystans, rozkład trafień.
+Literatura (AF18, 2026-12-22): dla 7.62 FMJ wykres zachowanej prędkości v/v0 na 100–500 jd z dwóch tablic M80 147 gr (MilitarySpot G1 0,389 i PMC X-TAC 0,398) obok lotu w grze; gra mieści się w ±5% (0,927/0,852/0,784/0,666 wobec 0,923/0,849/0,778/0,650). 5.56: brak wiarygodnej tablicy (AF9).
 
 ### L10 Szkło i szyby pancerne
 Sceny: szyba w ramie, seria trafień. Parametry: typ szkła, grubość, amunicja. Teoria: klasy EN 1063 / UL 752 (docs/BALLISTICS.md). Wykres: liczba trafień do przebicia vs klasa.
