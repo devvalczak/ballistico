@@ -91,3 +91,93 @@ describe("prędkość kątowa: granica z prędkości punktów ciała, nie z prom
     expect(spin(new THREE.Vector3(0, 0, 1))).toBeGreaterThan(0);
   });
 });
+
+describe("ekstrema ruchu zależne od masy: energia z niczego, spadek wolniejszy niż g, przenikanie, tempo symulacji", () => {
+  type B = { v: THREE.Vector3; w: THREE.Vector3; pos: THREE.Vector3; id: number; frag: { mass: number } };
+  /** Ściana 1,0 × 2,0 × 0,15 m (beton, 720 kg; wymiary w węzłach pola CELL) albo cegła; teren: płyta gruntu pod spodem (opcjonalnie). */
+  const make = (box: [number, number, number], mat = "concrete", ground = false) => {
+    events.length = 0;
+    setExtremeSink((e) => events.push(e));
+    const f = new DensityField(240, 200, 240, CELL); // 6 × 5 × 6 m przy CELL = 2,5 cm
+    if (ground) f.fillBox(0, 0, 0, 240, 20, 240, "soil"); // grunt do 0,5 m
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    sys.materials = mats;
+    const add = (x: number, y: number, z: number): B => {
+      const mini = new DensityField(box[0] + 4, box[1] + 4, box[2] + 4, CELL);
+      mini.fillBox(2, 2, 2, box[0] + 2, box[1] + 2, box[2] + 2, mat);
+      const fr = fragmentFromField(mini, mats);
+      fr.origin = { x: x - fr.comLocal.x, y: y - fr.comLocal.y, z: z - fr.comLocal.z };
+      sys.add(fr, new THREE.Vector3());
+      const bs = (sys as unknown as { bodies: B[] }).bodies;
+      return bs[bs.length - 1]!;
+    };
+    return { sys, f, add };
+  };
+  const names = () => [...new Set(events.map((e) => e.name))];
+
+  it("ciężka ściana spadająca swobodnie i kopnięta pociskiem (energia z zewnątrz) nie zgłasza niczego", () => {
+    const { sys, add } = make([40, 80, 6]);
+    const b = add(3, 3, 3);
+    expect(b.frag.mass).toBeGreaterThan(500);
+    for (let i = 0; i < 20; i++) sys.update(1 / 60);
+    sys.kick(b.id, b.pos.clone().add(new THREE.Vector3(0.4, 0.8, 0)), new THREE.Vector3(0, 0, 1), 400);
+    for (let i = 0; i < 10; i++) sys.update(1 / 60);
+    expect(names()).toEqual([]);
+  });
+
+  it("ściana, która sama z siebie dostaje 15 m/s i 4 rad/s (energia spoza fali, pocisku i kontaktów), zgłasza „energię z niczego”; cegła z 2 m/s nie", () => {
+    const heavy = make([40, 80, 6]);
+    const w = heavy.add(3, 3, 3);
+    heavy.sys.update(1 / 60);
+    // Pęd bez źródła w trakcie klatki (jak solver pompujący energię): bilans klatki to wychwytuje.
+    const sysAny = heavy.sys as unknown as { beginEnergyFrame: () => void; checkEnergy: (dt: number) => void; clock: number };
+    sysAny.beginEnergyFrame();
+    w.v.y += 15; w.w.z += 4; sysAny.clock += 1 / 60;
+    sysAny.checkEnergy(1 / 60);
+    expect(events.some((e) => e.name.startsWith("ciało: energia z niczego") && (e.detail as { mass: number }).mass > 500)).toBe(true);
+    expect(events.some((e) => e.name.startsWith("ciała: energia z niczego"))).toBe(true);
+    const light = make([5, 2, 2], "brick");
+    const c = light.add(3, 3, 3);
+    light.sys.update(1 / 60);
+    const s2 = light.sys as unknown as typeof sysAny;
+    s2.beginEnergyFrame();
+    c.v.y += 0.002; s2.clock += 1 / 60; // szum numeryczny: kilka mJ
+    s2.checkEnergy(1 / 60);
+    expect(names()).toEqual([]);
+  });
+
+  it("ciało w powietrzu spadające wolniej niż g (np. hamowane bez kontaktu) zgłasza „przyspieszenie spadku / g”", () => {
+    const { sys, add } = make([4, 4, 4], "brick");
+    const b = add(3, 3.5, 3);
+    for (let i = 0; i < 6; i++) sys.update(1 / 60); // zwykły spadek: nic
+    expect(names()).toEqual([]);
+    // Klatka, w której ciało spada z 0,3 g (hamowanie bez żadnego kontaktu, jak błąd solvera): 4 kroki po 1/240 s.
+    const s = sys as unknown as { beginEnergyFrame: () => void; checkEnergy: (dt: number) => void; clock: number };
+    s.beginEnergyFrame();
+    (b as unknown as { steps: number }).steps = 4;
+    b.v.y -= 0.3 * 9.81 * 4 / 240; s.clock += 4 / 240;
+    s.checkEnergy(1 / 60);
+    expect(events.some((e) => e.name === "ciało swobodne: przyspieszenie spadku / g" && e.value < 0.5)).toBe(true);
+  });
+
+  it("ciało trzymane w gruncie i dwa ciała nałożone na siebie dłużej niż 0,25 s zgłaszają przenikanie", () => {
+    const { sys, add } = make([8, 8, 8], "concrete", true);
+    const a = add(3, 0.25, 3); // kostka 20 cm cała w gruncie (powierzchnia 0,5 m)
+    const b1 = add(4.5, 3, 4.5), b2 = add(4.55, 3.02, 4.5);
+    for (let i = 0; i < 30; i++) {
+      sys.update(1 / 60);
+      a.pos.set(3, 0.25, 3); a.v.set(0, 0, 0);
+      b1.pos.set(4.5, 3, 4.5); b2.pos.set(4.55, 3.02, 4.5); b1.v.set(0, 0, 0); b2.v.set(0, 0, 0);
+    }
+    expect(names()).toContain("ciało: przenikanie w teren [s]");
+    expect(names()).toContain("ciało: przenikanie przez inne ciało [s]");
+  });
+
+  it("budżet kroków ucinający czas symulacji przy spadających ciałach zgłasza spowolnienie (ciała opadają jak w zwolnionym tempie)", () => {
+    const { sys, add } = make([4, 4, 4], "brick");
+    add(3, 3.5, 3);
+    sys.stepBudgetMs = 1e-9; // po pierwszym kroku budżet przekroczony: 1 krok z 4 na klatkę
+    for (let i = 0; i < 40; i++) sys.update(1 / 60);
+    expect(names()).toContain("ciała: tempo symulacji przy spadku (czas symulacji / czas gry, ok. 0,5 s)");
+  });
+});

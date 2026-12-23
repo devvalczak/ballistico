@@ -99,6 +99,7 @@ OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z 
 |---|---|---|---|
 | DEVTOOLS (F3): menu, liczniki, nakładki, inspektor, pauza, zrzut | `render/debug.ts` | | ✅ |
 | Log błędów, zawieszeń, wolnych etapów, wartości skrajnych | `render/crashlog.ts`, `core/extremes.ts` | `crashlog`, `extremes` | ✅ |
+| Ekstrema ruchu zależne od masy: bilans energii klatki (energia „z niczego” sceny i ciała, ponad to, co dostarczyły fala, pocisk, kopnięcie i korekta wnikania oraz co straciły inne ciała), spadek swobodny ≠ g, przenikanie w teren i przez ciało (> 0,25 s), tempo symulacji przy spadku (budżet kroków) | `render/fragments.ts` (`checkEnergy`, `trackTempo`, `kineticOf`) | `extremes` (ściana 720 kg, cegła, ciało w gruncie, nałożone ciała, budżet kroków) | logs/ (`extreme`) | ✅ (2026-12-23) |
 | Audyt wiszących brył po następstwach (siatka bezpieczeństwa; dotyk każdej ściany okna, także dolnej, = zakotwiczenie; 2026-12-23) | `world/detach.ts` (`hangingComponentsGen`), `main.ts` (`auditRegion`) | `cleanup` („bryła wychodząca poza dolną ścianę okna”) | ✅ (dawniej fałszywie wycinał dach domku) |
 | Testy e2e w grze (`window.__e2e.run`) | `e2e/scenarios.ts`, `main.ts` (`sleep` na czasie gry, `advanceGameClock`) | | ✅ (okno w tle wstrzymuje klatki: test czeka, zamiast odczytać niepoliczony wynik) |
 | Skrypty pomiarowe (`tools/*.ts`) | `tools/` | | ✅ |

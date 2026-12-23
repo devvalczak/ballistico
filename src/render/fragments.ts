@@ -89,6 +89,14 @@ const MAX_OMEGA = 800;
 const MAX_SPEED = 100;
 /** Najwyższa prędkość ciała (m/s), także punktu na obrysie i skoku w klatce: powyżej to błąd solvera, nie fizyka cegły. Kawałki muru tuż przy ładunku (pędem fali, `blastBodyVelocity`) dochodzą do kilkudziesięciu m/s; 80 m/s to szacunek (nie potwierdzony w źródle), wyżej zgłaszamy. */
 const MAX_BODY_SPEED = 80;
+/** Diagnostyka bilansu energii: stała zaniku skumulowanej nadwyżki (s) i zapas na szum numeryczny jako podniesienie ciała o tyle metrów. */
+const ENERGY_PUMP_TAU_S = 1;
+const PUMP_SLACK_M = 0.005;
+/** Przenikanie: tyle próbek w pełni wewnątrz cudzej bryły przez tyle sekund to zgłoszenie. */
+const PENETRATION_SAMPLES = 3;
+const PENETRATION_LOG_S = 0.25;
+/** Okno średniej tempa symulacji (s czasu gry). */
+const TEMPO_WINDOW_S = 0.5;
 /** Penetracja (m) tolerowana bez korekty: stabilne leżenie zamiast ciągłego wypychania. */
 const PENETRATION_SLOP = 0.002;
 const CORRECTION = 0.7;
@@ -386,6 +394,27 @@ interface Body {
   iwq: Float64Array;
   /** Próbki obrócone do świata w bieżącym kroku (bez alokacji). */
   world: THREE.Vector3[];
+  /**
+   * Diagnostyka bilansu energii (`checkEnergy`): energia mechaniczna na początku klatki, energia dostarczona z zewnątrz w tej klatce (fala, pocisk,
+   * kopnięcie; ze znakiem) i z korekty wnikania (podniesienie ciała), skumulowana nadwyżka „z niczego” (zanika w ok. 1 s).
+   */
+  eStart?: number;
+  injJ?: number;
+  corrJ?: number;
+  pumpJ?: number;
+  /** Diagnostyka spadku: v_y na początku klatki i czy w którymś kroku klatki był kontakt. */
+  vy0?: number;
+  touched?: boolean;
+  /** Liczba kroków, w których ciało było liczone w tej klatce (uśpione i czekające na siatkę stoją). */
+  steps?: number;
+  /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
+  deepStepT?: number;
+  deepStepB?: number;
+  deepMaxT?: number;
+  deepMaxB?: number;
+  deepOther?: number;
+  penTS?: number;
+  penBS?: number;
 }
 
 /**
@@ -817,6 +846,7 @@ export class FragmentSystem {
   update(dt: number): void {
     this.stepMeshJobs();
     if (this.bodies.length === 0 && this.chains.length === 0) return;
+    this.beginEnergyFrame();
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
     const t0 = this.stepBudgetMs < Infinity ? performance.now() : 0;
     let dropped = 0;
@@ -872,6 +902,10 @@ export class FragmentSystem {
       if (this.contactSink) this.carryLoads(active);
       for (const b of active) {
         this.finish(b, STEP);
+        if ((b.cCount ?? 0) > 0) b.touched = true;
+        b.steps = (b.steps ?? 0) + 1;
+        b.deepMaxT = Math.max(b.deepMaxT ?? 0, b.deepStepT ?? 0); b.deepStepT = 0;
+        b.deepMaxB = Math.max(b.deepMaxB ?? 0, b.deepStepB ?? 0); b.deepStepB = 0;
         if (b.pos.y < -2) {
           this.remove(b);
           continue;
@@ -889,6 +923,7 @@ export class FragmentSystem {
       if (this.impacts.length > 0 && this.impacts.some((e) => e.due <= this.clock)) this.processImpacts();
     }
     this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
+    this.checkEnergy(dt);
     this.checkExtremes();
     if (this.impacts.length > 0) this.processImpacts();
     if (this.impactJobs.length > 0) this.stepImpactJobs();
@@ -897,6 +932,96 @@ export class FragmentSystem {
       b.group.quaternion.copy(b.q);
     }
     this.drawChains();
+  }
+
+  /** Energia kinetyczna (J): ruch postępowy i obrót (tensor bezwładności diagonalny w układzie ciała). */
+  private kineticOf(b: Body): number {
+    const wl = this.tmpU.copy(b.w).applyQuaternion(this.tmpQ2.copy(b.q).invert());
+    const I = b.frag.inertia;
+    return 0.5 * b.frag.mass * b.v.lengthSq() + 0.5 * (I.x * wl.x * wl.x + I.y * wl.y * wl.y + I.z * wl.z * wl.z);
+  }
+  /** Energia mechaniczna (J): kinetyczna + potencjalna m·g·y środka masy. */
+  private energyOf(b: Body): number {
+    return this.kineticOf(b) + b.frag.mass * GRAVITY * b.pos.y;
+  }
+  private simStart = 0;
+  private tempo = 1;
+  private beginEnergyFrame(): void {
+    this.simStart = this.clock;
+    for (const b of this.bodies) {
+      b.eStart = b.asleep ? undefined : this.energyOf(b);
+      b.injJ = 0; b.corrJ = 0; b.vy0 = b.v.y; b.touched = false; b.steps = 0; b.deepMaxT = 0; b.deepMaxB = 0;
+    }
+  }
+
+  /**
+   * Bilans energii klatki (diagnostyka, nic nie zmienia): zmiana energii mechanicznej ciał minus energia dostarczona z zewnątrz (fala, pocisk,
+   * kopnięcie) i z korekty wnikania. Kontakty, tarcie i opór toczenia mogą energię tylko zabierać albo przekazywać między ciałami, więc
+   * (1) nadwyżka całej sceny to energia „z niczego” (solver), (2) ciało nie może zyskać więcej, niż dostało z zewnątrz plus to, co w tej klatce
+   * straciły inne ciała. (2) zależy od masy: ciężka ściana, która nagle leci i się kręci, ma energię o rzędy większą niż cokolwiek ją uderzyło.
+   * Do tego: spadek swobodny (przyspieszenie ≠ g bez żadnego kontaktu), tempo symulacji wobec czasu gry, przenikanie (próbki w pełni wewnątrz
+   * terenu lub innego ciała dłużej niż PENETRATION_LOG_S).
+   */
+  private checkEnergy(dt: number): void {
+    const dtSim = this.clock - this.simStart;
+    if (dtSim <= 0) {
+      let air = 0;
+      for (const b of this.bodies) if (!b.asleep && !b.joint && !b.tether && !b.meshPending && b.nc === 0) air++;
+      this.trackTempo(dt, 0, air);
+      return;
+    }
+    const decay = Math.exp(-dtSim / ENERGY_PUMP_TAU_S);
+    const rows: Array<{ b: Body; d: number; e: number; ke: number }> = [];
+    let total = 0, keSum = 0, lost = 0;
+    for (const b of this.bodies) {
+      if (b.eStart === undefined || b.joint || b.asleep || b.meshPending) continue; // nowe ciała tej klatki, zawiasy (sprężyna) i uśpione pomijamy
+      const e = this.energyOf(b), ke = this.kineticOf(b);
+      const d = e - b.eStart - (b.injJ ?? 0) - (b.corrJ ?? 0);
+      rows.push({ b, d, e, ke });
+      total += d; keSum += ke;
+      if (d < 0) lost -= d;
+    }
+    const top = () => rows.slice().sort((x, y) => y.d - x.d).slice(0, 3).map((r) => ({ id: r.b.id, mass: +r.b.frag.mass.toFixed(1), gainJ: +r.d.toFixed(1), keJ: +r.ke.toFixed(1), v: +r.b.v.length().toFixed(2), w: +r.b.w.length().toFixed(2), kind: r.b.tether ? "lina" : r.b.persistent ? "trwałe" : "swobodne", contacts: r.b.nc }));
+    extreme("ciała: energia z niczego w klatce [J]", total, -1e15, 2 + 0.02 * keSum, () => ({ bodies: rows.length, keSumJ: +keSum.toFixed(1), simS: +dtSim.toFixed(4), top: top() }));
+    for (const r of rows) {
+      const b = r.b, m = b.frag.mass;
+      // Zysk ponad to, co mogły oddać inne ciała (ich łączna strata w tej klatce, bez własnej straty ciała).
+      const u = r.d - (lost - Math.max(0, -r.d));
+      b.pumpJ = (b.pumpJ ?? 0) * decay + Math.max(0, u);
+      extreme("ciało: energia z niczego (bilans ciała, ok. 1 s) [J]", b.pumpJ, -1e15, 1 + 0.05 * r.ke + m * GRAVITY * PUMP_SLACK_M, () => ({ id: b.id, mass: +m.toFixed(1), keJ: +r.ke.toFixed(1), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), contacts: b.nc, deepT: b.deepMaxT, deepB: b.deepMaxB, injectedJ: +(b.injJ ?? 0).toFixed(1), correctionJ: +(b.corrJ ?? 0).toFixed(1), othersLostJ: +(lost - Math.max(0, -r.d)).toFixed(1), age: +b.age.toFixed(1) }));
+    }
+    let falling = 0;
+    for (const b of this.bodies) {
+      if (b.asleep || b.joint || b.tether || b.meshPending || b.vy0 === undefined) continue; // czekające na siatkę stoją celowo (D5)
+      // Spadek swobodny: bez żadnego kontaktu w całej klatce (własnymi próbkami ani cudzymi), bez pędu z zewnątrz i nie tuż po powstaniu.
+      const pressed = b.pressedAt !== undefined && b.pressedAt >= this.simStart;
+      const tb = (b.steps ?? 0) * STEP; // czas, przez który ciało było liczone (budzi się lub zasypia w środku klatki)
+      const airborne = !b.touched && !pressed && b.nc === 0;
+      if (airborne) falling++;
+      if (airborne && b.injJ === 0 && b.age > 0.05 && tb >= 2 * STEP && b.v.lengthSq() < MAX_SPEED * MAX_SPEED * 0.8) {
+        const ratio = -(b.v.y - b.vy0) / (GRAVITY * tb);
+        extreme("ciało swobodne: przyspieszenie spadku / g", ratio, 0.9, 1.1, () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), vy0: +b.vy0!.toFixed(3), vy: +b.v.y.toFixed(3), simS: +tb.toFixed(4), y: +b.pos.y.toFixed(2), kind: b.persistent ? "trwałe" : "swobodne" }));
+      }
+      // Przenikanie: próbki w pełni wewnątrz terenu albo innego ciała utrzymują się (solver nie wypycha). Krótkie zanurzenie przy uderzeniu to norma.
+      b.penTS = (b.deepMaxT ?? 0) >= PENETRATION_SAMPLES ? (b.penTS ?? 0) + dtSim : 0;
+      b.penBS = (b.deepMaxB ?? 0) >= PENETRATION_SAMPLES ? (b.penBS ?? 0) + dtSim : 0;
+      const pinfo = () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), deepSamples: b.deepMaxT, deepInBody: b.deepMaxB, otherId: b.deepOther, otherMass: +(this.bodies.find((o) => o.id === b.deepOther)?.frag.mass ?? 0).toFixed(1), samples: b.samples.length, pos: [b.pos.x, b.pos.y, b.pos.z].map((x) => +x.toFixed(2)), v: +b.v.length().toFixed(2) });
+      extreme("ciało: przenikanie w teren [s]", b.penTS, 0, PENETRATION_LOG_S, pinfo);
+      extreme("ciało: przenikanie przez inne ciało [s]", b.penBS, 0, PENETRATION_LOG_S, pinfo);
+    }
+    this.trackTempo(dt, dtSim, falling);
+  }
+
+  /**
+   * Zwolnione tempo: przy spadających ciałach czas symulacji powinien nadążać za czasem gry (budżet kroków i limit kroków na klatkę ucinają czas,
+   * ciała „pływają”). Średnia z ok. 0,5 s gry: pojedyncza klatka z jednym krokiem zamiast dwóch to zwykły takt, nie spowolnienie.
+   */
+  private trackTempo(dt: number, dtSim: number, falling: number): void {
+    if (dt > 0 && dt < 0.1) {
+      const k = Math.min(1, dt / TEMPO_WINDOW_S);
+      this.tempo = falling > 0 ? this.tempo * (1 - k) + k * (dtSim / dt) : 1;
+      if (falling > 0) extreme("ciała: tempo symulacji przy spadku (czas symulacji / czas gry, ok. 0,5 s)", this.tempo, 0.7, 1.3, () => ({ falling, simS: +dtSim.toFixed(4), frameS: +dt.toFixed(4), slowdown: +this.slowdown.toFixed(2), bodies: this.bodies.length }));
+    }
   }
 
   /**
@@ -1025,8 +1150,10 @@ export class FragmentSystem {
       const ip = projectileImpulse(bulletMassKg, e.result.energyDeposited, e.dir, e.result.velAfter);
       const imp = new THREE.Vector3(ip.x, ip.y, ip.z);
       const at = this.tmpP.copy(body.tether.attach).applyQuaternion(body.q).add(body.pos);
+      const k0 = this.kineticOf(body);
       body.v.addScaledVector(imp, body.invMass);
       body.w.add(this.invInertia(body, new THREE.Vector3().subVectors(at, body.pos).cross(imp), new THREE.Vector3()));
+      body.injJ = (body.injJ ?? 0) + this.kineticOf(body) - k0;
     }
     return broke;
   }
@@ -1356,7 +1483,9 @@ export class FragmentSystem {
     const v = Math.min(blastBodyVelocity(blastEnergyJ * t, Math.max(dist - 0.5 * b.radius, 0.3), area, b.frag.mass), MAX_BODY_SPEED);
     extreme("fala: prędkość nadana ciału [m/s]", v, 0, MAX_BODY_SPEED, () => ({ mass: +b.frag.mass.toFixed(1), dist: +dist.toFixed(2), radius: +b.radius.toFixed(2), transmission: +t.toFixed(2), energyJ: blastEnergyJ }));
     if (v > 0.05 && dist > 1e-6) {
+      const k0 = this.kineticOf(b);
       b.v.addScaledVector(rel.divideScalar(dist), v);
+      b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
       b.rest = 0;
       b.asleep = false;
       b.calm = 0;
@@ -1812,8 +1941,10 @@ export class FragmentSystem {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return;
     const imp = dir.clone().multiplyScalar(j);
+    const k0 = this.kineticOf(b);
     b.v.addScaledVector(imp, b.invMass);
     b.w.add(this.invInertia(b, new THREE.Vector3().subVectors(at, b.pos).cross(imp), new THREE.Vector3()));
+    b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
     b.rest = 0;
     b.asleep = false;
     b.calm = 0;
@@ -2000,6 +2131,7 @@ export class FragmentSystem {
       this.tmpC.divideScalar(cnt).multiplyScalar(CORRECTION);
       if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
       b.pos.add(this.tmpC);
+      if (this.tmpC.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * this.tmpC.y; // podniesienie z korekty: energia potencjalna spoza dynamiki
     }
     b.pos.addScaledVector(b.v, dt);
     // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
@@ -2010,7 +2142,7 @@ export class FragmentSystem {
     if (b.pv && b.pv.lengthSq() > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pv.setLength(MAX_PAIR_BIAS);
     if (b.pw && b.pw.lengthSq() * b.radius * b.radius > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pw.setLength(MAX_PAIR_BIAS / Math.max(b.radius, 1e-3));
     const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
-    if (b.pv && b.pv.lengthSq() > 0) { b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
+    if (b.pv && b.pv.lengthSq() > 0) { if (b.pv.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * b.pv.y * dt; b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
     this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
     if (b.pw) b.pw.set(0, 0, 0);
     b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
@@ -2176,6 +2308,7 @@ export class FragmentSystem {
         if (r.y > 0.3 * r.length()) nrm.set(0, -1, 0);
         else nrm.set(0, 1, 0);
         depth = field.cell;
+        b.deepStepT = (b.deepStepT ?? 0) + 1; // próbka w pełni wewnątrz terenu (diagnostyka przenikania)
       } else {
         nrm.normalize();
         depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
@@ -2238,6 +2371,7 @@ export class FragmentSystem {
           if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
           nrm.normalize();
           depth = field.cell;
+          b.deepStepB = (b.deepStepB ?? 0) + 1; b.deepOther = o.id; // próbka w pełni wewnątrz drugiego ciała (diagnostyka przenikania)
         } else {
           nrm.normalize();
           depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
