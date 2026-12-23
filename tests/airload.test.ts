@@ -114,6 +114,30 @@ describe("kolejność pracy analizy paneli (D8)", () => {
   });
 });
 
+describe("analiza paneli na żywym polu (gra wycina panel w trakcie)", () => {
+  it("panel L12 (beton 10 cm, 1 kg TNT z 2 m) wycięty po zgłoszeniu nie pęka drugi raz z przebiegów zebranych przed wycięciem", async () => {
+    const { L12 } = await import("../src/world/levels/l12");
+    const built = L12.build("concrete", { mat: "concrete", tCm: 10, kg: 1, distance: 2 }); // jak e2e L12 (LEVEL_DEFAULTS.l12, 2 m)
+    const bl = built.blast!, c = bl.pos;
+    // Jak gra: zgłoszony panel znika z pola (wycięcie ciała) kilka klatek po zgłoszeniu (dojście fali, kolejka etapów), a analiza idzie dalej na tym polu.
+    const counts: number[] = [];
+    for (const delay of Array.from({ length: 60 }, (_, i) => i * 3)) {
+      const f = L12.build("concrete", { mat: "concrete", tCm: 10, kg: 1, distance: 2 }).field;
+      const job = new AirPanelJob(f, mats, c, bl.energyJ, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, bl.energyJ), c, to, (len) => airOverpressurePa(bl.energyJ, len)));
+      const g = (job as unknown as { gen: Generator }).gen;
+      const due: Array<{ at: number; i: number }> = [];
+      let steps = 0, taken = 0;
+      while (!g.next().done) {
+        steps++;
+        for (; taken < job.hits.length; taken++) due.push({ at: steps + delay, i: taken });
+        for (const d of due.filter((x) => x.at === steps)) for (const q of job.hits[d.i]!.nodes() ?? []) f.density[q] = 0;
+      }
+      counts.push(job.hits.length);
+    }
+    expect(counts).toEqual(counts.map(() => 1));
+  });
+});
+
 describe("stropy i dachy pod falą (panele poziome)", () => {
   /** Płyta (materiał, grubość, słoje) na dwóch ścianach betonowych z = 6 i 9 m; ładunek 8 m przed pierwszą ścianą. */
   const slabField = (mat: string, thick: number, grain = 0): DensityField => setup((g) => {

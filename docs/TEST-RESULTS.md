@@ -492,3 +492,8 @@ Wynik końcowy (posortowane panele, ślad, pomieszczenia) identyczny co do bajtu
 
 ## surfaceSamples bez `get` (2026-12-23, bez gry)
 Punkty powierzchni ciała (po każdym `remesh`, kruszeniu i podziale) czytają sąsiadów wprost z tablicy zamiast 12 wywołań `DensityField.get` na węzeł. Wynik identyczny co do bitu (test `picksamples` „surfaceSamples”, 12 losowych brył z materiałem na brzegu pola). Profil serii strzałów (`prof`): czas własny `surfaceSamples` 26 → 21 ms łącznie; `breakPieces` po zmianie `pickSamples` ok. 5–10 ms na wywołanie (było ok. 13 ms, pojedynczo do 43 ms przy pierwszym wywołaniu). Najgorsza klatka ciał w skrypcie nadal 49 ms (pierwsze kruszenie przy udarze: `crush` + `remesh` dużego ciała); liczby wywołań solvera w tym skrypcie są zawyżone przez obwijanie funkcji do pomiaru.
+
+## e2e zależne od kolejności (2026-12-23, Chrome, build statyczny na 5188)
+- Pełny przebieg 31 scenariuszy przed poprawkami: 28/31 (L11 krater: pominięty z polecenia; L12 „pęka 2”; L6 2 ekstrema ω = 72 i 90 rad/s przy granicy 53,5 rad/s, słup 58,9 kg 0,6 s po upadku). Przebieg „L1…” (9 scenariuszy): L1 200 kg „trzyma, brak ciał” (w dzienniku przerwy między klatkami 17, 40 i 113 s: przeglądarka wstrzymała klatki okna w tle, a test czekał zegarem ściennym).
+- Odtworzenie L6 bez gry (`l6.ts`, 10 prób na wariant): przy 1/30 s i 0,1 s na klatkę słup 288 kg nie pękał wcale, przy 1/60 s pękał na 4 części. Po rozpatrywaniu udaru w kroku bez budżetu: te same 7 części przy 60, 30 i 10 Hz; z budżetem 6 ms pęka przy każdym tempie (liczba części zależy od plastrów).
+- Po poprawkach pełny przebieg e2e w Chrome: patrz niżej (jeśli brak wpisu: niewykonany).

@@ -298,7 +298,7 @@ export class AirPanelJob {
     const rangeLo = (p: number, st: number): number => (p === 1 ? 0 : Math.max(0, Math.floor((cen[p]! - Rp) / (st * c))));
     const rangeHi = (p: number, st: number): number => (p === 1 ? Math.min(Math.ceil(dims[1]! / st) - 1, Math.ceil(maxH / (st * c))) : Math.min(Math.ceil(dims[p]! / st) - 1, Math.ceil((cen[p]! + Rp) / (st * c))));
     // Panele ze wszystkich osi oceniamy razem, od najbliższego ładunku: bliskie panele są gotowe najwcześniej, a gra odrywa je od razu.
-    const pending: Array<{ d2: number; key: string; run: () => void }> = [];
+    const pending: Array<{ d2: number; key: string; live: () => boolean; run: () => void }> = [];
     for (const axis of [0, 2, 1] as const) {
       const { uAxis, vAxis } = AXES[axis];
       const a0 = rangeLo(axis, SA), a1 = rangeHi(axis, SA), u0 = rangeLo(uAxis, s), u1 = rangeHi(uAxis, s), v0 = rangeLo(vAxis, s), v1 = rangeHi(vAxis, s);
@@ -382,13 +382,16 @@ export class AirPanelJob {
         pos[axis] = ((sa / m) * SA + (SA >> 1)) * c; pos[uAxis] = ((su / m) * s + half) * c; pos[vAxis] = ((sv / m) * s + half) * c;
         const d2 = (pos[0]! - cen[0]!) ** 2 + (pos[1]! - cen[1]!) ** 2 + (pos[2]! - cen[2]!) ** 2;
         const key = `${axis}:${Math.round(pos[0]! * 10)}:${Math.round(pos[1]! * 10)}:${Math.round(pos[2]! * 10)}`;
-        pending.push({ d2, key, run: () => this.evalPanel(axis, members, rStart, rLen, rU, rV, u0, u1, v0, v1) });
+        // Gra wycina zgłoszony panel w trakcie analizy (B9), a przebiegi tej grupy mogły być zebrane przed wycięciem: panel wycięty ma je puste. Bez sprawdzenia
+        // ten sam panel pękał drugi raz z resztki (L12 „pęka 2” w pełnym przebiegu e2e, zależnie od tempa klatek). Pole niezmienione: wszystkie żywe, wynik jak dotąd.
+        const live = (): boolean => { let alive = 0; for (const r of members) if (cls(rStart[r]! + (rLen[r]! >> 1), rU[r]!, rV[r]!) === 1) alive++; return 2 * alive > members.length; };
+        pending.push({ d2, key, live, run: () => this.evalPanel(axis, members, rStart, rLen, rU, rV, u0, u1, v0, v1) });
       }
       yield;
     }
     pending.sort((a, b) => a.d2 - b.d2);
     for (const pnl of pending) {
-      if (seen.has(pnl.key)) continue;
+      if (seen.has(pnl.key) || !pnl.live()) continue;
       const te = performance.now(), n0 = this.cands.length;
       pnl.run();
       this.evalMs += performance.now() - te;
