@@ -101,6 +101,21 @@ type Route = (to: { x: number; y: number; z: number }) => number | { t: number; 
  *   ścian z muru obciążonych z płaszczyzny): każdy element mniejszy od swojej części trafia do niej w całości, spoina do sąsiedniego elementu.
  * Bez `materials` (stary wariant) podział jest izotropowy, węzeł po węźle. `axis` – normalna panelu (0 = x, 1 = y, 2 = z). Zwraca niepuste listy węzłów.
  */
+/**
+ * Materiał decydujący o zginaniu panelu: największy udział w nośności (liczba węzłów × wytrzymałość na zginanie, `flexMPa`, w braku `holdMPa`),
+ * a nie największa liczba węzłów. Skrzydło drzwi z dwóch blach i rdzenia z wełny zgina się jak stal (blachy niosą, wełna nie), więc ugina się
+ * trwale zamiast pękać „w kopertę”; dawniej dominowała wełna (najwięcej węzłów).
+ */
+export function bendingDominant(counts: Map<number, number>, materials: Map<string, Material>): number {
+  let dom = 0, best = -1;
+  for (const [m, w] of counts) {
+    const mm = materials.get(materialIdFromIndex(m || 1));
+    const score = w * Math.max(mm?.flexMPa ?? 0, mm?.holdMPa ?? 0, 1e-6);
+    if (score > best) { best = score; dom = m; }
+  }
+  return dom;
+}
+
 export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis: number, materials?: Map<string, Material>): number[][] {
   const nx = f.nx, nxy = f.nx * f.ny;
   const uv = (q: number): [number, number] => {
@@ -119,8 +134,7 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
       const gk = m * 8 + f.grain.get(q);
       grains.set(gk, (grains.get(gk) ?? 0) + 1);
     }
-    let dom = 0, best = -1;
-    for (const [m, w] of counts) if (w > best) { best = w; dom = m; }
+    const dom = bendingDominant(counts, materials);
     const dm = matOf(dom);
     if (dm?.fracture === "ductile") return nodes.length > 0 ? [Array.from(nodes)] : [];
     let g = 0, bw = -1;
@@ -309,12 +323,32 @@ export class AirPanelJob {
       const parent = new Int32Array(nr);
       for (let i = 0; i < nr; i++) parent[i] = i;
       const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]!]!; x = parent[x]!; } return x; };
+      // Ciągłość warstwy między środkami dwóch sąsiednich kolumn próbek, węzeł po węźle (na głębokości środka przebiegu `r`). Próbki co 4 węzły
+      // nie widzą szczeliny 1 komórki: skrzydło drzwi stalowych (10 cm) łączyło się z ościeżnicą i betonową ścianą (10 cm) w jeden panel „betonowy”
+      // 1,8 m, który pękał razem z drzwiami w cztery części (zgłoszenie 2026-12-23). Panel to materiał rzeczywiście ciągły.
+      const continuous = (r: number, du: number, dv: number): boolean => {
+        const p = [0, 0, 0];
+        p[axis] = (rStart[r]! + (rLen[r]! >> 1)) * SA + (SA >> 1);
+        const fu0 = rU[r]! * s + half, fv0 = rV[r]! * s + half;
+        for (let k = 1; k < s; k++) {
+          p[uAxis] = fu0 + du * k; p[vAxis] = fv0 + dv * k;
+          if (p[0]! >= nx || p[1]! >= ny || p[2]! >= f.nz) return false;
+          const q = p[0]! + nx * (p[1]! + ny * p[2]!);
+          if (dens[q]! < ISO || mat[q] === soilIdx) return false;
+        }
+        return true;
+      };
       const tryUnion = (r: number, u: number, v: number): void => {
         if (u < u0 || u > u1 || v < v0 || v > v1) return;
+        let checked = false, ok = false;
         for (let q = 0; q < RUNS_PER_COLUMN; q++) {
           const o = runId[(((v - v0) * Nu) + (u - u0)) * RUNS_PER_COLUMN + q]!;
           if (o < 0) break;
-          if (Math.abs(rStart[o]! - rStart[r]!) <= 1 && Math.abs(rLen[o]! - rLen[r]!) <= 1) { const x = find(r), y = find(o); if (x !== y) parent[x] = y; }
+          if (Math.abs(rStart[o]! - rStart[r]!) <= 1 && Math.abs(rLen[o]! - rLen[r]!) <= 1) {
+            if (!checked) { ok = continuous(r, u - rU[r]!, v - rV[r]!); checked = true; }
+            if (!ok) return;
+            const x = find(r), y = find(o); if (x !== y) parent[x] = y;
+          }
         }
       };
       for (let r = 0; r < nr; r++) { tryUnion(r, rU[r]! + 1, rV[r]!); tryUnion(r, rU[r]!, rV[r]! + 1); }
@@ -491,8 +525,7 @@ export class AirPanelJob {
       }
     }
     if (total === 0) return;
-    let dominant = 0, best = -1;
-    for (const [m, w] of counts) if (w > best) { best = w; dominant = m; }
+    const dominant = bendingDominant(counts, materials);
     const domMat = materials.get(materialIdFromIndex(dominant || 1));
     if (!domMat || domMat.fracture === "shatter" || !domMat.joint) return; // szkło liczy `airBlastPlates`; grunt i miękkie ścianki pomijamy
     const grainOf = (m: number): number => {

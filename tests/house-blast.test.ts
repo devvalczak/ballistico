@@ -92,6 +92,25 @@ describe("PG-7 w linię ścian poligonu: fala biegnąca wzdłuż ścian nie łam
     expect(hit.length).toBeGreaterThan(0);
     expect(hit.every((h) => h.slot === 4)).toBe(true);
   });
+  // Zgłoszenie 2026-12-23: po strzale w ścianę USA drzwi stalowe 4 m dalej (za wałem) pękały „w kopertę”. Skrzydło (10 cm) łączyło się przez szczelinę
+  // 2,5 cm z ościeżnicą i betonową ścianą (10 cm) w jeden panel „betonowy” 1,8 m (próbki co 10 cm nie widzą szczeliny), a samo skrzydło liczyło się
+  // jak wełna (najwięcej węzłów), nie jak stal (blachy niosą zginanie).
+  it("strzał w ścianę USA: drzwi stalowe i ich betonowa ściana 4 m dalej stoją", () => {
+    // Punkty detonacji z logów gry (trafienie w sklejkę ściany USA).
+    for (const c of [{ x: 11.6, y: 1.78, z: 3.49 }, { x: 11.92, y: 2.0, z: 3.49 }]) {
+      const f = buildRangeLab();
+      const wh = getWarhead("pg7");
+      const E = wh.blastEnergyJ * (wh.airBlastFraction ?? 1);
+      const job = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)));
+      while (!job.done) job.step(1e5);
+      expect(job.hits.filter((h) => h.center.z > 7).map((h) => h.materialId)).toEqual([]);
+      // Przyczyna, nie tylko wynik (w grze wynik był na granicy: 23 wobec 22 kPa): skrzydło jest osobnym panelem ze stali, a betonowa ściana nie
+      // zawiera skrzydła (dawniej 3,68 m² „betonu” z drzwiami, teraz 2,16 m² betonu i 1,52 m² skrzydła).
+      const near = job.trace.filter((t) => t.axis === 2 && t.distance > 3.9 && t.distance < 4.5);
+      expect(near.some((t) => t.materialId === "sheet_steel")).toBe(true);
+      expect(near.filter((t) => t.materialId === "concrete").every((t) => t.areaM2 < 3)).toBe(true);
+    }
+  });
   it("strzał w lite drewno 10 cm: pęka ono, stal i ściana USA obok stoją; strzał w płytę stalową: stal się nie odrywa (ugina się trwale), drewno obok stoi", () => {
     const wood = shot(2);
     expect(wood.some((h) => h.slot === 2 && h.mat === "wood")).toBe(true);
