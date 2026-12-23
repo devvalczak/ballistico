@@ -1,7 +1,9 @@
 // Odtworzenie klatki z ekstremum ciała ze zrzutu `logs/crash-*-replay.json` (render/replay.ts) bez gry: ten sam FragmentSystem, wycinek terenu,
 // ciała z grupy z ich stanem z początku klatki, impulsy styków (warm start) i oczekujące udary. Drukuje krok po kroku prędkość i energię ciał,
 // a w kroku największego zysku energii ciała z ekstremum jego styki (drugie ciało, głębokość, impuls, impuls startowy, sprzężenie jednostronne).
-//   npx tsx tools/replay.ts logs/<plik>-replay.json [--frames N] [--body ID] [--contacts K]
+//   npx tsx tools/replay.ts logs/<plik>-replay.json [--frames N] [--body ID] [--contacts K] [--order dump|asc|desc|N]
+// --order: kolejność ciał w systemie (solver Gaussa–Seidela zależy od niej; zrzut ma ciało z ekstremum na początku, gra ma kolejność powstania;
+// liczba N = losowa permutacja z ziarnem N).
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { setExtremeSink } from "../src/core/extremes";
@@ -26,6 +28,14 @@ const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(),
 sys.materials = materialMap();
 const ext: string[] = [];
 setExtremeSink((e) => ext.push(`${e.name} = ${typeof e.value === "number" ? +e.value.toPrecision(4) : e.value} ${JSON.stringify(e.detail ?? {}).slice(0, 240)}`));
+const ordArg = (() => { const i = args.indexOf("--order"); return i >= 0 ? args[i + 1]! : "dump"; })();
+if (ordArg === "asc") d.bodies.sort((x, y) => x.state.id - y.state.id);
+else if (ordArg === "desc") d.bodies.sort((x, y) => y.state.id - x.state.id);
+else if (ordArg !== "dump") {
+  let seed = Number(ordArg) >>> 0;
+  const rnd = (): number => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+  for (let i = d.bodies.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [d.bodies[i], d.bodies[j]] = [d.bodies[j]!, d.bodies[i]!]; }
+}
 const warn = await sys.restoreReplay(d);
 for (const w of warn) console.log("uwaga: " + w);
 

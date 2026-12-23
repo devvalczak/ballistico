@@ -282,6 +282,9 @@ interface PendingImpact {
  * (normalny ≥ 0, styczne ograniczone tarciem Coulomba), więc późniejsza iteracja może cofnąć nadmiar wcześniejszej.
  */
 interface Contact {
+  /** Drugie ciało ruchome w tym styku (ustalone przy przygotowaniu, `finishContact`): masa efektywna `kN` i przykładanie impulsu muszą
+   * widzieć ten sam stan. Ciało budzone w trakcie kroku liczyło się w `kN` jak nieruchome, a impulsy dostawało jak ruchome (logs/ 2026-12-23 19:48). */
+  oLive: Body | null;
   p: THREE.Vector3;
   rA: THREE.Vector3;
   rB: THREE.Vector3;
@@ -829,6 +832,8 @@ export class FragmentSystem {
   stepBudgetMs = Infinity;
   /** Ułamek czasu symulacji pominięty przez budżet (średnia krocząca; 0 = fizyka w czasie rzeczywistym). */
   slowdown = 0;
+  /** Ciała obudzone w przebiegu uśpionych bieżącego kroku (ruszają od następnego). */
+  private readonly wokeNow = new Set<Body>();
 
   /** Pozycja gracza (kamery): decyduje, które uśpione kawałki giną pierwsze przy limicie i które ciała w ruchu liczą solver taniej. */
   viewer: { x: number; y: number; z: number } | null = null;
@@ -913,10 +918,16 @@ export class FragmentSystem {
       this.nContacts = 0;
       const active = this.activeList;
       active.length = 0;
+      // Dwa przebiegi: najpierw decyzje o uśpionych (budzenie po utracie podpory, kontrola zawiasu), potem przygotowanie styków ciał w ruchu.
+      // W jednym przebiegu ciało obudzone po tym, jak sąsiad przygotował z nim styki, liczyło się w masie efektywnej sąsiada jak nieruchome,
+      // a w iteracjach dostawało impulsy jak ruchome: belka 172 kg pod domem 10,3 t dawała impuls ×300 na iterację (logs/ 2026-12-23 19:48,
+      // wynik zależny od kolejności ciał na liście).
+      const woke = this.wokeNow;
+      woke.clear();
       for (let n = this.bodies.length - 1; n >= 0; n--) {
         const b = this.bodies[n]!;
-        if (b.meshPending) continue; // czeka na siatkę: stoi tam, gdzie był materiał (widoczny w siatce świata)
-        if (b.asleep) {
+        if (b.meshPending || !b.asleep) continue;
+        {
           // Uśpiony zawias: tylko okresowa kontrola, czy przekrój jeszcze istnieje.
           const j = b.joint;
           if (!j) {
@@ -936,8 +947,13 @@ export class FragmentSystem {
             b.asleep = false;
             this.releaseJoint(b);
           }
-          continue;
         }
+        if (!b.asleep) woke.add(b);
+      }
+      for (let n = this.bodies.length - 1; n >= 0; n--) {
+        const b = this.bodies[n]!;
+        if (b.meshPending) continue; // czeka na siatkę: stoi tam, gdzie był materiał (widoczny w siatce świata)
+        if (b.asleep || woke.has(b)) continue; // obudzony w tym kroku: rusza od następnego (jak dotąd)
         let iters = ITERATIONS;
         if (cheapFar) {
           const v = this.viewer!;
@@ -2539,7 +2555,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -2561,6 +2577,7 @@ export class FragmentSystem {
   private finishContact(b: Body, c: Contact): void {
     const n = c.n;
     const o = c.other && !c.other.asleep && !c.other.meshPending ? c.other : null; // uśpiony (albo czekający na siatkę) kawałek traktujemy jak nieruchomy
+    c.oLive = o;
     if (Math.abs(n.x) < 0.9) c.t1.set(1, 0, 0);
     else c.t1.set(0, 1, 0);
     c.t1.cross(n).normalize();
@@ -2770,8 +2787,8 @@ export class FragmentSystem {
       b.v.addScaledVector(P, b.invMass);
       b.w.add(this.invInertia(b, this.tmpS.copy(c.rA).cross(P), this.tmpT));
     }
-    const o = c.other;
-    if (o && !o.asleep && !o.meshPending && !c.fixB) {
+    const o = c.oLive;
+    if (o && !c.fixB) {
       o.v.addScaledVector(P, -o.invMass);
       o.w.sub(this.invInertia(o, this.tmpS.copy(c.rB).cross(P), this.tmpT));
     }
@@ -2786,7 +2803,7 @@ export class FragmentSystem {
 
   /** Korekta wnikania na pseudo-prędkościach (split impulse): impuls skumulowany ≥ 0 wzdłuż normalnej, bez tarcia i bez wpływu na prędkość. */
   private solvePseudo(b: Body, c: Contact): void {
-    const o = c.other && !c.other.asleep && !c.other.meshPending && !c.fixB ? c.other : null;
+    const o = c.fixB ? null : c.oLive;
     const pvA = b.pv ??= new THREE.Vector3(), pwA = b.pw ??= new THREE.Vector3();
     const rel = this.tmpU.copy(pwA).cross(c.rA).add(pvA);
     if (o) {
@@ -2811,7 +2828,7 @@ export class FragmentSystem {
 
   /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */
   private solveContact(b: Body, c: Contact): number {
-    const o = c.other && !c.other.asleep && !c.other.meshPending ? c.other : null;
+    const o = c.oLive;
     const lam = (c.bounce + c.bias - this.relVel(b, o, c).dot(c.n)) / c.kN;
     const accN = Math.max(c.accN + lam, 0);
     const dn = accN - c.accN;

@@ -299,4 +299,27 @@ describe("sprzężenie jednostronne decyduje para ciał (zrzut z gry: kostka 122
     expect(vmax).toBeLessThan(0.1);
     expect(events.filter((e) => e.name.includes("energia z niczego"))).toEqual([]);
   });
+
+  // Zrzut z gry (logs/ 2026-12-23 19:48, ulica): dom 10,3 t oderwany w całości i belka 172 kg uśpiona pod nim. Ciało budzone w pętli kroku po tym,
+  // jak dom przygotował z nim styki: w masie efektywnej styku belka była nieruchoma, w iteracjach dostawała impulsy jak ruchoma (długa, lekka:
+  // ×300 na iterację). Gra (kolejność ciał wg powstania) dawała w jednym kroku 4,6·10¹⁸ N·s i wszystkie ciała przy bezpieczniku 100 m/s.
+  it("ciało budzone w kroku nie rozbiega solvera (zrzut z gry: dom 10,3 t i uśpiona belka 172 kg, kolejność ciał jak w grze)", async () => {
+    const events: { name: string }[] = [];
+    setExtremeSink((e) => events.push(e));
+    const { readFileSync } = await import("node:fs");
+    const { unpackField } = await import("../src/render/replay");
+    const d = JSON.parse(readFileSync("tests/fixtures/replay-house-beam-wake.json", "utf8")) as import("../src/render/replay").ReplayDump;
+    const terrain = await unpackField(d.terrain.field);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => terrain, () => {});
+    sys.materials = mats;
+    await sys.restoreReplay(d);
+    type B = { id: number; v: THREE.Vector3; w: THREE.Vector3 };
+    let vmax = 0;
+    for (let f = 0; f < 10; f++) {
+      sys.update(d.frame.dt);
+      for (const b of (sys as unknown as { bodies: B[] }).bodies) vmax = Math.max(vmax, b.v.length());
+    }
+    expect(vmax).toBeLessThan(1);
+    expect(events.filter((e) => e.name.includes("energia z niczego") || e.name.includes("prędkość"))).toEqual([]);
+  });
 });
