@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
 import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRotationCapacity, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
-import { MIN_FRAGMENT_POINTS, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
+import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
@@ -11,7 +11,23 @@ import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/bl
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { copyFieldRegion, packField, packFloats, unpackField, unpackFloats, type BodyState, type ReplayDump } from "./replay";
-import { BlastJob } from "../world/blast";
+import { BlastJob, type BlastResult } from "../world/blast";
+
+/** Wynik wybuchu w polu jednego ciała (`FragmentSystem.blast`, `onDone`): do gruzu, pyłu i logów po stronie gry. */
+export interface BodyBlastDone {
+  bodyId: number;
+  massKg: number;
+  result: BlastResult;
+  /** Środek zniszczonej objętości (świat, m); null: nic nie zniszczono. */
+  crater: THREE.Vector3 | null;
+  /** Kruszenie cienkich resztek po wybuchu (świat). */
+  crumbled: { removed: number; materialIdx: number; center: THREE.Vector3 } | null;
+  /** Liczba części po rozpadzie (1: ciało w całości). */
+  parts: number;
+  /** Czas od wywołania `blast` do końca (ms) i liczba plastrów. */
+  ms: number;
+  slices: number;
+}
 import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass, maxSoilContactForce, soilBearingCapacityPa } from "../core/collision";
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
 import { addChunkMeshes } from "./chunks";
@@ -1804,13 +1820,8 @@ export class FragmentSystem {
     const rel = new THREE.Vector3().subVectors(b.pos, center);
     const dist = rel.length();
     // Osłonięcie: średnia przepuszczalność terenu do środka ciała i czterech punktów na jego obrysie (poziomo).
-    let t = 1;
-    if (shield) {
-      const r = b.radius * 0.7;
-      const pts = [b.pos, b.pos.clone().add(new THREE.Vector3(r, 0, 0)), b.pos.clone().add(new THREE.Vector3(-r, 0, 0)), b.pos.clone().add(new THREE.Vector3(0, 0, r)), b.pos.clone().add(new THREE.Vector3(0, 0, -r))];
-      t = pts.reduce((sum, p) => sum + shield(center, p, b.id), 0) / pts.length;
-      if (t < 0.02) return false;
-    }
+    const t = this.blastTransmission(b, center, shield);
+    if (t < 0.02) return false;
     // Pęd: kierunek od środka wybuchu; fala dociera na odległość do najbliższej powierzchni ciała.
     const area = this.projectedArea(b, rel.clone().divideScalar(Math.max(dist, 1e-9)));
     const v = Math.min(blastBodyVelocity(blastEnergyJ * t, Math.max(dist - 0.5 * b.radius, 0.3), area, b.frag.mass), MAX_BODY_SPEED);
@@ -1870,44 +1881,86 @@ export class FragmentSystem {
   }
 
   /**
-   * Wybuch w punkcie świata (`blastEnergyJ` w J). Każde ciało w zasięgu dostaje pęd od fali (energia padająca na jego przekrój,
-   * częściowo przekazana) i ma zniszczony materiał tym samym marszem promieni co teren (`blastField` w jego układzie).
+   * Wybuch w punkcie świata (`blastEnergyJ` w J). Każde ciało w zasięgu ma zniszczony materiał tym samym marszem promieni co teren (`BlastJob`
+   * w jego układzie, z tym samym promieniem źródła `sourceRadiusM`), potem te same następstwa co w polu świata: kruszenie cienkich resztek
+   * (`crumbleThin`, materiały `crumble`/`powder`), rozpad na rozłączne części (`split`) i pęd od fali (energia padająca na przekrój) dla każdej
+   * części osobno, po zniszczeniu (LOG-T3: wcześniej pęd szedł przed zniszczeniem, więc bryła odlatywała w całości i pękała później).
    * `shield(od, do)` zwraca przepuszczalność terenu dla fali (0..1; uśredniamy z kilku punktów ciała): osłona z betonu odcina falę.
    * Nie uwzględnia osłaniania jednych ciał przez drugie (fala dociera do każdego bezpośrednio).
-   * Pęd dostają od razu; zniszczenia w polach ciał są drogie (marsz promieni + `split`/`remesh`, ok. 7 ms na małe ciało), więc z `defer`
-   * zwracamy je jako zadania (po jednym na ciało) do rozłożenia na klatki, zamiast liczyć wszystkie w klatce detonacji.
+   * Z `defer` zwracamy zadania (po jednym na ciało, w plastrach `BODY_BLAST_SLICE_MS`) do rozłożenia na klatki zamiast liczyć wszystko w klatce
+   * detonacji. `onDone` dostaje wynik każdego ciała (gruz, pył i logi po stronie gry, jak `finishBlast` dla pola świata).
    */
-  blast(center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false): Array<() => void | false> {
+  blast(
+    center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false,
+    opts: { sourceRadiusM?: number; onDone?: (d: BodyBlastDone) => void } = {},
+  ): Array<() => void | false> {
     const reach = blastReach(blastEnergyJ, 30) + 1; // zasięg niszczenia najsłabszego materiału + zapas
     // Zadanie zwraca `false`, gdy marsz promieni nie skończył się w budżecie plastra: wołający wywołuje je ponownie (na początku kolejki).
     const jobs: Array<() => void | false> = [];
+    const t0 = performance.now();
     for (const b of [...this.bodies]) {
       const rel = new THREE.Vector3().subVectors(b.pos, center);
       const dist = rel.length();
       if (dist > b.radius + Math.max(reach, 6)) continue;
-      if (!this.applyBlastImpulse(b, center, blastEnergyJ, shield)) continue;
+      if (this.blastTransmission(b, center, shield) < 0.02) continue; // osłonięte terenem: fala nie dociera
       // Zniszczenia w polu ciała: środek wybuchu w układzie pola (comLocal + R⁻¹(p − pos)), zapamiętany w chwili wybuchu.
       const inv = new THREE.Quaternion().copy(b.q).invert();
       const lp = new THREE.Vector3().subVectors(center, b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
-      const id = b.id;
+      const id = b.id, mass0 = b.frag.mass;
       let bj: BlastJob | null = null;
+      let slices = 0, crumbleDone = false;
+      let crater: THREE.Vector3 | null = null, crumbled: BodyBlastDone["crumbled"] = null;
       const job = (): void | false => {
         const body = this.bodies.find((x) => x.id === id);
         if (!body) return; // ciało zdążyło osiąść albo zniknąć
         const f = body.frag.field;
         if (!bj) {
           const far = Math.hypot(f.nx, f.ny, f.nz) * f.cell + Math.hypot(lp.x - (f.nx * f.cell) / 2, lp.y - (f.ny * f.cell) / 2, lp.z - (f.nz * f.cell) / 2);
-          bj = new BlastJob(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far);
+          bj = new BlastJob(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far, opts.sourceRadiusM ?? 0);
         }
-        bj.step(defer ? BODY_BLAST_SLICE_MS : Infinity);
-        if (!bj.done) return false;
+        slices++;
+        // Etapy w osobnych plastrach (z `defer`): marsz promieni, kruszenie resztek, rozpad i pęd. Razem w jednym plastrze dawały 90 ms
+        // na ścianę 3 t (rozpad z nowymi próbkami ok. 40 ms).
+        if (!bj.done) {
+          bj.step(defer ? BODY_BLAST_SLICE_MS : Infinity);
+          if (defer || !bj.done) return false;
+        }
         const r = bj.result();
+        // Krater i resztki w układzie świata (przed przebudową: comLocal zmienia się w `split`).
+        const toWorld = (p: { x: number; y: number; z: number }): THREE.Vector3 => new THREE.Vector3(p.x, p.y, p.z).sub(body.frag.comLocal as THREE.Vector3).applyQuaternion(body.q).add(body.pos);
+        if (!crumbleDone) {
+          crumbleDone = true;
+          crater = r.center ? toWorld(r.center) : null;
+          if (r.bounds) {
+            // Cienkie kruszliwe resztki (mostki, strzępy) kruszą się jak w polu świata (`releaseFloating` w main.ts): część na nich wisząca odpada w `split`.
+            const cr = crumbleThin(f, r.removedBounds ?? r.bounds, 3, undefined, (mi) => {
+              let fr: string | undefined;
+              try { fr = materials.get(materialIdFromIndex(mi))?.fracture; } catch { fr = undefined; }
+              return fr === "crumble" || fr === "powder";
+            });
+            if (cr) crumbled = { removed: cr.removed, materialIdx: cr.materialIdx, center: toWorld(cr.center) };
+          }
+          if (defer && r.bounds) return false;
+        }
+        const before = new Set(this.bodies.map((x) => x.id));
         if (r.bounds && !this.split(id, materials)) this.remesh(id);
+        // Pęd od fali dla każdej części osobno (przekrój i masa po zniszczeniu).
+        const parts = this.bodies.filter((x) => x.id === id || !before.has(x.id));
+        for (const part of parts) this.applyBlastImpulse(part, center, blastEnergyJ, shield);
+        opts.onDone?.({ bodyId: id, massKg: mass0, result: r, crater, crumbled, parts: parts.length, ms: performance.now() - t0, slices });
       };
       if (defer) jobs.push(job);
       else while (job() === false) { /* bez budżetu: do końca */ }
     }
     return jobs;
+  }
+
+  /** Przepuszczalność terenu dla fali do ciała (0..1): średnia z środka i czterech punktów obrysu (poziomo). */
+  private blastTransmission(b: Body, center: THREE.Vector3, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): number {
+    if (!shield) return 1;
+    const r = b.radius * 0.7;
+    const pts = [b.pos, b.pos.clone().add(new THREE.Vector3(r, 0, 0)), b.pos.clone().add(new THREE.Vector3(-r, 0, 0)), b.pos.clone().add(new THREE.Vector3(0, 0, r)), b.pos.clone().add(new THREE.Vector3(0, 0, -r))];
+    return pts.reduce((sum, p) => sum + shield(center, p, b.id), 0) / pts.length;
   }
 
   /**

@@ -10,7 +10,7 @@ import { BeamSystem, beamCube } from "./render/beams";
 import { DebugOverlay } from "./render/debug";
 import { DustSystem } from "./render/dust";
 import { ExplosionSystem } from "./render/explosion";
-import { FragmentSystem } from "./render/fragments";
+import { FragmentSystem, type BodyBlastDone } from "./render/fragments";
 import { addLabels } from "./render/labels";
 import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/projectile";
 import { FxSystem } from "./render/fx";
@@ -795,12 +795,14 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
     drawTrace(jt.path);
     projectiles.spawn(jt, jet, VIS_SPEEDS[VIS_SPEEDS.length - 1]!);
   });
-  // Pęd ciała dostają od razu, a zniszczenia w ich polach (drogie) idą do kolejki etapów, po jednym ciele na etap.
+  // Ciała w zasięgu: zniszczenia w ich polach tym samym marszem promieni, w osobnej pętli obok frontu w polu świata (nie na końcu kolejki
+  // następstw: tam czekały sekundami, LOG-T3); pęd od fali dostają ich części po zniszczeniu.
   guard("detonacja: pęd ciał", () => {
-    for (const job of fragments.blast(c, wh.blastEnergyJ, materials, (a, b, self) => blastShield(a, b, wh.blastEnergyJ, self), true)) {
-      const sliced = (): void => { if (job() === false) work.unshift(sliced); };
-      work.push(sliced);
-    }
+    const at = performance.now();
+    for (const job of fragments.blast(c, wh.blastEnergyJ, materials, (a, b, self) => blastShield(a, b, wh.blastEnergyJ, self), true, {
+      sourceRadiusM: wh.sourceRadiusM ?? 0,
+      onDone: (d) => guard("wybuch w ciele: następstwa", () => bodyBlastDone(d, c, wh.blastEnergyJ, at)),
+    })) bodyBlasts.push(job);
   });
   guard("detonacja: fala w powietrzu", () => queueAirBlast(c, wh.blastEnergyJ * (wh.airBlastFraction ?? 1)));
   // Kula ognia od razu (rozmiar z zasięgu w trafionym materiale), a krater rośnie falą w kolejnych klatkach (`blasts`).
@@ -849,6 +851,56 @@ interface BlastRun {
   field: typeof field;
 }
 const blasts: BlastRun[] = [];
+/** Wybuchy w polach ciał (`FragmentSystem.blast`): zadanie zwraca false, dopóki marsz promieni trwa (plastry po 4 ms). */
+const bodyBlasts: Array<() => void | false> = [];
+/**
+ * Gruz i pył z wybuchu: odłamki dominującego materiału i chmura z objętości sproszkowanej (kruchy rozkruszony w części, rozpylony falą w całości).
+ * Wspólne dla krateru w polu świata (`finishBlast`) i w polu ciała (`bodyBlastDone`), LOG-T3.
+ */
+function blastDebris(byMaterial: Map<number, number>, pulverized: number, cell: number, at: THREE.Vector3, n: THREE.Vector3, energy: number): void {
+  let top = 0, topN = 0;
+  for (const [mi, cnt] of byMaterial) if (cnt > topN) { top = mi; topN = cnt; }
+  // Wybuch, który nic nie usunął (np. stal), nie ma dominującego materiału: bez odłamków z kraterem (indeks 0 = brak materiału).
+  const m = topN > 0 ? matByIdx(top) : undefined;
+  if (topN > 0) debris.burst(at, n, debrisSpec(m?.fracture), colorOf(top), Math.min(30000, energy / 100));
+  let powderNodes = 0.7 * pulverized;
+  const tint: [number, number, number] = [0, 0, 0];
+  for (const [mi, cnt] of byMaterial) {
+    const part = cnt * powderFraction(matByIdx(mi)?.fracture);
+    if (part <= 0) continue;
+    powderNodes += part;
+    const col = colorOf(mi);
+    tint[0] += col[0] * part; tint[1] += col[1] * part; tint[2] += col[2] * part;
+  }
+  const cloud = dustCloud(powderNodes * cell ** 3);
+  if (cloud.puffs > 0 && powderNodes > 0) {
+    // Pył jest jaśniejszy od litego materiału (drobne ziarna rozpraszają światło): barwa materiału zmieszana z szarością.
+    const k = 1 / Math.max(1, tint[0] + tint[1] + tint[2] > 0 ? powderNodes : 1);
+    const col: [number, number, number] = [0.5 * (tint[0] * k) + 0.32, 0.5 * (tint[1] * k) + 0.32, 0.5 * (tint[2] * k) + 0.32];
+    dust.dust(at, n, cloud.puffs, cloud.radius, col);
+  }
+}
+/** Koniec wybuchu w polu ciała: gruz, pył, kruszenie resztek widoczne jak w polu świata, czas do logów (LOG-T3). */
+function bodyBlastDone(d: BodyBlastDone, c: THREE.Vector3, energy: number, at: number): void {
+  const s = (performance.now() - at) / 1000;
+  extreme("wybuch w ciele: czas od detonacji do końca zniszczeń [s]", s, 0, 0.3, () => ({ bodyId: d.bodyId, massKg: +d.massKg.toFixed(1), slices: d.slices, destroyed: d.result.destroyed, parts: d.parts }));
+  if (!d.crater) return;
+  const r = d.result;
+  note(`wybuch w ciele ${d.bodyId} (${d.massKg.toFixed(0)} kg): usunięto ${r.destroyed}, uszkodzono ${r.damaged}, pył od fali ${r.pulverized}, kruszenie ${d.crumbled?.removed ?? 0}, części ${d.parts}, ${(s * 1000).toFixed(0)} ms od detonacji (${d.slices} plastrów)`);
+  visibleChange("wybuch w ciele", `${r.destroyed} węzłów, ${d.parts} części`);
+  const n = new THREE.Vector3().subVectors(c, d.crater);
+  if (n.lengthSq() < 1e-9) n.set(0, 1, 0);
+  n.normalize();
+  const cell = field.cell;
+  blastDebris(r.byMaterial, r.pulverized, cell, d.crater, n, energy);
+  const cr = d.crumbled;
+  if (cr) {
+    const m = matByIdx(cr.materialIdx);
+    debris.burst(cr.center, n, debrisSpec(m?.fracture), colorOf(cr.materialIdx), Math.min(3000, cr.removed * 25));
+    const cc = dustCloud(cr.removed * cell ** 3 * powderFraction(m?.fracture));
+    if (cc.puffs > 0) { const col = colorOf(cr.materialIdx); dust.dust(cr.center, n, Math.min(6, cc.puffs), cc.radius, [0.5 * col[0] + 0.32, 0.5 * col[1] + 0.32, 0.5 * col[2] + 0.32]); }
+  }
+}
 /** Budżet czasu (ms) na klatkę na front wybuchu (marsz promieni + nałożenie zmian). */
 const BLAST_STEP_MS = 3;
 /** Koniec wybuchu: odłamki z dominującego materiału i etapowe następstwa (kruszenie, odrywanie) w kolejnych klatkach. */
@@ -873,7 +925,7 @@ function growAudit(b: FieldBounds): void {
 }
 function runAudit(): void {
   if (auditBoxes.length === 0 || performance.now() < auditDue) return;
-  if (blasts.length > 0 || work.length > 0 || spawnQueue.length > 0 || overloadQueue.length > 0 || activeOverload) { auditDue = performance.now() + AUDIT_DELAY_MS; return; }
+  if (blasts.length > 0 || bodyBlasts.length > 0 || work.length > 0 || spawnQueue.length > 0 || overloadQueue.length > 0 || activeOverload) { auditDue = performance.now() + AUDIT_DELAY_MS; return; }
   const b = auditBoxes.shift()!; // jedno pudełko na klatkę
   auditRegion(b);
 }
@@ -921,29 +973,8 @@ function finishBlast(run: BlastRun): void {
   if (!res.bounds) return;
   growAudit(res.removedBounds ?? res.bounds);
   const n = run.normal, hit = run.hit;
-  let top = 0, topN = 0;
-  for (const [mi, cnt] of res.byMaterial) if (cnt > topN) { top = mi; topN = cnt; }
-  // Wybuch, który nic nie usunął (np. stal), nie ma dominującego materiału: bez odłamków z kraterem (indeks 0 = brak materiału).
-  const m = topN > 0 ? matByIdx(top) : undefined;
   const at = res.center ? new THREE.Vector3(res.center.x, res.center.y, res.center.z) : new THREE.Vector3(hit.x, hit.y, hit.z);
-  if (topN > 0) debris.burst(at, new THREE.Vector3(n.x, n.y, n.z), debrisSpec(m?.fracture), colorOf(top), Math.min(30000, run.energy / 100));
-  // Pył: objętość sproszkowanego materiału (kruchy rozkruszony w części, rozpylony falą w całości) → chmura o barwie tego materiału.
-  let powderNodes = 0.7 * res.pulverized;
-  const tint: [number, number, number] = [0, 0, 0];
-  for (const [mi, cnt] of res.byMaterial) {
-    const part = cnt * powderFraction(matByIdx(mi)?.fracture);
-    if (part <= 0) continue;
-    powderNodes += part;
-    const col = colorOf(mi);
-    tint[0] += col[0] * part; tint[1] += col[1] * part; tint[2] += col[2] * part;
-  }
-  const cloud = dustCloud(powderNodes * field.cell ** 3);
-  if (cloud.puffs > 0 && powderNodes > 0) {
-    // Pył jest jaśniejszy od litego materiału (drobne ziarna rozpraszają światło): barwa materiału zmieszana z szarością.
-    const k = 1 / Math.max(1, tint[0] + tint[1] + tint[2] > 0 ? powderNodes : 1);
-    const col: [number, number, number] = [0.5 * (tint[0] * k) + 0.32, 0.5 * (tint[1] * k) + 0.32, 0.5 * (tint[2] * k) + 0.32];
-    dust.dust(at, new THREE.Vector3(n.x, n.y, n.z), cloud.puffs, cloud.radius, col);
-  }
+  blastDebris(res.byMaterial, res.pulverized, field.cell, at, new THREE.Vector3(n.x, n.y, n.z), run.energy);
   releaseFloating(res.removedBounds ?? res.bounds, { dir: { x: -n.x, y: -n.y, z: -n.z }, result: { energyDeposited: run.energy }, blast: { center: at, energyJ: run.energy }, hit: { point: hit } }, true, res.bounds);
   // Wiszące bryły widać od razu po wybuchu: wycinamy je przed resztą następstw (warstwy kruszenia i odrywania idą potem).
   const early = run.pendingRemoved ?? res.removedBounds ?? res.bounds;
@@ -1872,6 +1903,14 @@ function frame(now: number): void {
       blasts.splice(n, 1);
     }
   }
+  // Wybuchy w polach ciał: ten sam budżet co front w polu świata, przed kolejką następstw (LOG-T3).
+  const tb = performance.now();
+  while (bodyBlasts.length > 0 && performance.now() - tb < BLAST_STEP_MS) {
+    const job = bodyBlasts[0]!;
+    let more = false;
+    if (!guard("wybuch w ciele", () => { more = job() === false; })) more = false; // błąd: zadanie porzucamy
+    if (!more) bodyBlasts.shift();
+  }
   // Następstwa: jeden etap na klatkę, potem tworzenie oderwanych kawałków w budżecie czasu.
   // Etapy następstw w budżecie czasu (co najmniej jeden na klatkę): wycinanie wielu małych brył rozkłada się na klatki.
   extreme("kolejka następstw [etapy]", work.length, 0, 600, () => ({ work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length }));
@@ -2013,7 +2052,7 @@ function debugStats(): string[] {
 }
 setSnapshot(() => ({
   shots, ammo: AMMO[ammoIdx]?.name, lastShot, worstFrameMs: Math.round(worstMs),
-  blasts: blasts.length, work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length, chunksPending: chunks.pending, chunksHeld: chunks.held, meshQueue: fragments.meshQueue,
+  blasts: blasts.length, bodyBlasts: bodyBlasts.length, work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length, chunksPending: chunks.pending, chunksHeld: chunks.held, meshQueue: fragments.meshQueue,
   bodies: fragments.count, bodyKinds: fragments.debugInfo().reduce<Record<string, number>>((m, d) => { m[d.kind] = (m[d.kind] ?? 0) + 1; return m; }, {}), debris: debris.count, projectilesActive: projectiles.active, projectilesResting: projectiles.restingCount,
   camera: [camera.position.x, camera.position.y, camera.position.z].map((v) => +v.toFixed(2)), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2),
   field: [field.nx, field.ny, field.nz], scena: mapFile.base,

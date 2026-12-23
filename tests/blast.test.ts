@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { AIR_SOUND_SPEED, AMMO, BLAST_COUPLING, blastIncidentEnergy, WEAPONS, blastBodyVelocity, blastBodyImpulse, blastIncidentImpulse, shockParticleSpeedMs, TNT_J_PER_KG, SURFACE_BURST_FACTOR, blastFluence, blastReach, blastStepCost, getWarhead, jetAmmo, materialMap } from "../src/core";
-import { FragmentSystem } from "../src/render/fragments";
+import { FragmentSystem, type BodyBlastDone } from "../src/render/fragments";
 import { BlastJob, blastField, blastTransmission } from "../src/world/blast";
 import { fragmentFromField } from "../src/world/detach";
 import { DensityField, ISO, materialIdFromIndex } from "../src/world/field";
@@ -229,7 +229,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
     expect(res.byMaterial.has(0)).toBe(false);
     for (const mi of res.byMaterial.keys()) expect(() => materialIdFromIndex(mi)).not.toThrow();
   });
-  it("blast z defer: pęd od razu, zniszczenia dopiero po uruchomieniu zadań, i takie same jak bez defer", () => {
+  it("blast z defer: zniszczenia i pęd dopiero po uruchomieniu zadań (pęd po zniszczeniu, LOG-T3), takie same jak bez defer", () => {
     const build = () => {
       const f = new DensityField(160, 100, 160, CELL);
       const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
@@ -248,15 +248,40 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
     const before = solid(a.body.frag.field);
     const jobs = a.sys.blast(c, E, mats, undefined, true);
     expect(jobs.length).toBe(1);
-    expect(a.body.v.length()).toBeGreaterThan(0.1); // pęd od razu
+    expect(a.body.v.length()).toBe(0); // pęd dopiero po zniszczeniu
     expect(solid(a.body.frag.field)).toBe(before); // zniszczeń jeszcze nie ma
     jobs.forEach((j) => { while (j() === false) { /* zadanie w plastrach: do końca */ } });
+    const parts = (a.sys as unknown as { bodies: Array<{ v: THREE.Vector3 }> }).bodies;
+    expect(Math.max(...parts.map((x) => x.v.length()))).toBeGreaterThan(0.1);
     const b = build();
     b.sys.blast(c, E, mats);
     const total = (s: FragmentSystem) => (s as unknown as { bodies: Array<{ frag: { field: DensityField } }> }).bodies.reduce((m, x) => m + solid(x.frag.field), 0);
     expect(total(a.sys)).toBeLessThan(before);
     expect(total(a.sys)).toBe(total(b.sys));
   });
+  it("ładunek przy środku belki z cegły: dwie części po rozpadzie lecą w przeciwne strony (pęd po zniszczeniu, każda część osobno; LOG-T3)", () => {
+    const f = new DensityField(200, 100, 160, CELL);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    const mini = new DensityField(100, 12, 12, CELL);
+    mini.fillBox(2, 2, 2, 98, 9, 9, "brick"); // belka 2,4 × 0,18 × 0,18 m wzdłuż x
+    const fr = fragmentFromField(mini, mats);
+    fr.origin = { x: 2 - fr.comLocal.x, y: 3 - fr.comLocal.y, z: 3 - fr.comLocal.z };
+    sys.add(fr);
+    const bodies = (sys as unknown as { bodies: Array<{ v: THREE.Vector3; w: THREE.Vector3; pos: THREE.Vector3 }> }).bodies;
+    bodies[0]!.v.set(0, 0, 0); bodies[0]!.w.set(0, 0, 0);
+    const done: BodyBlastDone[] = [];
+    sys.blast(new THREE.Vector3(2, 3, 3 - 0.15), E, mats, undefined, false, { onDone: (d) => done.push(d) }); // tuż przy boku belki, w połowie
+    expect(done.length).toBe(1);
+    expect(done[0]!.result.destroyed).toBeGreaterThan(0);
+    expect(done[0]!.parts).toBeGreaterThanOrEqual(2);
+    const left = bodies.filter((b) => b.pos.x < 1.8), right = bodies.filter((b) => b.pos.x > 2.2);
+    expect(left.length).toBeGreaterThan(0);
+    expect(right.length).toBeGreaterThan(0);
+    // Każda część dostaje pęd od środka wybuchu: lewa w −x, prawa w +x (dawniej wspólny pęd całej bryły sprzed rozpadu, bez składowej x).
+    expect(Math.min(...left.map((b) => b.v.x))).toBeLessThan(-0.1);
+    expect(Math.max(...right.map((b) => b.v.x))).toBeGreaterThan(0.1);
+  });
+
   it("zadanie dla ciała, które zniknęło w międzyczasie, nic nie psuje", () => {
     const f = new DensityField(160, 100, 160, CELL);
     const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
