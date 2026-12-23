@@ -6,7 +6,7 @@ description: Dodawanie lub poprawianie modelu fizyki w ballistic-fps (materiały
 # Zadanie fizyki (ballistic-fps)
 
 Kolejność obowiązuje; nie pomijaj kroków bez powodu zapisanego w TASKS.md.
-1. **Literatura.** Wzór i dane z normy/książki (WebSearch); źródło zapisz w docs/MATERIALS.md lub docs/BALLISTICS.md.
+1. **Literatura.** Wzór i dane z normy/książki (WebSearch, potem otwarcie dokumentu); pobierz źródło do `docs/sources/` i dopisz wpis w docs/SOURCES.md (zasady w CLAUDE.md, „Źródła zewnętrzne”), a w docs/MATERIALS.md lub docs/BALLISTICS.md odwołaj się do tego wpisu.
 2. **Test najpierw.** `tests/*.test.ts` z wartością z literatury (tolerancja uzasadniona). `src/core` czyste: bez DOM, Three, Rapier, `Math.random`, `Date.now`; losowość przez `rng`.
 3. **Implementacja we wspólnym modelu** (CLAUDE.md „Jeden wspólny model”): bez progów i wyjątków pod przypadek; balans w `data/*.json` (nowe materiały/amunicję dopisuj na końcu, indeks = pozycja + 1). Gdy wynik odbiega od rzeczywistości, szukaj braku w modelu.
 4. **Diagnostyka.** Nowy etap pętli w `guard`, zdarzenia przez `note`, wartości spoza zakresu przez `extreme`.
