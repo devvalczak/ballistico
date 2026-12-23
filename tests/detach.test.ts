@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
 import { fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
-import { bakeFragment, detachFloating, detachOverloaded, findFloating, grainFactor } from "../src/world/detach";
+import { bakeFragment, detachFloating, detachOverloaded, findFloating, grainFactor, setDetachProbe } from "../src/world/detach";
+import { analyzeDetach } from "../src/world/detachreport";
 import { materialIdFromIndex } from "../src/world/field";
 import { DensityField, ISO, type Bounds } from "../src/world/field";
 import { CELL, buildRangeLab } from "../src/world/scene";
@@ -305,5 +306,43 @@ describe("ciężka pusta ściana na wąskim pasku", () => {
     const res = detachOverloaded(f, b, materialMap());
     const big = res.filter((r) => r.kind === "fragment" && r.fragment.mass > 300);
     expect(big.length).toBe(1);
+  });
+});
+
+// Raport oderwania dużej bryły (logs/*-detach.json, tools/detach-report.ts): sonda przed wycięciem dostaje niezmienione pole, węzły bryły i powód,
+// a analiza na tym polu mówi, czym bryła jeszcze stykała się z resztą i czy dzisiejsze findFloating też ją odcina.
+describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
+  it("przecięty słup: sonda widzi bryłę przed wycięciem z powodem drogi odrywania; analiza: brak styku, findFloating odcina 100%", () => {
+    const f = gate();
+    const b = cut(f, 25, 28);
+    let seen: { piece: Uint8Array; why: string; field: DensityField } | null = null;
+    setDetachProbe((pf, idxs, _bb, why) => {
+      const copy = new DensityField(pf.nx, pf.ny, pf.nz, pf.cell);
+      copy.density.set(pf.density); copy.material.set(pf.material);
+      const piece = new Uint8Array(pf.nx * pf.ny * pf.nz);
+      for (const n of idxs) piece[n] = 1;
+      seen = { piece, why, field: copy };
+    });
+    try { detachFloating(f, b, mats, "test: odrywanie"); } finally { setDetachProbe(null); }
+    expect(seen).not.toBeNull();
+    const s0 = seen!;
+    expect(s0.why).toContain("test: odrywanie");
+    expect(s0.why).toContain("findFloating");
+    const a = analyzeDetach(s0.field, s0.piece, mats);
+    expect(a.pieceNodes).toBe(6 * 6 * (50 - 28) + 26 * 6 * 4);
+    expect(a.contact.pairs).toBe(0);
+    expect(a.floatingNow.pieceShare).toBe(1);
+  });
+
+  it("bryła trzymana przez resztę sięgającą gruntu: analiza pokazuje styk, dojście do gruntu i że findFloating jej nie odcina", () => {
+    const f = gate();
+    // „Bryła” = górna część słupa z belką, ale słup nieprzecięty: styk przez przekrój słupa (6 × 6 = 36 par) z resztą stojącą na gruncie.
+    const piece = new Uint8Array(f.nx * f.ny * f.nz);
+    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < f.nx; i++) { const n = f.idx(i, j, k); if (f.density[n]! >= ISO) piece[n] = 1; }
+    const a = analyzeDetach(f, piece, mats);
+    expect(a.contact.pairs).toBe(36);
+    expect(a.contact.byMaterial.concrete).toBe(36);
+    expect(a.groundReachable).toBe(true);
+    expect(a.floatingNow.pieceShare).toBe(0);
   });
 });

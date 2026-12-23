@@ -111,3 +111,29 @@ export async function unpackField(d: FieldDump): Promise<DensityField> {
   }
   return f;
 }
+
+/**
+ * Raport oderwania dużej bryły (`logs/*-detach.json`, `tools/detach-report.ts`): wycinek pola sprzed wycięcia (bryła + margines 16 węzłów w poziomie
+ * i od góry, zmniejszany przy dużej bryle; od dołu zawsze do dna świata) i węzły bryły w indeksach wycinka. Kopia wycinka jest synchroniczna (pole zaraz się zmieni), pakowanie w tle.
+ * Zwraca null, gdy wycinek przekracza 24 mln węzłów.
+ */
+export function detachReport(f: DensityField, idxs: Int32Array, b: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }, why: string, massKg: number): Promise<object> | null {
+  // Od dna świata (j = 0): grunt w wycinku jest prawdziwym gruntem, więc „dojście do gruntu” i `findFloating` w narzędziu znaczą to samo co w grze.
+  let M = 16;
+  const region = () => ({ i0: Math.max(0, b.i0 - M), j0: 0, k0: Math.max(0, b.k0 - M), i1: Math.min(f.nx, b.i1 + M + 1), j1: Math.min(f.ny, b.j1 + M + 1), k1: Math.min(f.nz, b.k1 + M + 1) });
+  const size = (r: ReturnType<typeof region>) => (r.i1 - r.i0) * (r.j1 - r.j0) * (r.k1 - r.k0);
+  let r = region();
+  while (M > 2 && size(r) > 16e6) { M >>= 1; r = region(); }
+  if (size(r) > 24e6) return null;
+  const raw = copyFieldRegion(f, r.i0, r.j0, r.k0, r.i1, r.j1, r.k1);
+  const rx = r.i1 - r.i0, ry = r.j1 - r.j0, nxy = f.nx * f.ny;
+  const local = new Int32Array(idxs.length);
+  for (let q = 0; q < idxs.length; q++) {
+    const n = idxs[q]!, k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / f.nx), i = rem - j * f.nx;
+    local[q] = i - r.i0 + rx * (j - r.j0 + ry * (k - r.k0));
+  }
+  return (async () => ({
+    version: 1, why, massKg, cell: f.cell, bounds: b, nodes: idxs.length,
+    region: { ...r, margin: M, field: await packField(raw) }, piece: await packBytes(new Uint8Array(local.buffer)),
+  }))();
+}

@@ -151,7 +151,7 @@ const DJ = [0, 0, 0, 0, 1, -1];
 const DK = [0, 0, 1, -1, 0, 0];
 
 /** Liczy punkty bryły w kostce 5×5×5 wokół (i,j,k), przerywając po osiągnięciu `limit`. */
-function solidCount5(f: DensityField, i: number, j: number, k: number, limit: number): number {
+export function solidCount5(f: DensityField, i: number, j: number, k: number, limit: number): number {
   const { nx, ny, nz, density } = f;
   const i0 = Math.max(0, i - 2), i1 = Math.min(nx - 1, i + 2);
   const j0 = Math.max(0, j - 2), j1 = Math.min(ny - 1, j + 2);
@@ -436,10 +436,10 @@ export type DetachResult =
  * Znajduje oderwane bryły w okolicy `b`, wycina je ze świata i zwraca jako kawałki (albo pył).
  * `bounds` w wyniku to obszar świata do ponownego zmeshowania.
  */
-export function detachFloating(f: DensityField, b: Bounds, materials: Map<string, Material>): DetachResult[] {
+export function detachFloating(f: DensityField, b: Bounds, materials: Map<string, Material>, why = "brak połączenia z gruntem"): DetachResult[] {
   const results: DetachResult[] = [];
   // Kawałki bez wytrzymałego połączenia z fundamentem odpadają zawsze.
-  for (const idxs of findFloating(f, b)) results.push(extract(f, idxs, materials));
+  for (const idxs of findFloating(f, b)) results.push(extract(f, idxs, materials, `${why} (findFloating)`));
   return results;
 }
 
@@ -469,11 +469,12 @@ export function ductileHolds(neck: Neck, materials: Map<string, Material>): bool
 export const OVERLOAD_REACH_BLOCKS = 80;
 /** Analiza przeciążeń w plastrach (generator): wołający wykonuje `next()` w budżecie klatki; wynik to wartość zwrócona. */
 /** `onCut`: wołane zaraz po wycięciu każdego kawałka z pola (np. blokada przebudowy siatki świata do czasu utworzenia ciała, D4). */
-export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void): Generator<void, DetachResult[], void> {
+export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void, why = "przeciążenie"): Generator<void, DetachResult[], void> {
   const results: DetachResult[] = [];
   const sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
   for (const sec of sections) {
-    const r = extract(f, sec.points, materials);
+    const nk = sec.neck, ld = nk.load;
+    const r = extract(f, sec.points, materials, `${why} (scanSections): stosunek ${nk.ratio.toFixed(2)}${nk.ratio > 1 ? " (pęka)" : " (zawias)"}, przekrój ${(nk.area * 1e4).toFixed(0)} cm² (${(nk.width * 100).toFixed(0)} × ${(nk.thickness * 100).toFixed(0)} cm), uszkodzenie ${(nk.damage ?? 0).toFixed(2)}${ld ? `, tryb ${ld.mode ?? "rozciąganie"}, σ ${(ld.sigma / 1e6).toFixed(2)} MPa wobec ${(ld.strength / 1e6).toFixed(2)} MPa, masa ${ld.mass.toFixed(0)} kg` : ""}, środek przekroju [${nk.center.x.toFixed(2)}, ${nk.center.y.toFixed(2)}, ${nk.center.z.toFixed(2)}]`);
     onCut?.(r);
     if (sec.neck.ratio > 1 && r.kind === "fragment" && !ductileHolds(sec.neck, materials)) results.push({ ...r, failed: sec.neck });
     else if (r.kind !== "fragment") results.push(r);
@@ -482,8 +483,8 @@ export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<
   }
   return results;
 }
-export function detachOverloaded(f: DensityField, b: Bounds, materials: Map<string, Material>): DetachResult[] {
-  const g = detachOverloadedGen(f, b, materials);
+export function detachOverloaded(f: DensityField, b: Bounds, materials: Map<string, Material>, why?: string): DetachResult[] {
+  const g = detachOverloadedGen(f, b, materials, undefined, why);
   let r = g.next();
   while (!r.done) r = g.next();
   return r.value;
@@ -525,16 +526,24 @@ export { grainFactor };
 export const MIN_HINGE_RATIO = 0.05;
 
 /** Wycina podany zbiór punktów ze świata i zwraca go jako kawałek (np. połówki złamanej belki). */
-export function detachPoints(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): DetachResult {
-  return extract(f, idxs, materials);
+export function detachPoints(f: DensityField, idxs: Int32Array, materials: Map<string, Material>, why = "wycięcie zbioru punktów"): DetachResult {
+  return extract(f, idxs, materials, why);
 }
 /** To samo w plastrach (generator): wołający wykonuje `next()` w budżecie klatki. Wycięcie z pola dzieje się atomowo na końcu; wcześniejsze etapy tylko czytają. */
-export function* detachPointsGen(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): Generator<void, DetachResult, void> {
-  return yield* extractGen(f, idxs, materials);
+export function* detachPointsGen(f: DensityField, idxs: Int32Array, materials: Map<string, Material>, why = "wycięcie zbioru punktów"): Generator<void, DetachResult, void> {
+  return yield* extractGen(f, idxs, materials, why);
 }
 
-function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Material>): DetachResult {
-  const g = extractGen(f, idxs, materials);
+/**
+ * Sonda oderwania: wołana przed wycięciem każdej bryły z pola (pole jeszcze niezmienione), z węzłami bryły, ich granicami i powodem
+ * (która droga ją odcina i z jakim wynikiem analizy). Gra zapisuje przez nią raport przy oderwaniu dużej bryły (`logs/*-detach.json`).
+ */
+export type DetachProbe = (f: DensityField, idxs: Int32Array, bounds: Bounds, why: string) => void;
+let detachProbe: DetachProbe | null = null;
+export function setDetachProbe(p: DetachProbe | null): void { detachProbe = p; }
+
+function extract(f: DensityField, idxs: Int32Array, materials: Map<string, Material>, why = "wycięcie zbioru punktów"): DetachResult {
+  const g = extractGen(f, idxs, materials, why);
   let r = g.next();
   while (!r.done) r = g.next();
   return r.value;
@@ -551,7 +560,7 @@ function liveNodes(f: DensityField, idxs: Int32Array): Int32Array {
   for (const n of idxs) if (f.density[n]! >= ISO && f.material[n]! !== 0) out[o++] = n;
   return out;
 }
-function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string, Material>): Generator<void, DetachResult, void> {
+function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string, Material>, why = "wycięcie zbioru punktów"): Generator<void, DetachResult, void> {
   // Wycinanie bywa rozłożone na klatki, a pole zmienia się w międzyczasie (wybuch, inne wycinanie): bierzemy tylko to, co jeszcze jest.
   const idxs = liveNodes(f, idxsIn);
   if (idxs.length === 0) return { kind: "dust", center: { x: 0, y: 0, z: 0 }, materialIdx: 0, points: 0, bounds: { i0: 0, j0: 0, k0: 0, i1: -1, j1: -1, k1: -1 } };
@@ -571,6 +580,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
     if (k < k0) k0 = k;
     if (k > k1) k1 = k;
   }
+  detachProbe?.(f, idxs, { i0, j0, k0, i1, j1, k1 }, why);
   const M = 2; // margines pola kawałka: miejsce na rampę gęstości
   const mi = i0 - M, mj = j0 - M, mk = k0 - M;
   const mini = new DensityField(i1 - i0 + 1 + 2 * M, j1 - j0 + 1 + 2 * M, k1 - k0 + 1 + 2 * M, c);

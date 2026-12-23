@@ -20,7 +20,7 @@ function crashLog(): Plugin {
             const kind = String(r.kind ?? "x").replace(/[^a-z]/g, "");
             const stamp = new Date().toISOString().replace(/[:.]/g, "-");
             const name = `crash-${stamp}-${String(n++).padStart(3, "0")}-${kind}.json`;
-            writeFileSync(join(dir, name), kind === "replay" ? body : JSON.stringify(r, null, 2));
+            writeFileSync(join(dir, name), kind === "replay" || kind === "detach" ? body : JSON.stringify(r, null, 2)); // zrzuty z polem: bez formatowania
             server.config.logger.warn(`[crashlog] ${kind} @ ${r.stage} → logs/${name}`);
             res.statusCode = 204;
           } catch {

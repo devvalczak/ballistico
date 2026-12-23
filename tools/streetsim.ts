@@ -10,7 +10,8 @@ import { fieldCompStrengthPa, fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { BlastJob, airRoute, blastTransmission } from "../src/world/blast";
-import { crumbleThin, detachFloating, detachOverloaded, detachPoints, type DetachResult } from "../src/world/detach";
+import { crumbleThin, detachFloating, detachOverloaded, detachPoints, setDetachProbe, type DetachResult } from "../src/world/detach";
+import { detachReport } from "../src/render/replay";
 import { ISO, materialIdFromIndex, type Bounds } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 import { buildStreet } from "../src/world/street";
@@ -28,6 +29,18 @@ let simT = 0;
 const ext = new Map<string, { n: number; worst: number; at: number; detail?: unknown }>();
 setExtremeSink((e) => { const r = ext.get(e.name) ?? { n: 0, worst: 0, at: simT }; r.n++; if (Math.abs(e.value) > Math.abs(r.worst) || !Number.isFinite(e.value)) { r.worst = e.value; r.detail = e.detail; r.at = simT; } ext.set(e.name, r); });
 let dumpN = 0;
+// Raport oderwania bryły ≥ 1 t (próg: zmienna DETACH_KG; ten sam co w grze: `detachReport`, plik czyta `tools/detach-report.ts`).
+let detachN = 0;
+setDetachProbe((pf, idxs, bb, why) => {
+  if (pf !== f || idxs.length < 2000) return;
+  let kg = 0;
+  for (const n of idxs) kg += (mats.get(materialIdFromIndex(pf.material[n]!) ?? "")?.densityKgM3 ?? 2000) * pf.cell ** 3;
+  if (kg < Number(process.env.DETACH_KG ?? 1000)) return;
+  const rep = detachReport(pf, idxs, bb, why, kg);
+  if (!rep) return;
+  const k = ++detachN;
+  void rep.then((d) => { const file = `${outDir}/detach-${String(k).padStart(2, "0")}.json`; writeFileSync(file, JSON.stringify({ kind: "detach", stage: "streetsim", at: `sim ${simT.toFixed(2)} s`, summary: `${kg.toFixed(0)} kg: ${why}`, ...d })); console.log(`  [raport oderwania ${file}: ${kg.toFixed(0)} kg]`); });
+});
 sys.onReplay = (p) => { const k = ++dumpN; void p.then((d) => { const file = `${outDir}/replay-${String(k).padStart(2, "0")}.json`; writeFileSync(file, JSON.stringify({ kind: "replay", at: `sim ${simT.toFixed(2)} s`, ...d })); console.log(`  [zrzut ${file}: ${d.extreme.name} = ${(+d.extreme.value).toPrecision(4)}, ciało ${d.extreme.bodyId}]`); }); };
 
 type Frag = Extract<DetachResult, { kind: "fragment" }>;

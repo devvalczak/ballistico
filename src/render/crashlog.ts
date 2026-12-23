@@ -118,6 +118,22 @@ export function postReplay(dump: Promise<object>): void {
   }).catch((e) => console.error("[crashlog] zrzut do odtworzenia nieudany", e));
 }
 
+let detachReports = 0;
+/**
+ * Raport oderwania dużej bryły (`logs/*-detach.json`, `tools/detach-report.ts`): wycinek pola sprzed wycięcia, węzły bryły i powód.
+ * Do 6 na sesję; etap, okruszki i migawka z chwili zgłoszenia (pakowanie pola idzie w tle).
+ */
+export function postDetach(summary: string, dump: Promise<object>): void {
+  if (detachReports >= 6) return;
+  detachReports++;
+  note(`raport oderwania: ${summary}`);
+  const at = new Date().toISOString(), ns = [...notes], stage = currentStage;
+  let snapshot: unknown;
+  try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
+  void dump.then((d) => fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "detach", stage, at, summary, notes: ns, snapshot, ...d }) }))
+    .catch((e) => console.error("[crashlog] raport oderwania nieudany", e));
+}
+
 /** Uruchamia etap; wyjątek jest zapisywany, a etap pomijany (reszta klatki działa). Zwraca true, gdy etap się udał. */
 export function guard(stage: string, fn: () => void): boolean {
   currentStage = stage;

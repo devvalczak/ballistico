@@ -1,5 +1,6 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postReplay, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
+import { detachReport } from "./render/replay";
 import * as THREE from "three";
 import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material } from "./core";
@@ -24,7 +25,7 @@ import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
-import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, warmDetach } from "./world/detach";
+import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach } from "./world/detach";
 import { ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
 import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
@@ -207,6 +208,21 @@ const remoteMesh: NonNullable<typeof fragments.meshRemote> = (f, cx, cy, cz) => 
 fragments.meshRemote = remoteMesh;
 fragments.viewer = camera.position; // limit ciał: najpierw znikają drobne uśpione kawałki daleko od gracza
 fragments.onReplay = postReplay; // ekstremum ciała: zrzut klatki do logs/ (tools/replay.ts)
+// Raport oderwania dużej bryły (logs/*-detach.json, `npx tsx tools/detach-report.ts <plik>`): przed wycięciem bryły ≥ 1 t ze świata zapisujemy
+// wycinek pola (bryła + margines, od dołu do gruntu pod nią) w stanie sprzed wycięcia, jej węzły i powód (droga odrywania i wynik analizy).
+// Kopia wycinka jest synchroniczna (pole zaraz się zmieni), pakowanie w tle. Do 6 raportów na sesję (`postDetach`).
+const DETACH_REPORT_KG = 1000;
+setDetachProbe((f, idxs, b, why) => {
+  if (f !== field || idxs.length < 2000) return;
+  const vol = f.cell ** 3;
+  let kg = 0;
+  for (const n of idxs) kg += (matByIdx(f.material[n]!)?.densityKgM3 ?? 2000) * vol;
+  if (kg < DETACH_REPORT_KG) return;
+  const summary = `${kg.toFixed(0)} kg: ${why}`;
+  const rep = detachReport(f, idxs, b, why, kg);
+  if (!rep) { note(`raport oderwania pominięty (wycinek ponad 24 mln węzłów): ${summary}`); return; }
+  postDetach(summary, rep);
+});
 fragments.stepBudgetMs = 6; // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
@@ -663,7 +679,7 @@ function processAirPanels(): void {
             // Wycięcie części (do kilkudziesięciu tysięcy punktów) idzie w plastrach w budżecie klatki.
             const pre = nodeBounds(part);
             holdCut(pre); // wycięcie w plastrach: blokada przed pierwszym plastrem
-            stepGen(detachPointsGen(field, part, materials), (res) => {
+            stepGen(detachPointsGen(field, part, materials, `panel fali (${h.mode === "plyta" ? `płyta, część ${n + 1}/${pieces.length}` : "połączenie: cały panel"}) ${h.materialId} ${(h.thicknessM * 100).toFixed(0)} cm, rozpiętość ${h.spanM.toFixed(2)} m, ${(h.pressurePa / 1000).toFixed(0)} kPa wobec progu ${(h.failPa / 1000).toFixed(1)} kPa`), (res) => {
               moveCutHold(pre, res.bounds);
               spawnDetached([res], ev, true);
               const b = res.bounds;
@@ -881,7 +897,7 @@ function afterHang(hang: ReturnType<typeof hangingComponents>, b: FieldBounds, b
   let pending = hang.length;
   for (const h of hang) {
     holdCut(h.bounds); // wycięcie w plastrach: blokada przed pierwszym plastrem
-    stepGen(detachPointsGen(field, h.nodes, materials), (r) => {
+    stepGen(detachPointsGen(field, h.nodes, materials, `audyt wiszących (${missed ? "siatka bezpieczeństwa" : "front wybuchu"}): bryła bez połączenia z gruntem`), (r) => {
       moveCutHold(h.bounds, r.bounds);
       results.push(r);
       if (--pending === 0) spawnDetached(results, { dir: { x: 0, y: 1, z: 0 }, result: { energyDeposited: 0 }, blast }, true);
@@ -1398,12 +1414,12 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
           if (axis === 0) { sb.i0 = around.i0 + lo; sb.i1 = around.i0 + hi; }
           else if (axis === 1) { sb.j0 = around.j0 + lo; sb.j1 = around.j0 + hi; }
           else { sb.k0 = around.k0 + lo; sb.k1 = around.k0 + hi; }
-          spawnDetached(heldResults(detachFloating(field, sb, materials)), e, true);
+          spawnDetached(heldResults(detachFloating(field, sb, materials, `odrywanie po ${e.blast ? "wybuchu" : "trafieniu"}: brak połączenia z gruntem`)), e, true);
         });
       }
       if (done) work.push(done);
     } else {
-      spawnDetached(detachFloating(field, around, materials), e, false);
+      spawnDetached(detachFloating(field, around, materials, `odrywanie po ${e.blast ? "wybuchu" : "trafieniu"}: brak połączenia z gruntem`), e, false);
       done?.();
     }
     // Wybuch: analiza przeciążeń obejmuje całą strefę spękań (uszkodzony materiał jest słabszy), w większym promieniu niż strzał.
@@ -1552,7 +1568,7 @@ function processOverload(): void {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
     overloadQueue.shift();
-    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }), spentMs: 0 };
+    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`), spentMs: 0 };
   }
   const t0 = performance.now();
   let r = activeOverload.gen.next();
