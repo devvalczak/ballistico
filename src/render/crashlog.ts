@@ -65,6 +65,8 @@ export function note(msg: string): void {
 }
 
 const sentKind = new Map<string, number>();
+/** Znaczniki wersji modułów z serwera dev (`vite.config.ts`, `codeCheck`): serwer sprawdza nimi, czy karta wykonuje bieżący kod. */
+const codeStamp = (): unknown => (globalThis as { __codeStamp?: unknown }).__codeStamp;
 function post(r: CrashReport): void {
   const k = (sentKind.get(r.kind) ?? 0) + 1;
   if (sent >= MAX_REPORTS || k > MAX_PER_KIND) return; // limit na rodzaj: lawina `slow` nie zagłodzi błędów
@@ -73,7 +75,7 @@ function post(r: CrashReport): void {
   reports.push(r);
   console.error(`[crashlog] ${r.kind} @ ${r.stage}: ${r.message}`);
   try {
-    void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(r), keepalive: true }).catch(() => {});
+    void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...r, code: codeStamp() }), keepalive: true }).catch(() => {});
   } catch { /* brak serwera: zostaje konsola i window.__crashes */ }
 }
 
@@ -114,7 +116,7 @@ export function postReplay(dump: Promise<object>): void {
   try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
   void dump.then((d) => {
     note(`zrzut do odtworzenia: ${(d as { extreme?: { name?: string } }).extreme?.name ?? "?"}`);
-    return fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "replay", stage: "replay", at, notes: ns, snapshot, ...d }) });
+    return fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "replay", stage: "replay", at, notes: ns, snapshot, code: codeStamp(), ...d }) });
   }).catch((e) => console.error("[crashlog] zrzut do odtworzenia nieudany", e));
 }
 
@@ -130,7 +132,7 @@ export function postDetach(summary: string, dump: Promise<object>): void {
   const at = new Date().toISOString(), ns = [...notes], stage = currentStage;
   let snapshot: unknown;
   try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
-  void dump.then((d) => fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "detach", stage, at, summary, notes: ns, snapshot, ...d }) }))
+  void dump.then((d) => fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "detach", stage, at, summary, notes: ns, snapshot, code: codeStamp(), ...d }) }))
     .catch((e) => console.error("[crashlog] raport oderwania nieudany", e));
 }
 
