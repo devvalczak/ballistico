@@ -96,6 +96,8 @@ const PUMP_SLACK_M = 0.005;
 /** Przenikanie: tyle próbek w pełni wewnątrz cudzej bryły przez tyle sekund to zgłoszenie. */
 const PENETRATION_SAMPLES = 3;
 const PENETRATION_LOG_S = 0.25;
+/** Klucz pary ciał niezależny od kolejności. */
+const pairKey = (a: { id: number }, b: { id: number }): number => (a.id < b.id ? a.id * 2 ** 26 + b.id : b.id * 2 ** 26 + a.id);
 /** Zrzut do odtworzenia: historia kroków ciała, układ migawki z początku klatki, limity zrzutu (liczba w sesji, ciała w grupie, węzły terenu). */
 const HIST_STEPS = 16;
 const HIST_COLS = 11;
@@ -492,6 +494,9 @@ export class FragmentSystem {
   private cBase = 0;
   /** Impulsy kontaktów z poprzedniego kroku (klucz `Contact.key`): normalny i dwa styczne. */
   private warm = new Map<number, [number, number, number]>();
+  /** Dolne ciało pary w poprzednim kroku (`updatePairLower`); −1 = para zazębiona. */
+  private pairLower = new Map<number, number>();
+  private pairLowerNext = new Map<number, number>();
   private warmNext = new Map<number, [number, number, number]>();
   private tmpM = new THREE.Matrix4();
   private acc = 0;
@@ -926,6 +931,7 @@ export class FragmentSystem {
         active.push(b);
       }
       this.solveAll(active);
+      this.updatePairLower();
       if (this.contactSink) this.carryLoads(active);
       for (const b of active) {
         this.finish(b, STEP);
@@ -996,6 +1002,7 @@ export class FragmentSystem {
   private fsWarmV = new Float64Array(0);
   private fsWarmN = 0;
   private fsImpacts: PendingImpact[] = [];
+  private fsPairs: Array<[number, number]> = [];
   private events: Array<{ clock: number; id: number; what: string }> = [];
   private replayWant: { name: string; value: number; id: number } | null = null;
   private replayCount = 0;
@@ -1043,6 +1050,7 @@ export class FragmentSystem {
     for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV[i * 3] = v[0]; this.fsWarmV[i * 3 + 1] = v[1]; this.fsWarmV[i * 3 + 2] = v[2]; i++; }
     this.fsWarmN = i;
     this.fsImpacts = this.impacts.slice();
+    this.fsPairs = [...this.pairLower];
   }
 
   /** `extreme` dla wartości ciała: poza zakresem zamawia zrzut do odtworzenia tej klatki. */
@@ -1132,6 +1140,7 @@ export class FragmentSystem {
       extreme: { name: want.name, value: want.value, bodyId: want.id },
       frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
       events: this.events.slice(), history, contactColumns: cols, contacts, warm, impacts, impactJobs: this.impactJobs.length,
+      pairLower: this.fsPairs.filter(([k]) => ids.has(Math.floor(k / 2 ** 26)) || ids.has(k % 2 ** 26)),
     };
     this.onReplay((async (): Promise<ReplayDump> => ({
       version: 1, ...head,
@@ -1182,6 +1191,8 @@ export class FragmentSystem {
     }
     this.warm.clear();
     for (const [k, n, t1, t2] of d.warm) this.warm.set(k!, [n!, t1!, t2!]);
+    this.pairLower.clear();
+    for (const [k, v] of d.pairLower ?? []) this.pairLower.set(k!, v!);
     this.impacts = d.impacts.map((e) => {
       const pts: THREE.Vector3[] = [];
       for (let i = 0; i < e.points.length; i += 3) pts.push(new THREE.Vector3(e.points[i]! - ox, e.points[i + 1]! - oy, e.points[i + 2]! - oz));
@@ -2669,8 +2680,14 @@ export class FragmentSystem {
         // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
         // Bez tego warunku poruszające się „podparte” ciało odbijało górne jak ściana, samo nie tracąc pędu, i sterta gruzu pompowała energię
         // (PG-7 w domek: ciała rozpędzały się w 2 s do 80–100 m/s i 800 rad/s).
-        c.fixB = nrm.y > SHOCK_UP && this.backs(o, b);
-        c.fixA = !c.fixB && nrm.y < -SHOCK_UP && this.backs(b, o);
+        // Kto kogo podpiera, rozstrzyga para ciał (styki z poprzedniego kroku, `pairLower`), a nie normalna pojedynczego styku: w parze ze stykami
+        // o sprzecznych normalnych (cienka deska wbita w róg kostki, gradient deski odwrócony) część styków robiła z deski nieruchomą podporę,
+        // a część zostawała dwustronna. Dwustronne podbijały koniec lekkiej deski w kostkę, a jednostronne przenosiły ten ruch na kostkę bez
+        // odrzutu na deskę: kostka 122,7 kg dostała 101 J w jednym kroku (impuls rosnący z każdą iteracją, 36 → 114 N·s; logs/ 2026-12-23 18:48,
+        // tools/replay.ts). Para zazębiona (styki wskazują oba kierunki) jest dwustronna.
+        const lower = this.pairLower.get(pairKey(b, o));
+        c.fixB = lower === o.id && this.backs(o, b);
+        c.fixA = lower === b.id && this.backs(b, o);
         c.depth = depth;
         c.body = b;
         c.key = b.id * 2 ** 30 + ((o.id + 1) % 2 ** 20) * 2 ** 10 + (i % 1024);
@@ -2695,6 +2712,26 @@ export class FragmentSystem {
       if (field.sample(fx, fy, fz) >= ISO * 0.5) return true;
     }
     return false;
+  }
+
+  /**
+   * Para ciał, w której jedno leży na drugim (styki z normalną w górę lub w dół, ponad SHOCK_UP, z impulsem w tym kroku): id dolnego ciała.
+   * Para ze stykami wskazującymi oba kierunki (zazębienie) dostaje −1 i jest dwustronna. Używane w następnym kroku przez sprzężenie jednostronne.
+   */
+  private updatePairLower(): void {
+    const next = this.pairLowerNext;
+    next.clear();
+    for (let c = 0; c < this.nContacts; c++) {
+      const ct = this.contacts[c]!, o = ct.other;
+      if (!o || ct.accN <= 0) continue;
+      const ny = ct.n.y;
+      const lower = ny > SHOCK_UP ? o.id : ny < -SHOCK_UP ? ct.body!.id : 0;
+      if (lower === 0) continue;
+      const k = pairKey(ct.body!, o), prev = next.get(k);
+      next.set(k, prev === undefined || prev === lower ? lower : -1);
+    }
+    this.pairLowerNext = this.pairLower;
+    this.pairLower = next;
   }
 
   /** Impuls `P` w punkcie kontaktu: ciało `b` dostaje +P, drugie ciało −P. */

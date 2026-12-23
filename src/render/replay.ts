@@ -48,6 +48,8 @@ export interface ReplayDump {
   /** Wycinek terenu: początek w węzłach świata i pole. Położenia ciał są w układzie świata (narzędzie przesuwa je o −początek·cell). */
   terrain: { i0: number; j0: number; k0: number; field: FieldDump };
   warm: number[][];
+  /** Dolne ciało pary z poprzedniego kroku (sprzężenie jednostronne): [klucz pary, id dolnego ciała albo −1]. */
+  pairLower?: number[][];
   impacts: Array<{ id: number; otherId: number | null; closing: number; due: number; points: number[]; normal: number[] }>;
   impactJobs: number;
   notes?: string[];

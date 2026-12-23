@@ -276,3 +276,27 @@ describe("zrzut do odtworzenia (render/replay.ts, tools/replay.ts)", () => {
     }
   });
 });
+
+describe("sprzężenie jednostronne decyduje para ciał (zrzut z gry: kostka 122,7 kg na złamanej desce, logs/ 2026-12-23 18:48)", () => {
+  it("kostka na kawałku deski o stykach sprzecznych kierunków nie dostaje energii z niczego", async () => {
+    setExtremeSink((e) => events.push(e));
+    const { readFileSync } = await import("node:fs");
+    const { unpackField } = await import("../src/render/replay");
+    const d = JSON.parse(readFileSync("tests/fixtures/replay-beam-cube-pump.json", "utf8")) as import("../src/render/replay").ReplayDump;
+    const terrain = await unpackField(d.terrain.field);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => terrain, () => {});
+    sys.materials = mats;
+    await sys.restoreReplay(d);
+    type B = { id: number; v: THREE.Vector3; w: THREE.Vector3 };
+    let vmax = 0;
+    for (let f = 0; f < 30; f++) {
+      sys.update(d.frame.dt);
+      sys.stepLimit = Infinity;
+      const cube = (sys as unknown as { bodies: B[] }).bodies.find((b) => b.id === d.extreme.bodyId)!;
+      vmax = Math.max(vmax, cube.v.length());
+    }
+    // Dawniej (styki pary raz jednostronne, raz dwustronne) kostka ruszała w jednym kroku z 0,96 m/s w górę (+101 J).
+    expect(vmax).toBeLessThan(0.1);
+    expect(events.filter((e) => e.name.includes("energia z niczego"))).toEqual([]);
+  });
+});
