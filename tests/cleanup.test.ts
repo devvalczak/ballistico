@@ -173,6 +173,18 @@ describe("diagnostyka wiszącego materiału", () => {
     expect(r.kind).toBe("fragment");
     expect(hangingComponents(f, { i0: 0, j0: 0, k0: 0, i1: 59, j1: 59, k1: 59 }, 0).length).toBe(0);
   });
+  // Zgłoszenie 2026-12-23 (logs/ 08:51, „57593 węzłów bez połączenia z gruntem” po zerwaniu desek dachu): okno audytu po panelu dachu obejmowało tylko
+  // górę domku (j od 102), a składowa dotykająca dolnej ściany okna nie była uznana za zakotwioną. Dach z górą ścian (stojących na gruncie poniżej
+  // okna) był wycinany jako spadające ciało.
+  it("bryła wychodząca poza dolną ścianę okna nie jest wisząca (ciągnie się do gruntu poza oknem)", async () => {
+    const { DensityField } = await import("../src/world/field");
+    const { hangingComponents } = await import("../src/world/detach");
+    const f = new DensityField(60, 60, 60, 0.05);
+    f.fillBox(0, 0, 0, 59, 1, 59, "concrete"); // grunt
+    f.fillBox(10, 2, 10, 14, 40, 30, "brick"); // ściana do j = 39
+    f.fillBox(10, 40, 10, 40, 42, 30, "wood"); // dach oparty na ścianie, wspornikiem w bok
+    expect(hangingComponents(f, { i0: 5, j0: 36, k0: 5, i1: 45, j1: 45, k1: 35 }, 0)).toEqual([]);
+  });
 });
 
 describe("inspectSolid", () => {

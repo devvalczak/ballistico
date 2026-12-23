@@ -447,7 +447,7 @@ Logi z gry po 3a93664: gruz przy ścianie EU dostawał 1,9e5 i 2,7e7 m/s kilka s
 |---|---|---|
 | PG-7 prosto w ścianę EU: materiał ściany po następstwach | 39% (24 z 59 tys. węzłów) | 86% (51 tys.), odpada ok. 28 kg ścianek przy wyłomie |
 | Strzał w ścianę USA: panel z drzwiami stalowymi 4 m dalej | „beton” 3,68 m² z drzwiami, eq 39,6 / nośność 40,6 kPa (w grze 23 / 22 kPa: pękał w 4 częściach) | beton 2,16 m² (eq 36 / 44 kPa) i osobne skrzydło ze stali (ugina się, nie pęka) |
-| Wiszący dach po serii strzałów w domek (log) | 38 tys. węzłów, wycięty przez audyt po 2,5 s | nie odtworzony na obecnym kodzie |
+| Wiszący dach po serii strzałów w domek (log 08:51, 5 strzałów) | 57,6 tys. węzłów (odtworzenie: 67 tys.) uznane za wiszące i wycięte jako ciało | audyt uznaje dotyk dolnej ściany okna za połączenie: nic nie wisi |
 | Ciało „w powietrzu” 40,8 kg, 0 własnych styków, v = 0 (log) | zgłaszane | styki innych ciał liczą się jako podparcie; przyczyna niepotwierdzona |
 
 Chrome: niesprawdzone.

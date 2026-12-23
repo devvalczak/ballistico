@@ -880,7 +880,9 @@ export function* hangingComponentsGen(f: DensityField, b: Bounds, margin = 4): G
       const ci = a, cj = bj, ck = c;
       n++; sx += ci; sy += cj; sz += ck;
       if (--budget <= 0) { budget = HANGING_SLICE_NODES; yield; }
-      if (cj <= ANCHOR_J || ci === i0 || ci === i1 || ck === k0 || ck === k1 || cj === j1) anchored = true;
+      // Dotyk dowolnej ściany okna (także dolnej) = połączenie z materiałem poza oknem, o którego podparciu audyt nie wie: zakotwiczone
+      // (ostrożnie; dawniej dolnej ściany brakowało i dach z górą ścian stojących poniżej okna był wycinany jako wiszący, logs/ 2026-12-23 08:51).
+      if (cj <= ANCHOR_J || ci === i0 || ci === i1 || ck === k0 || ck === k1 || cj === j0 || cj === j1) anchored = true;
       list.push(f.idx(ci, cj, ck));
       bb.i0 = Math.min(bb.i0, ci); bb.j0 = Math.min(bb.j0, cj); bb.k0 = Math.min(bb.k0, ck);
       bb.i1 = Math.max(bb.i1, ci); bb.j1 = Math.max(bb.j1, cj); bb.k1 = Math.max(bb.k1, ck);

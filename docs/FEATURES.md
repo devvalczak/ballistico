@@ -95,6 +95,7 @@ OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z 
 |---|---|---|---|
 | DEVTOOLS (F3): menu, liczniki, nakładki, inspektor, pauza, zrzut | `render/debug.ts` | | ✅ |
 | Log błędów, zawieszeń, wolnych etapów, wartości skrajnych | `render/crashlog.ts`, `core/extremes.ts` | `crashlog`, `extremes` | ✅ |
+| Audyt wiszących brył po następstwach (siatka bezpieczeństwa; dotyk każdej ściany okna, także dolnej, = zakotwiczenie; 2026-12-23) | `world/detach.ts` (`hangingComponentsGen`), `main.ts` (`auditRegion`) | `cleanup` („bryła wychodząca poza dolną ścianę okna”) | ✅ (dawniej fałszywie wycinał dach domku) |
 | Testy e2e w grze (`window.__e2e.run`) | `e2e/scenarios.ts` | | ✅ |
 | Skrypty pomiarowe (`tools/*.ts`) | `tools/` | | ✅ |
 
