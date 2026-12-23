@@ -27,6 +27,7 @@ const CONTROLS: Array<[string, string]> = [
   ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
   ["Kółko myszy", "poprzednia / następna amunicja"],
   ["V", "przeładuj"],
+  ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
   ["Esc", "menu pauzy"],
   ["L", "panel poziomu testowego (Enter: start, R: restart)"],
   ["Tab", "edytor mapy"],
@@ -104,7 +105,7 @@ export class PauseMenu {
     p.style.cssText = "font-size:13px;line-height:1.6;color:var(--ui-dim)";
     p.textContent = `Scena: ${scene?.name ?? cur.sceneId}.` + (cur.levelId ? ` Poziom testowy: ${this.hooks.levels.find((l) => l.id === cur.levelId)?.title ?? cur.levelId}.` : "");
     h("h3", "", "Sterowanie w skrócie", c);
-    this.keys(c, CONTROLS.slice(0, 8));
+    this.keys(c, CONTROLS.slice(0, 9));
   }
 
   private renderLevel(c: HTMLElement): void {

@@ -10,6 +10,8 @@ export interface WeaponState {
   rounds: number;
   /** Pozostały czas przeładowania (s); 0 = nie przeładowuje. */
   reloadLeft: number;
+  /** Tryb debugowania bez przeładowania (B): ikona ∞ na HUD. */
+  noReload?: boolean;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
@@ -41,6 +43,9 @@ export class Hud {
     const head = el("div", "head", this.weaponEl);
     const key = el("span", "key", head);
     const wname = el("span", "", head);
+    const inf = el("span", "inf", head);
+    inf.textContent = "∞ bez przeładowania";
+    inf.title = "Tryb debugowania: magazynek się nie opróżnia (B)";
     const ammo = el("div", "ammo", this.weaponEl);
     const tags = el("div", "tags", this.weaponEl);
     const mag = el("div", "mag", this.weaponEl);
@@ -90,8 +95,9 @@ export class Hud {
       this.pips = Array.from({ length: cap }, () => el("i", "pip", R.pips));
     }
     const cap = s.weapon.magazine;
-    R.count.innerHTML = `${s.rounds}<small>/${cap}</small>`;
+    R.count.innerHTML = s.noReload ? `∞<small>/${cap}</small>` : `${s.rounds}<small>/${cap}</small>`;
     for (let i = 0; i < this.pips.length; i++) this.pips[i]!.classList.toggle("spent", i >= s.rounds);
+    this.weaponEl.classList.toggle("noreload", !!s.noReload);
     const reloading = s.reloadLeft > 0;
     this.weaponEl.classList.toggle("reloading", reloading);
     this.weaponEl.classList.toggle("empty", !reloading && s.rounds === 0);

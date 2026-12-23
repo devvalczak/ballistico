@@ -41,6 +41,10 @@
 .ui-weapon .pip.spent { background: rgba(255, 255, 255, 0.14); }
 .ui-weapon .pips.big .pip { width: 10px; height: 26px; border-radius: 4px 4px 1px 1px; }
 .ui-weapon .pips.huge .pip { width: 40px; height: 14px; border-radius: 0 8px 8px 0; }
+.ui-weapon .inf { display: none; margin-left: auto; padding: 1px 6px; border-radius: 3px; background: #4fd1ff; color: #06202b; font-weight: 700; font-size: 10px; letter-spacing: 0.04em; }
+.ui-weapon.noreload { border-color: #4fd1ff; box-shadow: 0 0 0 1px rgba(79, 209, 255, 0.35); }
+.ui-weapon.noreload .inf { display: inline-block; }
+.ui-weapon.noreload .count { color: #4fd1ff; }
 .ui-weapon.low .count { color: var(--ui-warn); }
 .ui-weapon.empty .count { color: var(--ui-bad); }
 .ui-weapon .reload { position: relative; height: 4px; margin-top: 8px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; visibility: hidden; }

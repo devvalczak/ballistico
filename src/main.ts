@@ -316,6 +316,7 @@ addEventListener("keydown", (e) => {
     if (e.code === "KeyR") { guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyV") startReload();
+  if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
   if (m && !e.repeat) selectAmmo(ui.pressSlot(Number(m[1]), ammoIdx));
@@ -353,18 +354,27 @@ let recoilOffset = 0; // uniesienie lufy od odrzutu, które jeszcze wraca (rad)
 let recoilPending = 0; // kopnięcie jeszcze nie wniesione w kamerę (narasta płynnie w RECOIL_RISE_S)
 const currentWeapon = () => WEAPONS.find((x) => x.caliber === AMMO[ammoIdx]!.caliber)!;
 function startReload(): void {
+  if (noReload) return;
   const w = currentWeapon();
   if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine) return;
   reloadLeft = w.reloadS;
   note(`przeładowanie ${w.name} (${w.reloadS} s)`);
 }
 /** Spust: magazynek, odrzut (pęd pocisku i gazów / masa broni → uniesienie lufy), puste → przeładowanie. */
+/** Tryb debugowania „bez przeładowania” (B): magazynek się nie opróżnia; odrzut i szybkostrzelność bez zmian. */
+let noReload = false;
+function toggleNoReload(): void {
+  noReload = !noReload;
+  if (noReload) { reloadLeft = 0; for (const w of WEAPONS) magazines.set(w.id, w.magazine); }
+  note(`tryb bez przeładowania: ${noReload ? "włączony" : "wyłączony"}`);
+  ui.hud.toast(`Bez przeładowania: ${noReload ? "WŁĄCZONE" : "wyłączone"}  ·  B`, 2);
+}
 function pullTrigger(): void {
   const w = currentWeapon();
   if (reloadLeft > 0) return;
   const left = magazines.get(w.id) ?? 0;
   if (left <= 0) { startReload(); return; }
-  magazines.set(w.id, left - 1);
+  if (!noReload) magazines.set(w.id, left - 1);
   cooldown = 60 / w.rpm;
   guard("strzał", shoot);
   const kick = muzzleRise(AMMO[ammoIdx]!, w);
@@ -1033,6 +1043,7 @@ syncUi(); // ekran startowy
   debug.fold("Scena", true, true);
   sceneSelect = debug.select("Scena (mapa i baza)", BASE_LIST.map((b) => [b.id, b.name] as [string, string]), mapFile.base, (v) => switchScene(v as BaseId));
   debug.button("Przeładuj scenę (baza + operacje edytora)", () => guard("reset sceny", resetScene), "dawniej klawisz R");
+  debug.button("Bez przeładowania: włącz / wyłącz (B)", () => guard("bez przeładowania", toggleNoReload), "magazynek się nie opróżnia (debug); na HUD ikona ∞");
   debug.button("Edytor mapy (Tab)", () => guard("edytor: przycisk", toggleEditor));
   debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (R), wykresy teoria vs pomiar");
   debug.fold("Stoiska i akcje (poligon)", true, true);
@@ -1783,7 +1794,7 @@ function frame(now: number): void {
   });
   guard("HUD", () => {
     const w = currentWeapon();
-    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft });
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload });
   });
 }
 let lastRender = { calls: 0, triangles: 0 } as { calls: number; triangles: number };
