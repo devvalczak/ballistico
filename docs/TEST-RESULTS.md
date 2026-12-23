@@ -451,3 +451,7 @@ Logi z gry po 3a93664: gruz przy ścianie EU dostawał 1,9e5 i 2,7e7 m/s kilka s
 | Ciało „w powietrzu” 40,8 kg, 0 własnych styków, v = 0 (log) | zgłaszane | styki innych ciał liczą się jako podparcie; przyczyna niepotwierdzona |
 
 Chrome: niesprawdzone.
+
+## Wydajność: udar ciał w plastrach (2026-12-23; bez grafiki, siatki ciał w osobnym zadaniu jak w workerach)
+
+Seria 7 strzałów PG-7 (domek, ściana EU), 6 s symulacji po każdym, budżet solvera 6 ms. Najgorsza klatka `FragmentSystem.update`: 100 ms (analiza przekrojów udaru 30–70 ms w jednej klatce) → 45 ms; dalej kosztują kruszenie przy styku z przebudową pola (do 25 ms) i podział ciała po pęknięciu (`breakPieces`, do 20 ms). W grze (logi 2026-12-23) etap „ciała sztywne” miał 92–161 ms. Cel 8,3 ms nieosiągnięty. Przebiegi przed i po nie są identyczne (inne czasy wyniku udaru), więc porównanie jest przybliżone.

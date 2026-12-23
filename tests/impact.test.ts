@@ -73,6 +73,15 @@ describe("udar: słup spada na płot", () => {
     expect(lost).toBeLessThan(0.1);
     expect(r.sys.impactLog.some((e) => e.sections.some((s) => s.effect === "cut"))).toBe(true);
   });
+  // W grze analiza przekrojów po udarze idzie w plastrach po kilka ms na klatkę (budżet solvera), bo duże ciało to 30–100 ms naraz.
+  // Wynik (w układzie pola ciała) stosuje się kilka klatek później: słup nadal pęka, pomiar czasu klatek: docs/TEST-RESULTS.md.
+  it("z budżetem czasu (gra) analiza udaru rozkłada się na klatki, a słup i tak pęka", () => {
+    const r = drop("concrete", 0.2, 3, 2);
+    r.sys.stepBudgetMs = 6;
+    for (let t = 0; t < 1.2; t += 1 / 60) r.sys.update(1 / 60);
+    expect(r.sys.impactLog.some((e) => e.sections.some((s) => s.effect === "cut"))).toBe(true);
+    expect(r.bodies().length).toBeGreaterThanOrEqual(2);
+  });
   it("stalowy pręt 3 m z 2 m zgina się, ale nie pęka", () => {
     const r = drop("steel", 0.04, 3, 2);
     run(r.sys, 0.9); // zaraz po udarze (t ≈ 0,65 s), zanim zgięty pręt się uspokoi i wtopi w świat

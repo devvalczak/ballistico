@@ -6,7 +6,7 @@ import { MIN_FRAGMENT_POINTS, detachPoints, fragmentFromField, surfaceSamples, t
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
-import { scanSections, type Section } from "../world/structure";
+import { scanSections, scanSectionsGen, type Section } from "../world/structure";
 import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
@@ -104,6 +104,8 @@ const IMPACT_WINDOW = 0.03;
 /** W oknie liczą się kontakty, które nadal zbliżają się z co najmniej tym ułamkiem największej prędkości zbliżania. */
 const IMPACT_WINDOW_FRACTION = 0.25;
 const MAX_IMPACTS_PER_FRAME = 3;
+/** Czas (ms) na klatkę dla analiz przekrojów po udarze w grze (`stepImpactJobs`); reszta przechodzi na następną klatkę. */
+const IMPACT_SLICE_MS = 3;
 /** Promień (m) wokół punktów styku, w którym bloki ciała są podporą dla analizy udaru. */
 const IMPACT_ANCHOR_RADIUS = 0.06;
 /** Kawałki odłamane od udaru zachowują ten ułamek prędkości zbliżania (łamanie pochłania tylko część energii). */
@@ -418,6 +420,12 @@ export class FragmentSystem {
   /** Materiał przezroczysty dla szklanych trójkątów kawałków (bez niego szkło jest rysowane jak reszta). */
   glassMaterial: THREE.Material | null = null;
   private impacts: PendingImpact[] = [];
+  /**
+   * Analizy przekrojów po udarze w toku (kolejka FIFO, po jednej naraz: dwie analizy tego samego pola dzieliłyby tablice robocze).
+   * Duże ciało (płyta 2 t, 40 tys. węzłów) to 30–100 ms analizy: przy budżecie (`stepBudgetMs` < ∞) dzieli się ją na klatki po `IMPACT_SLICE_MS`;
+   * wynik stosuje się do ciała, jeśli w międzyczasie nie zmieniło pola (rozcięcie, kruszenie) ani nie zniknęło.
+   */
+  private impactJobs: Array<{ X: Body; frag: Body["frag"]; gen: Generator<void, Section[], void>; finish: (secs: Section[]) => void }> = [];
   /** Dziennik ostatnich udarów (diagnostyka, tryb debugowania i testy): prędkość, energia i wyniki analizy przekrojów. */
   impactLog: ImpactReport[] = [];
   private nContacts = 0;
@@ -877,6 +885,7 @@ export class FragmentSystem {
     this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
     this.checkExtremes();
     if (this.impacts.length > 0) this.processImpacts();
+    if (this.impactJobs.length > 0) this.stepImpactJobs();
     for (const b of this.bodies) {
       b.group.position.copy(b.pos);
       b.group.quaternion.copy(b.q);
@@ -1452,6 +1461,25 @@ export class FragmentSystem {
     this.impacts.push({ id: b.id, otherId: best.other ? best.other.id : null, closing: maxC, due: this.clock + IMPACT_WINDOW, points, normal });
   }
 
+  private stepImpactJobs(): void {
+    const t0 = performance.now();
+    const sliced = this.stepBudgetMs < Infinity;
+    while (this.impactJobs.length > 0) {
+      const job = this.impactJobs[0]!;
+      if (!this.bodies.includes(job.X) || job.X.frag !== job.frag) {
+        job.gen.return([]);
+        this.impactJobs.shift();
+        continue;
+      }
+      let r = job.gen.next();
+      while (!r.done && (!sliced || performance.now() - t0 < IMPACT_SLICE_MS)) r = job.gen.next();
+      if (!r.done) return;
+      this.impactJobs.shift();
+      if (this.bodies.includes(job.X) && job.X.frag === job.frag) job.finish(r.value);
+      if (sliced && performance.now() - t0 >= IMPACT_SLICE_MS) return;
+    }
+  }
+
   private processImpacts(): void {
     const ready: PendingImpact[] = [];
     this.impacts = this.impacts.filter((e) => {
@@ -1618,10 +1646,19 @@ export class FragmentSystem {
     const toLocal = (p: THREE.Vector3) => new THREE.Vector3().copy(p).sub(X.pos).applyQuaternion(inv).add(cl);
     const n = flip ? ev.normal.clone().negate() : ev.normal; // od przeszkody ku X
     const dir = n.clone().negate().applyQuaternion(inv); // kierunek ruchu X względem przeszkody (układ pola)
-    const secs = scanSections(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
+    const gen = scanSectionsGen(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
       anchors: { points: ev.points.map(toLocal), radius: IMPACT_ANCHOR_RADIUS },
       impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other && !otherBacked ? other.frag.mass : Infinity, maxForceN: other ? this.bodyContactCap(X, other, targetMat, n) : this.terrainContactCap(targetMat, f, dir) },
     });
+    // Wynik w lokalnym układzie pola ciała, więc stosuje się poprawnie także kilka klatek później (ciało w tym czasie się przesuwa).
+    this.impactJobs.push({ X, frag: X.frag, gen, finish: (secs) => this.applyImpactSections(X, other, ev, n, energy, mid, secs) });
+    if (this.stepBudgetMs === Infinity) this.stepImpactJobs(); // bez budżetu (testy): od razu, jak dawniej
+  }
+
+  private applyImpactSections(X: Body, other: Body | null, ev: PendingImpact, n: THREE.Vector3, energy: number, mid: THREE.Vector3, secs: Section[]): void {
+    const mats = this.materials;
+    if (!mats) return;
+    const cl = X.frag.comLocal as THREE.Vector3;
     const report: ImpactReport = { clock: this.clock, bodyId: X.id, otherId: other ? other.id : null, closing: ev.closing, energy, sections: [], point: { x: mid.x, y: mid.y, z: mid.z } };
     this.impactLog.push(report);
     if (this.impactLog.length > 20) this.impactLog.shift();
