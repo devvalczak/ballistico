@@ -468,11 +468,28 @@ export function ductileHolds(neck: Neck, materials: Map<string, Material>): bool
 /** Zasięg analizy poza oknem zniszczeń (bloki 5 cm = 4 m): dalej konstrukcję uznajemy za podpartą (koszt analizy rośnie z rozmiarem budynku). */
 export const OVERLOAD_REACH_BLOCKS = 80;
 /** Analiza przeciążeń w plastrach (generator): wołający wykonuje `next()` w budżecie klatki; wynik to wartość zwrócona. */
+/** Ile razy analiza przeciążeń liczy przekroje od nowa, gdy pole w jej obszarze zmienia się w trakcie; potem rezygnuje (`StaleCheck.gaveUp`). */
+export const OVERLOAD_MAX_RESCANS = 3;
+/**
+ * Sprawdzanie aktualności analizy rozłożonej na klatki (LOG-T2): `changed()` mówi, czy pole w obszarze analizy zmieniło się od ostatniego
+ * pytania (inna droga: wybuch, kruszenie, inne odrywanie). Wtedy przekroje liczymy od nowa na bieżącym polu; po `OVERLOAD_MAX_RESCANS` razach
+ * analiza kończy się bez dalszych wycięć i ustawia `gaveUp` (wołający ponawia zadanie później).
+ */
+export interface StaleCheck { changed: () => boolean; rescans: number; gaveUp: boolean }
 /** `onCut`: wołane zaraz po wycięciu każdego kawałka z pola (np. blokada przebudowy siatki świata do czasu utworzenia ciała, D4). */
-export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void, why = "przeciążenie"): Generator<void, DetachResult[], void> {
+export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void, why = "przeciążenie", stale?: StaleCheck): Generator<void, DetachResult[], void> {
   const results: DetachResult[] = [];
-  const sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
-  for (const sec of sections) {
+  let sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
+  for (let si = 0; si < sections.length; si++) {
+    // Wynik policzony na polu, które już się zmieniło: przekroje od nowa (bez kawałków już wyciętych: ich nie ma w polu).
+    if (stale?.changed()) {
+      if (stale.rescans >= OVERLOAD_MAX_RESCANS) { stale.gaveUp = true; break; }
+      stale.rescans++;
+      sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
+      si = -1;
+      continue;
+    }
+    const sec = sections[si]!;
     const nk = sec.neck, ld = nk.load;
     const r = extract(f, sec.points, materials, `${why} (scanSections): stosunek ${nk.ratio.toFixed(2)}${nk.ratio > 1 ? " (pęka)" : " (zawias)"}, przekrój ${(nk.area * 1e4).toFixed(0)} cm² (${(nk.width * 100).toFixed(0)} × ${(nk.thickness * 100).toFixed(0)} cm), uszkodzenie ${(nk.damage ?? 0).toFixed(2)}${ld ? `, tryb ${ld.mode ?? "rozciąganie"}, σ ${(ld.sigma / 1e6).toFixed(2)} MPa wobec ${(ld.strength / 1e6).toFixed(2)} MPa, masa ${ld.mass.toFixed(0)} kg` : ""}, środek przekroju [${nk.center.x.toFixed(2)}, ${nk.center.y.toFixed(2)}, ${nk.center.z.toFixed(2)}]`);
     onCut?.(r);

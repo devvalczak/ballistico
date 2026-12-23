@@ -4,7 +4,7 @@ import { materialMap } from "../src/core";
 import { fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { detachReport } from "../src/render/replay";
-import { bakeFragment, detachFloating, detachOverloaded, findFloating, grainFactor, setDetachProbe } from "../src/world/detach";
+import { bakeFragment, detachFloating, detachOverloaded, detachOverloadedGen, findFloating, grainFactor, OVERLOAD_MAX_RESCANS, setDetachProbe, type StaleCheck } from "../src/world/detach";
 import { analyzeDetach } from "../src/world/detachreport";
 import { materialIdFromIndex } from "../src/world/field";
 import { DensityField, ISO, type Bounds } from "../src/world/field";
@@ -312,6 +312,46 @@ describe("ciężka pusta ściana na wąskim pasku", () => {
 
 // Raport oderwania dużej bryły (logs/*-detach.json, tools/detach-report.ts): sonda przed wycięciem dostaje niezmienione pole, węzły bryły i powód,
 // a analiza na tym polu mówi, czym bryła jeszcze stykała się z resztą i czy dzisiejsze findFloating też ją odcina.
+describe("analiza przeciążeń na zmieniającym się polu (LOG-T2)", () => {
+  // Przeciążony wspornik z betonu: analiza go wycina. Gdy pole w obszarze zmieni się w trakcie analizy, przekroje liczymy od nowa na bieżącym polu.
+  const cantilever = () => {
+    const f = new DensityField(120, 70, 40, CELL);
+    f.fillBox(1, 1, 1, 119, 10, 39, "soil");
+    f.fillBox(10, 10, 10, 20, 60, 30, "brick");
+    f.fillBox(20, 50, 18, 110, 54, 22, "brick");
+    return f;
+  };
+  const win = { i0: 18, j0: 48, k0: 16, i1: 24, j1: 56, k1: 24 };
+  const run = (f: DensityField, stale?: StaleCheck) => {
+    const g = detachOverloadedGen(f, win, mats, undefined, "test", stale);
+    let r = g.next();
+    while (!r.done) r = g.next();
+    return r.value.filter((x) => x.kind === "fragment");
+  };
+
+  it("bez zmian pola: wspornik odpada; zmiana pola zgłoszona w trakcie (wspornik zniknął inną drogą): przekroje od nowa, nic do wycięcia", () => {
+    expect(run(cantilever()).length).toBeGreaterThan(0);
+    const f = cantilever();
+    let asked = 0;
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => {
+      if (asked++ > 0) return false;
+      for (let k = 18; k <= 22; k++) for (let j = 50; j <= 54; j++) for (let i = 20; i <= 110; i++) f.density[f.idx(i, j, k)] = 0;
+      return true;
+    } };
+    expect(run(f, stale)).toEqual([]);
+    expect(stale.rescans).toBe(1);
+    expect(stale.gaveUp).toBe(false);
+  });
+
+  it("pole zmienia się bez przerwy: po OVERLOAD_MAX_RESCANS powtórkach analiza rezygnuje bez wycięć (gaveUp, wołający ponawia później)", () => {
+    const f = cantilever();
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => true };
+    expect(run(f, stale)).toEqual([]);
+    expect(stale.rescans).toBe(OVERLOAD_MAX_RESCANS);
+    expect(stale.gaveUp).toBe(true);
+  });
+});
+
 describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
   it("przecięty słup: sonda widzi bryłę przed wycięciem z powodem drogi odrywania; analiza: brak styku, findFloating odcina 100%", () => {
     const f = gate();

@@ -19,7 +19,7 @@ type Report = { at: string; stage: string; summary: string; why: string; massKg:
   analysis?: Analysis };
 type B = { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number };
 type Edits = { count: number; lowCount: number; union: B | null; truncated: boolean; first: Array<{ agoMs: number; low: boolean; b: B }> };
-type Analysis = { path: string; window: B; reachCells: number; area: B; startedAgoMs: number; slices: number; spentMs: number; editsInArea: Edits; editsOnPiece: Edits };
+type Analysis = { path: string; window: B; reachCells: number; area: B; startedAgoMs: number; slices: number; spentMs: number; rescans?: number; editsInArea: Edits; editsOnPiece: Edits };
 const d = JSON.parse(readFileSync(file, "utf8")) as Report;
 const mats = materialMap();
 const c = d.cell;
@@ -32,7 +32,7 @@ console.log(`wycinek: ${d.region.i1 - d.region.i0} × ${d.region.j1 - d.region.j
 const wb = (b: B): string => `${w(b.i0 - d.region.i0, b.j0 - d.region.j0, b.k0 - d.region.k0)}–${w(b.i1 - d.region.i0, b.j1 - d.region.j0, b.k1 - d.region.k0)}`;
 const an = d.analysis;
 if (an) {
-  console.log(`\nanaliza (${an.path}): okno ${wb(an.window)} m, zasięg zalewania ${an.reachCells} komórek; start ${(an.startedAgoMs / 1000).toFixed(2)} s przed wycięciem, ${an.slices} plastrów (klatek), ${an.spentMs} ms obliczeń`);
+  console.log(`\nanaliza (${an.path}): okno ${wb(an.window)} m, zasięg zalewania ${an.reachCells} komórek; start ${(an.startedAgoMs / 1000).toFixed(2)} s przed wycięciem, ${an.slices} plastrów (klatek), ${an.spentMs} ms obliczeń${an.rescans ? `, przekroje liczone od nowa ${an.rescans}× (pole zmieniło się w trakcie)` : ""}`);
   const ed = (e: Edits, what: string): void => {
     console.log(`  zmiany pola ${what} od startu analizy: ${e.count} zmian materiału, ${e.lowCount} samego wyglądu/uszkodzeń${e.truncated ? " (dziennik niepełny: zmian było więcej niż jego pojemność)" : ""}${e.union ? `; obwiednia zmian ${wb(e.union)} m` : ""}`);
     for (const x of e.first) console.log(`    ${(x.agoMs / 1000).toFixed(2)} s przed wycięciem${x.low ? " (wygląd)" : ""}: ${wb(x.b)} m`);

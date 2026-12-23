@@ -5,7 +5,7 @@ import { sectionStresses } from "../src/core/section";
 import { unpackField } from "../src/render/replay";
 import { MIN_HINGE_RATIO, OVERLOAD_REACH_BLOCKS } from "../src/world/detach";
 import { DensityField } from "../src/world/field";
-import { emptyBox } from "../src/world/scene";
+import { CELL, emptyBox } from "../src/world/scene";
 import { scanSections } from "../src/world/structure";
 
 const mats = materialMap();
@@ -54,5 +54,29 @@ describe("moduł przekroju z rozkładu materiału (przekrój pusty, niesymetrycz
   it("dom z bali 6 t z raportu: styk drewno–beton ma płaszczyznę lic, nie przechyloną normalną frontu (wcześniej poślizg przy 0,50)", async () => {
     const s = await heavySections("tests/fixtures/detach-house-log-slab.json", [12.58, 0.6, 0.25], 2000);
     expect(s.map((x) => `${x.neck.load!.mass.toFixed(0)} kg: ${x.neck.ratio.toFixed(3)} ${x.neck.load!.mode}`)).toEqual([]);
+  });
+
+  // Raport z gry 2026-12-23 21:43 (LOG-T2): dół domu 4,6 t stoi całym spodem na ławie, a front odległości łączył wierzch ławy z pionowym
+  // pasem ściany na granicy zasięgu analizy (okno + 80 bloków). Jedna ukośna płaszczyzna z obu części: dom liczony jak wspornik z tej ściany
+  // (mimośród 1,66 m, stosunek 0,28, zawias). Kawałek ze środkiem masy nad płatem oparcia przenosi ciężar dociskiem, bez momentu.
+  it("dom 4,6 t stojący na fundamencie z raportu: front z oparcia i pionowego pasa nie jest wspornikiem (wcześniej 0,28 i zawias)", async () => {
+    const d = JSON.parse(readFileSync("tests/fixtures/detach-house-on-foundation.json", "utf8"));
+    const f = await unpackField(d.region.field);
+    const R = d.region, W = d.analysis.window;
+    const cl = (v: number, n: number) => Math.max(0, Math.min(n - 1, v));
+    const b = { i0: cl(W.i0 - R.i0, f.nx), j0: cl(W.j0 - R.j0, f.ny), k0: cl(W.k0 - R.k0, f.nz), i1: cl(W.i1 - R.i0, f.nx), j1: cl(W.j1 - R.j0, f.ny), k1: cl(W.k1 - R.k0, f.nz) };
+    const s = scanSections(f, b, mats, MIN_HINGE_RATIO, 64, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS }).filter((x) => (x.neck.load?.mass ?? 0) >= 1000);
+    expect(s.map((x) => `${x.neck.load!.mass.toFixed(0)} kg: ${x.neck.ratio.toFixed(3)}`)).toEqual([]);
+  });
+
+  it("kontrola: płyta przyklejona na słupku i wysunięta poza niego (środek masy poza płatem oparcia) dalej zgina się w styku i pęka", () => {
+    const f = new DensityField(160, 80, 40, CELL);
+    f.fillBox(1, 1, 1, 159, 10, 39, "soil");
+    f.fillBox(70, 10, 12, 82, 50, 28, "concrete");
+    f.fillBox(70, 50, 12, 159, 54, 28, "wood");
+    const s = scanSections(f, { i0: 70, j0: 48, k0: 12, i1: 82, j1: 54, k1: 28 }, mats, 0, 1, undefined, {});
+    expect(s.length).toBe(1);
+    expect(s[0]!.neck.load!.moment).toBeGreaterThan(400);
+    expect(s[0]!.neck.ratio).toBeGreaterThan(1);
   });
 });

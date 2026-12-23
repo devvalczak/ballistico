@@ -942,6 +942,8 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       }
     }
     const stats = new Map<number, Stat>();
+    // Część frontu pod kawałkiem (lico poziome, kawałek nad przekrojem): płat oparcia, na którym kawałek leży (docisk grawitacyjny).
+    const ups = new Map<number, Stat>();
     for (let q = starts[d]!; q < starts[d + 1]!; q++) {
       const bl = order[q]!;
       for (let e = 0; e < 6; e++) {
@@ -956,22 +958,43 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         st.frag.set(bmat[m]!, (st.frag.get(bmat[m]!) ?? 0) + 1);
         faceCells(st, bl, e);
         st.nx -= DI[e]!; st.ny -= DJ[e]!; st.nz -= DK[e]!; // od bloku kawałka (m) ku przekrojowi (bl) i dalej ku reszcie
+        if (DJ[e] === 1) {
+          let up = ups.get(r);
+          if (!up) {
+            up = { last: -1, cnt: 0, sx: 0, sy: 0, sz: 0, lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity], nx: 0, ny: 0, nz: 0, mats: new Map(), grains: [0, 0, 0, 0, 0], dmg: 0, hot: 0, hotE: 0, seed: m, nb: 0, blocks: [], frag: new Map(), faces: [] };
+            ups.set(r, up);
+          }
+          up.frag.set(bmat[m]!, (up.frag.get(bmat[m]!) ?? 0) + 1);
+          faceCells(up, bl, e);
+          up.ny -= 1;
+          if (up.last !== bl) addSectionBlock(up, bl);
+        }
         if (st.last === bl) continue;
         if (st.last === bl) continue;
         addSectionBlock(st, bl);
       }
     }
-    for (const [r, st] of stats) {
-      evalSpan(r, d, st);
+    for (const [r, st0] of stats) {
+      evalSpan(r, d, st0);
       const mass = cmass[r]!;
-      if (mass <= 0 || st.cnt === 0) continue;
+      if (mass <= 0 || st0.cnt === 0) continue;
+      const com = [(csx[r]! / mass) * c, (csy[r]! / mass) * c, (csz[r]! / mass) * c];
+      // Kawałek leżący na płacie oparcia ze środkiem masy nad obrysem płatu (rzut pionowy): ciężar przenosi docisk w płacie, bez momentu
+      // (równowaga bryły opartej; jak reakcja w obrysie płatu w `evalSpan`). Sprawdzamy wtedy sam płat (ściskanie, poślizg), a nie zginanie
+      // całego frontu: front złożony z oparcia i pionowego pasa (ściana dalej, także granica zasięgu analizy) dawał jedną ukośną płaszczyznę
+      // i dom stojący na fundamencie liczony jak wspornik z tej ściany (LOG-T2). Przy udarze siła nie jest pionowa: bez zmian.
+      const up = opts.impact ? undefined : ups.get(r);
+      const half = BS / 2;
+      const bearing = !!up && up.cnt > 0 && up !== undefined &&
+        com[0]! / c >= up.lo[0]! - half && com[0]! / c <= up.hi[0]! + half && com[2]! / c >= up.lo[2]! - half && com[2]! / c <= up.hi[2]! + half;
+      const st = bearing ? up! : st0;
       const nl = Math.hypot(st.nx, st.ny, st.nz) || 1;
       const nrm = [st.nx / nl, st.ny / nl, st.nz / nl];
       const area = (st.cnt / BS) * c * c; // pełne punkty w warstwie o grubości jednego bloku wzdłuż drogi obciążenia
       const cen = [(st.sx / st.cnt) * c, (st.sy / st.cnt) * c, (st.sz / st.cnt) * c];
-      const com = [(csx[r]! / mass) * c, (csy[r]! / mass) * c, (csz[r]! / mass) * c];
       const W = mass * G;
-      const rv = [com[0]! - cen[0]!, com[1]! - cen[1]!, com[2]! - cen[2]!];
+      // Oparcie: reakcja pionowo pod środkiem masy (w obrysie płatu), więc ramię poziome 0.
+      const rv = bearing ? [0, com[1]! - cen[1]!, 0] : [com[0]! - cen[0]!, com[1]! - cen[1]!, com[2]! - cen[2]!];
       // Reakcja reszty na kawałek: (0, +W, 0) od ciężaru, a przy udarze także siła hamowania (przeciwna do ruchu kawałka).
       const fr = [0, W, 0];
       let impactKe = 0;

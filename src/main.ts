@@ -26,7 +26,7 @@ import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
-import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult } from "./world/detach";
+import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult, type StaleCheck } from "./world/detach";
 import { ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
 import { FieldEditLog } from "./world/editlog";
 import { colorOf } from "./world/palette";
@@ -1570,7 +1570,12 @@ function stepFire(dt: number): void {
   });
 }
 /** Analiza nośności w toku: generator w plastrach (duża konstrukcja to 50–200 ms naraz), po jednym zadaniu z kolejki. */
-let activeOverload: { job: OverloadJob; gen: ReturnType<typeof detachOverloadedGen>; spentMs: number; seq0: number; t0: number; slices: number } | null = null;
+let activeOverload: { job: OverloadJob; gen: ReturnType<typeof detachOverloadedGen>; spentMs: number; seq0: number; t0: number; slices: number; stale: StaleCheck } | null = null;
+/** Obszar analizy przeciążeń w komórkach: okno + zasięg zalewania (`OVERLOAD_REACH_BLOCKS` bloków po 2 komórki). */
+const overloadArea = (w: Bounds): Bounds => {
+  const R = OVERLOAD_REACH_BLOCKS * 2;
+  return { i0: Math.max(0, w.i0 - R), j0: Math.max(0, w.j0 - R), k0: Math.max(0, w.k0 - R), i1: Math.min(field.nx - 1, w.i1 + R), j1: Math.min(field.ny - 1, w.j1 + R), k1: Math.min(field.nz - 1, w.k1 + R) };
+};
 /** Trwa plaster analizy przeciążeń (sonda oderwania wie, że wycięcie pochodzi z tej analizy). */
 let overloadSlice = false;
 /**
@@ -1578,12 +1583,11 @@ let overloadSlice = false;
  * w obszarze analizy (okno + zasięg) oraz na samej bryle od startu analizy do wycięcia. Zmiany ≠ 0 znaczą, że przekrój liczono na innym stanie pola.
  */
 function overloadAnalysis(ov: NonNullable<typeof activeOverload>, piece: Bounds): object {
-  const w = ov.job.b, R = OVERLOAD_REACH_BLOCKS * 2; // zasięg zalewania w komórkach (blok = 2 komórki)
-  const area = { i0: Math.max(0, w.i0 - R), j0: Math.max(0, w.j0 - R), k0: Math.max(0, w.k0 - R), i1: Math.min(field.nx - 1, w.i1 + R), j1: Math.min(field.ny - 1, w.j1 + R), k1: Math.min(field.nz - 1, w.k1 + R) };
+  const w = ov.job.b, R = OVERLOAD_REACH_BLOCKS * 2, area = overloadArea(w);
   const now = performance.now();
   const fmt = (e: ReturnType<typeof editLog.since>) => ({ count: e.count, lowCount: e.lowCount, union: e.union, truncated: e.truncated, first: e.first.map((x) => ({ agoMs: Math.round(now - x.t), low: x.low, b: x.b })) });
   return {
-    path: "detachOverloadedGen", window: { ...w }, reachCells: R, area, startedAgoMs: Math.round(now - ov.t0), slices: ov.slices, spentMs: +ov.spentMs.toFixed(1),
+    path: "detachOverloadedGen", window: { ...w }, reachCells: R, area, startedAgoMs: Math.round(now - ov.t0), slices: ov.slices, spentMs: +ov.spentMs.toFixed(1), rescans: ov.stale.rescans,
     editsInArea: fmt(editLog.since(ov.seq0, area)), editsOnPiece: fmt(editLog.since(ov.seq0, piece)),
   };
 }
@@ -1593,7 +1597,16 @@ function processOverload(): void {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
     overloadQueue.shift();
-    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`), spentMs: 0, seq0: editLog.seq, t0: performance.now(), slices: 0 };
+    // Zmiany materiału w obszarze analizy od startu ostatniego skanu (dziennik `editLog`): analiza liczy przekroje od nowa (LOG-T2).
+    const area = overloadArea(job.b);
+    let checkSeq = editLog.seq;
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => {
+      const e = editLog.since(checkSeq, area, 0);
+      const ch = e.count > 0 || e.truncated;
+      checkSeq = editLog.seq;
+      return ch;
+    } };
+    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`, stale), spentMs: 0, seq0: editLog.seq, t0: performance.now(), slices: 0, stale };
   }
   const t0 = performance.now();
   activeOverload.slices++;
@@ -1607,8 +1620,10 @@ function processOverload(): void {
   }
   activeOverload.spentMs += performance.now() - t0;
   if (!r.done) return;
-  const { job, spentMs } = activeOverload;
+  const { job, spentMs, stale } = activeOverload;
   activeOverload = null;
+  if (stale.rescans > 0) note(`analiza przeciążeń: pole zmieniło się w trakcie, przekroje liczone od nowa ${stale.rescans}×${stale.gaveUp ? "; porzucona, ponowienie za 0,5 s" : ""}`);
+  if (stale.gaveUp) overloadQueue.push({ ...job, due: performance.now() + 500 });
   const found = r.value;
   spawnDetached(found, job.e);
   lastDetachMs = spentMs;
