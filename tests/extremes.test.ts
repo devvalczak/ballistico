@@ -4,6 +4,7 @@ import { extreme, setExtremeSink, type ExtremeEvent } from "../src/core/extremes
 import { FragmentSystem } from "../src/render/fragments";
 import { materialMap } from "../src/core";
 import { fragmentFromField } from "../src/world/detach";
+import type { Fragment } from "../src/world/detach";
 import { DensityField } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
@@ -203,5 +204,31 @@ describe("prędkość ponad bezpiecznikiem kroku: zgłoszenie wskazuje ścieżk�
     expect(e).toBeTruthy();
     expect((e!.detail as { lastWrite: string }).lastWrite).toMatch(/^kick/);
     expect((e!.detail as { stepsThisFrame: number }).stepsThisFrame).toBe(0);
+  });
+});
+
+describe("ubytek materiału bez oddzielenia części: masa, środek masy i bezwładność od nowa", () => {
+  it("ciało, któremu wycięto połowę, waży połowę, a nowy środek masy ma prędkość swojego punktu bryły (v + ω × d)", () => {
+    const f = new DensityField(160, 100, 160, CELL);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    sys.materials = mats;
+    const mini = new DensityField(44, 12, 12, CELL);
+    mini.fillBox(2, 2, 2, 42, 10, 10, "brick"); // belka 1,0 × 0,2 × 0,2 m
+    const fr = fragmentFromField(mini, mats);
+    fr.origin = { x: 2, y: 2, z: 2 };
+    sys.add(fr, new THREE.Vector3());
+    type B = { id: number; pos: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; q: THREE.Quaternion; frag: Fragment; invMass: number };
+    const b = (sys as unknown as { bodies: B[] }).bodies[0]!;
+    const m0 = b.frag.mass, com0 = b.pos.clone();
+    b.v.set(0, 0, 0); b.w.set(0, 0, 2); // obrót wokół osi z
+    const fld = b.frag.field;
+    for (let k = 0; k < fld.nz; k++) for (let j = 0; j < fld.ny; j++) for (let i = 22; i < fld.nx; i++) fld.density[fld.idx(i, j, k)] = 0; // prawa połowa znika
+    expect(sys.split(b.id, mats)).toBe(true);
+    expect(b.frag.mass).toBeCloseTo(m0 / 2, 0);
+    expect(b.invMass).toBeCloseTo(1 / b.frag.mass, 6);
+    const d = b.pos.clone().sub(com0); // środek masy przesunął się o ok. 25 cm w −x
+    expect(d.x).toBeLessThan(-0.2);
+    const expected = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 0, 2), d);
+    expect(b.v.distanceTo(expected)).toBeLessThan(1e-9);
   });
 });

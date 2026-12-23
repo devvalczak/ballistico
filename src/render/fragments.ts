@@ -1346,7 +1346,7 @@ export class FragmentSystem {
    * Po zniszczeniu ciała: części odcięte od głównej (spójność w jego własnym polu) stają się osobnymi ciałami, które
    * lecą dalej z prędkością odpowiedniego punktu bryły (v + ω × r); drobiny poniżej progu znikają jako pył. Główna jest ta, na której
    * ciało się trzyma (łańcuch, zawias), a bez tego największa. Masa, środek masy i bezwładność głównej są liczone od nowa.
-   * Zwraca true, gdy ciało się zmieniło (i zostało przebudowane); false = nic się nie rozdzieliło.
+   * Zwraca true, gdy ciało zostało przebudowane (także bez oddzielenia części: ubytek materiału zmienia masę, środek masy i bezwładność); false = puste pole.
    */
   split(id: number, materials: Map<string, Material>): boolean {
     const b = this.bodies.find((x) => x.id === id);
@@ -1377,7 +1377,13 @@ export class FragmentSystem {
       }
       comps.push(members);
     }
-    if (comps.length <= 1) return false;
+    if (comps.length === 0) return false; // nic nie zostało: `remesh` usuwa ciało
+    if (comps.length === 1) {
+      // Nic się nie oddzieliło, ale materiał ubył: masa, środek masy i bezwładność od nowa (dawniej zostawały sprzed trafienia, więc resztka ściany
+      // po wybuchu ważyła tyle co cała i obracała się wokół punktu poza swoim materiałem).
+      this.finishSplit(b, { ...b.frag.comLocal }, [], materials);
+      return true;
+    }
     // Główna część: ta, w której leży punkt zawieszenia/zawiasu (współrzędne pola = względem środka masy + comLocal), inaczej największa.
     const com = b.frag.comLocal;
     const hold = b.tether ? b.tether.attach : b.joint ? b.joint.rl : null;
@@ -1449,7 +1455,9 @@ export class FragmentSystem {
     b.invMass = 1 / fresh.mass;
     b.invI.set(1 / fresh.inertia.x, 1 / fresh.inertia.y, 1 / fresh.inertia.z);
     b.lastWrite = `podział (${children.length} części, masa ${fresh.mass.toFixed(1)} kg)`; b.lastWriteAt = this.clock;
-    b.pos.add(d.clone().applyQuaternion(b.q));
+    const dW = d.clone().applyQuaternion(b.q);
+    b.pos.add(dW);
+    b.v.add(new THREE.Vector3().crossVectors(b.w, dW)); // nowy środek masy porusza się z prędkością swojego punktu bryły: v + ω × d
     if (b.tether) b.tether.attach.sub(d);
     if (b.joint) b.joint.rl.sub(d);
     for (const ch of b.group.children) if (ch.userData.embedded) ch.position.sub(d); // środek masy się przesunął, pociski w układzie ciała też
