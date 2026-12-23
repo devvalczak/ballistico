@@ -65,7 +65,7 @@
 | Promienie przez ciała: odrzucanie kulą otaczającą, pamiętana poza ciała (2026-12-23) | `world/composite.ts` (`BodyPose.radius`), `render/fragments.ts` (`poseOf`) | `composite` | strzały i osłanianie fali przez ciała | ✅ |
 | Próbki powierzchni ciała (`pickSamples`) w kubełkach przestrzennych, wynik identyczny z prostą wersją (2026-12-23) | `world/detach.ts` | `picksamples` | każdy podział ciała, kruszenie przy styku | ✅ (11,6 → 1,7 ms) |
 | Siatki ciał w workerach (ciało symulowane od razu), panele od chwili detonacji, ocena od najbliższego, trzy przebiegi 3 m / bliski / pełny (B7–B9, D8 częściowo) | `render/fragments.ts` (`meshRemote`, `startRemoteMesh`), `render/chunks.ts` (`meshRemote`), `world/airload.ts` (`awaitOpenings`/`setOpenings`, przebiegi), `main.ts` (`processAirPanels`, `__game.spawnDelays`, `meshWorkers`) | `solver` (B7), `airload` (D8: pierwszy panel przed dalekim zasięgiem) | każdy wybuch | ⚠️ opóźnienie 0,44–0,93 s przed przebiegiem 3 m (analiza: pierwszy panel 0,25–0,32 → 0,05–0,08 s); w grze po zmianie niezmierzone; cel 0,3 s |
-| Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts` | `impact` | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu) |
+| Udar (siła hamowania, odprysk, zgięcie plastyczne) | `core/collision.ts`, `render/fragments.ts` (rozpatrywany w kroku, w którym mija okno) | `impact` (także „udar nie zależy od tempa klatek”) | stoisko UDAR | 🟡 (bez pocisk–ciało, bez limitu gruntu; z budżetem kroków chwila wyniku nadal zależy od czasu ściennego) |
 | Łańcuch / wahadło | `world/chain.ts` | `chain` | stoisko WAHADŁO | 🟡 |
 | Dach po utracie ścian | `world/structure.ts` | `roof` | stoisko DACH | 🟡 |
 | Pole uszkodzeń po wybuchu (fala na lico: ciśnienie odbite vs f_c, `pressureDamage`, 2026-12-22) | `world/blast.ts`, `core/blast.ts`, `DensityField.damage` | `damage` (zasięg spękań PG-7) | WYBUCHY, domek | ✅ |
@@ -100,7 +100,7 @@ OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z 
 | DEVTOOLS (F3): menu, liczniki, nakładki, inspektor, pauza, zrzut | `render/debug.ts` | | ✅ |
 | Log błędów, zawieszeń, wolnych etapów, wartości skrajnych | `render/crashlog.ts`, `core/extremes.ts` | `crashlog`, `extremes` | ✅ |
 | Audyt wiszących brył po następstwach (siatka bezpieczeństwa; dotyk każdej ściany okna, także dolnej, = zakotwiczenie; 2026-12-23) | `world/detach.ts` (`hangingComponentsGen`), `main.ts` (`auditRegion`) | `cleanup` („bryła wychodząca poza dolną ścianę okna”) | ✅ (dawniej fałszywie wycinał dach domku) |
-| Testy e2e w grze (`window.__e2e.run`) | `e2e/scenarios.ts` | | ✅ |
+| Testy e2e w grze (`window.__e2e.run`) | `e2e/scenarios.ts`, `main.ts` (`sleep` na czasie gry, `advanceGameClock`) | | ✅ (okno w tle wstrzymuje klatki: test czeka, zamiast odczytać niepoliczony wynik) |
 | Skrypty pomiarowe (`tools/*.ts`) | `tools/` | | ✅ |
 
 ## 9. Poziomy testowe (✅ wszystkie 17 zaimplementowane; spec: docs/LEVELS.md, kolejka: TASKS.md)
