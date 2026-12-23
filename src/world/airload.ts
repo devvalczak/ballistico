@@ -100,7 +100,8 @@ type Route = (to: { x: number; y: number; z: number }) => number | { t: number; 
  * - materiał ciągliwy (stal, PVC, ...; `fracture: "ductile"`): linia załomu to przegub plastyczny, nie pęknięcie. Płyta ugina się albo odrywa od podpór
  *   w całości (tryby I–III Menkesa i Opata 1973, Nurick i Shave 1996), więc zostaje jednym kawałkiem;
  * - materiał ortotropowy (drewno, sklejka: `flexMPa` wzdłuż włókien, `crossFlexMPa` w poprzek): twierdzenie afiniczne (Johansen): płyta o nośnościach
- *   m_u, m_v odpowiada izotropowej o wymiarach przeskalowanych przez √m, więc grzbiet biegnie wzdłuż włókien (pęknięcie w poprzek słabszej nośności);
+ *   m_u, m_v odpowiada izotropowej z wymiarem w kierunku słabszej nośności wydłużonym o 1/√(m_słaba/m_mocna), więc grzbiet biegnie w poprzek
+ *   włókien: deski i słupki pionowe pękają poziomo w połowie wysokości, jak belki jednokierunkowe (Lacroix i Doudak 2013);
  * - mur (elementy z mocniejszego materiału na słabszej zaprawie): pęknięcie idzie spoinami, schodkowo (EN 1996-1-1, metoda linii załomów dla
  *   ścian z muru obciążonych z płaszczyzny): każdy element mniejszy od swojej części trafia do niej w całości, spoina do sąsiedniego elementu.
  * Bez `materials` (stary wariant) podział jest izotropowy, węzeł po węźle. `axis` – normalna panelu (0 = x, 1 = y, 2 = z). Zwraca niepuste listy węzłów.
@@ -146,10 +147,13 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
     // Osie świata kierunków u i v (jak w `uv`).
     const uA = axis === 0 ? 2 : 0, vA = axis === 0 ? 1 : axis === 1 ? 2 : 1;
     const vec = (a: number) => ({ x: a === 0 ? 1 : 0, y: a === 1 ? 1 : 0, z: a === 2 ? 1 : 0 });
-    // m_u: nośność linii równoległej do v (pęknięcie o normalnej u). Izotropowy odpowiednik: u·√m_u, v·√m_v.
+    // m_u: nośność przy rozciąganiu wzdłuż u (linia załomu równoległa do v). Twierdzenie afiniczne: izotropowy odpowiednik ma wymiar w kierunku
+    // słabszym WYDŁUŻONY: u' = u/√(m_u/m_max) (praca wewnętrzna m_u·θ_u·v₀ + m_v·θ_v·u₀ przy u' = k·u skaluje się jak zewnętrzna tylko dla
+    // k = 1/√μ; MIT 1.054 Outline 11, s. 7; tak samo `evalPanel`: lW = l/√μ). Dawniej mnożone przez √μ (odwrotnie): ściana szkieletowa i deski
+    // pionowe pękały pionowo „w kopertę”, wzdłuż słupków, zamiast poziomo przez słupki w połowie wysokości (Lacroix i Doudak 2013).
     const mu = sectionStrengthPa(dm, g, vec(uA)), mv = sectionStrengthPa(dm, g, vec(vA));
     const mmax = Math.max(mu, mv, 1);
-    su = Math.sqrt(mu / mmax); sv = Math.sqrt(mv / mmax);
+    su = Math.sqrt(mmax / Math.max(mu, 1e-3 * mmax)); sv = Math.sqrt(mmax / Math.max(mv, 1e-3 * mmax));
     // Elementy muru: najmocniejszy materiał z co najmniej 20% węzłów, gdy w panelu jest słabszy materiał (spoina) z co najmniej 5%.
     const str = (m: number) => { const mm = matOf(m); return mm?.flexMPa ?? mm?.holdMPa ?? 0; };
     let sMax = -1;

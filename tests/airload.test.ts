@@ -6,6 +6,7 @@ import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN, materialIdFromIndex } from "../src/world/field";
 const materialIdOf = (f: DensityField, q: number): string => materialIdFromIndex(f.material[q]! || 1);
 import { buildBrickWall } from "../src/world/builders";
+import { buildUsWall } from "../src/world/scene";
 
 const mats = materialMap();
 const CELL = 0.025;
@@ -325,19 +326,33 @@ describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)
     expect(parts).toHaveLength(1);
     expect(parts[0]!.length).toBe(nodes.length);
   });
-  it("drewno ze słojami pionowo (ortotropia, twierdzenie afiniczne Johansena): grzbiet wzdłuż włókien, dwa długie pasy po ok. połowie, końcówki małe", () => {
+  it("drewno ze słojami pionowo (ortotropia, twierdzenie afiniczne Johansena): grzbiet w poprzek włókien, górna i dolna połowa, końcówki małe", () => {
     const { f, nodes } = panel((g) => g.fillBox(n(0.5), n(0.25), 0, n(3.5), n(2.75), 2, "wood", GRAIN.y));
     const parts = yieldLinePieces(f, nodes, 2, mats).map((p) => p.length / nodes.length).sort((a, b) => b - a);
-    // Pęknięcie pionowe (w poprzek x) ma nośność poprzeczną 2,5 MPa, poziome 45 MPa: izotropowy odpowiednik 3·√(2,5/45) = 0,71 m × 2,5 m.
-    // Grzbiet pionowy; trójkąty przy dolnej i górnej krawędzi po b'/(4·h) = 0,71/10 ≈ 7%, dwa pasy razem ok. 86% (izotropowo: trapezy 58%).
-    expect(parts[0]! + parts[1]!).toBeCloseTo(0.86, 1);
+    // Zbrojenie poziome (w poprzek włókien) 2,5 MPa, pionowe 45 MPa: izotropowy odpowiednik ma szerokość wydłużoną do 3/√(2,5/45) = 12,7 m przy
+    // wysokości 2,5 m (MIT 1.054 Outline 11: praca m_x·θ_x·y₀ + m_y·θ_y·x₀). Grzbiet poziomy w połowie wysokości; trójkąty przy bokach po
+    // b²/4 / (a'·b) = 1,56/31,8 ≈ 5%, górny i dolny trapez razem ok. 90% (deski pionowe pękają jak belki: poziomo, w połowie rozpiętości).
+    expect(parts[0]! + parts[1]!).toBeCloseTo(0.9, 1);
     expect(parts[1]!).toBeGreaterThan(0.4);
-    // Każdy z dwóch dużych kawałków to pas pionowy: rozciąga się na prawie całą wysokość, a szeroki na ok. połowę.
+    // Każdy z dwóch dużych kawałków to pas poziomy: rozciąga się na prawie całą szerokość, a wysoki na ok. połowę.
     for (const p of yieldLinePieces(f, nodes, 2, mats).sort((a, b) => b.length - a.length).slice(0, 2)) {
       let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
       for (const q of p) { const j = Math.floor(q / f.nx) % f.ny, i = q % f.nx; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
-      expect((j1 - j0 + 1) * CELL).toBeGreaterThan(2.3);
-      expect((i1 - i0 + 1) * CELL).toBeLessThan(1.7);
+      expect((i1 - i0 + 1) * CELL).toBeGreaterThan(2.8);
+      expect((j1 - j0 + 1) * CELL).toBeLessThan(1.4);
+    }
+  });
+  it("ściana szkieletowa USA (słupki pionowe co 40 cm): pęka poziomo przez słupki, nie pionowo wzdłuż nich (Lacroix i Doudak 2013: zginanie słupków)", () => {
+    const f = new DensityField(n(3), n(3), 8, CELL);
+    buildUsWall(f, 4, 4, 1, 80, 100);
+    const nodes: number[] = [];
+    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    const parts = yieldLinePieces(f, nodes, 2, mats).sort((a, b) => b.length - a.length);
+    for (const p of parts.slice(0, 2)) {
+      let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+      for (const q of p) { const j = Math.floor(q / f.nx) % f.ny, i = q % f.nx; i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+      expect(i1 - i0 + 1).toBeGreaterThan(70); // prawie cała szerokość (80 komórek)
+      expect(j1 - j0 + 1).toBeLessThan(60); // ok. połowa wysokości (100 komórek)
     }
   });
   it("mur z cegieł na zaprawie: pęknięcia idą spoinami (schodkowo, EN 1996-1-1), żadna cegła nie jest przecięta", () => {
