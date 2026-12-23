@@ -1597,14 +1597,11 @@ function processOverload(): void {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
     overloadQueue.shift();
-    // Zmiany materiału w obszarze analizy od startu ostatniego skanu (dziennik `editLog`): analiza liczy przekroje od nowa (LOG-T2).
-    const area = overloadArea(job.b);
-    let checkSeq = editLog.seq;
-    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => {
-      const e = editLog.since(checkSeq, area, 0);
-      const ch = e.count > 0 || e.truncated;
-      checkSeq = editLog.seq;
-      return ch;
+    // Zmiany materiału na kawałku i jego przekroju od startu ostatniego skanu (dziennik `editLog`): analiza liczy przekroje od nowa (LOG-T2, T2b).
+    let scanSeq = editLog.seq;
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, restart: () => { scanSeq = editLog.seq; }, changed: (pb) => {
+      const e = editLog.since(scanSeq, pb, 0);
+      return e.count > 0 || e.truncated;
     } };
     activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`, stale), spentMs: 0, seq0: editLog.seq, t0: performance.now(), slices: 0, stale };
   }

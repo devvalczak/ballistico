@@ -333,7 +333,7 @@ describe("analiza przeciążeń na zmieniającym się polu (LOG-T2)", () => {
     expect(run(cantilever()).length).toBeGreaterThan(0);
     const f = cantilever();
     let asked = 0;
-    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => {
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, restart: () => undefined, changed: () => {
       if (asked++ > 0) return false;
       for (let k = 18; k <= 22; k++) for (let j = 50; j <= 54; j++) for (let i = 20; i <= 110; i++) f.density[f.idx(i, j, k)] = 0;
       return true;
@@ -343,9 +343,21 @@ describe("analiza przeciążeń na zmieniającym się polu (LOG-T2)", () => {
     expect(stale.gaveUp).toBe(false);
   });
 
+  it("pytanie dotyczy tylko kawałka z przekrojem (LOG-T2b): obwiednia obejmuje wspornik, nie dalszą część pola", () => {
+    const f = cantilever();
+    const asked: Bounds[] = [];
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, restart: () => undefined, changed: (b) => { asked.push(b); return false; } };
+    expect(run(f, stale).length).toBeGreaterThan(0);
+    expect(asked.length).toBeGreaterThan(0);
+    const b = asked[0]!;
+    expect(b.i1).toBeGreaterThanOrEqual(110 - 1); // koniec wspornika
+    expect(b.j0).toBeGreaterThan(40); // nie schodzi do gruntu ani dołu słupa
+    expect(stale.rescans).toBe(0);
+  });
+
   it("pole zmienia się bez przerwy: po OVERLOAD_MAX_RESCANS powtórkach analiza rezygnuje bez wycięć (gaveUp, wołający ponawia później)", () => {
     const f = cantilever();
-    const stale: StaleCheck = { rescans: 0, gaveUp: false, changed: () => true };
+    const stale: StaleCheck = { rescans: 0, gaveUp: false, restart: () => undefined, changed: () => true };
     expect(run(f, stale)).toEqual([]);
     expect(stale.rescans).toBe(OVERLOAD_MAX_RESCANS);
     expect(stale.gaveUp).toBe(true);

@@ -471,20 +471,33 @@ export const OVERLOAD_REACH_BLOCKS = 80;
 /** Ile razy analiza przeciążeń liczy przekroje od nowa, gdy pole w jej obszarze zmienia się w trakcie; potem rezygnuje (`StaleCheck.gaveUp`). */
 export const OVERLOAD_MAX_RESCANS = 3;
 /**
- * Sprawdzanie aktualności analizy rozłożonej na klatki (LOG-T2): `changed()` mówi, czy pole w obszarze analizy zmieniło się od ostatniego
- * pytania (inna droga: wybuch, kruszenie, inne odrywanie). Wtedy przekroje liczymy od nowa na bieżącym polu; po `OVERLOAD_MAX_RESCANS` razach
- * analiza kończy się bez dalszych wycięć i ustawia `gaveUp` (wołający ponawia zadanie później).
+ * Sprawdzanie aktualności analizy rozłożonej na klatki (LOG-T2): `changed(b)` mówi, czy pole w obszarze `b` (kawałek do wycięcia z jego
+ * przekrojem) zmieniło się od startu ostatniego skanu (`restart`), inną drogą: wybuch, kruszenie, inne odrywanie. Wtedy przekroje liczymy od nowa
+ * na bieżącym polu; po `OVERLOAD_MAX_RESCANS` razach analiza kończy się bez dalszych wycięć i ustawia `gaveUp` (wołający ponawia zadanie później).
+ * Tylko kawałek i przekrój (LOG-T2b): zmiana dalej (sąsiednia ściana) nie zmienia masy, środka masy ani przekroju tego kawałka, a utrata podpory
+ * gdzie indziej ma własne zadanie analizy od tej zmiany. Wcześniej obszar okno ± 4 m: 8 z 10 analiz w grze porzuconych przy ciągłym ostrzale.
  */
-export interface StaleCheck { changed: () => boolean; rescans: number; gaveUp: boolean }
+export interface StaleCheck { changed: (b: Bounds) => boolean; restart: () => void; rescans: number; gaveUp: boolean }
+/** Obwiednia kawałka (komórki) poszerzona o margines: obejmuje przekrój na jego granicy. */
+function pointsBounds(f: DensityField, pts: Int32Array, margin: number): Bounds {
+  let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
+  const nx = f.nx, nxy = f.nx * f.ny;
+  for (const n of pts) {
+    const k = Math.floor(n / nxy), r = n - k * nxy, j = Math.floor(r / nx), i = r - j * nx;
+    if (i < i0) i0 = i; if (i > i1) i1 = i; if (j < j0) j0 = j; if (j > j1) j1 = j; if (k < k0) k0 = k; if (k > k1) k1 = k;
+  }
+  return { i0: Math.max(0, i0 - margin), j0: Math.max(0, j0 - margin), k0: Math.max(0, k0 - margin), i1: Math.min(f.nx - 1, i1 + margin), j1: Math.min(f.ny - 1, j1 + margin), k1: Math.min(f.nz - 1, k1 + margin) };
+}
 /** `onCut`: wołane zaraz po wycięciu każdego kawałka z pola (np. blokada przebudowy siatki świata do czasu utworzenia ciała, D4). */
 export function* detachOverloadedGen(f: DensityField, b: Bounds, materials: Map<string, Material>, onCut?: (r: DetachResult) => void, why = "przeciążenie", stale?: StaleCheck): Generator<void, DetachResult[], void> {
   const results: DetachResult[] = [];
   let sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
   for (let si = 0; si < sections.length; si++) {
     // Wynik policzony na polu, które już się zmieniło: przekroje od nowa (bez kawałków już wyciętych: ich nie ma w polu).
-    if (stale?.changed()) {
+    if (stale?.changed(pointsBounds(f, sections[si]!.points, 4))) {
       if (stale.rescans >= OVERLOAD_MAX_RESCANS) { stale.gaveUp = true; break; }
       stale.rescans++;
+      stale.restart();
       sections = yield* scanSectionsGen(f, b, materials, MIN_HINGE_RATIO, MIN_FRAGMENT_POINTS, undefined, { reachBlocks: OVERLOAD_REACH_BLOCKS });
       si = -1;
       continue;
