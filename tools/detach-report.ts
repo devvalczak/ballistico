@@ -78,7 +78,9 @@ if (an) {
 console.log("\nwniosek:");
 if (an && reproduced === false && an.editsInArea.count > 0) console.log("  analiza w grze liczyła na innym stanie pola: w jej trakcie pole w obszarze analizy zmieniło się (lista wyżej), a ta sama analiza na polu z chwili wycięcia nie daje tego przekroju. Przyczyna: wycięcie z wyniku policzonego na starszym stanie (LOG-T2).");
 else if (an && reproduced === false) console.log("  analiza w grze nie zmieniała pola w obszarze w trakcie, a przekrój się nie powtarza: różnica poza polem (zalewanie obcięte wycinkiem? inna kolejność cięć w tej samej analizie?).");
-else if (an && reproduced) console.log("  przekrój powtarza się na tym polu: błąd w samej analizie przekroju (do zbadania na tym wycinku).");
+else if (an && reproduced) console.log(/\(pęka\)/.test(d.why)
+  ? "  przekrój powtarza się na tym polu i pęka: oderwanie wynika z modelu; ocenić, czy przekrój (pole, uszkodzenie) i masa są fizycznie sensowne."
+  : "  przekrój powtarza się na tym polu, a kawałek dostał zawias: sprawdzić, czy ta bryła naprawdę wisi na tym przekroju (podparcie, oparcie na płacie).");
 else if (a.contact.pairs === 0) console.log("  bryła nie stykała się z niczym: była naprawdę oderwana. Przyczyny szukać w tym, co wcześniej wycięło jej połączenie (okruszki, poprzednie raporty).");
 else if (/findFloating|audyt/.test(d.why) && a.groundReachable) console.log("  bryła stykała się z resztą, która sięga gruntu, a mimo to została uznana za bez połączenia: błąd w łączności (findFloating / audyt), do zbadania na tym wycinku.");
 else if (/findFloating|audyt/.test(d.why)) console.log("  bryła stykała się tylko z materiałem, który sam nie sięga gruntu w wycinku (albo dno wycinka jest za płytko): sprawdzić, co dalej trzymało tę resztę.");
