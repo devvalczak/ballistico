@@ -101,6 +101,23 @@ function onExtreme(ev: ExtremeEvent): void {
   report("extreme", ev.name, new Error(`${ev.name} = ${ev.value} poza [${ev.lo}, ${ev.hi}]`), undefined, { value: Number.isFinite(ev.value) ? ev.value : String(ev.value), lo: ev.lo, hi: ev.hi, ...ev.detail }, `extreme|${ev.name}`, grew);
 }
 
+let replays = 0;
+/**
+ * Zrzut do odtworzenia klatki z ekstremum ciała (`FragmentSystem.onReplay`, `render/replay.ts`): plik `logs/crash-*-replay.json` z okruszkami
+ * (ostatnie strzały i detonacje) i migawką stanu gry. Odtwarzanie: `npx tsx tools/replay.ts logs/<plik>`.
+ */
+export function postReplay(dump: Promise<object>): void {
+  if (replays >= 12) return;
+  replays++;
+  const at = new Date().toISOString(), ns = [...notes];
+  let snapshot: unknown;
+  try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
+  void dump.then((d) => {
+    note(`zrzut do odtworzenia: ${(d as { extreme?: { name?: string } }).extreme?.name ?? "?"}`);
+    return fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "replay", stage: "replay", at, notes: ns, snapshot, ...d }) });
+  }).catch((e) => console.error("[crashlog] zrzut do odtworzenia nieudany", e));
+}
+
 /** Uruchamia etap; wyjątek jest zapisywany, a etap pomijany (reszta klatki działa). Zwraca true, gdy etap się udał. */
 export function guard(stage: string, fn: () => void): boolean {
   currentStage = stage;

@@ -232,3 +232,47 @@ describe("ubytek materiału bez oddzielenia części: masa, środek masy i bezw�
     expect(b.v.distanceTo(expected)).toBeLessThan(1e-9);
   });
 });
+
+describe("zrzut do odtworzenia (render/replay.ts, tools/replay.ts)", () => {
+  it("ekstremum ciała daje zrzut klatki, a odtworzenie ze zrzutu powtarza tę klatkę (wycinek terenu, kilka ciał na sobie)", async () => {
+    setExtremeSink((e) => events.push(e));
+    const f = new DensityField(160, 60, 160, CELL);
+    f.fillBox(0, 0, 0, 160, 8, 160, "concrete"); // grunt do y = 0,2 m
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    sys.materials = mats;
+    const brick = (x: number, y: number, z: number): void => {
+      const mini = new DensityField(16, 12, 12, CELL);
+      mini.fillBox(2, 2, 2, 13, 9, 9, "brick");
+      const fr = fragmentFromField(mini, mats);
+      fr.origin = { x: x - fr.comLocal.x, y: y - fr.comLocal.y, z: z - fr.comLocal.z };
+      sys.add(fr);
+    };
+    brick(2, 0.3, 2); brick(2.05, 0.5, 2); brick(2.5, 0.3, 2.1);
+    for (let i = 0; i < 30; i++) sys.update(1 / 60);
+    const dumps: Array<Promise<import("../src/render/replay").ReplayDump>> = [];
+    sys.onReplay = (p) => dumps.push(p);
+    type B = { id: number; pos: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3 };
+    const bodies = (sys as unknown as { bodies: B[] }).bodies;
+    sys.kick(bodies[1]!.id, bodies[1]!.pos.clone(), new THREE.Vector3(0, 1, 0), 4000); // ponad 100 m/s: ekstremum prędkości
+    sys.update(1 / 60);
+    expect(dumps.length).toBe(1);
+    const d = JSON.parse(JSON.stringify(await dumps[0]!)) as import("../src/render/replay").ReplayDump;
+    expect(d.extreme.bodyId).toBe(bodies[1]!.id);
+    expect(d.bodies.length).toBe(3); // stykające się ciała w grupie
+    expect(d.events.some((e) => e.what.startsWith("kick"))).toBe(true);
+    expect(Object.keys(d.contacts).length).toBeGreaterThan(0);
+    // Odtworzenie w nowym układzie: położenia po klatce te same (z dokładnością do przesunięcia wycinka terenu).
+    const terrain = await (await import("../src/render/replay")).unpackField(d.terrain.field);
+    const sys2 = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => terrain, () => {});
+    sys2.materials = mats;
+    const warn = await sys2.restoreReplay(d);
+    expect(warn).toEqual([]);
+    sys2.update(d.frame.dt);
+    const c = CELL, ox = d.terrain.i0 * c, oy = d.terrain.j0 * c, oz = d.terrain.k0 * c;
+    for (const b of bodies) {
+      const r = (sys2 as unknown as { bodies: B[] }).bodies.find((x) => x.id === b.id)!;
+      expect(Math.abs(r.pos.x + ox - b.pos.x) + Math.abs(r.pos.y + oy - b.pos.y) + Math.abs(r.pos.z + oz - b.pos.z)).toBeLessThan(1e-4);
+      expect(r.w.distanceTo(b.w)).toBeLessThan(1e-3);
+    }
+  });
+});

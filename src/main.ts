@@ -1,5 +1,5 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postReplay, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
 import * as THREE from "three";
 import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material } from "./core";
@@ -201,6 +201,7 @@ const fragments = new FragmentSystem(scene, terrainMaterial, () => field, (b) =>
 const remoteMesh: NonNullable<typeof fragments.meshRemote> = (f, cx, cy, cz) => chunks.meshRemote(f, cx, cy, cz) ?? Promise.resolve(meshChunk(f, cx, cy, cz));
 fragments.meshRemote = remoteMesh;
 fragments.viewer = camera.position; // limit ciał: najpierw znikają drobne uśpione kawałki daleko od gracza
+fragments.onReplay = postReplay; // ekstremum ciała: zrzut klatki do logs/ (tools/replay.ts)
 fragments.stepBudgetMs = 6; // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;

@@ -1,0 +1,109 @@
+/**
+ * Zrzut do odtworzenia (replay): stan ciał i wycinek terenu z początku klatki, w której pojawiło się ekstremum ciała, zapisywany do `logs/`
+ * (`crash-*-replay.json`) i wczytywany przez `tools/replay.ts`, który powtarza tę klatkę bez gry. Pola są kodowane gzip + base64
+ * (CompressionStream: przeglądarka i Node ≥ 18), więc odtworzenie jest dokładne co do bitu.
+ */
+import { DamageStore, DensityField } from "../world/field";
+
+/** Pole (całe albo wycinek) w zrzucie. */
+export interface FieldDump {
+  nx: number; ny: number; nz: number; cell: number;
+  /** Float32 gęstości, bajty materiału, słojów i uszkodzeń (gzip + base64); `damage` null = brak uszkodzeń. */
+  density: string; material: string; grain: string; damage: string | null;
+}
+
+/** Stan ciała z początku klatki (wszystko, co zmienia wynik kroku). */
+export interface BodyState {
+  id: number;
+  pos: number[]; q: number[]; v: number[]; w: number[];
+  asleep: boolean; calm: number; calmPos: number[]; calmQ: number[]; rest: number; supported: boolean; sleepTick: number; hover: number;
+  pressedAt: number | null; lastImpact: number; age: number; lastSpeed: number; carryScale: number | null; persistent: boolean;
+  restsOn: number[];
+  restOn: { pts: number[]; bodies: Array<{ id: number; x: number; y: number; z: number }> } | null;
+  /** Ciało na zawiasie albo linie: zrzut odtwarza je jako swobodne (ostrzeżenie w narzędziu). */
+  joint: boolean; tether: boolean; meshPending: boolean;
+  /** Pole ciała zmieniło się w trakcie tej klatki (udar w kroku): zrzut ma pole po zmianie, odtworzenie jest przybliżone. */
+  fieldChanged: boolean;
+  /** Ciało powstało w trakcie tej klatki (podział, wybuch): stan jest z końca klatki. */
+  bornInFrame: boolean;
+}
+
+export interface ReplayBody {
+  state: BodyState;
+  frag: { comLocal: number[]; mass: number; inertia: number[]; materialIdx: number; points: number; samples: string; field: FieldDump };
+}
+
+export interface ReplayDump {
+  version: 1;
+  extreme: { name: string; value: number; bodyId: number };
+  frame: { dt: number; clockStart: number; accStart: number; steps: number; simS: number; stepBudgetMs: number; slowdown: number; bodiesTotal: number; cheapFar: boolean; viewer: number[] | null };
+  /** Ostatnie zmiany prędkości spoza solvera (fala, pocisk, podział, masa) w całym układzie ciał. */
+  events: Array<{ clock: number; id: number; what: string }>;
+  /** Historia ostatnich kroków ciał z grupy: [zegar, vx, vy, vz, wx, wy, wz, styki, największa głębokość, największy impuls normalny, energia kinetyczna]. */
+  history: Record<string, number[][]>;
+  /** Styki ciał z grupy w kroku, po którym padło ekstremum (kolumny w `contactColumns`). */
+  contactColumns: string[];
+  contacts: Record<string, number[][]>;
+  bodies: ReplayBody[];
+  /** Wycinek terenu: początek w węzłach świata i pole. Położenia ciał są w układzie świata (narzędzie przesuwa je o −początek·cell). */
+  terrain: { i0: number; j0: number; k0: number; field: FieldDump };
+  warm: number[][];
+  impacts: Array<{ id: number; otherId: number | null; closing: number; due: number; points: number[]; normal: number[] }>;
+  impactJobs: number;
+  notes?: string[];
+}
+
+async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
+  const out = new Response(new Blob([bytes as BlobPart]).stream().pipeThrough(stream));
+  return new Uint8Array(await out.arrayBuffer());
+}
+function toB64(u8: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function fromB64(s: string): Uint8Array {
+  const bin = atob(s);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+export async function packBytes(u8: Uint8Array): Promise<string> { return toB64(await pipe(u8, new CompressionStream("gzip"))); }
+export async function unpackBytes(s: string): Promise<Uint8Array> { return pipe(fromB64(s), new DecompressionStream("gzip")); }
+export async function packFloats(f: Float32Array): Promise<string> { return packBytes(new Uint8Array(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength))); }
+export async function unpackFloats(s: string): Promise<Float32Array> { const u8 = await unpackBytes(s); return new Float32Array(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength)); }
+
+/** Surowe tablice wycinka pola [i0,i1) × [j0,j1) × [k0,k1) (kopiowane od razu: pakowanie jest asynchroniczne, a pole może się zmienić). */
+export interface RawField { nx: number; ny: number; nz: number; cell: number; density: Float32Array; material: Uint8Array; grain: Uint8Array; damage: Uint8Array | null }
+export function copyFieldRegion(f: DensityField, i0: number, j0: number, k0: number, i1: number, j1: number, k1: number): RawField {
+  const nx = i1 - i0, ny = j1 - j0, nz = k1 - k0, n = nx * ny * nz;
+  const density = new Float32Array(n), material = new Uint8Array(n), grain = new Uint8Array(n);
+  const damage = f.damage ? new Uint8Array(n) : null;
+  let anyDamage = false;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) {
+    const src = f.idx(i0, j0 + j, k0 + k), dst = nx * (j + ny * k);
+    density.set(f.density.subarray(src, src + nx), dst);
+    material.set(f.material.subarray(src, src + nx), dst);
+    for (let i = 0; i < nx; i++) {
+      const g = f.grain.get(src + i);
+      if (g) grain[dst + i] = g;
+      if (damage) { const d = f.damage!.get(src + i); if (d) { damage[dst + i] = d; anyDamage = true; } }
+    }
+  }
+  return { nx, ny, nz, cell: f.cell, density, material, grain, damage: anyDamage ? damage : null };
+}
+export async function packField(r: RawField): Promise<FieldDump> {
+  return { nx: r.nx, ny: r.ny, nz: r.nz, cell: r.cell, density: await packFloats(r.density), material: await packBytes(r.material), grain: await packBytes(r.grain), damage: r.damage ? await packBytes(r.damage) : null };
+}
+export async function unpackField(d: FieldDump): Promise<DensityField> {
+  const f = new DensityField(d.nx, d.ny, d.nz, d.cell);
+  f.density.set(await unpackFloats(d.density));
+  f.material.set(await unpackBytes(d.material));
+  const g = await unpackBytes(d.grain);
+  for (let n = 0; n < g.length; n++) if (g[n]) f.grain.set(n, g[n]!);
+  if (d.damage) {
+    const dm = await unpackBytes(d.damage);
+    for (let n = 0; n < dm.length; n++) if (dm[n]) { f.damage ??= new DamageStore(); f.damage.set(n, dm[n]!); }
+  }
+  return f;
+}

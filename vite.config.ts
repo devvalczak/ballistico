@@ -12,7 +12,7 @@ function crashLog(): Plugin {
       server.middlewares.use("/__crashlog", (req, res) => {
         if (req.method !== "POST") { res.statusCode = 405; res.end(); return; }
         let body = "";
-        req.on("data", (c) => { body += c; if (body.length > 1_000_000) req.destroy(); });
+        req.on("data", (c) => { body += c; if (body.length > 64_000_000) req.destroy(); }); // zrzut do odtworzenia (replay) bywa duży
         req.on("end", () => {
           try {
             mkdirSync(dir, { recursive: true });
@@ -20,7 +20,7 @@ function crashLog(): Plugin {
             const kind = String(r.kind ?? "x").replace(/[^a-z]/g, "");
             const stamp = new Date().toISOString().replace(/[:.]/g, "-");
             const name = `crash-${stamp}-${String(n++).padStart(3, "0")}-${kind}.json`;
-            writeFileSync(join(dir, name), JSON.stringify(r, null, 2));
+            writeFileSync(join(dir, name), kind === "replay" ? body : JSON.stringify(r, null, 2));
             server.config.logger.warn(`[crashlog] ${kind} @ ${r.stage} → logs/${name}`);
             res.statusCode = 204;
           } catch {

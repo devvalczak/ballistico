@@ -10,6 +10,7 @@ import { scanSections, scanSectionsGen, type Section } from "../world/structure"
 import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
+import { copyFieldRegion, packField, packFloats, unpackField, unpackFloats, type BodyState, type ReplayDump } from "./replay";
 import { BlastJob } from "../world/blast";
 import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, plasticMoment, reducedMass, maxSoilContactForce, soilBearingCapacityPa } from "../core/collision";
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
@@ -95,6 +96,13 @@ const PUMP_SLACK_M = 0.005;
 /** Przenikanie: tyle próbek w pełni wewnątrz cudzej bryły przez tyle sekund to zgłoszenie. */
 const PENETRATION_SAMPLES = 3;
 const PENETRATION_LOG_S = 0.25;
+/** Zrzut do odtworzenia: historia kroków ciała, układ migawki z początku klatki, limity zrzutu (liczba w sesji, ciała w grupie, węzły terenu). */
+const HIST_STEPS = 16;
+const HIST_COLS = 11;
+const FS_LEN = 34;
+const REPLAY_MAX = 12;
+const REPLAY_BODIES = 60;
+const REPLAY_TERRAIN_NODES = 4_000_000;
 /** Okno średniej tempa symulacji (s czasu gry). */
 const TEMPO_WINDOW_S = 0.5;
 /** Penetracja (m) tolerowana bez korekty: stabilne leżenie zamiast ciągłego wypychania. */
@@ -285,6 +293,8 @@ interface Contact {
    */
   fixA: boolean;
   fixB: boolean;
+  /** Impuls normalny, od którego styk wystartował w tym kroku (warm start; diagnostyka zrzutu `replay`). */
+  warm0: number;
   /** Prędkość zbliżania (m/s) w chwili wykrycia kontaktu (przed solverem). */
   closing: number;
   accN: number;
@@ -410,6 +420,18 @@ interface Body {
   /** Diagnostyka: ostatnia ścieżka, która zmieniła prędkość ciała poza solverem (kick, fala, podział, masa) i czas symulacji tej zmiany. */
   lastWrite?: string;
   lastWriteAt?: number;
+  /** Historia ostatnich kroków (`HIST_STEPS` wierszy po `HIST_COLS`: zegar, v, ω, styki, największa głębokość, największy impuls normalny, energia kinetyczna). */
+  hist?: Float64Array;
+  histN?: number;
+  /** Największa głębokość styku i największy impuls normalny w ostatnim kroku (z `finish`). */
+  stepDepth?: number;
+  stepAccN?: number;
+  /** Zegar symulacji ostatniej zmiany pola ciała (podział, przebudowa): zrzut zaznacza pole zmienione w trakcie klatki. */
+  fieldAt?: number;
+  /** Stan z początku klatki (`captureFrameStart`, układ `FS_LEN`) i podpory z tej chwili. */
+  fs?: Float64Array;
+  fsRestOn?: Body["restOn"];
+  fsRestsOn?: number[];
   /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
   deepStepT?: number;
   deepStepB?: number;
@@ -850,10 +872,11 @@ export class FragmentSystem {
     this.stepMeshJobs();
     if (this.bodies.length === 0 && this.chains.length === 0) return;
     this.beginEnergyFrame();
+    this.captureFrameStart();
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
     const t0 = this.stepBudgetMs < Infinity ? performance.now() : 0;
     let dropped = 0;
-    while (this.acc >= STEP) {
+    while (this.acc >= STEP && this.frameSteps < this.stepLimit) {
       // Budżet czasu solvera na klatkę: po jego przekroczeniu pozostały czas symulacji przepada (ciała zwalniają, gra nie staje).
       // Każdy wykonany krok jest pełny i taki sam jak bez budżetu, więc wynik fizyczny się nie zmienia, tylko tempo.
       if (t0 && performance.now() - t0 > this.stepBudgetMs) {
@@ -863,7 +886,8 @@ export class FragmentSystem {
       }
       this.acc -= STEP;
       // Przy wielu ciałach w ruchu dalekie liczą solver z połową iteracji (patrz ACTIVE_BUDGET).
-      const cheapFar = this.activeCount > ACTIVE_BUDGET && this.viewer !== null;
+      const cheapFar = (this.forceCheapFar ?? this.activeCount > ACTIVE_BUDGET) && this.viewer !== null;
+      if (cheapFar) this.frameCheapFar = true;
       // Wspólny solver: najpierw kontakty wszystkich aktywnych ciał (pozy z początku kroku), potem jedna pętla iteracji, na końcu całkowanie.
       this.nContacts = 0;
       const active = this.activeList;
@@ -907,6 +931,7 @@ export class FragmentSystem {
         this.finish(b, STEP);
         if ((b.cCount ?? 0) > 0) b.touched = true;
         b.steps = (b.steps ?? 0) + 1;
+        this.pushHistory(b);
         b.deepMaxT = Math.max(b.deepMaxT ?? 0, b.deepStepT ?? 0); b.deepStepT = 0;
         b.deepMaxB = Math.max(b.deepMaxB ?? 0, b.deepStepB ?? 0); b.deepStepB = 0;
         if (b.pos.y < -2) {
@@ -924,10 +949,13 @@ export class FragmentSystem {
       // pozą z chwili rozpatrzenia. Po klatce (do 8 kroków później) ciało już się odbiło: przy 30 Hz punkty wypadały poza bryłę i słup L6 z 2 m nie pękał
       // (przy 60 Hz pękał). Wynik zależał od tempa klatek; teraz jest ten sam przy każdym dt (tests/impact.test.ts).
       if (this.impacts.length > 0 && this.impacts.some((e) => e.due <= this.clock)) this.processImpacts();
+      this.frameSteps++;
+      this.onStepEnd?.();
     }
     this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
     this.checkEnergy(dt);
     this.checkExtremes();
+    this.flushReplay(dt);
     if (this.impacts.length > 0) this.processImpacts();
     if (this.impactJobs.length > 0) this.stepImpactJobs();
     for (const b of this.bodies) {
@@ -949,6 +977,224 @@ export class FragmentSystem {
   }
   private simStart = 0;
   private tempo = 1;
+
+  // ---- Zrzut do odtworzenia (replay, `render/replay.ts`, `tools/replay.ts`) ----
+  /** Wołane z obietnicą zrzutu, gdy padło ekstremum ciała (gra: zapis do `logs/` jako `replay`). Bez ujścia nic nie jest zbierane. */
+  onReplay: ((dump: Promise<ReplayDump>) => void) | null = null;
+  /** Wołane po każdym kroku fizyki (narzędzie `replay`: śledzenie krok po kroku). */
+  onStepEnd: (() => void) | null = null;
+  /** Najwyżej tyle kroków w jednej klatce (narzędzie `replay` odtwarza klatkę uciętą budżetem); gra: bez limitu poza MAX_STEPS_PER_FRAME. */
+  stepLimit = Infinity;
+  private frameSteps = 0;
+  /** Narzędzie `replay`: tryb połowy iteracji dla dalekich ciał jak w zapisanej klatce (w grze zależy od liczby wszystkich aktywnych ciał). */
+  forceCheapFar: boolean | null = null;
+  private frameCheapFar = false;
+  private frameNo = 0;
+  private fsClock = 0;
+  private fsAcc = 0;
+  private fsWarmK = new Float64Array(0);
+  private fsWarmV = new Float64Array(0);
+  private fsWarmN = 0;
+  private fsImpacts: PendingImpact[] = [];
+  private events: Array<{ clock: number; id: number; what: string }> = [];
+  private replayWant: { name: string; value: number; id: number } | null = null;
+  private replayCount = 0;
+  private replayAt = -Infinity;
+
+  /** Zmiana prędkości ciała spoza solvera (fala, pocisk, podział, masa): `lastWrite` i dziennik zdarzeń zrzutu. */
+  private mark(b: Body, what: string): void {
+    b.lastWrite = what; b.lastWriteAt = this.clock;
+    this.events.push({ clock: this.clock, id: b.id, what });
+    if (this.events.length > 64) this.events.shift();
+  }
+
+  private pushHistory(b: Body): void {
+    const h = (b.hist ??= new Float64Array(HIST_STEPS * HIST_COLS));
+    const n = b.histN ?? 0, o = (n % HIST_STEPS) * HIST_COLS;
+    h[o] = this.clock + STEP; h[o + 1] = b.v.x; h[o + 2] = b.v.y; h[o + 3] = b.v.z; h[o + 4] = b.w.x; h[o + 5] = b.w.y; h[o + 6] = b.w.z;
+    h[o + 7] = b.cCount ?? 0; h[o + 8] = b.stepDepth ?? 0; h[o + 9] = b.stepAccN ?? 0; h[o + 10] = this.kineticOf(b);
+    b.histN = n + 1;
+  }
+
+  /** Migawka stanu z początku klatki (tania: liczby ciał i kopia impulsów styków); z niej powstaje zrzut, gdy w tej klatce padnie ekstremum. */
+  private captureFrameStart(): void {
+    this.frameNo++;
+    this.frameSteps = 0;
+    this.frameCheapFar = false;
+    this.replayWant = null;
+    if (!this.onReplay) return;
+    this.fsClock = this.clock; this.fsAcc = this.acc;
+    for (const b of this.bodies) {
+      const f = (b.fs ??= new Float64Array(FS_LEN));
+      f[0] = b.pos.x; f[1] = b.pos.y; f[2] = b.pos.z; f[3] = b.q.x; f[4] = b.q.y; f[5] = b.q.z; f[6] = b.q.w;
+      f[7] = b.v.x; f[8] = b.v.y; f[9] = b.v.z; f[10] = b.w.x; f[11] = b.w.y; f[12] = b.w.z;
+      f[13] = b.asleep ? 1 : 0; f[14] = b.calm; f[15] = b.calmPos.x; f[16] = b.calmPos.y; f[17] = b.calmPos.z;
+      f[18] = b.calmQ.x; f[19] = b.calmQ.y; f[20] = b.calmQ.z; f[21] = b.calmQ.w; f[22] = b.rest; f[23] = b.supported ? 1 : 0;
+      f[24] = b.sleepTick; f[25] = b.hover; f[26] = b.pressedAt ?? NaN; f[27] = b.lastImpact; f[28] = b.age; f[29] = b.lastSpeed;
+      f[30] = b.carryScale ?? NaN; f[31] = this.frameNo; f[32] = b.meshPending ? 1 : 0; f[33] = b.radius;
+      b.fsRestOn = b.restOn;
+      const ro = (b.fsRestsOn ??= []);
+      ro.length = 0;
+      if (b.restsOn) for (const o of b.restsOn) ro.push(o.id);
+    }
+    const n = this.warm.size;
+    if (this.fsWarmK.length < n) { this.fsWarmK = new Float64Array(n * 2); this.fsWarmV = new Float64Array(n * 6); }
+    let i = 0;
+    for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV[i * 3] = v[0]; this.fsWarmV[i * 3 + 1] = v[1]; this.fsWarmV[i * 3 + 2] = v[2]; i++; }
+    this.fsWarmN = i;
+    this.fsImpacts = this.impacts.slice();
+  }
+
+  /** `extreme` dla wartości ciała: poza zakresem zamawia zrzut do odtworzenia tej klatki. */
+  private bodyExtreme(b: Body, name: string, value: number, lo: number, hi: number, detail: () => Record<string, unknown>): boolean {
+    const out = extreme(name, value, lo, hi, detail);
+    if (out) this.wantReplay(name, value, b.id);
+    return out;
+  }
+
+  /** Ekstremum ciała `id` w tej klatce: na końcu klatki powstanie zrzut (pierwsze zgłoszenie klatki; najwyżej `REPLAY_MAX`, co ≥ 1 s symulacji). */
+  private wantReplay(name: string, value: number, id: number): void {
+    if (this.onReplay && !this.replayWant) this.replayWant = { name, value, id };
+  }
+
+  private flushReplay(dt: number): void {
+    const want = this.replayWant;
+    this.replayWant = null;
+    if (!want || !this.onReplay || this.replayCount >= REPLAY_MAX || this.clock - this.replayAt < 1) return;
+    const root = this.bodies.find((b) => b.id === want.id);
+    if (!root) return;
+    this.replayCount++;
+    this.replayAt = this.clock;
+    const field = this.getField();
+    const cur = this.frameNo;
+    const st = (b: Body): Float64Array => {
+      if (b.fs && b.fs[31] === cur) return b.fs;
+      // Ciało powstało w tej klatce: stan bieżący (przybliżenie).
+      const f = new Float64Array(FS_LEN);
+      f.set([b.pos.x, b.pos.y, b.pos.z, b.q.x, b.q.y, b.q.z, b.q.w, b.v.x, b.v.y, b.v.z, b.w.x, b.w.y, b.w.z, b.asleep ? 1 : 0, b.calm, b.calmPos.x, b.calmPos.y, b.calmPos.z, b.calmQ.x, b.calmQ.y, b.calmQ.z, b.calmQ.w, b.rest, b.supported ? 1 : 0, b.sleepTick, b.hover, b.pressedAt ?? NaN, b.lastImpact, b.age, b.lastSpeed, b.carryScale ?? NaN, -1, b.meshPending ? 1 : 0, b.radius]);
+      return f;
+    };
+    // Grupa: ciała, których kule (położenia z początku klatki) zachodzą na siebie, zaczynając od ciała z ekstremum; do REPLAY_BODIES.
+    const group: Body[] = [root];
+    const inGroup = new Set<Body>([root]);
+    for (let gi = 0; gi < group.length && group.length < REPLAY_BODIES; gi++) {
+      const a = st(group[gi]!);
+      for (const o of this.bodies) {
+        if (inGroup.has(o) || group.length >= REPLAY_BODIES) continue;
+        const c = st(o), r = a[33]! + c[33]! + 0.15;
+        if ((a[0]! - c[0]!) ** 2 + (a[1]! - c[1]!) ** 2 + (a[2]! - c[2]!) ** 2 <= r * r) { group.push(o); inGroup.add(o); }
+      }
+    }
+    // Wycinek terenu: obwiednia kul grupy + 0,3 m (najwyżej REPLAY_TERRAIN_NODES węzłów; inaczej tylko wokół ciała z ekstremum).
+    const box = (bs: Body[], m: number): number[] => {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (const b of bs) { const f = st(b), r = f[33]! + m; x0 = Math.min(x0, f[0]! - r); y0 = Math.min(y0, f[1]! - r); z0 = Math.min(z0, f[2]! - r); x1 = Math.max(x1, f[0]! + r); y1 = Math.max(y1, f[1]! + r); z1 = Math.max(z1, f[2]! + r); }
+      const c = field.cell;
+      return [Math.max(0, Math.floor(x0 / c)), Math.max(0, Math.floor(y0 / c)), Math.max(0, Math.floor(z0 / c)), Math.min(field.nx, Math.ceil(x1 / c) + 1), Math.min(field.ny, Math.ceil(y1 / c) + 1), Math.min(field.nz, Math.ceil(z1 / c) + 1)];
+    };
+    let tb = box(group, 0.3);
+    if ((tb[3]! - tb[0]!) * (tb[4]! - tb[1]!) * (tb[5]! - tb[2]!) > REPLAY_TERRAIN_NODES) tb = box([root], 0.3);
+    const terrainRaw = copyFieldRegion(field, tb[0]!, tb[1]!, tb[2]!, Math.max(tb[3]!, tb[0]! + 1), Math.max(tb[4]!, tb[1]! + 1), Math.max(tb[5]!, tb[2]! + 1));
+    const lastStep = this.clock; // historia: zegar z końca kroku
+    const cols = ["drugie ciało (−1 teren)", "głębokość", "nx", "ny", "nz", "px", "py", "pz", "accN", "accT1", "accT2", "warm0", "zbliżanie", "odbicie", "pbias", "fixA", "fixB", "mu", "kN"];
+    const contacts: Record<string, number[][]> = {}, history: Record<string, number[][]> = {};
+    const bodiesRaw = group.map((b) => {
+      const f = st(b);
+      const h = b.hist, n = b.histN ?? 0, rows: number[][] = [];
+      if (h) for (let i = Math.max(0, n - HIST_STEPS); i < n; i++) { const o = (i % HIST_STEPS) * HIST_COLS; rows.push(Array.from(h.subarray(o, o + HIST_COLS))); }
+      history[b.id] = rows;
+      // Styki z ostatniego kroku (lista kroku jest ważna dla ciał liczonych w tym kroku).
+      if (rows.length > 0 && Math.abs(rows[rows.length - 1]![0]! - lastStep) < STEP / 2 && b.cCount) {
+        const cr: number[][] = [];
+        for (let c = 0; c < Math.min(b.cCount, 600); c++) {
+          const ct = this.contacts[(b.cStart ?? 0) + c]!;
+          cr.push([ct.other ? ct.other.id : -1, ct.depth, ct.n.x, ct.n.y, ct.n.z, ct.p.x, ct.p.y, ct.p.z, ct.accN, ct.accT1, ct.accT2, ct.warm0, ct.closing, ct.bounce, ct.pbias, ct.fixA ? 1 : 0, ct.fixB ? 1 : 0, ct.mu, ct.kN]);
+        }
+        contacts[b.id] = cr;
+      }
+      const fr = b.frag;
+      const state: BodyState = {
+        id: b.id, pos: [f[0]!, f[1]!, f[2]!], q: [f[3]!, f[4]!, f[5]!, f[6]!], v: [f[7]!, f[8]!, f[9]!], w: [f[10]!, f[11]!, f[12]!],
+        asleep: f[13] === 1, calm: f[14]!, calmPos: [f[15]!, f[16]!, f[17]!], calmQ: [f[18]!, f[19]!, f[20]!, f[21]!], rest: f[22]!, supported: f[23] === 1,
+        sleepTick: f[24]!, hover: f[25]!, pressedAt: Number.isNaN(f[26]!) ? null : f[26]!, lastImpact: f[27]!, age: f[28]!, lastSpeed: f[29]!,
+        carryScale: Number.isNaN(f[30]!) ? null : f[30]!, persistent: b.persistent,
+        restsOn: f[31] === cur ? [...(b.fsRestsOn ?? [])] : (b.restsOn ?? []).map((o) => o.id),
+        restOn: (() => { const ro = f[31] === cur ? b.fsRestOn : b.restOn; return ro ? { pts: Array.from(ro.pts), bodies: ro.bodies.map((x) => ({ id: x.b.id, x: x.x, y: x.y, z: x.z })) } : null; })(),
+        joint: !!b.joint, tether: !!b.tether, meshPending: f[32] === 1, fieldChanged: (b.fieldAt ?? -Infinity) > this.fsClock, bornInFrame: f[31] !== cur,
+      };
+      return { state, frag: { comLocal: [fr.comLocal.x, fr.comLocal.y, fr.comLocal.z], mass: fr.mass, inertia: [fr.inertia.x, fr.inertia.y, fr.inertia.z], materialIdx: fr.materialIdx, points: fr.points }, samples: fr.samples.slice(), raw: copyFieldRegion(fr.field, 0, 0, 0, fr.field.nx, fr.field.ny, fr.field.nz) };
+    });
+    const ids = new Set(group.map((b) => b.id));
+    const warm: number[][] = [];
+    for (let i = 0; i < this.fsWarmN; i++) { const k = this.fsWarmK[i]!; if (ids.has(Math.floor(k / 2 ** 30))) warm.push([k, this.fsWarmV[i * 3]!, this.fsWarmV[i * 3 + 1]!, this.fsWarmV[i * 3 + 2]!]); }
+    const impacts = this.fsImpacts.filter((e) => ids.has(e.id)).map((e) => ({ id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: e.points.flatMap((p) => [p.x, p.y, p.z]), normal: [e.normal.x, e.normal.y, e.normal.z] }));
+    const head = {
+      extreme: { name: want.name, value: want.value, bodyId: want.id },
+      frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
+      events: this.events.slice(), history, contactColumns: cols, contacts, warm, impacts, impactJobs: this.impactJobs.length,
+    };
+    this.onReplay((async (): Promise<ReplayDump> => ({
+      version: 1, ...head,
+      bodies: await Promise.all(bodiesRaw.map(async (r) => ({ state: r.state, frag: { ...r.frag, samples: await packFloats(r.samples), field: await packField(r.raw) } }))),
+      terrain: { i0: tb[0]!, j0: tb[1]!, k0: tb[2]!, field: await packField(terrainRaw) },
+    }))());
+  }
+
+  /**
+   * Odtwarza stan ze zrzutu (`tools/replay.ts`): teren to wycinek (`getField` zwraca go), więc położenia przesuwamy o −(i0, j0, k0)·cell.
+   * Ciała dostają swoje dawne id (klucze impulsów styków zawierają id), stan z początku klatki, impulsy styków i oczekujące udary.
+   */
+  async restoreReplay(d: ReplayDump): Promise<string[]> {
+    const warn: string[] = [];
+    const c = d.terrain.field.cell, ox = d.terrain.i0 * c, oy = d.terrain.j0 * c, oz = d.terrain.k0 * c;
+    const byId = new Map<number, Body>();
+    for (const rb of d.bodies) {
+      const s0 = rb.state, fr = rb.frag;
+      const field = await unpackField(fr.field);
+      const frag: Fragment = { field, origin: { x: 0, y: 0, z: 0 }, comLocal: { x: fr.comLocal[0]!, y: fr.comLocal[1]!, z: fr.comLocal[2]! }, mass: fr.mass, inertia: { x: fr.inertia[0]!, y: fr.inertia[1]!, z: fr.inertia[2]! }, samples: await unpackFloats(fr.samples), materialIdx: fr.materialIdx, points: fr.points };
+      const b = this.addBody(frag, new THREE.Vector3(s0.v[0], s0.v[1], s0.v[2]));
+      if (!b) { warn.push(`ciało ${s0.id}: brak bryły`); continue; }
+      b.id = s0.id;
+      b.pos.set(s0.pos[0]! - ox, s0.pos[1]! - oy, s0.pos[2]! - oz);
+      b.q.set(s0.q[0]!, s0.q[1]!, s0.q[2]!, s0.q[3]!);
+      b.w.set(s0.w[0]!, s0.w[1]!, s0.w[2]!);
+      b.asleep = s0.asleep; b.calm = s0.calm; b.calmPos.set(s0.calmPos[0]! - ox, s0.calmPos[1]! - oy, s0.calmPos[2]! - oz); b.calmQ.set(s0.calmQ[0]!, s0.calmQ[1]!, s0.calmQ[2]!, s0.calmQ[3]!);
+      b.rest = s0.rest; b.supported = s0.supported; b.sleepTick = s0.sleepTick; b.hover = s0.hover; b.pressedAt = s0.pressedAt ?? undefined;
+      b.lastImpact = s0.lastImpact; b.age = s0.age; b.lastSpeed = s0.lastSpeed; b.carryScale = s0.carryScale ?? undefined; b.persistent = s0.persistent;
+      b.meshPending = s0.meshPending; b.meshArriving = undefined;
+      if (s0.joint || s0.tether) warn.push(`ciało ${s0.id}: ${s0.joint ? "zawias" : "lina"} odtworzone jako swobodne`);
+      if (s0.bornInFrame) warn.push(`ciało ${s0.id}: powstało w tej klatce (stan z jej końca)`);
+      if (s0.fieldChanged) warn.push(`ciało ${s0.id}: pole zmienione w trakcie klatki (zrzut ma pole po zmianie)`);
+      byId.set(s0.id, b);
+    }
+    this.nextId = Math.max(this.nextId, ...d.bodies.map((x) => x.state.id + 1));
+    for (const rb of d.bodies) {
+      const b = byId.get(rb.state.id);
+      if (!b) continue;
+      b.restsOn = rb.state.restsOn.map((id) => byId.get(id)).filter((x): x is Body => !!x);
+      const ro = rb.state.restOn;
+      if (ro) {
+        const pts = Float32Array.from(ro.pts.map((v, i) => v - (i % 3 === 0 ? ox : i % 3 === 1 ? oy : oz)));
+        const bodies: Array<{ b: Body; x: number; y: number; z: number }> = [];
+        for (const x of ro.bodies) { const o = byId.get(x.id); if (o) bodies.push({ b: o, x: x.x - ox, y: x.y - oy, z: x.z - oz }); else warn.push(`ciało ${rb.state.id}: podpora ${x.id} poza zrzutem`); }
+        b.restOn = { pts, bodies };
+      } else b.restOn = null;
+    }
+    this.warm.clear();
+    for (const [k, n, t1, t2] of d.warm) this.warm.set(k!, [n!, t1!, t2!]);
+    this.impacts = d.impacts.map((e) => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < e.points.length; i += 3) pts.push(new THREE.Vector3(e.points[i]! - ox, e.points[i + 1]! - oy, e.points[i + 2]! - oz));
+      return { id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: pts, normal: new THREE.Vector3(e.normal[0], e.normal[1], e.normal[2]) };
+    });
+    if (d.impactJobs > 0) warn.push(`${d.impactJobs} rozpoczętych zadań udaru nie jest odtwarzanych`);
+    this.clock = d.frame.clockStart;
+    this.acc = d.frame.accStart;
+    this.stepLimit = d.frame.steps;
+    this.forceCheapFar = d.frame.cheapFar;
+    this.viewer = d.frame.viewer ? { x: d.frame.viewer[0]! - ox, y: d.frame.viewer[1]! - oy, z: d.frame.viewer[2]! - oz } : null;
+    return warn;
+  }
   private beginEnergyFrame(): void {
     this.simStart = this.clock;
     for (const b of this.bodies) {
@@ -985,13 +1231,16 @@ export class FragmentSystem {
       if (d < 0) lost -= d;
     }
     const top = () => rows.slice().sort((x, y) => y.d - x.d).slice(0, 3).map((r) => ({ id: r.b.id, mass: +r.b.frag.mass.toFixed(1), gainJ: +r.d.toFixed(1), keJ: +r.ke.toFixed(1), v: +r.b.v.length().toFixed(2), w: +r.b.w.length().toFixed(2), kind: r.b.tether ? "lina" : r.b.persistent ? "trwałe" : "swobodne", contacts: r.b.nc }));
-    extreme("ciała: energia z niczego w klatce [J]", total, -1e15, 2 + 0.02 * keSum, () => ({ bodies: rows.length, keSumJ: +keSum.toFixed(1), simS: +dtSim.toFixed(4), top: top() }));
+    if (extreme("ciała: energia z niczego w klatce [J]", total, -1e15, 2 + 0.02 * keSum, () => ({ bodies: rows.length, keSumJ: +keSum.toFixed(1), simS: +dtSim.toFixed(4), top: top() }))) {
+      const worst = rows.reduce<(typeof rows)[number] | null>((m, r) => (!m || r.d > m.d ? r : m), null);
+      if (worst) this.wantReplay("ciała: energia z niczego w klatce [J]", total, worst.b.id);
+    }
     for (const r of rows) {
       const b = r.b, m = b.frag.mass;
       // Zysk ponad to, co mogły oddać inne ciała (ich łączna strata w tej klatce, bez własnej straty ciała).
       const u = r.d - (lost - Math.max(0, -r.d));
       b.pumpJ = (b.pumpJ ?? 0) * decay + Math.max(0, u);
-      extreme("ciało: energia z niczego (bilans ciała, ok. 1 s) [J]", b.pumpJ, -1e15, 1 + 0.05 * r.ke + m * GRAVITY * PUMP_SLACK_M, () => ({ id: b.id, mass: +m.toFixed(1), keJ: +r.ke.toFixed(1), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), contacts: b.nc, deepT: b.deepMaxT, deepB: b.deepMaxB, injectedJ: +(b.injJ ?? 0).toFixed(1), correctionJ: +(b.corrJ ?? 0).toFixed(1), othersLostJ: +(lost - Math.max(0, -r.d)).toFixed(1), age: +b.age.toFixed(1) }));
+      this.bodyExtreme(b, "ciało: energia z niczego (bilans ciała, ok. 1 s) [J]", b.pumpJ, -1e15, 1 + 0.05 * r.ke + m * GRAVITY * PUMP_SLACK_M, () => ({ id: b.id, mass: +m.toFixed(1), keJ: +r.ke.toFixed(1), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), contacts: b.nc, deepT: b.deepMaxT, deepB: b.deepMaxB, injectedJ: +(b.injJ ?? 0).toFixed(1), correctionJ: +(b.corrJ ?? 0).toFixed(1), othersLostJ: +(lost - Math.max(0, -r.d)).toFixed(1), age: +b.age.toFixed(1) }));
     }
     let falling = 0;
     for (const b of this.bodies) {
@@ -1003,14 +1252,14 @@ export class FragmentSystem {
       if (airborne) falling++;
       if (airborne && b.injJ === 0 && b.age > 0.05 && tb >= 2 * STEP && b.v.lengthSq() < MAX_SPEED * MAX_SPEED * 0.8) {
         const ratio = -(b.v.y - b.vy0) / (GRAVITY * tb);
-        extreme("ciało swobodne: przyspieszenie spadku / g", ratio, 0.9, 1.1, () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), vy0: +b.vy0!.toFixed(3), vy: +b.v.y.toFixed(3), simS: +tb.toFixed(4), y: +b.pos.y.toFixed(2), kind: b.persistent ? "trwałe" : "swobodne" }));
+        this.bodyExtreme(b, "ciało swobodne: przyspieszenie spadku / g", ratio, 0.9, 1.1, () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), vy0: +b.vy0!.toFixed(3), vy: +b.v.y.toFixed(3), simS: +tb.toFixed(4), y: +b.pos.y.toFixed(2), kind: b.persistent ? "trwałe" : "swobodne" }));
       }
       // Przenikanie: próbki w pełni wewnątrz terenu albo innego ciała utrzymują się (solver nie wypycha). Krótkie zanurzenie przy uderzeniu to norma.
       b.penTS = (b.deepMaxT ?? 0) >= PENETRATION_SAMPLES ? (b.penTS ?? 0) + dtSim : 0;
       b.penBS = (b.deepMaxB ?? 0) >= PENETRATION_SAMPLES ? (b.penBS ?? 0) + dtSim : 0;
       const pinfo = () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), deepSamples: b.deepMaxT, deepInBody: b.deepMaxB, otherId: b.deepOther, otherMass: +(this.bodies.find((o) => o.id === b.deepOther)?.frag.mass ?? 0).toFixed(1), samples: b.samples.length, pos: [b.pos.x, b.pos.y, b.pos.z].map((x) => +x.toFixed(2)), v: +b.v.length().toFixed(2) });
-      extreme("ciało: przenikanie w teren [s]", b.penTS, 0, PENETRATION_LOG_S, pinfo);
-      extreme("ciało: przenikanie przez inne ciało [s]", b.penBS, 0, PENETRATION_LOG_S, pinfo);
+      this.bodyExtreme(b, "ciało: przenikanie w teren [s]", b.penTS, 0, PENETRATION_LOG_S, pinfo);
+      this.bodyExtreme(b, "ciało: przenikanie przez inne ciało [s]", b.penBS, 0, PENETRATION_LOG_S, pinfo);
     }
     this.trackTempo(dt, dtSim, falling);
   }
@@ -1048,8 +1297,8 @@ export class FragmentSystem {
       if (b.asleep) continue;
       // Krok kończy się bezpiecznikiem MAX_SPEED / MAX_OMEGA (`finish`): wartość ponad nim po klatce znaczy, że prędkość zmieniła ścieżka spoza kroku
       // (w szczegółach `lastWrite`) albo ciało nie było liczone (`stepsThisFrame`). Rozbiegnięcie do 10¹² m/s (logs/ 2026-12-23 13:33, 17:21, 17:23).
-      extreme("ciało: prędkość ponad bezpiecznikiem kroku (zmiana spoza solvera; × bezpiecznik)", Math.max(speed / MAX_SPEED, b.w.length() / MAX_OMEGA), 0, 1.0001, info);
-      if (extreme("ciało: prędkość liniowa [m/s]", speed, 0, MAX_BODY_SPEED, info)) b.v.clampLength(0, MAX_BODY_SPEED); // ucinamy, żeby jeden błąd nie wyrzucił ciała poza świat
+      this.bodyExtreme(b, "ciało: prędkość ponad bezpiecznikiem kroku (zmiana spoza solvera; × bezpiecznik)", Math.max(speed / MAX_SPEED, b.w.length() / MAX_OMEGA), 0, 1.0001, info);
+      if (this.bodyExtreme(b, "ciało: prędkość liniowa [m/s]", speed, 0, MAX_BODY_SPEED, info)) b.v.clampLength(0, MAX_BODY_SPEED); // ucinamy, żeby jeden błąd nie wyrzucił ciała poza świat
       // Obrót ograniczamy prędkością punktu na obrysie, tą samą granicą co ruch postępowy: mała cegła kręci się szybciej niż duży blok. Zgrubnie ω·R
       // (R = promień obejmujący); gdy to przekracza granicę, liczymy prawdziwą największą |ω × r| po próbkach ciała: pręt 3 m kręcący się wokół
       // własnej osi (L6: 90 rad/s po uderzeniu w krawędź płotu, punkty 3 m/s) nie jest błędem, choć ω·R = 134 m/s (e2e L6, 2026-12-23).
@@ -1061,8 +1310,8 @@ export class FragmentSystem {
         for (const r of b.samples) vmax2 = Math.max(vmax2, new THREE.Vector3().crossVectors(wLoc, r).lengthSq());
         reach = Math.max(Math.sqrt(vmax2) / Math.max(wl, 1e-9), 0.03);
       }
-      extreme("ciało: prędkość kątowa [rad/s]", wl, 0, MAX_BODY_SPEED / reach, info);
-      extreme("ciało: zmiana prędkości w jednej klatce [m/s]", Math.abs(speed - b.lastSpeed), 0, MAX_BODY_SPEED, info);
+      this.bodyExtreme(b, "ciało: prędkość kątowa [rad/s]", wl, 0, MAX_BODY_SPEED / reach, info);
+      this.bodyExtreme(b, "ciało: zmiana prędkości w jednej klatce [m/s]", Math.abs(speed - b.lastSpeed), 0, MAX_BODY_SPEED, info);
       b.lastSpeed = Number.isFinite(speed) ? speed : 0;
     }
   }
@@ -1160,7 +1409,7 @@ export class FragmentSystem {
       body.v.addScaledVector(imp, body.invMass);
       body.w.add(this.invInertia(body, new THREE.Vector3().subVectors(at, body.pos).cross(imp), new THREE.Vector3()));
       body.injJ = (body.injJ ?? 0) + this.kineticOf(body) - k0;
-      body.lastWrite = "pocisk przez łańcuch"; body.lastWriteAt = this.clock;
+      this.mark(body, "pocisk przez łańcuch");
     }
     return broke;
   }
@@ -1282,6 +1531,7 @@ export class FragmentSystem {
   remesh(id: number): void {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return;
+    b.fieldAt = this.clock;
     b.areas = null; // pole się zmieniło: rzuty do ponownego policzenia
     this.meshJobs = this.meshJobs.filter((j) => j.group !== b.group); // niedokończona siatka jest nieaktualna
     b.meshGen = (b.meshGen ?? 0) + 1; // siatka z workera w drodze jest nieaktualna
@@ -1444,6 +1694,7 @@ export class FragmentSystem {
   private finishSplit(b: Body, oldCom: { x: number; y: number; z: number }, children: Array<{ frag: Fragment; rel: THREE.Vector3 }>, materials: Map<string, Material>, extraV?: THREE.Vector3): void {
     const f = b.frag.field;
     const id = b.id;
+    b.fieldAt = this.clock;
     // Główna część: nowe parametry masowe; środek masy się przesunął, więc przesuwamy ciało tak, by materiał został na miejscu.
     const fresh = fragmentFromField(f, materials);
     const d = new THREE.Vector3(fresh.comLocal.x - oldCom.x, fresh.comLocal.y - oldCom.y, fresh.comLocal.z - oldCom.z);
@@ -1454,7 +1705,7 @@ export class FragmentSystem {
     b.frag.materialIdx = fresh.materialIdx;
     b.invMass = 1 / fresh.mass;
     b.invI.set(1 / fresh.inertia.x, 1 / fresh.inertia.y, 1 / fresh.inertia.z);
-    b.lastWrite = `podział (${children.length} części, masa ${fresh.mass.toFixed(1)} kg)`; b.lastWriteAt = this.clock;
+    this.mark(b, `podział (${children.length} części, masa ${fresh.mass.toFixed(1)} kg)`);
     const dW = d.clone().applyQuaternion(b.q);
     b.pos.add(dW);
     b.v.add(new THREE.Vector3().crossVectors(b.w, dW)); // nowy środek masy porusza się z prędkością swojego punktu bryły: v + ω × d
@@ -1473,7 +1724,7 @@ export class FragmentSystem {
       child.pos.copy(b.pos).sub(d.clone().applyQuaternion(b.q)).add(r);
       child.q.copy(b.q);
       child.w.copy(b.w);
-      child.lastWrite = `część z podziału ciała ${b.id}`; child.lastWriteAt = this.clock;
+      this.mark(child, `część z podziału ciała ${b.id}`);
       child.group.position.copy(child.pos);
       child.group.quaternion.copy(child.q);
     }
@@ -1503,7 +1754,7 @@ export class FragmentSystem {
       const k0 = this.kineticOf(b);
       b.v.addScaledVector(rel.divideScalar(dist), v);
       b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
-      b.lastWrite = `fala ${v.toFixed(1)} m/s`; b.lastWriteAt = this.clock;
+      this.mark(b, `fala ${v.toFixed(1)} m/s`);
       b.rest = 0;
       b.asleep = false;
       b.calm = 0;
@@ -1952,7 +2203,7 @@ export class FragmentSystem {
     b.invMass = 1 / b.frag.mass;
     b.frag.inertia.x *= k; b.frag.inertia.y *= k; b.frag.inertia.z *= k;
     b.invI.divideScalar(k);
-    b.lastWrite = `masa +${dm.toFixed(2)} kg`; b.lastWriteAt = this.clock;
+    this.mark(b, `masa +${dm.toFixed(2)} kg`);
   }
 
   /** Pęd od pocisku: impuls `j` (kg·m/s) w kierunku `dir` przyłożony w punkcie świata `at`. */
@@ -1964,7 +2215,7 @@ export class FragmentSystem {
     b.v.addScaledVector(imp, b.invMass);
     b.w.add(this.invInertia(b, new THREE.Vector3().subVectors(at, b.pos).cross(imp), new THREE.Vector3()));
     b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
-    b.lastWrite = `kick ${j.toFixed(1)} N·s`; b.lastWriteAt = this.clock;
+    this.mark(b, `kick ${j.toFixed(1)} N·s`);
     b.rest = 0;
     b.asleep = false;
     b.calm = 0;
@@ -2127,8 +2378,11 @@ export class FragmentSystem {
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
     const restsOn = b.restsOn ??= [];
     restsOn.length = 0;
+    let dMax = 0, aMax = 0;
     for (let c = 0; c < nc; c++) {
       const ct = contacts[base + c]!;
+      if (ct.depth > dMax) dMax = ct.depth;
+      if (ct.accN > aMax) aMax = ct.accN;
       if (ct.depth > PENETRATION_SLOP && !ct.fixA && !(ct.other && !ct.other.asleep && !ct.other.meshPending)) {
         // Wnikanie w teren albo w uśpione ciało: korekta położenia. Para ruchomych ciał koryguje się w solverze (`bias`), bo tylko tam
         // podparcie przechodzi przez cały stos (cegła oparta o grunt wypycha ciężką ścianę, zamiast sama wchodzić w grunt).
@@ -2151,6 +2405,7 @@ export class FragmentSystem {
         }
       } else if (this.contactSink && ct.accN > 0) this.contactSink(ct.p.x, ct.p.y, ct.p.z, ct.accN * (b.carryScale ?? 1));
     }
+    b.stepDepth = dMax; b.stepAccN = aMax;
     if (cnt > 0) {
       this.tmpC.divideScalar(cnt).multiplyScalar(CORRECTION);
       if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
@@ -2243,7 +2498,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -2296,6 +2551,7 @@ export class FragmentSystem {
     c.accP = 0;
     c.accT1 = 0;
     c.accT2 = 0;
+    c.warm0 = 0;
     // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia.
     const w0 = this.warm.get(c.key);
     if (w0 && vn < BOUNCE_SPEED) {
@@ -2304,7 +2560,7 @@ export class FragmentSystem {
       // i wyskakiwało z 30 m/s (PG-7 w domek: ciała do 80–100 m/s i 800 rad/s).
       const an = Math.min(w0[0] * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * dt) / c.kN), lim = c.mu * an;
       const a1 = Math.max(-lim, Math.min(lim, w0[1] * WARM_START)), a2 = Math.max(-lim, Math.min(lim, w0[2] * WARM_START));
-      c.accN = an; c.accT1 = a1; c.accT2 = a2;
+      c.accN = an; c.accT1 = a1; c.accT2 = a2; c.warm0 = an;
       this.applyContact(b, c, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(c.t1, a1).addScaledVector(c.t2, a2));
     }
   }
