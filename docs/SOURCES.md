@@ -69,6 +69,10 @@ Używa L9 (`RETENTION_POINTS`, ułamek v/v0). Dla M855 nie znalazłem pełnej ta
 ### Płyta gipsowo-kartonowa [B]
 Gypsum Association, *Gypsum Board Properties* (ASTM C1396), minimalny efektywny MOR: 3/8″ ok. 6,7 MPa (wzdłuż) / 2,4 MPa (w poprzek); 1/2″ ok. 5,2 / 1,8 MPa. https://inspectapedia.com/interiors/Gypsum-Board-Properties-Gypsum-Association.pdf
 
+### Moduł przekroju sprężysty S = I/c (Wikipedia, *Section modulus*) [B]
+Wikipedia, hasło *Section modulus* (CC BY-SA), stan z 2026-12-23, wzory z powołaniem na Gere i Timoshenko, *Mechanics of Materials*, wyd. 4, 1997. https://en.wikipedia.org/wiki/Section_modulus. Kopia lokalna (źródło wiki): `docs/sources/Wikipedia-Section-modulus.wiki`.
+Odczytane (sekcja „Elastic section modulus” i tabela wzorów): S = I/c, gdzie c to odległość od osi obojętnej do skrajnego włókna; prostokąt S = b·h²/6; prostokątny przekrój pusty S = B·H²/6 − b·h³/(6·H); rura S = π(d₂⁴ − d₁⁴)/(32·d₂). Użyte (2026-12-23) w `structure.ts` (`blockShape`, `thinDepthM`): moduł przekroju z rozkładu materiału, osobno dla skrajnego włókna rozciąganego i ściskanego (`SectionLoad.compDepth`); dla skrzynki 2 × 2 m ze ścian 10 cm wysokość zastępcza 6·S/A = 3,62 m wobec 2 m prostokąta (`tests/section-shape.test.ts`). Rozdzielenie stron (c_t, c_c) to ten sam wzór S = I/c policzony dla każdego włókna; źródło pierwotne (Gere i Timoshenko) nie zostało otwarte.
+
 ### Normy i podręczniki przywołane z pamięci [P]
 Do sprawdzenia przed zmianą danych:
 - EN 1993-1-2 (stal w pożarze: k_y,θ, k_E,θ, c_a(θ)) — użyte w AF12; tab. 3.1 zgodna z interpolacjami w *New Steel Construction* 04/2024 (k_y 0,634 / k_E 0,464 przy 547 °C): https://www.newsteelconstruction.com/wp/wp-content/uploads/2024/04/NSCApr2024-Tech.pdf;

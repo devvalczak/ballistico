@@ -556,9 +556,12 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
    * Wysokość zastępcza przekroju (m, do Z = A·h/6), gdy węzły przekroju są tylko częściowo wypełnione (blacha cieńsza niż komórka):
    * h = 6·I/(e_max·A) z rzeczywistych ułamków i zasięgów węzłów (`nodeFill`, `nodeExtent` wzdłuż kierunku zginania `dx`), bezwzględnie (AF5).
    * Wcześniej był to iloraz do h z pełnych węzłów (jedna warstwa = 2,5 cm) mnożony przez wysokość z obwiedni bloku (5 cm): blacha miała Z 2× za duże.
-   * Dla przekroju z samych pełnych węzłów null: zostaje wysokość z obwiedni (geometria przekroju ukośnego, schodkowego).
+   * Dla przekroju z samych pełnych węzłów null: zostaje wysokość z obwiedni razy współczynnik kształtu z bloków (`blockShape`).
+   * Zwraca współczynnik kształtu (jak `blockShape`) i rozpiętość rozkładu `span` (m): wysokość = kształt × min(obwiednia, span), więc blacha
+   * cieńsza niż komórka ma swoją grubość, a schodki ukośnego frontu (rozpiętość węzłów większa niż obwiednia) nie zawyżają Z.
    */
-  const thinDepthM = (st: Stat, dx: number[]): number | null => {
+  type SideDepth = { /** po stronie rozciąganej (−d) */ t: number; /** po stronie ściskanej (+d) */ c: number };
+  const thinDepthM = (st: Stat, dx: number[]): (SideDepth & { span: number }) | null => {
     let partial = false;
     const ds: number[] = [], as: number[] = [], es: number[] = [];
     for (const bl of st.blocks) {
@@ -573,7 +576,8 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             if (v < 1) partial = true;
             ds.push(i * dx[0]! + j * dx[1]! + k * dx[2]!);
             as.push(v >= 1 ? 1 : f.nodeFill(i, j, k));
-            es.push(v >= 1 ? 1 : Math.max(1e-3, Math.abs(dx[0]!) * f.nodeExtent(i, j, k, v, 0) + Math.abs(dx[1]!) * f.nodeExtent(i, j, k, v, 1) + Math.abs(dx[2]!) * f.nodeExtent(i, j, k, v, 2)));
+            // Rzut węzła na d: kafel Σ|d_a|·zasięg_a (pełny węzeł: zasięg 1 w każdej osi), więc schodki pełnych węzłów wypełniają rozpiętość równomiernie.
+            es.push(v >= 1 ? Math.abs(dx[0]!) + Math.abs(dx[1]!) + Math.abs(dx[2]!) : Math.max(1e-3, Math.abs(dx[0]!) * f.nodeExtent(i, j, k, v, 0) + Math.abs(dx[1]!) * f.nodeExtent(i, j, k, v, 1) + Math.abs(dx[2]!) * f.nodeExtent(i, j, k, v, 2)));
           }
     }
     if (!partial) return null;
@@ -581,16 +585,61 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     for (let x = 0; x < ds.length; x++) { sa += as[x]!; sd += as[x]! * ds[x]!; }
     if (sa <= 0) return null;
     const mean = sd / sa;
-    let inertia = 0, eMax = 0;
+    let inertia = 0, eT = 0, eC = 0;
     for (let x = 0; x < ds.length; x++) {
       const e = es[x]!, off = ds[x]! - mean;
       inertia += as[x]! * (off * off + (e * e) / 12);
-      eMax = Math.max(eMax, Math.abs(off) + e / 2);
+      eT = Math.max(eT, -off + e / 2);
+      eC = Math.max(eC, off + e / 2);
     }
-    return ((6 * inertia) / Math.max(eMax * sa, 1e-9)) * c;
+    const span = eT + eC;
+    return { t: (6 * inertia) / Math.max(eT * sa * span, 1e-9), c: (6 * inertia) / Math.max(eC * sa * span, 1e-9), span: span * c };
+  };
+  /**
+   * Współczynnik kształtu przekroju z rozkładu bloków (gdy przekrój nie ma węzłów częściowych; wtedy dokładnie liczy `thinDepthM`): wysokość zastępcza
+   * 6·I/(A·e) rozkładu bloków przez rozpiętość tego rozkładu wzdłuż d, osobno po stronie rozciąganej i ściskanej. Pełny prostokąt daje 1 (także na
+   * ukośnym froncie: blok to kafel o rzucie BS·Σ|d_a|, schodki kafli wypełniają rozpiętość równomiernie, więc artefakt siatki się znosi), przekrój pusty
+   * w środku więcej (cienka skrzynka: 2), teownik po stronie półki więcej, po stronie środnika mniej. Mnożony przez wysokość z obwiedni.
+   * Zgłoszenie 2026-12-23: pierścień ścian domu 10,4 t liczony jak prostokąt (Z = A·h/6) dawał rozciąganie na podstawie ścian i zawias przy stosunku 0,5,
+   * choć mimośród 1,1 m mieści się w rdzeniu pierścienia.
+   */
+  const blockShape = (st: Stat, dx: number[]): SideDepth => {
+    let sa = 0, sd = 0;
+    for (const bl of st.blocks) {
+      const w = cnt[bl]!, d = (bc[0]![bl]! * dx[0]! + bc[1]![bl]! * dx[1]! + bc[2]![bl]! * dx[2]!) * BS;
+      sa += w; sd += w * d;
+    }
+    if (sa <= 0) return { t: 1, c: 1 };
+    const mean = sd / sa, e = Math.max(1e-6, BS * (Math.abs(dx[0]!) + Math.abs(dx[1]!) + Math.abs(dx[2]!)));
+    let inertia = 0, eT = 0, eC = 0;
+    for (const bl of st.blocks) {
+      const w = cnt[bl]!, off = (bc[0]![bl]! * dx[0]! + bc[1]![bl]! * dx[1]! + bc[2]![bl]! * dx[2]!) * BS - mean;
+      inertia += w * (off * off + (e * e) / 12);
+      eT = Math.max(eT, -off + e / 2);
+      eC = Math.max(eC, off + e / 2);
+    }
+    const span = eT + eC;
+    return { t: (6 * inertia) / Math.max(eT * sa * span, 1e-9), c: (6 * inertia) / Math.max(eC * sa * span, 1e-9) };
   };
   /** Sprawdzenie przekroju: siły (reakcja `fr` reszty na kawałek, moment `mv` wokół środka przekroju) → naprężenia, wytrzymałość, iloraz. Wspólne dla frontów i przekrojów rozpiętości. */
-  const cutCheck = (st: Stat, nrm: number[], fr: number[], mv: number[], area: number, r: number, d: number) => {
+  const cutCheck = (st: Stat, nrm0: number[], fr: number[], mv: number[], area: number, r: number, d: number) => {
+    // Styk dwóch różnych materiałów (dach na murze, mur na płycie, tynk na cegle) trzyma się łącznikami, nie wytrzymałością materiału: `data/connections.json`.
+    // Tylko lica poprzeczne do przekroju (kierunek drogi obciążenia): lica boczne nie przenoszą siły osiowej. Kolumny z ciągłym materiałem niosą siłę kawałka
+    // tylko wtedy, gdy to materiał samego kawałka (pręt w ścianie); ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą jego obciążenia.
+    let fragDom0 = 0, fragBest0 = -1;
+    for (const [mi, w] of st.frag) if (w > fragBest0) { fragBest0 = w; fragDom0 = mi; }
+    // Kolumny biegną wzdłuż osi najbliższej normalnej przekroju (przekrój ukośny: kolumny przecinają styk wzdłuż tej osi).
+    let ax = 0;
+    for (let a = 1; a < 3; a++) if (Math.abs(nrm0[a]!) > Math.abs(nrm0[ax]!)) ax = a;
+    const eFace = ax * 2 + (nrm0[ax]! > 0 ? 1 : 0);
+    const depthCells = Math.ceil(st.hi[ax]! - st.lo[ax]!) + BS;
+    const fc = classifyFace(st, eFace, fragDom0, depthCells);
+    const fsame = fc.same, fjoint = fc.joint, fjointPa = fc.jointPa;
+    // Przekrój, który jest głównie stykiem dwóch materiałów (więcej komórek styku niż ciągłego materiału), leży w płaszczyźnie lic komórek tego styku,
+    // a nie w uśrednionej normalnej frontu odległości. Front w uszkodzonej konstrukcji obchodzi otwory bokiem i jego normalna się przechyla: dom z bali
+    // na płycie (styk drewno–beton, poziomy) dostawał normalną odchyloną o 35°, a z nią „ścinanie” W·sin 35° i poślizg przy stosunku 0,5 (zgłoszenie
+    // 2026-12-23, raport oderwania). Na styku płaszczyzną poślizgu i rozciągania jest płaszczyzna lic.
+    const nrm = fjoint > fsame ? [ax === 0 ? Math.sign(nrm0[0]!) : 0, ax === 1 ? Math.sign(nrm0[1]!) : 0, ax === 2 ? Math.sign(nrm0[2]!) : 0] : nrm0;
     // Wytrzymałość: materiał nietknięty, osłabiony tylko uszkodzeniem z pola (`st.dmg`: wybuch, spękania wokół tunelu pocisku), AF2.
     const axial = fr[0]! * nrm[0]! + fr[1]! * nrm[1]! + fr[2]! * nrm[2]!; // rozciąga, gdy reakcja ma składową wzdłuż n (ku reszcie)
     const shear = Math.hypot(fr[0]! - axial * nrm[0]!, fr[1]! - axial * nrm[1]!, fr[2]! - axial * nrm[2]!);
@@ -609,8 +658,20 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     }
     // Wysokość zastępcza do modułu zginania: z rzeczywistego rozkładu węzłów przekroju (moment bezwładności I wokół osi obojętnej, Z = I/e_max), a nie z obwiedni
     // prostokąta: cienka blacha (grubość < komórka), rura i pręt okrągły dają właściwe Z. Dla pełnego prostokąta jest to ta sama wysokość co obwiednia.
-    const thin = thinDepthM(st, dx);
-    if (thin !== null) depth = Math.min(depth, thin);
+    // Węzły częściowe: dokładnie na poziomie węzłów (`thinDepthM`; bez przycinania do obwiedni), inaczej obwiednia razy współczynnik kształtu
+    // z rozkładu bloków (`blockShape`): przekrój pusty w środku ma wysokość zastępczą większą niż obwiednia, pełny prostokąt tę samą.
+    // Strona rozciągana to −d (środek masy kawałka leży po stronie +d: wspornik w +x ma d = −y, rozciąganie u góry), więc przekrój niesymetryczny
+    // (wąski filar daleko od szerokiego, krater od spodu) dostaje osobno e_t i e_c. Front bez kierunku (lica z przeciwnych stron znoszą się:
+    // normalna zerowa) nie ma kierunku zginania: zostaje obwiednia.
+    let compDepth: number | undefined;
+    if (Math.hypot(dx[0]!, dx[1]!, dx[2]!) > 0.5) {
+      const thin = thinDepthM(st, dx);
+      const k = thin ?? blockShape(st, dx);
+      const h = thin ? Math.min(depth, thin.span) : depth;
+      const sd = { t: h * k.t, c: h * k.c };
+      depth = sd.t;
+      compDepth = sd.c;
+    }
     let dominant = 0, best = -1;
     for (const [m, w] of st.mats) if (w > best) { best = w; dominant = m; }
     let grain = 0;
@@ -625,18 +686,6 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
     const keep = 1 - Math.min(1, st.hot / st.cnt);
     fcSum *= keep;
     let tens = compositeTensionPa(parts, grain, normal, st.dmg / st.cnt) * keep;
-    // Styk dwóch różnych materiałów (dach na murze, mur na płycie, tynk na cegle) trzyma się łącznikami, nie wytrzymałością materiału: `data/connections.json`.
-    // Tylko lica poprzeczne do przekroju (kierunek drogi obciążenia): lica boczne nie przenoszą siły osiowej. Kolumny z ciągłym materiałem niosą siłę kawałka
-    // tylko wtedy, gdy to materiał samego kawałka (pręt w ścianie); ciągły materiał reszty (beton wokół pręta w bloku mieszanym) nie jest drogą jego obciążenia.
-    let fragDom0 = 0, fragBest0 = -1;
-    for (const [mi, w] of st.frag) if (w > fragBest0) { fragBest0 = w; fragDom0 = mi; }
-    // Kolumny biegną wzdłuż osi najbliższej normalnej przekroju (przekrój ukośny: kolumny przecinają styk wzdłuż tej osi).
-    let ax = 0;
-    for (let a = 1; a < 3; a++) if (Math.abs(nrm[a]!) > Math.abs(nrm[ax]!)) ax = a;
-    const eFace = ax * 2 + (nrm[ax]! > 0 ? 1 : 0);
-    const depthCells = Math.ceil(st.hi[ax]! - st.lo[ax]!) + BS;
-    const fc = classifyFace(st, eFace, fragDom0, depthCells);
-    const fsame = fc.same, fjoint = fc.joint, fjointPa = fc.jointPa;
     if (fsame + fjoint > 0) {
       // Styk na poziomie komórek lica: komórki z ciągłym materiałem niosą wytrzymałością materiału, komórki ze stykiem różnych materiałów nośnością łączników.
       if (fjoint > 0) {
@@ -668,7 +717,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
       const Lm = memberLength(st, nrm) ?? Lax;
       buckle = bucklingStressPa(Eb, fc0, Lm / Math.max(rmin, BS * c * 0.14));
     }
-    const chk = sectionCheck(m, grain, normal, area, depth, { axial, shear, moment }, fcSum / st.cnt, st.dmg / st.cnt, tens, buckle);
+    const chk = sectionCheck(m, grain, normal, area, depth, { axial, shear, moment, compDepth }, fcSum / st.cnt, st.dmg / st.cnt, tens, buckle);
     // AF6: wyrwanie elementu osadzonego (pręt w betonie): N ≤ Σ (czoło + τ_b·obwód·L_e) kolumn osadzonych; nośność w Pa na lico kolumny (c²).
     // Kolumny wewnątrz osadzonego elementu nie mają bocznego styku z otoczeniem (nie trafiają do `pullCols`), ale też kończą się czołem: liczymy je
     // ze średnią nośnością czoła kolumn osadzonych.

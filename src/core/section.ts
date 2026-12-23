@@ -12,6 +12,11 @@ export interface SectionLoad {
   axial: number;
   shear: number;
   moment: number;
+  /**
+   * Wysokość zastępcza po stronie ściskanej (m), gdy przekrój nie jest symetryczny względem osi obojętnej: `depth` w `sectionStresses` jest wtedy
+   * wysokością po stronie rozciąganej (6·I/(A·e_t)), a ta po stronie ściskanej (6·I/(A·e_c)). Brak = przekrój symetryczny.
+   */
+  compDepth?: number;
 }
 
 /**
@@ -106,8 +111,9 @@ export function sectionStresses(area: number, depth: number, load: SectionLoad, 
   const z = (area * Math.max(depth, 1e-4)) / 6;
   const sn = load.axial / area;
   const bend = Math.abs(load.moment) / z;
+  const bendC = load.compDepth !== undefined ? Math.abs(load.moment) / ((area * Math.max(load.compDepth, 1e-4)) / 6) : bend;
   const sigT = Math.max(0, sn + bend);
-  const sigC = Math.max(0, -sn + bend);
+  const sigC = Math.max(0, -sn + bendC);
   const tau = Math.max(0, Math.abs(load.shear) / area - friction * Math.max(0, -sn));
   return { tension: Math.sqrt(sigT * sigT + 3 * tau * tau), compression: sigC, shear: tau };
 }

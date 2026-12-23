@@ -1,0 +1,261 @@
+{{Short description|Geometric property of a structural member}}
+
+In [[solid mechanics]] and [[structural engineering]], '''section modulus''' is a geometric property of a given cross-section used in the design of [[Beam (structure)|beams]] or flexural [[Structural element|members]]. Other geometric properties used in design include: [[area]] for tension and shear, [[radius of gyration]] for compression, and [[second moment of area]] and polar second moment of area for [[stiffness]]. Any relationship between these properties is highly dependent on the shape in question. There are two types of section modulus, elastic and plastic:
+
+* The '''elastic section modulus''' is used to calculate a cross-section's resistance to [[bending]]<ref name=":4">{{cite book |last1=Blodgett |first1=Omer |title=Design of Weldments |date=2021 |publisher=Hassell Street Press |isbn=9781015311268 |edition=Paperback}}</ref>{{rp|2.3-14}} within the elastic range, where [[Stress (mechanics)|stress]] and [[Strain (mechanics)|strain]] are proportional.
+
+* The '''plastic section modulus''' is used to calculate a cross-section's capacity to resist bending after [[Yield (engineering)|yielding]] has occurred across the entire section. It is used for determining the plastic, or full moment, strength and is larger than the elastic section modulus, reflecting the section's strength beyond the elastic range.<ref name=":0">{{cite book |last1=Young |first1=Warren C. |last2=Budynas |first2=Richard G. |title=Roark's Formulas for Stress and Strain |edition=7th |publisher=McGraw-Hill |year=2002}}</ref>{{rp|180-181}} A [[plastic hinge]] forms once every fiber across the cross-section has reached the yield stress, σ<sub>y</sub>; beyond that point, the section cannot resist any further increase in bending moment. This limiting condition defines the plastic moment, ''M''<sub>p</sub>, and the plastic section modulus through ''M''<sub>p</sub> = σ<sub>y</sub>''Z''<sub>p</sub>.<ref name=":0" />{{rp|821}}
+Equations for the section moduli of common shapes are given below. The section moduli for various profiles are often available as numerical values in tables that list the properties of standard structural shapes.<ref>{{Cite web |title=Home |url=https://www.steelforlifebluebook.co.uk/ |access-date=2026-08-11 |website=Steel for Life Blue Book}}</ref>
+
+'''Note:''' Both the elastic and plastic section moduli are different to the [[first moment of area]]. It is used to determine how shear forces are distributed.
+
+== Notation ==
+Different codes use varying notations for the elastic and plastic section modulus, as illustrated in the table below.
+{| class="wikitable"style="margin-left:auto; margin-right:auto;"
+|+Section Modulus Notation
+! rowspan="2" |Region
+! rowspan="2" |Code
+! colspan="2" |Section Modulus
+|-
+!Elastic
+!Plastic
+|-
+| rowspan="2" |North America
+|USA:  ANSI/AISC 360-10<ref>{{Cite web |title=Specification for Structural Steel Buildings (ANSI/AISC 360-10) - 2010 {{!}} American Institute of Steel Construction |url=https://www.aisc.org/products/publication/historic-standards/specification-for-structural-steel-buildings/specification-for-structural-steel-buildings-ansiaisc-360-10---2010/ |access-date=2024-08-23 |website=www.aisc.org}}</ref>
+|{{mvar|S}}
+|{{mvar|Z}}
+|-
+|Canada: CSA S16-14<ref>{{Cite book |title=S16-14 (R2019) Design of steel structures |date=2024-08-23 |publisher=Canadian Standards Association |edition= |location=}}</ref>
+|{{math|S}}
+|{{mvar|Z}}
+|-
+| rowspan="2" |Europe
+|Europe (inc. Britain): [[Eurocode 3: Design of steel structures|Eurocode 3]]<ref>{{Cite book |title=Eurocode 3: Design of steel structures - Part 1-1: General rules and rules for buildings |isbn=978-0-539-13167-3}}</ref>
+|{{math|''W''<sub>el</sub>}}
+|{{math|''W''<sub>pl</sub>}}
+|-
+|Britain (obsolete): BS 5950 <sup>a</sup><ref>{{Citation |title=BS 5950-1 Structural use of steelwork in building |url=http://dx.doi.org/10.3403/bs5950 |access-date=2024-08-23 |publisher=BSI British Standards |doi=10.3403/bs5950 |url-access=subscription }}</ref>
+|{{math|Z}}
+|{{math|S}}
+|-
+| rowspan="4" |Asia
+|Japan: Standard Specifications for Steel and Composite Structures<ref>{{Cite book |title=Standard Specifications for Steel and Composite Structures |date=2024-08-24 |publisher=Japan Society of Civil Engineers |edition=First |location=Japan |publication-date=December 2009}}</ref>
+|{{mvar|W}}
+|{{mvar|Z}}
+|-
+|China: GB 50017<ref>{{Cite book |title=GB 50017 Code for Design of Steel Structures |publisher=Ministry of Construction of the People's Republic of China |year=2003 |location=China |publication-date=2003-04-25}}</ref>
+|{{mvar|W}}
+|{{mvar|W<sub>p</sub>}}
+|-
+|India: IS 800<ref>{{Cite book |title=IS800:2007 General Construction in Steel - Code of Practice |publisher=Bureau of Indian Standards |year=2007 |edition=Third |location=India |publication-date=2017}}</ref>
+|{{mvar|Z<sub>e</sub>}}
+|{{mvar|Z<sub>p</sub>}}
+|-
+|Australia: AS 4100<ref>{{Cite book |title=AS 4100- 2020 Steel Structures |date=2020 |publisher=Standards Australia Ltd |isbn=978-1-76072-947-9 |location=Australia}}</ref>
+|{{mvar|Z}}
+|{{mvar|S}}
+|-
+| colspan="4" |Notes:
+a) Withdrawn on 30 March 2010, Eurocode 3 is used instead.<ref>{{Cite web |date=2024-08-23 |title=British Standards Institute |url=https://knowledge.bsigroup.com |access-date=2024-08-23}}</ref>
+|}
+The North American notation is used in this article.
+
+== Elastic section modulus ==
+The elastic section modulus is used for general design. It is applicable up to the yield point for most metals and other common materials. It is defined as<ref name=":0" />
+
+<math display=block>S = \frac{I}{c}</math>
+
+where:  
+:{{mvar|I}} is the [[second moment of area]] (or area moment of inertia, not to be confused with [[moment of inertia]]), and  
+:{{mvar|c}} is the distance from the neutral axis to the most extreme fibre. 
+
+It is used to determine the yield moment strength of a section<ref name=":0" />
+
+<math display=block>M_y = S \cdot \sigma_y</math>
+
+where {{mvar|&sigma;{{sub|y}}}} is the [[Yield (engineering)|yield strength]] of the material.
+
+The table below shows formulas for the elastic section modulus for various shapes.
+
+{| class="wikitable" align="center"
+|+Elastic Section Modulus Equations
+! Cross-sectional shape
+! Figure
+! Equation
+! Comment
+!Ref.
+|-
+| Rectangle
+| [[File:Area moment of inertia of a rectangle.svg]]
+| <math>S = \cfrac{bh^2}{6}</math>
+| Solid arrow represents [[neutral axis]]
+|<ref name=":0" />
+|-
+| doubly symmetric [[i-beam|{{ibeam}}-section]] (major axis)
+| [[File:Section modulus-I-beam-strong axis.svg|x150px]]
+| <math>S_x = \cfrac{BH^2}{6} - \cfrac{bh^3}{6H}
+</math>
+
+<math>S_x = \tfrac{I_x}{y} 
+</math>,
+
+with <math>y = \cfrac{H}{2}
+</math>
+| NA indicates [[neutral axis]]
+|<ref name="Timo">Gere, J. M. and Timoshenko, S., 1997, Mechanics of Materials 4th Ed., PWS Publishing Co.</ref>
+|-
+| doubly symmetric [[i-beam|{{ibeam}}-section]] (minor axis)
+| [[File:Section modulus-I-beam-weak axis.svg|x175px]]
+|<math>S_y = \cfrac{B^2(H-h)}{6} + \cfrac{(B-b)^3 h}{6B}</math>
+| NA indicates [[neutral axis]]
+|<ref>{{Cite web |title=Section Modulus Equations and Calculators Common Shapes |url=https://www.engineersedge.com/material_science/section_modulus_12893.htm}}</ref>
+|-
+| Circle
+| [[File:Area moment of inertia of a circle.svg]]
+| <math>S =  \cfrac{\pi d^3}{32}</math>
+| Solid arrow represents [[neutral axis]]
+|<ref name="Timo" />
+|-
+| Circular hollow section
+| [[File:Area moment of inertia of a circular area.svg]]
+| <math>S = \cfrac{\pi\left(r_2^4-r_1^4\right)}{4 r_2} = \cfrac{\pi (d_2^4 - d_1^4)}{32d_2} </math>
+| Solid arrow represents [[neutral axis]]
+|<ref name="Timo" />
+|-
+| Rectangular hollow section
+| [[File:Section modulus-rectangular tube.svg|x150px]]
+| <math>S = \cfrac{BH^2}{6}-\cfrac{bh^3}{6H}</math>   
+| NA indicates [[neutral axis]]
+|<ref name="Timo" />
+|-
+| Diamond 
+| [[File:Secion modulus-diamond.svg|x150px]]
+| <math>S = \cfrac{BH^2}{24}</math>
+|NA indicates [[neutral axis]]
+|<ref name="Timo" />
+|-
+| C-channel 
+| [[File:Section modulus-C-channel.svg|x150px]]
+| <math>S = \cfrac{BH^2}{6} - \cfrac{bh^3}{6H}</math>
+| NA indicates [[neutral axis]]
+|<ref name="Timo" />
+|-
+|Equal and Unequal
+Angles
+| colspan="3" |These sections require careful consideration because the axes for the maximum and minimum
+section modulus are not parallel with its flanges.<ref name=":1">{{Cite journal |last=Trahair |first=N. S. |date=2002-11-01 |title=Moment Capacities of Steel Angle Sections |url=http://dx.doi.org/10.1061/(asce)0733-9445(2002)128:11(1387) |journal=Journal of Structural Engineering |volume=128 |issue=11 |pages=1387–1393 |doi=10.1061/(asce)0733-9445(2002)128:11(1387) |issn=0733-9445|url-access=subscription }}</ref> Tables of values for standard sections are available.<ref name=":2">{{Cite web |title=Section properties - Dimensions & properties - Blue Book - Steel for Life |url=https://www.steelforlifebluebook.co.uk/l-unequal/bs5950/section-properties-dimensions-properties |access-date=2024-08-27 |website=www.steelforlifebluebook.co.uk}}</ref>
+|<ref name=":1" />
+<ref name=":2" />
+|}
+
+== Plastic section modulus ==
+The plastic section modulus is used for materials and structures where limited plastic deformation is acceptable. It represents the section's capacity to resist bending once the material has yielded and entered the plastic range. It is used to determine the plastic, or full, moment strength of a section<ref name=":0" />
+
+<math display=block>M_p = Z \cdot \sigma_y</math> 
+
+where {{mvar|&sigma;{{sub|y}}}} is the [[yield strength]] of the material.
+
+Engineers often compare the plastic moment strength against factored applied moments to ensure that the structure can safely endure the required loads without significant or unacceptable permanent deformation. This is an integral part of the [[limit state design]] method.
+
+The plastic section modulus depends on the location of the plastic neutral axis (PNA). The PNA is defined as the axis that splits the cross section such that the compression force from the area in compression equals the tension force from the area in tension. For sections with constant, equal compressive and tensile [[yield strength]], the area above and below the PNA will be equal<ref name=":3">{{Cite web |title=Plastic Modulus |url=https://www.rcet.org.in/uploads/academics/rohini_50184075199.pdf}}</ref>
+
+<math display=block>A_C = A_T</math>
+
+These areas may differ in composite sections, which have differing material properties, resulting in unequal contributions to the plastic section modulus.
+
+The plastic section modulus is calculated as the sum of the areas of the cross section on either side of the PNA, each multiplied by the distance from their respective local [[Centroid|centroids]] to the PNA.<ref name=":3" /> 
+
+<math display=block>Z = A_C y_C + A_T y_T</math>
+
+where:
+:{{mvar|A<sub>C</sub>}} is the area in compression 
+:{{mvar|A<sub>T</sub>}} is the area in tension
+:{{math|''y<sub>C</sub>'', ''y<sub>T</sub>''}} are the distances from the PNA to their centroids. 
+
+Plastic section modulus and elastic section modulus can be related by a shape factor {{mvar|k}}:
+
+<math display=block>k = \frac{M_p}{M_y} = \frac{Z}{S}</math>
+
+This is an indication of a section's capacity beyond the yield strength of material. The shape factor for a rectangular section is 1.5.<ref name=":0" />
+
+The table below shows formulas for the plastic section modulus for various shapes.
+
+{| class="wikitable"+Plastic Section Modulus Equations
+|+Plastic Section Modulus Equations
+|-
+! Description || Figure || Equation || Comment 
+!Ref.
+|-
+| Rectangular section 
+| [[File:Area moment of inertia of a rectangle.svg]]
+| <math>Z = \frac{bh^2}{4}</math><br>
+| <math>A_C = A_T = \frac{bh}{2}</math> <math>y_C = y_T = \frac{h}{4}</math>
+|<ref name=":0" />{{rp|802}}
+<ref>{{Cite web |title=Calculating the section modulus |url=https://www.dlsweb.rmit.edu.au/toolbox/buildright/content/bcgbc4010a/03_properties/02_section_properties/page_008.htm |access-date=2014-11-09 |archive-date=2014-11-09 |archive-url=https://web.archive.org/web/20141109122704/https://www.dlsweb.rmit.edu.au/toolbox/buildright/content/bcgbc4010a/03_properties/02_section_properties/page_008.htm |url-status=dead }}</ref>
+|-
+| Rectangular hollow section 
+|
+| <math>Z = \cfrac{bh^2}{4}-(b-2t)\left(\cfrac{h}{2}-t\right)^2</math>
+|{{mvar|b}} = width,<br>{{mvar|h}} = height, <br>{{mvar|t}} = wall thickness
+|<ref name=":0" />{{rp|802}}
+|-
+| For the two flanges of an [[i-beam|{{ibeam}}-beam]] with the web excluded
+|
+| <math>Z = b_1t_1y_1+b_2t_2y_2\,</math>
+|{{math|''b''{{sub|1}}, ''b''{{sub|2}}}} = width, <br>{{math|''t''{{sub|1}}, ''t''{{sub|2}}}} = thickness, <br>{{math|''y''{{sub|1}}, ''y''{{sub|2}}}} = distances from the neutral axis to the centroids of the flanges respectively.
+|<ref>American Institute of Steel Construction: Load and Resistance Factor Design, 3rd Edition, pp. 17-34.</ref>
+|- 
+|For an I Beam including the web
+|
+| <math> Z = bt_f (d-t_f )+ \frac{t_w (d-2t_f)^2}{4}</math>
+|
+|<ref name=":0" />{{rp|804}}
+<ref>{{cite book |last=Megson |first=T H G |url=https://books.google.com/books?id=N2WyMxutXK4C&pg=PP1 |title=Structural and stress analysis |publisher=elsever |year=2005 |isbn=9780080455341 |pages=598 EQ (iv)}}</ref>
+|-
+|For an I Beam (weak axis)
+|
+| <math> Z = \frac{b^2t_f}{2} + \frac{t_w^2(d-2t_f)}{4}</math>
+|{{mvar|d}} = full height of the I beam
+|<ref name=":0" />{{rp|804}}
+|-
+| Solid Circle 
+|
+| <math>Z = \cfrac{d^3}{6}</math>
+|
+|<ref name=":0" />{{rp|806}}
+|-
+| Circular hollow section
+|
+| <math>Z = \cfrac{d_2^3-d_1^3}{6}</math>
+|
+|<ref name=":0" />{{rp|807}}
+|-
+|Equal and Unequal Angles
+| colspan="3" |These sections require careful consideration because the axes for the maximum and minimum
+section modulus are not parallel with its flanges.<ref name=":1" />
+|<ref name=":1" />
+|}
+
+== Use in structural engineering ==
+
+In structural engineering, the choice between utilizing the elastic or plastic (full moment) strength of a section is determined by the specific application. Engineers follow relevant codes that dictate whether an elastic or plastic design approach is appropriate, which in turn informs the use of either the elastic or plastic section modulus. While a detailed examination of all relevant codes is beyond the scope of this article, the following observations are noteworthy:
+
+* When assessing the strength of long, slender beams, it is essential to evaluate their capacity to resist lateral torsional [[buckling]] in addition to determining their moment capacity based on the section modulus.<ref>{{Cite book |title=Structural steel designer's handbook |date=1999 |publisher=McGraw-Hill |isbn=978-0-07-008782-8 |editor-last=Brockenbrough |editor-first=Roger L. |edition=3 |series=McGraw-Hill handbooks |location=New York |page=3.96 |editor-last2=Merritt |editor-first2=Frederick S.}}</ref>
+* Although T-sections may not be the most efficient choice for resisting bending, they are sometimes selected for their architectural appeal. In such cases, it is crucial to carefully assess their capacity to resist lateral torsional [[buckling]].<ref>{{Cite journal |last=Brown |first=David |date=2024-08-27 |title=The design of tee sections in bending |url=http://www.newsteelconstruction.com/wp/wp-content/uploads/TechPaper/TechNSCapril2016.pdf |journal=New Steel Construction}}</ref>
+* While standard uniform cross-section beams are often used, they may not be optimally utilized when subjected to load moments that vary along their length. For large beams with predictable loading conditions, strategically adjusting the section modulus along the length can significantly enhance efficiency and cost-effectiveness.<ref>{{Cite journal |last1=Vu |first1=Huy Hoang |last2=Chu |first2=Thi Hoang Anh |date=2024 |title=Simply supported built-up I-beam optimization comparison |url=https://www.e3s-conferences.org/articles/e3sconf/abs/2024/63/e3sconf_form2024_02010/e3sconf_form2024_02010.html |journal=E3S Web of Conferences |language=en |volume=533 |pages=02010 |doi=10.1051/e3sconf/202453302010 |issn=2267-1242|doi-access=free |bibcode=2024E3SWC.53302010V }}</ref>
+* In certain applications, such as [[Crane (machine)|cranes]] and [[Aeronautics|aeronautical]] or space structures, relying solely on calculations is often deemed insufficient. In these cases, [[structural testing]] is conducted to validate the load capacity of the structure.
+
+== See also ==
+* [[Beam theory]]
+* [[Buckling]]
+* [[List of area moments of inertia]]
+* [[Second moment of area]]
+* [[Structural testing]]
+* [[Yield strength]]
+
+== References ==
+{{Reflist}}
+
+[[Category:Beam theory]]
+[[Category:Structural analysis]]
+[[Category:Mechanical quantities]]

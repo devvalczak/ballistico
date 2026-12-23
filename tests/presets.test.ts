@@ -79,10 +79,12 @@ describe("BELKA ZBROJONA: beton ze stalą", () => {
     for (const x of [28, 27, 26]) shoot(f, "rc_beam", "762_ap", x, 56); // lewy (beton)
     for (const x of [43, 44, 45]) shoot(f, "rc_beam", "762_ap", x, 56); // prawy (zbrojony)
     const res = [...detachFloating(f, bounds("rc_beam"), mats), ...detachOverloaded(f, bounds("rc_beam"), mats)].filter((r) => r.kind === "fragment");
-    // Pole przekroju liczone z ułamków wypełnienia węzłów przy kraterze (nie z liczby węzłów): zbrojony, po trzech pociskach AP, jest tuż przy granicy (≈ 1,0), beton ok. 1,6.
+    // Pole przekroju liczone z ułamków wypełnienia węzłów przy kraterze (nie z liczby węzłów). Strzały trafiają w dolną (ściskaną) warstwę wspornika:
+    // od 2026-12-23 moduł przekroju po stronie rozciąganej liczy się z odległości do górnego, nietkniętego włókna (S = I/c_t), więc beton jest
+    // przeciążony ok. 1,1 (wcześniej 1,6 z symetrycznym e_max od strony krateru), zbrojony wyraźnie mniej.
     const ratios = res.map((q) => (q.kind === "fragment" ? (q.failed ?? q.neck)!.ratio : 0)).sort((a, b) => b - a);
     expect(ratios).toHaveLength(2);
-    expect(ratios[0]!).toBeGreaterThan(1.3); // beton: przeciążony wyraźnie
+    expect(ratios[0]!).toBeGreaterThan(1); // beton: przeciążony, pęka
     expect(ratios[1]!).toBeLessThan(0.75 * ratios[0]!); // zbrojony: wyraźnie mniej obciążony (pręty niosą rozciąganie)
     const concrete = res.find((q) => q.kind === "fragment" && q.failed && q.fragment.origin.x < (X0("rc_beam") + 36) * CELL);
     expect(concrete).toBeTruthy(); // z lewej strony słupa odpada beton, ok. 60 kg

@@ -174,8 +174,9 @@ function evaluate(_scene: string, params: Params): LevelEval {
     warnings.push(checks[0]!.knownGap);
   }
   if (!th0.connNote && Number.isFinite(failMeasured) && failReachable(failTh)) checks.push(makeCheck("masa niszcząca", failTh, failMeasured, "kg", 0.4, 2));
-  if (p.kind !== "rect") {
-    const gap = "analiza przekroju liczy Z = A·h/6 (prostokąt): dla przekroju okrągłego i rury zaniża naprężenie o ok. 25% (TASKS.md: L1)";
+  if (p.kind === "round") {
+    // Rura od 2026-12-23 zgodna (moduł przekroju z rozkładu materiału, `blockShape`/`thinDepthM`: ±14%); pręt okrągły 10 cm nadal ok. −31%.
+    const gap = "pręt okrągły: przekrój analizy tnie pręt ukośnie (front odległości), naprężenie zaniżone o ok. 30% przy średnicy 10 cm (TASKS.md: L1)";
     for (const c of checks) c.knownGap ??= gap;
     warnings.push(gap);
   }

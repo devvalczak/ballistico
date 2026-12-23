@@ -24,9 +24,16 @@ describe("L1 wspornik: pomiar w polu zgodny z teorią (ta sama analiza przekroj�
       }
     });
   }
-  it("rura i pręt okrągły są oznaczone jako znany rozjazd (Z = A·h/6)", () => {
+  it("pręt okrągły jest oznaczony jako znany rozjazd (front ukośny), rura jest zgodna z teorią (moduł przekroju z rozkładu materiału)", () => {
     const ev = L1.evaluate("embedded", { ...sceneParams(L1, "embedded"), mat: "steel", kind: "round", wCm: 10, mass: 150 });
     expect(ev.checks.every((c) => !!c.knownGap)).toBe(true);
+    for (const mat of ["steel", "wood"]) {
+      const tube = L1.evaluate("embedded", { ...sceneParams(L1, "embedded"), mat, kind: "tube", wCm: 10, mass: 150 });
+      for (const c of tube.checks) {
+        expect(c.knownGap, mat).toBeUndefined();
+        expect(c.ok, `${mat} ${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
+      }
+    }
   });
   it("drewno poprzecznie do włókien pęka przy tej samej masie, która nie rusza drewna wzdłuż włókien", () => {
     const p = { ...sceneParams(L1, "embedded") };
@@ -41,6 +48,7 @@ describe("L1: pętla po materiałach i wymiarach (AF19)", () => {
     "embedded/wood/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/pvc/5x5": "element 5×5 cm = jeden blok analizy: front przy licu ściany obejmuje beton kieszeni (AF4, TASKS: normalna przekroju przy ścianie)",
     "embedded/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
+    "embedded/brick/15x20": "przekrój przy licu ściany jest odchylony (normalna −0,80/−0,60): schodki frontu nie są równomierne, współczynnik kształtu 1,11 po stronie rozciąganej; pomiar 0,32 wobec teorii 0,48 (przed 2026-12-23 z obwiednią 0,36) (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
     "bolted/concrete/15x20": "przekrój przy licu ściany obejmuje beton wokół wbitego końca i jest odchylony (TASKS: rozjazdy poziomów, normalna przekroju przy ścianie)",
     "embedded/pvc/15x20": "klocek z materiału elementu (PVC) przy 1,3–4 t to wieża wysoka na metry: przemiatanie L1 do zmiany na klocek stalowy (TASKS: rozjazdy poziomów)",
   }, { skip: (sc, mat) => sc === "welded" && mat !== "steel" });
