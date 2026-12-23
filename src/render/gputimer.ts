@@ -6,7 +6,7 @@
 interface TimerExt { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }
 
 export class GpuTimer {
-  private readonly ext: TimerExt | null;
+  private ext: TimerExt | null;
   private query: WebGLQuery | null = null;
   private open = false;
   /** Ostatni zmierzony czas GPU (ms) i ile klatek temu go zmierzono. */
@@ -21,8 +21,21 @@ export class GpuTimer {
     return this.ext !== null;
   }
 
-  /** Przed pierwszym przebiegiem rysowania klatki. */
+  /** Przed pierwszym przebiegiem rysowania klatki. Błąd sterownika wyłącza pomiar, a nie rysowanie (wołane w etapie `render`). */
   begin(): void {
+    try { this.beginRaw(); } catch { this.broken(); }
+  }
+  /** Po ostatnim przebiegu rysowania klatki; odbiera wynik wcześniejszego zapytania, gdy jest gotowy. */
+  end(): void {
+    try { this.endRaw(); } catch { this.broken(); }
+  }
+  private broken(): void {
+    this.ext = null;
+    this.query = null;
+    this.open = false;
+  }
+
+  private beginRaw(): void {
     this.age++;
     const gl = this.gl as WebGL2RenderingContext;
     if (!this.ext || this.query || this.open) return;
@@ -32,8 +45,7 @@ export class GpuTimer {
     this.open = true;
   }
 
-  /** Po ostatnim przebiegu rysowania klatki; odbiera wynik wcześniejszego zapytania, gdy jest gotowy. */
-  end(): void {
+  private endRaw(): void {
     const gl = this.gl as WebGL2RenderingContext;
     if (!this.ext) return;
     if (this.open) {
