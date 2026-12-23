@@ -57,6 +57,14 @@ const WAKE_SPEED = 0.25;
 /** Składowa pionowa normalnej udaru, od której ciało uderzone z góry liczy się jako podparte (przenosi udar na podporę). */
 const SHOCK_UP = 0.5;
 /**
+ * Próbki dużego ciała (LOG-T1): wybór najdalszych punktów jest postępujący, więc pierwsze 512 to rzadki zestaw rozłożony po całej bryle jak dawniej
+ * (ciało leży na nich jak dawniej), a dalsze (do odstępu 10 cm, `sampleBudget`) dają styk z terenem tylko wtedy, gdy są już w materiale (gęstość ≥ ISO + `DENSE_SAMPLE_D`,
+ * ok. 0,4 cm): cienka ściana, która wcisnęła się między rzadkie próbki. Z innymi ciałami tylko rzadki zestaw (patrz `gatherBodies`). Płaska płyta na ziemi nie dostaje przez to tysięcy styków (koszt solvera bez zmian),
+ * a sprawdzenie gęstości w próbce jest tanie.
+ */
+const COARSE_SAMPLES = 512;
+const DENSE_SAMPLE_D = 0.1;
+/**
  * Kontakt wyprzedzający (speculative contact): próbka tuż przed powierzchnią (gęstość ≥ ISO − SPECULATIVE_D, szczelina do ok. 5 mm) też jest kontaktem,
  * z dozwolonym zbliżeniem o szerokość szczeliny w tym kroku. Bez tego styk ciała leżącego na innym ciele (próbki na samej powierzchni) pojawiał się
  * i znikał co krok: ściana 2,25 t na czterech cegłach miała 2–5 punktów styku naraz, podskakiwała z prędkością 0,16 m/s i wyciskała cegły.
@@ -2635,7 +2643,7 @@ export class FragmentSystem {
         jt.ignore[i] = 0;
       }
       const d = field.sample(p.x, p.y, p.z);
-      if (d < ISO - SPECULATIVE_D) continue;
+      if (d < (i < COARSE_SAMPLES ? ISO - SPECULATIVE_D : ISO + DENSE_SAMPLE_D)) continue;
       const g = field.gradient(p.x, p.y, p.z);
       const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
       let depth: number;
@@ -2690,7 +2698,10 @@ export class FragmentSystem {
       const inv = this.tmpQ2.copy(o.q).invert();
       // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
       const reach = o.radius + 2 * field.cell, reach2 = reach * reach;
-      for (let i = 0; i < b.samples.length; i++) {
+      // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
+      // względem swojego rozmiaru), a gęste próbki dużego ciała przy każdym pobliskim gruzie kosztowały 4× więcej (płyta 4096 próbek na 30 cegłach).
+      const nS = Math.min(b.samples.length, COARSE_SAMPLES);
+      for (let i = 0; i < nS; i++) {
         const r = b.world[i]!;
         const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
         if (ex * ex + ey * ey + ez * ez > reach2) continue;

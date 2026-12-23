@@ -10,6 +10,15 @@ const MAX_SEARCH = 600_000;
 export const MIN_FRAGMENT_POINTS = 40;
 /** Górny limit próbek kolizji (2026-12-22: 128 → 512). Przy 128 ściana 2 × 2,5 m miała próbkę co ok. 29 cm: leżąc na gruzie, opierała się na 1–3 punktach i kołysała bez końca. 512: co ok. 14 cm, +10 ms przy tworzeniu dużego ciała. */
 const MAX_SAMPLES = 512;
+/**
+ * Duże ciało (LOG-T1): liczba próbek z pola powierzchni, tak żeby odstęp nie przekraczał `SAMPLE_SPACING_M`. Teren i inne ciała sprawdzamy tylko w próbkach,
+ * więc element cieńszy niż odstęp mieści się między nimi: płyta 5 × 4 m z 512 próbkami (odstęp ok. 29 cm) spadła na ścianę 12,5 cm i ściana przeszła
+ * przez całe 20 cm płyty (dach przenikający przez ścianę w grze). Odstęp 10 cm to mniej niż najcieńsza ściana z cegły na sztorc (12 cm).
+ */
+export const SAMPLE_SPACING_M = 0.1;
+const MAX_SAMPLES_BIG = 4096;
+/** Liczba próbek ciała o `n` punktach powierzchni (komórka `c`): pole ≈ n·c², odstęp ≤ `SAMPLE_SPACING_M`, od 512 do 4096. */
+export const sampleBudget = (n: number, c: number): number => Math.max(MAX_SAMPLES, Math.min(MAX_SAMPLES_BIG, Math.ceil((n * c * c) / (SAMPLE_SPACING_M * SAMPLE_SPACING_M))));
 /** Próbki kolizji pokrywają powierzchnię z rozstawem do tylu komórek (mała cegła ma ich wtedy kilkadziesiąt, a nie ponad sto). */
 export const SAMPLE_COVER_CELLS = 2;
 /** Powyżej tylu punktów powierzchni najpierw równomiernie przerzedzamy, żeby wybór najdalszych punktów był tani. */
@@ -26,8 +35,9 @@ export function pickSamples(surface: number[], max = MAX_SAMPLES, cover = 0): Fl
   let n = pts.length / 3;
   if (n <= max && cover <= 0) return Float32Array.from(pts);
   if (n <= 8) return Float32Array.from(pts);
-  if (n > MAX_SAMPLE_POOL) {
-    const stride = Math.ceil(n / MAX_SAMPLE_POOL);
+  const pool = Math.max(MAX_SAMPLE_POOL, 4 * max); // pula wielokrotnie większa niż liczba próbek, inaczej przerzedzenie co n-ty punkt wyznacza rozstaw
+  if (n > pool) {
+    const stride = Math.ceil(n / pool);
     const thin: number[] = [];
     for (let s = 0; s < n; s += stride) thin.push(pts[s * 3]!, pts[s * 3 + 1]!, pts[s * 3 + 2]!);
     pts = thin;
@@ -714,7 +724,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
     comLocal: { x: cx - mi * c, y: cy - mj * c, z: cz - mk * c },
     mass,
     inertia: { x: Math.max(ixx, floor), y: Math.max(iyy, floor), z: Math.max(izz, floor) },
-    samples: pickSamples(surface, MAX_SAMPLES, SAMPLE_COVER_CELLS * c),
+    samples: pickSamples(surface, sampleBudget(surface.length / 3, c), SAMPLE_COVER_CELLS * c),
     materialIdx: dominant,
     points: idxs.length,
   };
@@ -876,7 +886,7 @@ export function surfaceSamples(f: DensityField, comLocal: { x: number; y: number
         const off = el > 0 ? (0.5 * c) / el : 0;
         surface.push(i * c + ex * off - comLocal.x, j * c + ey * off - comLocal.y, k * c + ez * off - comLocal.z);
       }
-  return pickSamples(surface, MAX_SAMPLES, SAMPLE_COVER_CELLS * f.cell);
+  return pickSamples(surface, sampleBudget(surface.length / 3, f.cell), SAMPLE_COVER_CELLS * f.cell);
 }
 
 /**

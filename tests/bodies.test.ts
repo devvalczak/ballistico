@@ -103,3 +103,34 @@ describe("ciężkie bloki: ciało sztywne zachowuje się jak jego masa", () => {
     expect(corners.size).toBe(8);
   });
 });
+
+describe("duże ciało na cienkiej ścianie (LOG-T1: dach przenikający przez ścianę)", () => {
+  // Teren sprawdzamy tylko w próbkach ciała. Płyta 5 × 4 m miała 512 próbek (odstęp ok. 29 cm), więc ściana 12,5 cm mieściła się między nimi
+  // i przechodziła przez całe 20 cm płyty (ok. 57 l ściany wewnątrz płyty). Teraz liczba próbek z pola powierzchni (odstęp ≤ 10 cm).
+  it("płyta 5 × 4 m spada płasko na ścianę 12,5 cm: żadna komórka ściany nie zostaje wewnątrz płyty", () => {
+    const nx = Math.round(10 / CELL), nz = Math.round(9 / CELL);
+    const f = new DensityField(nx, 120, nz, CELL);
+    f.fillBox(1, 1, 1, nx - 1, 10, nz - 1, "soil");
+    const wx = Math.round(5 / CELL), tw = 5;
+    f.fillBox(wx, 10, 10, wx + tw, 70, nz - 10, "brick");
+    const top = 70.5 * CELL;
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    const sx = Math.round(5 / CELL), sy = Math.round(0.2 / CELL), sz = Math.round(4 / CELL);
+    const mini = new DensityField(sx + 2, sy + 2, sz + 2, CELL);
+    mini.fillBox(1, 1, 1, sx + 1, sy + 1, sz + 1, "wood");
+    const fr = fragmentFromField(mini, mats);
+    expect(fr.samples.length / 3).toBeGreaterThan(2000);
+    fr.origin = { x: (wx + tw / 2) * CELL - 2.5 + 0.07, y: top + 0.5 - CELL * 0.5, z: 4.5 - 2 };
+    sys.addPersistent(fr);
+    const b = bodyOf(sys, 0) as unknown as { pos: THREE.Vector3; q: THREE.Quaternion };
+    run(sys, 3);
+    const inv = b.q.clone().invert(), v = new THREE.Vector3();
+    let inside = 0;
+    for (let k = 10; k < nz - 10; k++) for (let j = 10; j <= 70; j++) for (let i = wx; i <= wx + tw; i++) {
+      if (f.density[f.idx(i, j, k)]! < 0.5) continue;
+      v.set(i * CELL, j * CELL, k * CELL).sub(b.pos).applyQuaternion(inv);
+      if (fr.field.sample(v.x + fr.comLocal.x, v.y + fr.comLocal.y, v.z + fr.comLocal.z) >= 0.5) inside++;
+    }
+    expect(inside).toBe(0);
+  });
+});
