@@ -463,3 +463,14 @@ Strzał PG-7 w ścianę USA (57 paneli): całość `AirPanelJob` 1217 → 477 ms
 ## Wydajność: promienie przez ciała (2026-12-23; bez grafiki)
 
 Osłanianie fali przez ciała (`bodiesTransmission`, 5 promieni na ciało przy każdym wybuchu; każdy promień pytał wszystkie ciała, każde pytanie tworzyło nową macierz obrotu każdego ciała): 155 promieni przy 31 ciałach 14,6 → 9,5 ms (kula otaczająca w `CompositeWorld`, pamiętana poza ciała). Koszt rośnie z kwadratem liczby ciał; w grze przy 91 ciałach etap „detonacja: pęd ciał” miał 36–66 ms (po zmianie niezmierzone w grze).
+
+## Gra (Chrome) e2e po poprawkach 2026-12-23 (build statyczny, pełny przebieg 31 scenariuszy)
+
+| Scenariusz | Wynik | Uwagi |
+|---|---|---|
+| 28 z 31 | OK | |
+| L12 fala na panel | w pełnym przebiegu „pęka 2”, osobno „pęka 1”: OK | zależność od kolejności scenariuszy (jak wcześniej) |
+| L6 upuszczanie | w pełnym przebiegu 2 nowe ekstrema ciał, osobno OK (bez ekstremów) | nieodtworzone osobno |
+| L11 krater 0,4 kg TNT przy betonie | 38 859 cm³ w grze = 38 750 cm³ `blastField` (0,3%), ale poza przedziałem scenariusza 2000–20 000 | krater urósł 5,5× (7063 → 38 750 cm³) w W1 (`fbe5e11`, 2026-12-22): kruszenie lica przy p_r ≥ f_c z zanikiem w głąb exp(−x/0,25 m) sięga ok. 0,6 m w głąb; z literatury krater 0,4 kg przy betonie to rzędu kilku litrów. Otwarte (TASKS) |
+
+Audyt wiszących brył: dach domku (log 08:51) odtworzony bez grafiki i poprawiony; w grze po poprawce niesprawdzony osobno.
