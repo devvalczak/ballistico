@@ -54,6 +54,14 @@ export function setSnapshot(fn: () => unknown): void {
   snapshotFn = fn;
 }
 
+/** Dane rysowania poprzedniej klatki do raportu `frame` (GPU, wywołania, liczby obiektów): rozbicie „reszty”. */
+let frameExtraFn: (() => unknown) | null = null;
+export function setFrameExtra(fn: () => unknown): void {
+  frameExtraFn = fn;
+}
+/** Sterta JS na początku poprzedniej klatki (MB): jej spadek w przerwie między klatkami to sprzątanie pamięci (GC). */
+let heapFramePrev = 0;
+
 /** Okruszek: krótki opis zdarzenia (strzał, wybuch, koniec wybuchu), dołączany do zgłoszeń i zawieszeń. */
 /** Ostatnie okruszki (diagnostyka testów w grze). */
 export const recentNotes = (count = 20): string[] => notes.slice(-count);
@@ -245,10 +253,22 @@ export function frameStart(): void {
       const grew = prev > 0 && gap >= 2 * prev;
       if (gap > prev) worstFrame.set(key, gap);
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-      report("frame", top?.[0] ?? "—", new Error(`klatka ${gap.toFixed(0)} ms; etapy gry ${sum.toFixed(0)} ms, reszta ${(gap - sum).toFixed(0)} ms (${sum / gap > 0.6 ? "winny kod gry" : "GPU / GC / przeglądarka"})`), gap, {
-        gapMs: +gap.toFixed(1), stagesMs: +sum.toFixed(1), otherMs: +(gap - sum).toFixed(1), topStages: topStages(stageMs), longTaskMaxMs: +longTaskMax.toFixed(0), heapMB: mem ? Math.round(mem.usedJSHeapSize / 1048576) : null,
+      const heapNow = mem ? mem.usedJSHeapSize / 1048576 : 0;
+      // Spadek sterty od początku poprzedniej klatki: GC w tej klatce (zwolniona ilość jest dolnym ograniczeniem, bo klatka też alokuje).
+      const gcMB = mem && heapFramePrev > 0 && heapNow < heapFramePrev - 1 ? +(heapFramePrev - heapNow).toFixed(0) : 0;
+      let extra: unknown = null;
+      try { extra = frameExtraFn?.() ?? null; } catch { extra = null; }
+      const gpuMs = (extra as { gpuMs?: number | null } | null)?.gpuMs;
+      const why = sum / gap > 0.6 ? "winny kod gry" : gcMB > 0 ? `GC: sterta −${gcMB} MB` : typeof gpuMs === "number" && gpuMs > 0.6 * (gap - sum) ? `GPU ${gpuMs.toFixed(0)} ms` : "GPU / GC / przeglądarka";
+      report("frame", top?.[0] ?? "—", new Error(`klatka ${gap.toFixed(0)} ms; etapy gry ${sum.toFixed(0)} ms, reszta ${(gap - sum).toFixed(0)} ms (${why})`), gap, {
+        gapMs: +gap.toFixed(1), stagesMs: +sum.toFixed(1), otherMs: +(gap - sum).toFixed(1), topStages: topStages(stageMs), longTaskMaxMs: +longTaskMax.toFixed(0), heapMB: mem ? Math.round(heapNow) : null,
+        gcMB, draw: extra,
       }, key, grew);
     }
+  }
+  {
+    const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+    if (mem) heapFramePrev = mem.usedJSHeapSize / 1048576;
   }
   prevStages = new Map(stageMs);
   stageMs.clear();

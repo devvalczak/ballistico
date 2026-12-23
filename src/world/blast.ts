@@ -32,6 +32,43 @@ export interface BlastResult {
 const MAX_RANGE = 12;
 /** Szerokość okna w próbkach wzdłuż promienia (krok próbki 0,8 komórki): jedno okno = jeden „krok” frontu fali. */
 const WINDOW_SAMPLES = 3;
+/** Najdalszy zasięg etapu fluencji (m): poza nim nawet najsłabszy z materiałów nie osiąga progu uszkodzenia. */
+const SURFACE_RANGE_MAX = 1.5;
+
+/**
+ * Zasięg ścisły marszu promieni (m): poza nim pojedynczy krok przez najsłabszy z `materials` (węzeł o gęstości ≥ ISO płaci co najmniej
+ * połowę kosztu) kosztuje więcej niż cała energia promienia, więc dalej nic nie zniszczy ani nie uszkodzi (faza pękania zaczyna się od tego
+ * samego kosztu kroku, a uszkodzenie e/koszt < 1 maleje z r²).
+ */
+export function rayRange(blastEnergyJ: number, materials: Iterable<Material>, cell: number, rays: number = BLAST_RAYS, maxRange: number = MAX_RANGE): number {
+  let weakest = Infinity;
+  for (const m of materials) weakest = Math.min(weakest, m.strengthJPerCm3);
+  if (!Number.isFinite(weakest)) return 0;
+  const e0 = energyPerRay(blastEnergyJ, rays);
+  const perR2 = blastStepCost(weakest, 1, cell * 0.8, rays) * ISO; // koszt kroku przy r = 1 m, skaluje się z r²
+  return Math.min(maxRange, perR2 > 0 ? Math.sqrt(e0 / perR2) : maxRange);
+}
+
+/** Zasięg etapu fluencji (m): najdalej, gdzie ciśnienie odbite (padanie prostopadłe) przekracza próg mikropęknięć najsłabszego z `materials`. */
+export function surfaceRange(blastEnergyJ: number, materials: Iterable<Material>): number {
+  let weakest = Infinity;
+  for (const m of materials) weakest = Math.min(weakest, compressiveStrengthPa(m));
+  if (!Number.isFinite(weakest)) return 0;
+  const hit = (r: number): boolean => reflectedPressurePa(airOverpressurePa(blastEnergyJ, r), 1) >= MICROCRACK_ONSET * weakest;
+  let lo = 0.01, hi = SURFACE_RANGE_MAX;
+  if (hit(hi)) return hi;
+  for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (hit(m)) lo = m; else hi = m; }
+  return hi;
+}
+
+/**
+ * Najdalsza odległość (m) od środka wybuchu do powierzchni bryły z `materials`, na której `BlastJob` może cokolwiek zniszczyć albo uszkodzić:
+ * większy z zasięgów marszu promieni i fluencji (te same progi co w zadaniu). Dalej zostaje tylko pęd od fali.
+ */
+export function blastDamageRange(blastEnergyJ: number, materials: Material[], cell: number, rays: number = BLAST_RAYS): number {
+  return Math.max(rayRange(blastEnergyJ, materials, cell, rays), surfaceRange(blastEnergyJ, materials));
+}
+
 /** Wynik okna jest nakładany po tylu kolejnych oknach (sąsiedztwo węzła musi być rozstrzygnięte). */
 const APPLY_LAG = 3;
 
@@ -102,13 +139,12 @@ export class BlastJob {
     this.blastEnergyJ = blastEnergyJ;
     this.cell = f.cell;
     this.stepLen = f.cell * 0.8;
-    // Zasięg ścisły: poza r_cut pojedynczy krok przez najsłabszy materiał (węzeł o gęstości ≥ ISO płaci co najmniej połowę kosztu)
-    // kosztuje więcej niż cała energia promienia, więc dalej nic nie zniszczy. Reszta marszu byłaby pustym przebiegiem.
-    let weakest = Infinity;
-    for (const m of materials.values()) weakest = Math.min(weakest, m.strengthJPerCm3);
-    const e0 = energyPerRay(blastEnergyJ, rays);
-    const perR2 = blastStepCost(weakest, 1, this.stepLen, rays) * ISO; // koszt kroku przy r = 1 m, skaluje się z r²
-    this.maxRange = Math.min(maxRange, perR2 > 0 ? Math.sqrt(e0 / perR2) : maxRange);
+    this.maxRange = rayRange(blastEnergyJ, materials.values(), f.cell, rays, maxRange);
+    // Ładunek poza polem (wybuch obok ciała): do granicy pola promienie lecą przez powietrze i nic nie robią (`!inRange` → dalej),
+    // więc marsz zaczyna się tuż przed nią. Wynik ten sam, bez kilku ms pustych kroków na każde ciało.
+    const ex = (v: number, n: number): number => Math.max(0, -0.5 * f.cell - v, v - (n - 0.5) * f.cell);
+    const dBox = Math.hypot(ex(cx, f.nx), ex(cy, f.ny), ex(cz, f.nz));
+    this.s = Math.max(1, Math.floor(dBox / this.stepLen) - 1);
   }
 
   private strengthOf(mi: number): number {
@@ -485,15 +521,8 @@ export class BlastJob {
 
   /** Zasięg etapu fluencji: dalej od środka nawet najsłabszy materiał nie osiąga progu uszkodzenia. */
   private maxSurfaceRange(): number {
-    let weakest = Infinity;
-    for (const m of this.materials.values()) weakest = Math.min(weakest, compressiveStrengthPa(m));
-    // Najdalej, gdzie ciśnienie odbite (padanie prostopadłe) jeszcze przekracza próg mikropęknięć najsłabszego materiału (bisekcja, p maleje z r).
-    let lo = 0.01, hi = this.maxRangeAll;
-    if (reflectedPressurePa(airOverpressurePa(this.blastEnergyJ, hi), 1) >= MICROCRACK_ONSET * weakest) return hi;
-    for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (reflectedPressurePa(airOverpressurePa(this.blastEnergyJ, m), 1) >= MICROCRACK_ONSET * weakest) lo = m; else hi = m; }
-    return hi;
+    return surfaceRange(this.blastEnergyJ, this.materials.values());
   }
-  private maxRangeAll = 1.5;
 
   /** Wynik zbiorczy (po `done`). */
   result(): BlastResult {

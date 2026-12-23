@@ -1,5 +1,6 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra } from "./render/crashlog";
+import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
 import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
@@ -1991,9 +1992,11 @@ function frame(now: number): void {
     }
     const shadowWas = renderer.shadowMap.needsUpdate;
     const t0 = performance.now();
+    gpuTimer.begin();
     renderer.render(scene, camera);
-    lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadow: shadowWas };
     viewmodel.render(renderer, camera, sun);
+    gpuTimer.end();
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
   });
@@ -2002,7 +2005,21 @@ function frame(now: number): void {
     ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload });
   });
 }
-let lastRender = { calls: 0, triangles: 0 } as { calls: number; triangles: number };
+let lastRender = { calls: 0, triangles: 0, shadow: false } as { calls: number; triangles: number; shadow: boolean };
+const gpuTimer = new GpuTimer(renderer.getContext());
+// Raport `frame`: co rysowała poprzednia klatka (świat bez broni w kadrze), czas GPU i liczby obiektów (rozbicie „reszty” klatki).
+setFrameExtra(() => ({
+  gpuMs: gpuTimer.ms === null ? (gpuTimer.available ? "w toku" : "brak rozszerzenia") : +gpuTimer.ms.toFixed(1), gpuAgeFrames: gpuTimer.age,
+  renderCpuMs: +renderMs.toFixed(1), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
+  geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
+  sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
+}));
+/** Liczba obiektów w scenie (przechodzi całe drzewo: tylko do raportów, nie w każdej klatce). */
+function sceneObjectCount(): number {
+  let n = 0;
+  scene.traverse(() => { n++; });
+  return n;
+}
 function debugStats(): string[] {
   const info = renderer.info;
   const dt = worstMs;
@@ -2056,7 +2073,8 @@ setSnapshot(() => ({
   bodies: fragments.count, bodyKinds: fragments.debugInfo().reduce<Record<string, number>>((m, d) => { m[d.kind] = (m[d.kind] ?? 0) + 1; return m; }, {}), debris: debris.count, projectilesActive: projectiles.active, projectilesResting: projectiles.restingCount,
   camera: [camera.position.x, camera.position.y, camera.position.z].map((v) => +v.toFixed(2)), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2),
   field: [field.nx, field.ny, field.nz], scena: mapFile.base,
-  render: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometrie: renderer.info.memory.geometries, tekstury: renderer.info.memory.textures, renderMs: +renderMs.toFixed(1) },
+  // Wywołania i trójkąty świata (renderer.info po drugim przebiegu liczy tylko broń w kadrze; dawniej tak trafiało do migawki).
+  render: { calls: lastRender.calls, triangles: lastRender.triangles, geometrie: renderer.info.memory.geometries, tekstury: renderer.info.memory.textures, renderMs: +renderMs.toFixed(1), gpuMs: gpuTimer.ms === null ? null : +gpuTimer.ms.toFixed(1) },
   heapMB: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1048576),
 }));
 requestAnimationFrame(frame);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extreme } from "../src/core/extremes";
-import { clearImpact, connectExtremeLog, frameStart, guard, impactStarted, reports, visibleChange } from "../src/render/crashlog";
+import { clearImpact, connectExtremeLog, frameStart, guard, impactStarted, reports, setFrameExtra, visibleChange } from "../src/render/crashlog";
 
 const busy = (ms: number): void => { const t = performance.now(); while (performance.now() - t < ms); };
 
@@ -61,6 +61,20 @@ describe("łapanie zacięć (crashlog)", () => {
     expect(d.topStages[0]![0]).toBe("render-test");
     expect(d.stagesMs).toBeGreaterThan(60);
     expect(r!.message).toContain("winny kod gry");
+  });
+
+  it("klatka z długą „resztą” niesie dane rysowania (`setFrameExtra`) i wskazuje GPU, gdy to ono zajęło resztę", () => {
+    setFrameExtra(() => ({ gpuMs: 60, calls: 900, bodies: 200 }));
+    frameStart();
+    busy(70); // poza etapami gry: „reszta”
+    frameStart();
+    setFrameExtra(() => null);
+    const r = reports.find((x) => x.kind === "frame" && /GPU 60 ms/.test(x.message));
+    expect(r).toBeTruthy();
+    const d = r!.detail as { draw: { calls: number; bodies: number }; gcMB: number };
+    expect(d.draw.calls).toBe(900);
+    expect(d.draw.bodies).toBe(200);
+    expect(d.gcMB).toBeGreaterThanOrEqual(0);
   });
 
   it("zmiana świata później niż 0,2 s po wybuchu jest zgłaszana z osią czasu; wcześniejsza nie", () => {

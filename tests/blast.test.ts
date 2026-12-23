@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { AIR_SOUND_SPEED, AMMO, BLAST_COUPLING, blastIncidentEnergy, WEAPONS, blastBodyVelocity, blastBodyImpulse, blastIncidentImpulse, shockParticleSpeedMs, TNT_J_PER_KG, SURFACE_BURST_FACTOR, blastFluence, blastReach, blastStepCost, getWarhead, jetAmmo, materialMap } from "../src/core";
 import { FragmentSystem, type BodyBlastDone } from "../src/render/fragments";
-import { BlastJob, blastField, blastTransmission } from "../src/world/blast";
+import { BlastJob, blastDamageRange, blastField, blastTransmission } from "../src/world/blast";
 import { fragmentFromField } from "../src/world/detach";
 import { DensityField, ISO, materialIdFromIndex } from "../src/world/field";
 import { CELL } from "../src/world/scene";
@@ -280,6 +280,59 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
     // Każda część dostaje pęd od środka wybuchu: lewa w −x, prawa w +x (dawniej wspólny pęd całej bryły sprzed rozpadu, bez składowej x).
     expect(Math.min(...left.map((b) => b.v.x))).toBeLessThan(-0.1);
     expect(Math.max(...right.map((b) => b.v.x))).toBeGreaterThan(0.1);
+  });
+
+  it("zniszczenia liczone tylko dla ciał w zasięgu zniszczeń (`blastDamageRange`); dalsze dostają sam pęd od razu", () => {
+    const f = new DensityField(240, 100, 160, CELL);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    const brick = (x: number) => {
+      const mini = new DensityField(16, 16, 16, CELL);
+      mini.fillBox(2, 2, 2, 12, 12, 12, "brick"); // kostka 0,5 m
+      const fr = fragmentFromField(mini, mats);
+      fr.origin = { x: x - fr.comLocal.x, y: 3 - fr.comLocal.y, z: 3 - fr.comLocal.z };
+      return fr;
+    };
+    const c = new THREE.Vector3(1, 3, 3);
+    const range = blastDamageRange(E, [mats.get("brick")!], CELL);
+    expect(range).toBeGreaterThan(0.2);
+    expect(range).toBeLessThan(2);
+    sys.add(brick(1 + 0.25 + 0.1)); // lico 0,1 m od ładunku
+    sys.add(brick(1 + 0.25 + range + 0.6)); // lico dalej niż zasięg zniszczeń, w zasięgu fali
+    const bodies = (sys as unknown as { bodies: Array<{ v: THREE.Vector3; w: THREE.Vector3 }> }).bodies;
+    bodies.forEach((b) => { b.v.set(0, 0, 0); b.w.set(0, 0, 0); });
+    const far = bodies[1]!;
+    let damaged = 0;
+    const jobs = sys.blast(c, E, mats, undefined, true, { onDone: () => damaged++ });
+    expect(jobs.length).toBe(2); // pęd ciał poza zasięgiem (pierwsze) i zniszczenia bliskiej kostki
+    expect(jobs[0]!()).not.toBe(false); // daleka: sam pęd, w pierwszym zadaniu
+    expect(far.v.x).toBeGreaterThan(0.05);
+    for (const j of jobs.slice(1)) while (j() === false) { /* do końca */ }
+    expect(damaged).toBe(1);
+    // Ta sama daleka kostka w pełnym zadaniu wybuchu (BlastJob w jej polu) nie traci materiału: bramka niczego nie gubi.
+    const g = new DensityField(16, 16, 16, CELL);
+    g.fillBox(2, 2, 2, 12, 12, 12, "brick");
+    const before = g.density.reduce((n, v) => n + (v >= ISO ? 1 : 0), 0);
+    const res = blastField(g, mats, 2 * CELL - (range + 0.6), 7 * CELL, 7 * CELL, E);
+    expect(res.destroyed).toBe(0);
+    expect(res.damaged).toBe(0);
+    expect(g.density.reduce((n, v) => n + (v >= ISO ? 1 : 0), 0)).toBe(before);
+  });
+
+  it("ładunek poza polem: marsz od granicy pola daje ten sam wynik co od środka wybuchu", () => {
+    const run = (fromZero: boolean) => {
+      const g = new DensityField(30, 30, 30, CELL);
+      g.fillBox(2, 2, 2, 26, 26, 26, "brick");
+      const job = new BlastJob(g, mats, -0.15, 14 * CELL, 14 * CELL, E); // 0,15 m przed polem
+      if (fromZero) (job as unknown as { s: number }).s = 1;
+      while (!job.done) job.step(Infinity);
+      return { r: job.result(), d: Array.from(g.density), m: Array.from(g.density, (_, n) => g.getDamage(n)) };
+    };
+    const a = run(false), b = run(true);
+    expect(a.r.destroyed).toBeGreaterThan(0);
+    expect(a.r.destroyed).toBe(b.r.destroyed);
+    expect(a.r.damaged).toBe(b.r.damaged);
+    expect(a.d).toEqual(b.d);
+    expect(a.m).toEqual(b.m);
   });
 
   it("zadanie dla ciała, które zniknęło w międzyczasie, nic nie psuje", () => {

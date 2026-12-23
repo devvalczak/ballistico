@@ -11,7 +11,7 @@ import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/bl
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { copyFieldRegion, packField, packFloats, unpackField, unpackFloats, type BodyState, type ReplayDump } from "./replay";
-import { BlastJob, type BlastResult } from "../world/blast";
+import { BlastJob, blastDamageRange, type BlastResult } from "../world/blast";
 
 /** Wynik wybuchu w polu jednego ciała (`FragmentSystem.blast`, `onDone`): do gruzu, pyłu i logów po stronie gry. */
 export interface BodyBlastDone {
@@ -62,6 +62,8 @@ const BODY_BLAST_SLICE_MS = 4;
 const DEFER_MESH_CELLS = 120_000;
 const MESH_SLICE_MS = 4;
 const ITERATIONS = 8;
+/** Pęd od fali poniżej tej prędkości (m/s) pomijamy: niewidoczny, a budziłby uśpione ciało. */
+const BLAST_MIN_SPEED = 0.05;
 /** Zbieżność solvera: zmiana prędkości ciała od kontaktu w iteracji poniżej tego (m/s, 0,1 mm/s) kończy iteracje. */
 const CONVERGED_DV = 1e-4;
 /** Ułamek impulsu kontaktu z poprzedniego kroku, od którego startuje solver (warm start; < 1 tłumi przeskoki przy zmianie zbioru kontaktów). */
@@ -397,6 +399,8 @@ interface Body {
   pressedAt?: number;
   /** Rzuty ciała na osie lokalne x, y, z (m²), liczone z jego pola przy pierwszym wybuchu; po zmianie pola (`remesh`) liczone od nowa. */
   areas: [number, number, number] | null;
+  /** Materiały w polu ciała (do zasięgu zniszczeń wybuchu `blastDamageRange`); pole tylko traci materiał, więc lista nie musi się odświeżać. */
+  mats?: Material[];
   age: number;
   tether: Tether | null;
   joint: Joint | null;
@@ -1819,6 +1823,9 @@ export class FragmentSystem {
   private applyBlastImpulse(b: Body, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
     const rel = new THREE.Vector3().subVectors(b.pos, center);
     const dist = rel.length();
+    // Bez osłony (t = 1) pęd jest największy: gdy i tak nie przekracza progu ruchu, marsz osłony (5 punktów) jest zbędny (detonacja przy 300 ciałach: 15 ms).
+    const dirN = rel.clone().divideScalar(Math.max(dist, 1e-9));
+    if (blastBodyVelocity(blastEnergyJ, Math.max(dist - 0.5 * b.radius, 0.3), this.projectedArea(b, dirN), b.frag.mass) <= BLAST_MIN_SPEED) return false;
     // Osłonięcie: średnia przepuszczalność terenu do środka ciała i czterech punktów na jego obrysie (poziomo).
     const t = this.blastTransmission(b, center, shield);
     if (t < 0.02) return false;
@@ -1826,7 +1833,7 @@ export class FragmentSystem {
     const area = this.projectedArea(b, rel.clone().divideScalar(Math.max(dist, 1e-9)));
     const v = Math.min(blastBodyVelocity(blastEnergyJ * t, Math.max(dist - 0.5 * b.radius, 0.3), area, b.frag.mass), MAX_BODY_SPEED);
     extreme("fala: prędkość nadana ciału [m/s]", v, 0, MAX_BODY_SPEED, () => ({ mass: +b.frag.mass.toFixed(1), dist: +dist.toFixed(2), radius: +b.radius.toFixed(2), transmission: +t.toFixed(2), energyJ: blastEnergyJ }));
-    if (v > 0.05 && dist > 1e-6) {
+    if (v > BLAST_MIN_SPEED && dist > 1e-6) {
       const k0 = this.kineticOf(b);
       b.v.addScaledVector(rel.divideScalar(dist), v);
       b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
@@ -1898,10 +1905,29 @@ export class FragmentSystem {
     // Zadanie zwraca `false`, gdy marsz promieni nie skończył się w budżecie plastra: wołający wywołuje je ponownie (na początku kolejki).
     const jobs: Array<() => void | false> = [];
     const t0 = performance.now();
-    for (const b of [...this.bodies]) {
+    // Najpierw ciała najbliżej ładunku (odległość do powierzchni ≈ do środka − promień): trafiona bryła nie czeka na gruz w zasięgu fali
+    // (w grze kilkanaście ciał po 4–5 plastrów: trafiona kończyła się po 0,8–2,4 s).
+    const order = [...this.bodies].sort((p, q) => p.pos.distanceTo(center) - p.radius - (q.pos.distanceTo(center) - q.radius));
+    const cell = this.bodies[0]?.frag.field.cell ?? 0.05;
+    const ranges = new Map<string, number>(); // zasięg zniszczeń wg zestawu materiałów (gruz z jednego materiału: jedno liczenie)
+    const anyRange = blastDamageRange(blastEnergyJ, [...materials.values()], cell) + cell; // dla najsłabszego materiału w ogóle
+    const pushOnly: Body[] = [];
+    for (const b of order) {
       const rel = new THREE.Vector3().subVectors(b.pos, center);
       const dist = rel.length();
       if (dist > b.radius + Math.max(reach, 6)) continue;
+      if (dist - b.radius > anyRange) { pushOnly.push(b); continue; } // tanio: dalej niż zasięg najsłabszego materiału
+      // Zniszczenia liczymy tylko tam, gdzie `BlastJob` może coś zrobić: powierzchnia ciała w zasięgu marszu promieni lub fluencji dla jego
+      // najsłabszego materiału (te same progi co w zadaniu). Dalej sam pęd, od razu (przy 300 ciałach w zasięgu 6 m kolejka miała 363 zadania
+      // po ≥ 4 plastry, a większość nie zmieniała w polu nic; logs/ 2026-12-23 23:0x).
+      const mats = this.bodyMaterials(b, materials);
+      const key = mats.map((m) => m.id).join(",");
+      let range = ranges.get(key);
+      if (range === undefined) { range = blastDamageRange(blastEnergyJ, mats, cell) + cell; ranges.set(key, range); }
+      if (this.surfaceDistance(b, center, dist) > range) { pushOnly.push(b); continue; }
+      // Zadanie dostaje tylko materiały ciała: zasięg marszu promieni i fluencji z najsłabszego z nich, a nie z najsłabszego w grze
+      // (izolacja: 2,2 m zamiast 0,23 m dla cegły, 3 ms marszu pustym powietrzem na każde ciało). Wynik ten sam: innych materiałów w polu nie ma.
+      const own = new Map(mats.map((m) => [m.id, m] as const));
       if (this.blastTransmission(b, center, shield) < 0.02) continue; // osłonięte terenem: fala nie dociera
       // Zniszczenia w polu ciała: środek wybuchu w układzie pola (comLocal + R⁻¹(p − pos)), zapamiętany w chwili wybuchu.
       const inv = new THREE.Quaternion().copy(b.q).invert();
@@ -1916,7 +1942,7 @@ export class FragmentSystem {
         const f = body.frag.field;
         if (!bj) {
           const far = Math.hypot(f.nx, f.ny, f.nz) * f.cell + Math.hypot(lp.x - (f.nx * f.cell) / 2, lp.y - (f.ny * f.cell) / 2, lp.z - (f.nz * f.cell) / 2);
-          bj = new BlastJob(f, materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far, opts.sourceRadiusM ?? 0);
+          bj = new BlastJob(f, own.size > 0 ? own : materials, lp.x, lp.y, lp.z, blastEnergyJ, undefined, far, opts.sourceRadiusM ?? 0);
         }
         slices++;
         // Etapy w osobnych plastrach (z `defer`): marsz promieni, kruszenie resztek, rozpad i pęd. Razem w jednym plastrze dawały 90 ms
@@ -1952,7 +1978,48 @@ export class FragmentSystem {
       if (defer) jobs.push(job);
       else while (job() === false) { /* bez budżetu: do końca */ }
     }
+    if (pushOnly.length > 0) {
+      // Ciała poza zasięgiem zniszczeń: sam pęd od fali (marsz osłony to kilka ms przy setkach ciał), w plastrach od najbliższych.
+      // Fala i tak dociera do nich po r/c (6 m: ok. 17 ms), więc pęd klatkę czy dwie po detonacji nie zmienia przebiegu.
+      let q = 0;
+      const ids = pushOnly.map((b) => b.id);
+      const push = (): void | false => {
+        const ts = performance.now();
+        while (q < ids.length) {
+          const b = this.bodies.find((x) => x.id === ids[q]);
+          q++;
+          if (b) this.applyBlastImpulse(b, center, blastEnergyJ, shield);
+          if (defer && q < ids.length && performance.now() - ts > BODY_BLAST_SLICE_MS) return false;
+        }
+      };
+      if (defer) jobs.unshift(push);
+      else push();
+    }
     return jobs;
+  }
+
+  /** Materiały w polu ciała (z pamięcią w `b.mats`). */
+  private bodyMaterials(b: Body, materials: Map<string, Material>): Material[] {
+    if (b.mats) return b.mats;
+    const f = b.frag.field, seen = new Set<number>();
+    for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO && f.material[n]! > 0) seen.add(f.material[n]!);
+    const out: Material[] = [];
+    for (const mi of seen) {
+      let m: Material | undefined;
+      try { m = materials.get(materialIdFromIndex(mi)); } catch { m = undefined; }
+      if (m) out.push(m);
+    }
+    out.sort((a, c) => (a.id < c.id ? -1 : 1));
+    return (b.mats = out);
+  }
+
+  /** Odległość (m) od punktu świata do najbliższej próbki powierzchni ciała; `dist` = do środka masy (dolne ograniczenie dist − promień bez przeglądania próbek). */
+  private surfaceDistance(b: Body, p: THREE.Vector3, dist: number): number {
+    if (b.samples.length === 0) return Math.max(0, dist - b.radius);
+    const lp = new THREE.Vector3().subVectors(p, b.pos).applyQuaternion(new THREE.Quaternion().copy(b.q).invert());
+    let m = Infinity;
+    for (const s of b.samples) m = Math.min(m, s.distanceToSquared(lp));
+    return Math.sqrt(m);
   }
 
   /** Przepuszczalność terenu dla fali do ciała (0..1): średnia z środka i czterech punktów obrysu (poziomo). */
