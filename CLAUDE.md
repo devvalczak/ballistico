@@ -51,6 +51,7 @@ Wartości fizyczne spoza rozsądnego zakresu (NaN, nagłe skoki, zawyżone lub z
 - Nie zaczynaj kolejki zadań bez polecenia. Po poleceniu „działaj do końca kolejki” pracuj bez raportów po drodze; decyzje i pytania zbieraj w JEDNO pytanie na samym końcu, a niezależne punkty rób dalej.
 - Zatrzymuj tylko serwery i karty, które sam uruchomiłeś (PID); serwera użytkownika na 5173 nie ruszaj. Nie kasuj `logs/crash-*.json` (filtruj po czasie).
 - Raportuj uczciwie, co nie osiągnięte (np. cel wydajności), bez zaokrąglania w górę.
+- Gdy błędu z gry nie da się odtworzyć ani wyjaśnić z dostępnych logów, wolno (i należy) rozbudować logi i narzędzia odtwarzania sceny: dopisać brakujące dane do zgłoszeń (`crashlog.ts`, `extreme`, `note`, raport oderwania, zrzut do odtworzenia), nowe sondy albo skrypt w `tools/` odtwarzający scenę bez gry. Robimy to przed zgadywaniem poprawki; potem użytkownik powtarza błąd w grze i dopiero wtedy poprawiamy przyczynę. Nowe dane w logach opisz w sekcji „Błędy w grze” powyżej.
 
 ## Jak weryfikujemy
 - **Sesja w grze (Chrome):** skill `game-test` + docs/TEST-PLAN.md; wymaga połączonego rozszerzenia „Claude in Chrome” (`/chrome`). Wyniki do docs/TEST-RESULTS.md. Bez połączenia nie oceniaj wyglądu.
