@@ -49,20 +49,72 @@ export function pickSamples(surface: number[], max = MAX_SAMPLES, cover = 0): Fl
     if (dist[i]! > far[o]!) { far[o] = dist[i]!; farIdx[o] = i; }
   }
   for (let o = 0; o < 8; o++) if (farIdx[o]! >= 0) seed.push(farIdx[o]!);
+  // Przyspieszenie (wynik identyczny co do bitu z prostą wersją O(max·n), tests/picksamples.test.ts): punkty w kubełkach przestrzennych (ok. 32 na
+  // kubełek). Kubełek, którego pudełko leży od nowej próbki dalej niż jego największa odległość, nie może się zmienić i jest pomijany; najdalszy punkt
+  // to maksimum z maksimów kubełków (remis: najmniejszy indeks, jak w przeglądzie po kolei). pickSamples to większość kosztu podziału ciała
+  // i przebudowy po kruszeniu (do 25 ms w klatce).
+  const P = Float64Array.from(pts);
+  let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  for (let i = 0, q = 0; i < n; i++, q += 3) {
+    lx = Math.min(lx, P[q]!); ly = Math.min(ly, P[q + 1]!); lz = Math.min(lz, P[q + 2]!);
+    hx = Math.max(hx, P[q]!); hy = Math.max(hy, P[q + 1]!); hz = Math.max(hz, P[q + 2]!);
+  }
+  const vol = Math.max((hx - lx) * (hy - ly) * (hz - lz), 1e-12);
+  // Płaska bryła (płyta, deska) ma objętość pudełka bliską zeru: kubełek nie mniejszy niż 1/48 największego wymiaru (siatka ≤ 49³).
+  const h = Math.max(Math.cbrt((vol * 32) / n), Math.max(hx - lx, hy - ly, hz - lz) / 48, 1e-6);
+  const gx = Math.max(1, Math.ceil((hx - lx) / h + 1e-9)), gy = Math.max(1, Math.ceil((hy - ly) / h + 1e-9)), gz = Math.max(1, Math.ceil((hz - lz) / h + 1e-9));
+  const cellOf = new Int32Array(n);
+  const counts = new Int32Array(gx * gy * gz);
+  for (let i = 0, q = 0; i < n; i++, q += 3) {
+    const cx = Math.min(gx - 1, Math.floor((P[q]! - lx) / h)), cy = Math.min(gy - 1, Math.floor((P[q + 1]! - ly) / h)), cz = Math.min(gz - 1, Math.floor((P[q + 2]! - lz) / h));
+    const c = cx + gx * (cy + gy * cz);
+    cellOf[i] = c; counts[c]!++;
+  }
+  // Niepuste kubełki: indeksy punktów rosnąco, pudełko z punktów, maksimum odległości i jego (najmniejszy) indeks.
+  const map = new Int32Array(gx * gy * gz).fill(-1);
+  let nb = 0;
+  for (let c = 0; c < counts.length; c++) if (counts[c]! > 0) map[c] = nb++;
+  const start = new Int32Array(nb + 1);
+  for (let c = 0; c < counts.length; c++) if (map[c]! >= 0) start[map[c]! + 1] = counts[c]!;
+  for (let b = 0; b < nb; b++) start[b + 1]! += start[b]!;
+  const fill = start.slice(0, nb);
+  const members = new Int32Array(n);
+  for (let i = 0; i < n; i++) { const b = map[cellOf[i]!]!; members[fill[b]!++] = i; }
+  const bmin = new Float64Array(nb * 3).fill(Infinity), bmax = new Float64Array(nb * 3).fill(-Infinity);
+  const bMaxD = new Float64Array(nb).fill(-1), bMaxI = new Int32Array(nb).fill(0x7fffffff);
+  for (let b = 0; b < nb; b++) for (let t = start[b]!; t < start[b + 1]!; t++) {
+    const i = members[t]!, q = i * 3;
+    for (let a = 0; a < 3; a++) { bmin[b * 3 + a] = Math.min(bmin[b * 3 + a]!, P[q + a]!); bmax[b * 3 + a] = Math.max(bmax[b * 3 + a]!, P[q + a]!); }
+    if (dist[i]! > bMaxD[b]! || (dist[i] === bMaxD[b] && i < bMaxI[b]!)) { bMaxD[b] = dist[i]!; bMaxI[b] = i; }
+  }
+  const argmax = (): number => {
+    let bd = -1, bi = 0x7fffffff;
+    for (let b = 0; b < nb; b++) { const d = bMaxD[b]!; if (d > bd || (d === bd && bMaxI[b]! < bi)) { bd = d; bi = bMaxI[b]!; } }
+    return bi;
+  };
   for (let m = 0; m < max; m++) {
     let best = 0;
     if (m < seed.length) best = seed[m]!;
     else {
-      let bd = -1;
-      for (let i = 0; i < n; i++) if (dist[i]! > bd) { bd = dist[i]!; best = i; }
+      best = argmax();
       // Powierzchnia jest pokryta: każdy punkt leży bliżej niż `cover` od któregoś z wybranych, więcej próbek nic nie wnosi.
-      if (bd < cover2) { used = m; break; }
+      if (dist[best]! < cover2) { used = m; break; }
     }
-    const x = pts[best * 3]!, y = pts[best * 3 + 1]!, z = pts[best * 3 + 2]!;
+    const x = P[best * 3]!, y = P[best * 3 + 1]!, z = P[best * 3 + 2]!;
     out[m * 3] = x; out[m * 3 + 1] = y; out[m * 3 + 2] = z;
-    for (let i = 0; i < n; i++) {
-      const d = (pts[i * 3]! - x) ** 2 + (pts[i * 3 + 1]! - y) ** 2 + (pts[i * 3 + 2]! - z) ** 2;
-      if (d < dist[i]!) dist[i] = d;
+    for (let b = 0; b < nb; b++) {
+      const o = b * 3;
+      const ex = Math.max(bmin[o]! - x, 0, x - bmax[o]!), ey = Math.max(bmin[o + 1]! - y, 0, y - bmax[o + 1]!), ez = Math.max(bmin[o + 2]! - z, 0, z - bmax[o + 2]!);
+      if (ex * ex + ey * ey + ez * ez >= bMaxD[b]!) continue; // żaden punkt kubełka nie jest bliżej nowej próbki niż dotychczasowej
+      let md = -1, mi = 0x7fffffff;
+      for (let t = start[b]!; t < start[b + 1]!; t++) {
+        const i = members[t]!, q = i * 3;
+        const d = (P[q]! - x) ** 2 + (P[q + 1]! - y) ** 2 + (P[q + 2]! - z) ** 2;
+        if (d < dist[i]!) dist[i] = d;
+        const di = dist[i]!;
+        if (di > md || (di === md && i < mi)) { md = di; mi = i; }
+      }
+      bMaxD[b] = md; bMaxI[b] = mi;
     }
   }
   return used === max ? out : out.slice(0, used * 3);

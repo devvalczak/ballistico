@@ -474,3 +474,7 @@ Osłanianie fali przez ciała (`bodiesTransmission`, 5 promieni na ciało przy k
 | L11 krater 0,4 kg TNT przy betonie | 38 859 cm³ w grze = 38 750 cm³ `blastField` (0,3%), ale poza przedziałem scenariusza 2000–20 000 | krater urósł 5,5× (7063 → 38 750 cm³) w W1 (`fbe5e11`, 2026-12-22): kruszenie lica przy p_r ≥ f_c z zanikiem w głąb exp(−x/0,25 m) sięga ok. 0,6 m w głąb; z literatury krater 0,4 kg przy betonie to rzędu kilku litrów. Otwarte (TASKS) |
 
 Audyt wiszących brył: dach domku (log 08:51) odtworzony bez grafiki i poprawiony; w grze po poprawce niesprawdzony osobno.
+
+## Wydajność: próbki powierzchni ciała w kubełkach (2026-12-23; bez grafiki)
+
+`pickSamples` (najdalszy punkt, do 512 próbek z 6000 punktów) był większością kosztu podziału ciała, kruszenia przy styku i przebudowy: 11,6 → 1,7 ms na wywołanie (kubełki przestrzenne, pomijanie kubełków, które nie mogą się zmienić; wynik identyczny co do bitu, `tests/picksamples.test.ts`, także dla płyty i odcinka). Najgorsza klatka ciał w serii 7 strzałów 45 → 39 ms (teraz dominuje solver kontaktów przy kilkunastu ruchomych ciałach; pomiar z instrumentacją każdego wywołania, więc zawyżony). Cel 8,3 ms nieosiągnięty.
