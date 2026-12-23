@@ -407,6 +407,9 @@ interface Body {
   touched?: boolean;
   /** Liczba kroków, w których ciało było liczone w tej klatce (uśpione i czekające na siatkę stoją). */
   steps?: number;
+  /** Diagnostyka: ostatnia ścieżka, która zmieniła prędkość ciała poza solverem (kick, fala, podział, masa) i czas symulacji tej zmiany. */
+  lastWrite?: string;
+  lastWriteAt?: number;
   /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
   deepStepT?: number;
   deepStepB?: number;
@@ -1031,7 +1034,7 @@ export class FragmentSystem {
    */
   private checkExtremes(): void {
     for (const b of [...this.bodies]) {
-      const info = () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), pos: [b.pos.x, b.pos.y, b.pos.z].map((x) => +x.toFixed(2)), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), kind: b.joint ? "zawias" : b.tether ? "lina" : b.persistent ? "trwałe" : "swobodne", asleep: b.asleep, supported: b.supported, contacts: b.nc, age: +b.age.toFixed(1), hoverS: +b.hover.toFixed(1), rest: +b.rest.toFixed(2) });
+      const info = () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), pos: [b.pos.x, b.pos.y, b.pos.z].map((x) => +x.toFixed(2)), v: [b.v.x, b.v.y, b.v.z].map((x) => +x.toFixed(2)), w: [b.w.x, b.w.y, b.w.z].map((x) => +x.toFixed(2)), radius: +b.radius.toFixed(2), kind: b.joint ? "zawias" : b.tether ? "lina" : b.persistent ? "trwałe" : "swobodne", asleep: b.asleep, supported: b.supported, contacts: b.nc, age: +b.age.toFixed(1), hoverS: +b.hover.toFixed(1), rest: +b.rest.toFixed(2), meshPending: !!b.meshPending, stepsThisFrame: b.steps ?? 0, lastWrite: b.lastWrite ?? "", lastWriteAgoS: b.lastWriteAt !== undefined ? +(this.clock - b.lastWriteAt).toFixed(3) : null, invI: [b.invI.x, b.invI.y, b.invI.z].map((x) => +x.toPrecision(3)) });
       if (extreme("ciało: pozycja skończona i w świecie [m]", b.pos.x + b.pos.y + b.pos.z, -1e4, 1e4, info)) { this.remove(b); continue; }
       const speed = b.v.length();
       // Ciało bez ruchu i bez żadnego kontaktu wisi w powietrzu: swobodne spada, więc to nie może trwać; na zawiasie/linie to
@@ -1043,6 +1046,9 @@ export class FragmentSystem {
       else b.hover = 0;
       extreme("ciało swobodne: czas bez ruchu i kontaktu w powietrzu [s]", b.hover, 0, 1.5, info);
       if (b.asleep) continue;
+      // Krok kończy się bezpiecznikiem MAX_SPEED / MAX_OMEGA (`finish`): wartość ponad nim po klatce znaczy, że prędkość zmieniła ścieżka spoza kroku
+      // (w szczegółach `lastWrite`) albo ciało nie było liczone (`stepsThisFrame`). Rozbiegnięcie do 10¹² m/s (logs/ 2026-12-23 13:33, 17:21, 17:23).
+      extreme("ciało: prędkość ponad bezpiecznikiem kroku (zmiana spoza solvera; × bezpiecznik)", Math.max(speed / MAX_SPEED, b.w.length() / MAX_OMEGA), 0, 1.0001, info);
       if (extreme("ciało: prędkość liniowa [m/s]", speed, 0, MAX_BODY_SPEED, info)) b.v.clampLength(0, MAX_BODY_SPEED); // ucinamy, żeby jeden błąd nie wyrzucił ciała poza świat
       // Obrót ograniczamy prędkością punktu na obrysie, tą samą granicą co ruch postępowy: mała cegła kręci się szybciej niż duży blok. Zgrubnie ω·R
       // (R = promień obejmujący); gdy to przekracza granicę, liczymy prawdziwą największą |ω × r| po próbkach ciała: pręt 3 m kręcący się wokół
@@ -1154,6 +1160,7 @@ export class FragmentSystem {
       body.v.addScaledVector(imp, body.invMass);
       body.w.add(this.invInertia(body, new THREE.Vector3().subVectors(at, body.pos).cross(imp), new THREE.Vector3()));
       body.injJ = (body.injJ ?? 0) + this.kineticOf(body) - k0;
+      body.lastWrite = "pocisk przez łańcuch"; body.lastWriteAt = this.clock;
     }
     return broke;
   }
@@ -1441,6 +1448,7 @@ export class FragmentSystem {
     b.frag.materialIdx = fresh.materialIdx;
     b.invMass = 1 / fresh.mass;
     b.invI.set(1 / fresh.inertia.x, 1 / fresh.inertia.y, 1 / fresh.inertia.z);
+    b.lastWrite = `podział (${children.length} części, masa ${fresh.mass.toFixed(1)} kg)`; b.lastWriteAt = this.clock;
     b.pos.add(d.clone().applyQuaternion(b.q));
     if (b.tether) b.tether.attach.sub(d);
     if (b.joint) b.joint.rl.sub(d);
@@ -1457,6 +1465,7 @@ export class FragmentSystem {
       child.pos.copy(b.pos).sub(d.clone().applyQuaternion(b.q)).add(r);
       child.q.copy(b.q);
       child.w.copy(b.w);
+      child.lastWrite = `część z podziału ciała ${b.id}`; child.lastWriteAt = this.clock;
       child.group.position.copy(child.pos);
       child.group.quaternion.copy(child.q);
     }
@@ -1486,6 +1495,7 @@ export class FragmentSystem {
       const k0 = this.kineticOf(b);
       b.v.addScaledVector(rel.divideScalar(dist), v);
       b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
+      b.lastWrite = `fala ${v.toFixed(1)} m/s`; b.lastWriteAt = this.clock;
       b.rest = 0;
       b.asleep = false;
       b.calm = 0;
@@ -1934,6 +1944,7 @@ export class FragmentSystem {
     b.invMass = 1 / b.frag.mass;
     b.frag.inertia.x *= k; b.frag.inertia.y *= k; b.frag.inertia.z *= k;
     b.invI.divideScalar(k);
+    b.lastWrite = `masa +${dm.toFixed(2)} kg`; b.lastWriteAt = this.clock;
   }
 
   /** Pęd od pocisku: impuls `j` (kg·m/s) w kierunku `dir` przyłożony w punkcie świata `at`. */
@@ -1945,6 +1956,7 @@ export class FragmentSystem {
     b.v.addScaledVector(imp, b.invMass);
     b.w.add(this.invInertia(b, new THREE.Vector3().subVectors(at, b.pos).cross(imp), new THREE.Vector3()));
     b.injJ = (b.injJ ?? 0) + this.kineticOf(b) - k0;
+    b.lastWrite = `kick ${j.toFixed(1)} N·s`; b.lastWriteAt = this.clock;
     b.rest = 0;
     b.asleep = false;
     b.calm = 0;

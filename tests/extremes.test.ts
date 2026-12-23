@@ -181,3 +181,27 @@ describe("ekstrema ruchu zależne od masy: energia z niczego, spadek wolniejszy 
     expect(names()).toContain("ciała: tempo symulacji przy spadku (czas symulacji / czas gry, ok. 0,5 s)");
   });
 });
+
+describe("prędkość ponad bezpiecznikiem kroku: zgłoszenie wskazuje ścieżkę spoza solvera", () => {
+  it("ω ustawione poza krokiem i klatka bez kroku: zgłoszenie z `lastWrite` i `stepsThisFrame` = 0", () => {
+    events.length = 0;
+    setExtremeSink((e) => events.push(e));
+    const f = new DensityField(160, 100, 160, CELL);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    const mini = new DensityField(12, 12, 12, CELL);
+    mini.fillBox(2, 2, 2, 10, 10, 10, "brick");
+    const fr = fragmentFromField(mini, mats);
+    fr.origin = { x: 2, y: 2, z: 2 };
+    sys.add(fr, new THREE.Vector3());
+    const b = (sys as unknown as { bodies: Array<{ id: number; pos: THREE.Vector3; w: THREE.Vector3 }> }).bodies[0]!;
+    sys.update(1 / 60);
+    expect(events).toEqual([]);
+    sys.kick(b.id, b.pos.clone().add(new THREE.Vector3(0, 0.1, 0)), new THREE.Vector3(1, 0, 0), 1e4); // absurdalny pęd poza solverem
+    sys.stepBudgetMs = 0; // klatka bez kroku: ciało nie przechodzi przez bezpiecznik
+    sys.update(1 / 60);
+    const e = events.find((x) => x.name.startsWith("ciało: prędkość ponad bezpiecznikiem kroku"));
+    expect(e).toBeTruthy();
+    expect((e!.detail as { lastWrite: string }).lastWrite).toMatch(/^kick/);
+    expect((e!.detail as { stepsThisFrame: number }).stepsThisFrame).toBe(0);
+  });
+});
