@@ -1856,6 +1856,7 @@ const e2eApi: E2EApi = {
   resetTargets,
   targets: targetReport,
   resetGlass() { for (const b of rebuildGlassPanes(field)) chunks.markBounds(b); glassBase = glassPanes().map(countSolid); },
+  resetPresets() { for (const b of buildPresets(field)) chunks.markBounds(b); },
   glass(i) {
     const pane = glassPanes()[i]!;
     if (glassBase.length === 0) glassBase = glassPanes().map(countSolid);

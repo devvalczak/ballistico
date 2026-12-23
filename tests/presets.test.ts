@@ -5,7 +5,7 @@ import { detachFloating, detachOverloaded } from "../src/world/detach";
 import { DensityField, ISO, materialIndex } from "../src/world/field";
 import { ARMOR_PITCH, PRESETS, PRESET_W } from "../src/world/presets";
 import { FieldWorld } from "../src/world/raycast";
-import { CELL, buildRangeLab, standIndex, standOrigin } from "../src/world/scene";
+import { CELL, buildPresets, buildRangeLab, standIndex, standOrigin } from "../src/world/scene";
 
 const mats = materialMap();
 const n = (m: number) => Math.round(m / CELL);
@@ -147,6 +147,26 @@ describe("SZYBA PANCERNA: kalibracja do EN 1063 / UL 752", () => {
       const f = buildRangeLab();
       for (const [px, py] of triangle) expect(shoot(f, "armor_glass", ammo, px!, py!).stopZ, `${ammo} ${px},${py}`).not.toBeNull();
     }
+  });
+  it("wynik trzech trafień nie zależy od ziarna losowości (w grze ziarno jest losowe): 5.56 FMJ zostaje w pakiecie dla 12 ziaren", () => {
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 12; seed++) {
+      const f = buildRangeLab();
+      triangle.forEach(([px, py], n) => { if (shoot(f, "armor_glass", "556_fmj", px!, py!, seed * 7919 + n).stopZ === null) bad.push(`ziarno ${seed}, strzał ${n + 1}`); });
+    }
+    expect(bad).toEqual([]);
+  });
+  it("odbudowa presetów (devtools, e2e `resetPresets`) zeruje pęknięcia: pakiet po trzech trafieniach i odbudowie jest jak nowy", () => {
+    const f = buildRangeLab();
+    for (const [px, py] of triangle) shoot(f, "armor_glass", "556_fmj", px!, py!);
+    let cracked = 0;
+    const b = bounds("armor_glass");
+    const count = () => { let c = 0; for (let k = b.k0; k < b.k1; k++) for (let j = b.j0; j < b.j1; j++) for (let i = b.i0; i < b.i1; i++) if (f.getDamage(f.idx(i, j, k)) > 0) c++; return c; };
+    cracked = count();
+    expect(cracked).toBeGreaterThan(0);
+    buildPresets(f);
+    expect(count()).toBe(0);
+    for (const [px, py] of triangle) expect(shoot(f, "armor_glass", "556_fmj", px!, py!).stopZ).not.toBeNull();
   });
   it("klasy ponad grubość pakietu: 7.62 FMJ (BR6) i 7.62 AP (BR7) go przebijają (potrzebne ok. 70–80 mm)", () => {
     for (const ammo of ["762_fmj", "762_ap"]) expect(shoot(buildRangeLab(), "armor_glass", ammo, 58, 50).stopZ, ammo).toBeNull();

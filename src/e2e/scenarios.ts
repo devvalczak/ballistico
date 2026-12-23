@@ -35,6 +35,8 @@ export interface E2EApi {
   targets(): E2ETarget[];
   /** Nowe szyby stoiska SZKŁO (pięć tafli). */
   resetGlass(): void;
+  /** Presety od nowa (z polem uszkodzeń): szyba pancerna po wcześniejszych strzałach jest osłabiona. */
+  resetPresets(): void;
   /** Środek i odległość od ściany (m) tafli o indeksie `i` (0 małe, 1 średnie, 2 duże, 3 hartowane, 4 klejone) oraz ułamek jej materiału, który został. */
   glass(i: number): { center: { x: number; y: number; z: number }; solid: number };
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
@@ -134,6 +136,7 @@ export const SCENARIOS: E2EScenario[] = [
     source: "EN 1063 / UL 752: pakiet szkło–poliwęglan klasy BR4+ zatrzymuje 5,56×45 (kalibracja `penResistMPa` poliwęglanu)",
     expected: "pocisk zostaje w pakiecie (ostatnie trafienie: stop, 0 J)",
     async run(api) {
+      api.resetPresets();
       const impacts = await api.shoot({ x: 9.6, y: 1.5, z: 5.6 }, PI, 0, "556_fmj");
       const last = impacts[impacts.length - 1];
       const inPack = impacts.some((i) => i.materialId === "polycarbonate");
@@ -145,7 +148,7 @@ export const SCENARIOS: E2EScenario[] = [
     source: "EN 1063: odporność wielokrotna, trzy trafienia w trójkąt o boku 120 mm; klasa BR5 (5,56 mm SS109) wymaga zatrzymania każdego pocisku, pakiet ok. 58 mm mieści się w BR5 (55–60 mm)",
     expected: "każdy z trzech pocisków 5.56 FMJ zostaje w pakiecie (ostatni kontakt: poliwęglan, stop), żaden nie dochodzi do gruntu",
     async run(api) {
-      api.resetGlass();
+      api.resetPresets(); // pakiet pancerny to preset, nie tafla z `resetGlass`: bez tego strzał z poprzedniego scenariusza osłabiał pakiet
       const pts: Array<[number, number]> = [[9.54, 1.62], [9.66, 1.62], [9.6, 1.516]];
       const res: string[] = [];
       let ok = true;

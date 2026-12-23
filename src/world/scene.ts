@@ -298,6 +298,10 @@ export function emptyBox(f: DensityField, i0: number, j0: number, k0: number, i1
         f.density[q] = 0;
         f.material[q] = 0;
         f.grain.set(q, 0);
+        // Pusty obszar nie pamięta pęknięć ani temperatury: bez tego odbudowa presetu (np. szyby pancernej) dziedziczyła uszkodzenia po poprzednich
+        // strzałach i kolejne trafienia przebijały pakiet (e2e „trzy trafienia” zależne od kolejności, 2026-12-23).
+        if (f.damage && f.getDamage(q) > 0) f.damage.set(q, 0);
+        if (f.heat) f.heat.delete(q);
       }
 }
 export function buildBlastStand(f: DensityField): void {
