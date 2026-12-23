@@ -1,0 +1,41 @@
+{
+  "comment": "Barwa dźwięku trafienia: głos (przepis syntezy w src/audio/engine.ts) i jego parametry. Wartości dobrane na ucho [P]; fizyka tylko w opóźnieniu (prędkość dźwięku), tłumieniu z odległością i głośności z energii (src/audio/acoustics.ts).",
+  "voices": {
+    "masonry": { "recipe": "knock", "toneHz": 170, "noiseHz": 1500, "q": 0.9, "decayS": 0.06, "grit": 1.0 },
+    "concrete": { "recipe": "knock", "toneHz": 210, "noiseHz": 1900, "q": 1.0, "decayS": 0.05, "grit": 0.8 },
+    "plaster": { "recipe": "knock", "toneHz": 260, "noiseHz": 1200, "q": 0.8, "decayS": 0.04, "grit": 1.4 },
+    "wood": { "recipe": "knock", "toneHz": 230, "noiseHz": 700, "q": 2.2, "decayS": 0.09, "grit": 0.15 },
+    "plywood": { "recipe": "knock", "toneHz": 300, "noiseHz": 900, "q": 2.0, "decayS": 0.07, "grit": 0.2 },
+    "cardboard": { "recipe": "knock", "toneHz": 180, "noiseHz": 600, "q": 1.2, "decayS": 0.05, "grit": 0.1 },
+    "steel": { "recipe": "ring", "toneHz": 950, "noiseHz": 4000, "q": 3.0, "decayS": 0.7, "grit": 0 },
+    "sheet": { "recipe": "ring", "toneHz": 310, "noiseHz": 2600, "q": 1.5, "decayS": 1.1, "grit": 0 },
+    "glass": { "recipe": "shatter", "toneHz": 3200, "noiseHz": 5000, "q": 2.0, "decayS": 0.35, "grit": 1.0 },
+    "plastic": { "recipe": "knock", "toneHz": 420, "noiseHz": 1100, "q": 2.5, "decayS": 0.05, "grit": 0 },
+    "soft": { "recipe": "thud", "toneHz": 90, "noiseHz": 380, "q": 0.7, "decayS": 0.07, "grit": 0.3 },
+    "sand": { "recipe": "thud", "toneHz": 80, "noiseHz": 900, "q": 0.6, "decayS": 0.06, "grit": 0.9 },
+    "leaves": { "recipe": "thud", "toneHz": 120, "noiseHz": 2500, "q": 0.5, "decayS": 0.1, "grit": 1.2 }
+  },
+  "byFracture": {
+    "crumble": "masonry",
+    "grain": "wood",
+    "ply": "plywood",
+    "shatter": "glass",
+    "powder": "soft",
+    "ductile": "plastic"
+  },
+  "byMaterial": {
+    "concrete": "concrete",
+    "asphalt": "concrete",
+    "plaster": "plaster",
+    "gypsum": "plaster",
+    "steel": "steel",
+    "sheet_steel": "sheet",
+    "cardboard": "cardboard",
+    "fabric": "soft",
+    "sand": "sand",
+    "soil": "sand",
+    "foliage": "leaves",
+    "insulation": "soft",
+    "char": "soft"
+  }
+}

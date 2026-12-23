@@ -106,3 +106,7 @@
 .ui-menu .keys { display: grid; grid-template-columns: 150px 1fr; gap: 6px 14px; font-size: 13px; }
 .ui-menu .keys kbd { font-family: var(--ui-mono); font-size: 11px; border: 1px solid var(--ui-dim); border-bottom-width: 2px; border-radius: 3px; padding: 1px 5px; margin-right: 3px; }
 .ui-menu .keys span { color: var(--ui-dim); }
+
+/* Linki w menu (Autorzy) */
+.ui-menu a { color: var(--ui-accent); text-decoration: none; }
+.ui-menu a:hover { text-decoration: underline; }

@@ -1,3 +1,4 @@
+import creditsJson from "../../data/credits.json";
 import { DEFAULT_SETTINGS, SETTING_LIMITS, type Settings } from "./settings";
 
 export interface MenuScene { id: string; name: string; hint?: string }
@@ -17,13 +18,14 @@ export interface MenuHooks {
   openLevelPanel: () => void;
 }
 
-type Tab = "start" | "level" | "settings" | "controls";
+type Tab = "start" | "level" | "settings" | "controls" | "credits";
 
 const CONTROLS: Array<[string, string]> = [
   ["W A S D", "ruch (noclip)"],
   ["Shift", "szybciej"],
   ["Spacja / C", "w górę / w dół"],
   ["LPM", "strzał (przytrzymaj: ogień ciągły)"],
+  ["PPM", "celowanie przez przyrządy (przytrzymaj)"],
   ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
   ["Kółko myszy", "poprzednia / następna amunicja"],
   ["V", "przeładuj"],
@@ -34,6 +36,8 @@ const CONTROLS: Array<[string, string]> = [
   ["F3", "devtools: statystyki, stoiska, diagnostyka"],
   ["J", "zrzut stanu bryły pod celownikiem do logu"],
 ];
+
+const CREDITS = creditsJson as { assets: Array<{ title: string; author: string; license: string; url: string; use: string }> };
 
 const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -63,7 +67,7 @@ export class PauseMenu {
     h("div", "subtitle", "piaskownica balistyki i materiałów", this.nav);
     this.resumeBtn = h("button", "primary", "GRAJ", this.nav);
     this.resumeBtn.addEventListener("click", () => hooks.resume());
-    const tabs: Array<[Tab, string]> = [["start", "Start"], ["level", "Poziom i mapa"], ["settings", "Ustawienia"], ["controls", "Sterowanie"]];
+    const tabs: Array<[Tab, string]> = [["start", "Start"], ["level", "Poziom i mapa"], ["settings", "Ustawienia"], ["controls", "Sterowanie"], ["credits", "Autorzy"]];
     for (const [t, label] of tabs) {
       const b = h("button", "", label, this.nav);
       b.addEventListener("click", () => this.show(t));
@@ -94,6 +98,7 @@ export class PauseMenu {
     if (t === "start") this.renderStart(c);
     else if (t === "level") this.renderLevel(c);
     else if (t === "settings") this.renderSettings(c);
+    else if (t === "credits") this.renderCredits(c);
     else this.renderControls(c);
   }
 
@@ -145,7 +150,7 @@ export class PauseMenu {
     h("h2", "", "Ustawienia", c);
     const s = this.hooks.settings();
     const set = (patch: Partial<Settings>) => this.hooks.changeSettings({ ...this.hooks.settings(), ...patch });
-    const slider = (label: string, key: "sensitivity" | "fov" | "resolutionScale", fmt: (v: number) => string) => {
+    const slider = (label: string, key: "sensitivity" | "fov" | "resolutionScale" | "volume", fmt: (v: number) => string) => {
       const row = h("label", "setting", "", c);
       h("span", "", label, row);
       const inp = h("input", "", "", row);
@@ -168,6 +173,7 @@ export class PauseMenu {
     slider("Pole widzenia (pion)", "fov", (v) => `${v.toFixed(0)}°`);
     slider("Rozdzielczość renderu", "resolutionScale", (v) => `${Math.round(v * 100)}%`);
     check("Licznik wydajności", "showPerf");
+    slider("Głośność", "volume", (v) => `${Math.round(v * 100)}%`);
     const reset = h("button", "btn", "Przywróć domyślne", c);
     reset.style.marginTop = "14px";
     reset.addEventListener("click", () => { this.hooks.changeSettings({ ...DEFAULT_SETTINGS }); this.show("settings"); });
@@ -176,6 +182,17 @@ export class PauseMenu {
   private renderControls(c: HTMLElement): void {
     h("h2", "", "Sterowanie", c);
     this.keys(c, CONTROLS);
+  }
+
+  private renderCredits(c: HTMLElement): void {
+    h("h2", "", "Autorzy", c);
+    h("p", "", "Modele broni (Sketchfab, licencja CC BY 4.0). Dźwięk syntezowany w grze.", c);
+    for (const a of CREDITS.assets) {
+      const row = h("p", "", "", c);
+      const link = h("a", "", a.title, row);
+      Object.assign(link, { href: a.url, target: "_blank", rel: "noopener" });
+      h("span", "", ` — ${a.author}, ${a.license} (${a.use})`, row);
+    }
   }
 
   private keys(c: HTMLElement, list: Array<[string, string]>): void {

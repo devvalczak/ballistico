@@ -12,6 +12,11 @@ import { ExplosionSystem } from "./render/explosion";
 import { FragmentSystem } from "./render/fragments";
 import { addLabels } from "./render/labels";
 import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/projectile";
+import { FxSystem } from "./render/fx";
+import { ViewModel } from "./render/viewmodel";
+import { recoilVelocity } from "./core/weapon";
+import { AudioEngine } from "./audio/engine";
+import { gunshotGain, muzzleEnergyJ } from "./audio/acoustics";
 import { applyImpact } from "./world/damage";
 import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./world/blast";
 import { airBlastPlates } from "./world/airblast";
@@ -209,6 +214,20 @@ projectiles.bodyGroup = (id) => fragments.groupOf(id);
 fragments.onReleaseAttached = (o) => projectiles.release(o);
 const explosions = new ExplosionSystem(scene);
 const dust = new DustSystem(scene, solidAt);
+// Dźwięk (Web Audio, synteza; kontekst po pierwszym geście) i efekty strzału/trafienia (błysk, smugi, ślady, łuski, iskry, wstrząs).
+const audio = new AudioEngine();
+const fx = new FxSystem(scene, solidAt);
+fx.onCasingBounce = (at, speed, plastic) => audio.casing(at, speed, plastic);
+addEventListener("pointerdown", () => audio.unlock(), { capture: true });
+// Broń w kadrze (modele GLB z public/models/weapons/, zastępcze z brył) i celowanie PPM.
+const viewmodel = new ViewModel(renderer);
+viewmodel.onNote = (m) => note(m);
+(window as unknown as Record<string, unknown>).__viewmodel = viewmodel; // strojenie położenia modeli w konsoli
+/** Pole widzenia z ustawień (bez przybliżenia celowania) i obrót kamery z myszy w tej klatce (bezwładność broni). */
+let baseFov = 75;
+let lookYaw = 0, lookPitch = 0;
+const lastCamPos = new THREE.Vector3();
+addEventListener("keydown", () => audio.unlock(), { capture: true });
 // Przy limicie wszystkich ciał drobny uśpiony kawałek daleko od gracza rozsypuje się w pył (ciała w ruchu nie znikają).
 fragments.onDissolve = (at, mass, mi) => {
   const m = matByIdx(mi);
@@ -266,9 +285,11 @@ const ui = new GameUi({
   },
   openLevelPanel: () => levelPanel?.setOpen(true),
   applySettings: (s) => {
+    baseFov = s.fov;
     camera.fov = s.fov;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * s.resolutionScale);
+    audio.setVolume(s.volume);
   },
 });
 /** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
@@ -294,9 +315,14 @@ addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("mousemove", (e) => {
   if (!locked && !(uiFree() && rmb)) return;
-  const k = BASE_SENSITIVITY_RAD_PER_PX * ui.settings.sensitivity;
+  // Przy celowaniu (węższe pole widzenia) czułość maleje proporcjonalnie, żeby celownik przesuwał się po obrazie tak samo.
+  const zoomK = Math.tan((camera.fov * Math.PI) / 360) / Math.tan((baseFov * Math.PI) / 360);
+  const k = BASE_SENSITIVITY_RAD_PER_PX * ui.settings.sensitivity * zoomK;
+  const p0 = pitch;
   yaw -= e.movementX * k;
   pitch = Math.max(-1.55, Math.min(1.55, pitch - e.movementY * k * (ui.settings.invertY ? -1 : 1)));
+  lookYaw -= e.movementX * k;
+  lookPitch += pitch - p0;
 });
 addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // pola formularza edytora
@@ -328,7 +354,7 @@ addEventListener("wheel", (e) => {
 /** Zmiana amunicji (grupa 1–9 albo kółko); zmiana broni przerywa przeładowanie. */
 function selectAmmo(i: number | null): void {
   if (i === null || i === ammoIdx) return;
-  if (AMMO[i]!.caliber !== AMMO[ammoIdx]!.caliber) reloadLeft = 0;
+  if (AMMO[i]!.caliber !== AMMO[ammoIdx]!.caliber) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
   ammoIdx = i;
 }
 addEventListener("keyup", (e) => keys.delete(e.code));
@@ -358,6 +384,8 @@ function startReload(): void {
   const w = currentWeapon();
   if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine) return;
   reloadLeft = w.reloadS;
+  audio.reload(w.reloadS, w.id === "shotgun");
+  viewmodel.anim.startReload(w.reloadS, w.id === "shotgun");
   note(`przeładowanie ${w.name} (${w.reloadS} s)`);
 }
 /** Spust: magazynek, odrzut (pęd pocisku i gazów / masa broni → uniesienie lufy), puste → przeładowanie. */
@@ -371,14 +399,15 @@ function toggleNoReload(): void {
 }
 function pullTrigger(): void {
   const w = currentWeapon();
-  if (reloadLeft > 0) return;
+  if (reloadLeft > 0 || viewmodel.anim.switching) return; // w trakcie zmiany broni nie da się strzelić
   const left = magazines.get(w.id) ?? 0;
-  if (left <= 0) { startReload(); return; }
+  if (left <= 0) { audio.dryFire(); startReload(); return; }
   if (!noReload) magazines.set(w.id, left - 1);
   cooldown = 60 / w.rpm;
   guard("strzał", shoot);
   const kick = muzzleRise(AMMO[ammoIdx]!, w);
   recoilPending += kick;
+  viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, w.id === "pistol" && magazines.get(w.id) === 0 && !noReload);
   if (magazines.get(w.id) === 0) startReload();
 }
 function updateRecoil(dt: number): void {
@@ -419,6 +448,7 @@ function shoot(): void {
   note(`strzał ${ammo.name} z (${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}) yaw ${yaw.toFixed(2)} pitch ${pitch.toFixed(2)}`);
   const weapon = WEAPONS.find((w) => w.caliber === ammo.caliber)!;
   const dir = forward();
+  guard("strzał: dźwięk i błysk", () => shotFx(ammo, weapon, dir));
   // Rozrzut stożkowy z spreadMoa.
   const spread = weapon.spreadMoa * MOA;
   const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
@@ -470,6 +500,58 @@ function shoot(): void {
   shots++;
   lastImpacts = impacts;
   lastShot = dirs.length > 1 ? `${dirs.length} kulek; pierwsza: ${summaries[0]}` : summaries[0]!;
+}
+
+/** Wystrzał: dźwięk, błysk wylotowy przy lufie (prawy dolny róg kadru) i łuska z okna wyrzutowego. */
+function shotFx(ammo: Ammo, weapon: (typeof WEAPONS)[number], dir: THREE.Vector3): void {
+  audio.gunshot(ammo, weapon.velocityFactor);
+  const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+  const up = new THREE.Vector3().crossVectors(right, dir).normalize();
+  camera.updateMatrixWorld();
+  const muzzle = viewmodel.socketWorld("muzzle", camera);
+  const scale = ammo.warhead ? 2.2 : 0.6 + 0.6 * gunshotGain(muzzleEnergyJ(ammo, weapon.velocityFactor)) * ((ammo.pellets ?? 0) > 1 ? 1.3 : 1);
+  fx.muzzleFlash(muzzle, dir, scale);
+  if (!ammo.warhead) {
+    const port = viewmodel.socketWorld("port", camera);
+    fx.ejectCasing(port, right, up, dir, ammo.caliber === "12ga");
+  }
+}
+
+/**
+ * Dźwięk i ślady trafienia: barwa wg materiału, iskry przy rykoszecie od twardego materiału i przy trafieniu w stal,
+ * ślad po kuli na nieruchomej powierzchni wejścia i (po przebiciu) wyjścia. Głowice mają własny wybuch, więc pomijamy je tutaj.
+ */
+function impactFx(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
+  if (ammo.warhead) return;
+  // Odłamki głowicy i strumień kumulacyjny: setki trafień naraz, słychać je w huku wybuchu (świsty rykoszetów piszczały).
+  const silent = ammo.caliber === "frag" || ammo.caliber === "jet";
+  const m = materials.get(e.hit.materialId);
+  const p = e.hit.point, n = e.hit.normal;
+  const at = new THREE.Vector3(p.x, p.y, p.z);
+  const normal = new THREE.Vector3(n.x, n.y, n.z);
+  const outcome = e.result.outcome;
+  if (!e.hit.entryInterface && !silent) audio.impact(p, m, e.result.energyDeposited, outcome);
+  const hard = !!m && (m.fracture === "ductile" ? m.densityKgM3 > 3000 || m.id === "sheet_steel" : m.fracture === "crumble" && m.densityKgM3 >= 1800);
+  const va = e.result.velAfter;
+  const vAfter = Math.hypot(va.x, va.y, va.z);
+  if (outcome === "ricochet") {
+    if (!silent) audio.ricochet(p, vAfter);
+    if (hard && vAfter > 1) fx.sparks(at, new THREE.Vector3(va.x / vAfter, va.y / vAfter, va.z / vAfter), 10, Math.min(30, 6 + vAfter / 25), 0.35);
+  } else if (hard && m!.fracture === "ductile" && !e.hit.entryInterface) {
+    fx.sparks(at, normal, 8 + Math.min(12, e.result.energyDeposited / 200), 9, 0.7);
+  }
+  if (e.hit.body !== undefined || e.hit.chainSeg !== undefined || !m) return;
+  const col = colorOf(materialIndex(e.hit.materialId));
+  const d = ammo.diameterM;
+  // Promień śladu: otwór pocisku i odprysk lica (materiały kruche łuszczą się szerzej niż drewno i metal).
+  const k = m.fracture === "crumble" ? 2.4 : m.fracture === "shatter" ? 2.6 : m.fracture === "powder" ? 1.8 : m.fracture === "ductile" ? 1.1 : 1.3;
+  const rim: [number, number, number] = m.fracture === "ductile" ? [Math.min(1, col[0] * 1.6 + 0.2), Math.min(1, col[1] * 1.6 + 0.2), Math.min(1, col[2] * 1.6 + 0.2)] : col;
+  if (!e.hit.entryInterface) fx.decal(at, normal, Math.max(0.006, d * k * (outcome === "ricochet" ? 0.8 : 1)), rim);
+  if (outcome === "penetrate" && !e.hit.exitInterface) {
+    const t = e.hit.thickness;
+    const exit = new THREE.Vector3(p.x + e.dir.x * t, p.y + e.dir.y * t, p.z + e.dir.z * t);
+    fx.decal(exit, new THREE.Vector3(e.dir.x, e.dir.y, e.dir.z), Math.max(0.008, d * k * (m.fracture === "crumble" ? 1.8 : 1.2)), rim);
+  }
 }
 
 /** Tor kończy się na pierwszym trafieniu (głowica detonuje na styku). */
@@ -700,6 +782,7 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
   // Kula ognia od razu (rozmiar z zasięgu w trafionym materiale), a krater rośnie falą w kolejnych klatkach (`blasts`).
   const struck = materials.get(e.hit.materialId)?.strengthJPerCm3 ?? 200;
   explosions.spawn(c, Math.max(0.5, blastReach(wh.blastEnergyJ, struck) * 3));
+  guard("detonacja: dźwięk i wstrząs", () => { const r = audio.explosion(c, wh.blastEnergyJ); fx.shake(r.shake, r.delayS); });
   const sm = smokeCloud(wh.blastEnergyJ);
   dust.smoke(c, new THREE.Vector3(n.x, n.y, n.z), sm.puffs, sm.radius);
   guard("detonacja: BlastJob", () => blasts.push({ job: new BlastJob(field, materials, c.x, c.y, c.z, wh.blastEnergyJ, undefined, undefined, wh.sourceRadiusM ?? 0), normal: { x: n.x, y: n.y, z: n.z }, hit: { x: hit.x, y: hit.y, z: hit.z }, energy: wh.blastEnergyJ, center: { x: c.x, y: c.y, z: c.z }, pendingRemoved: null, nextAudit: 0, field }));
@@ -895,6 +978,7 @@ function resetScene(): void {
   projectiles.clear();
   debris.clear();
   dust.clear();
+  fx.clear();
   fragments.clear();
   explosions.clear();
   blasts.length = 0;
@@ -995,6 +1079,7 @@ function startLevel(): void {
     if (bl.crater) blasts.push({ job: new BlastJob(field, materials, c.x, c.y, c.z, bl.energyJ), normal: { ...bl.normal }, hit: { x: c.x, y: c.y, z: c.z }, energy: bl.energyJ, center: { x: c.x, y: c.y, z: c.z }, pendingRemoved: null, nextAudit: 0, field });
     if (bl.air) queueAirBlast(c, bl.energyJ);
     explosions.spawn(c, 1);
+    { const r = audio.explosion(c, bl.energyJ); fx.shake(r.shake, r.delayS); }
   }
   const sh = activeLevel.built.shot;
   if (sh) {
@@ -1664,6 +1749,8 @@ function frame(now: number): void {
   if (keys.has("Space")) camera.position.y += speed;
   if (keys.has("KeyC")) camera.position.y -= speed;
   camera.rotation.set(pitch, yaw, 0, "YXZ");
+  guard("dźwięk: słuchacz", () => audio.setListener(camera.position, forward(), new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
+  fx.applyShake(camera);
   guard("edytor", () => editor.update());
 
   // Lot pocisków; każde dotarcie do powierzchni zadaje zniszczenia, a chunki przebudowujemy raz na klatkę.
@@ -1692,6 +1779,7 @@ function frame(now: number): void {
     guard("trafienie: cele", () => registerTargetHit(e));
     addHitMarker(e.hit.point, e.result.outcome);
     guard("trafienie: odłamki", () => spawnDebris(e));
+    guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
     if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
   }), flightHooks));
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
@@ -1757,6 +1845,7 @@ function frame(now: number): void {
   guard("odłamki", () => debris.update(sdt));
   guard("eksplozje", () => explosions.update(sdt));
   guard("pył i dym", () => dust.update(sdt));
+  guard("efekty trafień", () => fx.update(sdt, ui.paused ? 0 : dt, projectiles.heads()));
   guard("analiza przeciążeń", processOverload);
   guard("stos cegieł", spawnPileStep);
   guard("fala: panele ścienne", processAirPanels);
@@ -1771,6 +1860,22 @@ function frame(now: number): void {
   guard("audyt wiszącego materiału", runAudit);
   guard("belki", () => beams.update());
 
+  guard("broń w kadrze", () => {
+    viewmodel.select(currentWeapon().id);
+    viewmodel.visible = !editor.active;
+    const aiming = (rmb && locked && !uiFree()) || viewmodel.debugAim;
+    const speed = dt > 0 ? Math.hypot(camera.position.x - lastCamPos.x, camera.position.z - lastCamPos.z) / dt : 0;
+    lastCamPos.copy(camera.position);
+    viewmodel.update(ui.paused ? 0 : dt, { aiming, speed, lookYaw, lookPitch });
+    lookYaw = 0; lookPitch = 0;
+    // Celowanie: pole widzenia zwężone o powiększenie broni (tan(fov/2) / zoom), krzyżyk znika.
+    const a = viewmodel.anim.ads, e = a * a * (3 - 2 * a);
+    const z = 1 + (viewmodel.zoom - 1) * e;
+    const fov = (2 * Math.atan(Math.tan((baseFov * Math.PI) / 360) / z) * 180) / Math.PI;
+    if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    const cross = document.getElementById("cross");
+    if (cross) cross.style.opacity = String(viewmodel.visible ? 1 - e : 1);
+  });
   cooldown -= dt;
   updateRecoil(dt);
   if (firing && cooldown <= 0) pullTrigger();
@@ -1788,9 +1893,10 @@ function frame(now: number): void {
     const shadowWas = renderer.shadowMap.needsUpdate;
     const t0 = performance.now();
     renderer.render(scene, camera);
+    lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    viewmodel.render(renderer, camera, sun);
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
-    lastRender = renderer.info.render;
   });
   guard("HUD", () => {
     const w = currentWeapon();
@@ -1808,6 +1914,7 @@ function debugStats(): string[] {
     `geometrie ${info.memory.geometries}  tekstury ${info.memory.textures}  chunków w budowie ${chunks.pending}${chunks.usesWorkers ? ` (workery: ${chunks.workerJobs} siatek, śr. ${(chunks.workerMs / Math.max(1, chunks.workerJobs)).toFixed(1)} ms)` : ""}`,
     `symulacja strzału ${lastSim.toFixed(1)} ms  przebudowa ${lastRebuild.chunks} chunków / ${lastRebuild.ms.toFixed(1)} ms  pełna ${buildMs.toFixed(0)} ms`,
     `analiza nośności ${lastDetachMs.toFixed(1)} ms  kolejka ${overloadQueue.length}  pole ${field.nx}×${field.ny}×${field.nz} (${(field.nx * field.ny * field.nz / 1e6).toFixed(1)} mln komórek, komórka ${(field.cell * 100).toFixed(1)} cm)`,
+    `dźwięk ${audio.active ? `głosy ${audio.voiceCount}, pominięte ${audio.dropped}` : "nieaktywny (kliknij w grę)"}  ślady ${fx.decalCount}, łuski ${fx.casingCount}  broń z pliku: ${viewmodel.loadedFromFile.join(", ") || "brak (modele zastępcze)"}`,
     `pociski w locie ${projectiles.active}, wbite ${projectiles.restingCount} (w ciałach ${projectiles.embedded}), odłamki ${debris.count}, ciała ${fragments.count}, strzały ${shots}`,
     `czas sim: ${debug.paused ? "PAUZA" : `x${debug.timeScale.toFixed(2)}`}  amunicja [${ammoIdx + 1}/${AMMO.length}] ${AMMO[ammoIdx]!.name}  magazynek ${magazines.get(currentWeapon().id)}/${currentWeapon().magazine}`,
     `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count} (w ruchu ${fragments.activeCount}${fragments.slowdown > 0.02 ? `, spowolnienie ${(fragments.slowdown * 100).toFixed(0)}%` : ""})`,
@@ -1833,6 +1940,8 @@ function debugStats(): string[] {
   dust.smoke(camera.position.clone().add(new THREE.Vector3(0, 0, -2)), new THREE.Vector3(0, 1, 0), 1, 0.01);
   dust.update(0.2); // jeden kłąb w kadrze: kompilacja shadera pyłu przy starcie
   traceGeo.setDrawRange(0, 2);
+  fx.warm(camera.position);
+  viewmodel.warm(renderer);
   renderer.compile(scene, camera);
   renderer.render(scene, camera);
   dust.clear();
@@ -1840,6 +1949,7 @@ function debugStats(): string[] {
   for (const m of dummies) scene.remove(m);
   clearTrace();
   debris.clear();
+  fx.clear();
 }
 setSnapshot(() => ({
   shots, ammo: AMMO[ammoIdx]?.name, lastShot, worstFrameMs: Math.round(worstMs),

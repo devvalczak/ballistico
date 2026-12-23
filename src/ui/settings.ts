@@ -9,16 +9,19 @@ export interface Settings {
   resolutionScale: number;
   /** Licznik wydajności w rogu ekranu. */
   showPerf: boolean;
+  /** Głośność dźwięku 0–1 (wzmocnienie = głośność², bliżej odczuwanej skali). */
+  volume: number;
 }
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 1, showPerf: true };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 1, showPerf: true, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
   fov: { min: 50, max: 110, step: 1 },
   resolutionScale: { min: 0.5, max: 1, step: 0.05 },
+  volume: { min: 0, max: 1, step: 0.05 },
 } as const;
 
 const KEY = "ballistic-fps.settings.v1";
@@ -41,6 +44,7 @@ export function sanitize(raw: unknown): Settings {
     fov: clamp(o.fov, L.fov.min, L.fov.max, D.fov),
     resolutionScale: clamp(o.resolutionScale, L.resolutionScale.min, L.resolutionScale.max, D.resolutionScale),
     showPerf: typeof o.showPerf === "boolean" ? o.showPerf : D.showPerf,
+    volume: clamp(o.volume, L.volume.min, L.volume.max, D.volume),
   };
 }
 
