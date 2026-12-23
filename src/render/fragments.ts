@@ -558,6 +558,21 @@ export class FragmentSystem {
     private onBaked: (b: Bounds) => void,
   ) {}
 
+  /**
+   * Podmienia materiał siatek ciał (bez szkła i wbitych pocisków), także dla ciał tworzonych później. Diagnostyka kosztu GPU
+   * (devtools „Bryły: prosty materiał”): porównanie shadera terenu z prostym materiałem przy tej samej liczbie trójkątów.
+   */
+  useMaterial(m: THREE.Material): void {
+    const old = this.material;
+    this.material = m;
+    for (const b of this.bodies) b.group.traverse((o) => { if (o instanceof THREE.Mesh && o.material === old) o.material = m; });
+  }
+
+  /** Grupy siatek ciał (do rozbicia trójkątów w raporcie klatki). */
+  get groups(): THREE.Object3D[] {
+    return this.bodies.map((b) => b.group);
+  }
+
   get count(): number {
     return this.bodies.length;
   }
@@ -1788,6 +1803,8 @@ export class FragmentSystem {
     b.frag.inertia = fresh.inertia;
     b.frag.points = fresh.points;
     b.frag.materialIdx = fresh.materialIdx;
+    b.frag.materials = fresh.materials;
+    b.mats = undefined; // zestaw materiałów mógł się zmniejszyć
     b.invMass = 1 / fresh.mass;
     b.invI.set(1 / fresh.inertia.x, 1 / fresh.inertia.y, 1 / fresh.inertia.z);
     this.mark(b, `podział (${children.length} części, masa ${fresh.mass.toFixed(1)} kg)`);
@@ -1907,7 +1924,11 @@ export class FragmentSystem {
     const t0 = performance.now();
     // Najpierw ciała najbliżej ładunku (odległość do powierzchni ≈ do środka − promień): trafiona bryła nie czeka na gruz w zasięgu fali
     // (w grze kilkanaście ciał po 4–5 plastrów: trafiona kończyła się po 0,8–2,4 s).
+    const tm = { sortMs: 0, materialsMs: 0, scannedBodies: 0, scannedCells: 0, distanceMs: 0, distanceSamples: 0, shieldMs: 0, shieldBodies: 0, bodies: this.bodies.length, damageJobs: 0, pushOnly: 0 };
+    let tq = performance.now();
+    const lap = (): number => { const now = performance.now(), d = now - tq; tq = now; return d; };
     const order = [...this.bodies].sort((p, q) => p.pos.distanceTo(center) - p.radius - (q.pos.distanceTo(center) - q.radius));
+    tm.sortMs += lap();
     const cell = this.bodies[0]?.frag.field.cell ?? 0.05;
     const ranges = new Map<string, number>(); // zasięg zniszczeń wg zestawu materiałów (gruz z jednego materiału: jedno liczenie)
     const anyRange = blastDamageRange(blastEnergyJ, [...materials.values()], cell) + cell; // dla najsłabszego materiału w ogóle
@@ -1920,15 +1941,25 @@ export class FragmentSystem {
       // Zniszczenia liczymy tylko tam, gdzie `BlastJob` może coś zrobić: powierzchnia ciała w zasięgu marszu promieni lub fluencji dla jego
       // najsłabszego materiału (te same progi co w zadaniu). Dalej sam pęd, od razu (przy 300 ciałach w zasięgu 6 m kolejka miała 363 zadania
       // po ≥ 4 plastry, a większość nie zmieniała w polu nic; logs/ 2026-12-23 23:0x).
+      lap();
+      if (!b.mats && !b.frag.materials) { tm.scannedBodies++; tm.scannedCells += b.frag.field.density.length; }
       const mats = this.bodyMaterials(b, materials);
       const key = mats.map((m) => m.id).join(",");
       let range = ranges.get(key);
       if (range === undefined) { range = blastDamageRange(blastEnergyJ, mats, cell) + cell; ranges.set(key, range); }
-      if (this.surfaceDistance(b, center, dist) > range) { pushOnly.push(b); continue; }
+      tm.materialsMs += lap();
+      tm.distanceSamples += b.samples.length;
+      const sd = this.surfaceDistance(b, center, dist);
+      tm.distanceMs += lap();
+      if (sd > range) { pushOnly.push(b); continue; }
       // Zadanie dostaje tylko materiały ciała: zasięg marszu promieni i fluencji z najsłabszego z nich, a nie z najsłabszego w grze
       // (izolacja: 2,2 m zamiast 0,23 m dla cegły, 3 ms marszu pustym powietrzem na każde ciało). Wynik ten sam: innych materiałów w polu nie ma.
       const own = new Map(mats.map((m) => [m.id, m] as const));
-      if (this.blastTransmission(b, center, shield) < 0.02) continue; // osłonięte terenem: fala nie dociera
+      lap();
+      const tr = this.blastTransmission(b, center, shield);
+      tm.shieldMs += lap(); tm.shieldBodies++;
+      if (tr < 0.02) continue; // osłonięte terenem: fala nie dociera
+      tm.damageJobs++;
       // Zniszczenia w polu ciała: środek wybuchu w układzie pola (comLocal + R⁻¹(p − pos)), zapamiętany w chwili wybuchu.
       const inv = new THREE.Quaternion().copy(b.q).invert();
       const lp = new THREE.Vector3().subVectors(center, b.pos).applyQuaternion(inv).add(b.frag.comLocal as THREE.Vector3);
@@ -1978,6 +2009,8 @@ export class FragmentSystem {
       if (defer) jobs.push(job);
       else while (job() === false) { /* bez budżetu: do końca */ }
     }
+    tm.pushOnly = pushOnly.length;
+    this.lastBlastTiming = { ...tm, totalMs: performance.now() - t0 };
     if (pushOnly.length > 0) {
       // Ciała poza zasięgiem zniszczeń: sam pęd od fali (marsz osłony to kilka ms przy setkach ciał), w plastrach od najbliższych.
       // Fala i tak dociera do nich po r/c (6 m: ok. 17 ms), więc pęd klatkę czy dwie po detonacji nie zmienia przebiegu.
@@ -1998,11 +2031,15 @@ export class FragmentSystem {
     return jobs;
   }
 
+  /** Rozbicie czasu ostatniego `blast` w klatce detonacji (do okruszka w grze, gdy detonacja trwa długo). */
+  lastBlastTiming: Record<string, number> | null = null;
+
   /** Materiały w polu ciała (z pamięcią w `b.mats`). */
   private bodyMaterials(b: Body, materials: Map<string, Material>): Material[] {
     if (b.mats) return b.mats;
-    const f = b.frag.field, seen = new Set<number>();
-    for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO && f.material[n]! > 0) seen.add(f.material[n]!);
+    const f = b.frag.field, seen = new Set<number>(b.frag.materials ?? []);
+    // Lista z tworzenia kawałka (`fragmentFromField`) wystarcza: przegląd pola tylko dla kawałków bez niej (4 mln komórek przy 200 ciałach: 25 ms).
+    if (!b.frag.materials) for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO && f.material[n]! > 0) seen.add(f.material[n]!);
     const out: Material[] = [];
     for (const mi of seen) {
       let m: Material | undefined;

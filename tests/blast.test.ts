@@ -293,6 +293,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
       return fr;
     };
     const c = new THREE.Vector3(1, 3, 3);
+    expect(brick(5).materials?.map((mi) => materialIdFromIndex(mi))).toEqual(["brick"]); // lista materiałów z tworzenia kawałka (bez przeglądu pola przy wybuchu)
     const range = blastDamageRange(E, [mats.get("brick")!], CELL);
     expect(range).toBeGreaterThan(0.2);
     expect(range).toBeLessThan(2);

@@ -435,6 +435,8 @@ export interface Fragment {
   samples: Float32Array;
   /** Najczęstszy materiał (zapasowy przy wtapianiu). */
   materialIdx: number;
+  /** Indeksy materiałów w polu kawałka przy jego tworzeniu (pole potem tylko traci materiał, więc to nadzbiór). */
+  materials?: number[];
   points: number;
 }
 
@@ -726,6 +728,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
     inertia: { x: Math.max(ixx, floor), y: Math.max(iyy, floor), z: Math.max(izz, floor) },
     samples: pickSamples(surface, sampleBudget(surface.length / 3, c), SAMPLE_COVER_CELLS * c),
     materialIdx: dominant,
+    materials: Array.from(matCount.keys()).filter((m) => m > 0 && matCount[m]! > 0),
     points: idxs.length,
   };
   removeFromWorld(f, idxs, ramp);
@@ -933,6 +936,7 @@ export function fragmentFromField(mini: DensityField, materials: Map<string, Mat
     inertia: { x: Math.max(ixx, floor), y: Math.max(iyy, floor), z: Math.max(izz, floor) },
     samples: surfaceSamples(mini, comLocal),
     materialIdx: dominant,
+    materials: [...matCount.keys()].filter((m) => m > 0),
     points,
   };
 }

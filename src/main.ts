@@ -79,6 +79,9 @@ sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 const terrainMaterial = createTerrainMaterial();
+/** Test kosztu GPU brył (devtools): ten sam kolor wierzchołków, bez tekstur trójplanarnych. */
+const simpleBodyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+const drawTest = { simple: false, hidden: false };
 loadTerrainTextures(renderer, (m) => note(m)); // faktury materiałów (public/textures, data/textures.json); do wczytania: szum proceduralny
 const glassMaterial = createGlassMaterial();
 let field = buildRangeLab();
@@ -804,6 +807,8 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
       sourceRadiusM: wh.sourceRadiusM ?? 0,
       onDone: (d) => guard("wybuch w ciele: następstwa", () => bodyBlastDone(d, c, wh.blastEnergyJ, at)),
     })) bodyBlasts.push(job);
+    const tm = fragments.lastBlastTiming;
+    if (tm && tm.totalMs! > 20) note(`detonacja: pęd ciał ${tm.totalMs!.toFixed(0)} ms: ${Object.entries(tm).filter(([k]) => k !== "totalMs").map(([k, v]) => `${k} ${Number.isInteger(v) ? v : v.toFixed(1)}`).join(", ")}`);
   });
   guard("detonacja: fala w powietrzu", () => queueAirBlast(c, wh.blastEnergyJ * (wh.airBlastFraction ?? 1)));
   // Kula ognia od razu (rozmiar z zasięgu w trafionym materiale), a krater rośnie falą w kolejnych klatkach (`blasts`).
@@ -1214,6 +1219,9 @@ syncUi(); // ekran startowy
   debug.fold("Pociski i diagnostyka", false, true);
   debug.select("Prędkość lotu pocisku", VIS_SPEEDS.map((v, i) => [String(i), `${v} m/s${i === 0 ? " (slow-mo)" : ""}`] as [string, string]), String(visIdx), (v) => { visIdx = Number(v); });
   debug.check("Pokazuj tor ostatniego strzału", showTrace, (v) => { showTrace = v; traceGroup.visible = v; });
+  // Koszt GPU brył (LOG-T4: przy patrzeniu na gruz GPU 36–52 ms na klatkę): prosty materiał rozstrzyga shader kontra trójkąty, ukrycie daje udział brył.
+  debug.check("Bryły: prosty materiał (test GPU)", drawTest.simple, (v) => { drawTest.simple = v; fragments.useMaterial(v ? simpleBodyMaterial : terrainMaterial); note(`test GPU: bryły ${v ? "prosty materiał" : "materiał terenu"}`); });
+  debug.check("Bryły: ukryj (test GPU)", drawTest.hidden, (v) => { drawTest.hidden = v; note(`test GPU: bryły ${v ? "ukryte" : "widoczne"}`); });
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
@@ -1992,11 +2000,13 @@ function frame(now: number): void {
     }
     const shadowWas = renderer.shadowMap.needsUpdate;
     const t0 = performance.now();
+    if (drawTest.hidden) for (const g of fragments.groups) g.visible = false;
     gpuTimer.begin();
     renderer.render(scene, camera);
     lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadow: shadowWas };
     viewmodel.render(renderer, camera, sun);
     gpuTimer.end();
+    if (drawTest.hidden) for (const g of fragments.groups) g.visible = true;
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
   });
@@ -2013,7 +2023,43 @@ setFrameExtra(() => ({
   renderCpuMs: +renderMs.toFixed(1), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
+  ...triangleSplit(), test: drawTest.simple || drawTest.hidden ? { ...drawTest } : undefined,
 }));
+/**
+ * Trójkąty brył i reszty sceny: wszystkie i w polu widzenia (po kuli otaczającej siatki), plus liczba siatek brył w widoku i ile z nich
+ * jest małych na ekranie (promień < 1% odległości: kandydaci do rzadszej siatki). Przechodzi całe drzewo: tylko do raportów.
+ */
+function triangleSplit(): Record<string, number> {
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  const bodyGroups = new Set(fragments.groups);
+  const out = { bodyTris: 0, bodyTrisInView: 0, bodyMeshesInView: 0, bodyMeshesTiny: 0, otherTris: 0, otherTrisInView: 0 };
+  const sphere = new THREE.Sphere();
+  const visit = (o: THREE.Object3D, inBody: boolean): void => {
+    if (!o.visible) return;
+    const body = inBody || bodyGroups.has(o);
+    if (o instanceof THREE.Mesh && o.geometry) {
+      const g = o.geometry as THREE.BufferGeometry;
+      const tris = (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      sphere.copy(g.boundingSphere!).applyMatrix4(o.matrixWorld);
+      const inView = frustum.intersectsSphere(sphere);
+      if (body) {
+        out.bodyTris += tris;
+        if (inView) {
+          out.bodyTrisInView += tris;
+          out.bodyMeshesInView++;
+          if (sphere.radius < 0.01 * sphere.center.distanceTo(camera.position)) out.bodyMeshesTiny++;
+        }
+      } else {
+        out.otherTris += tris;
+        if (inView) out.otherTrisInView += tris;
+      }
+    }
+    for (const c of o.children) visit(c, body);
+  };
+  visit(scene, false);
+  return out;
+}
 /** Liczba obiektów w scenie (przechodzi całe drzewo: tylko do raportów, nie w każdej klatce). */
 function sceneObjectCount(): number {
   let n = 0;
