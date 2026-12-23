@@ -5,9 +5,9 @@ import { setExtremeSink } from "../src/core/extremes";
 import { FragmentSystem } from "../src/render/fragments";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { BlastJob, airRoute, blastTransmission } from "../src/world/blast";
-import { detachFloating, detachPoints } from "../src/world/detach";
-import { ISO } from "../src/world/field";
-import { buildRangeLab } from "../src/world/scene";
+import { crumbleThin, detachFloating, detachPoints } from "../src/world/detach";
+import { ISO, materialIdFromIndex } from "../src/world/field";
+import { CELL, buildRangeLab } from "../src/world/scene";
 
 // Pełny łańcuch jak w grze (bez grafiki): PG-7 przy domku na poligonie → krater → panele pod falą w częściach (linie załomów) → ciała z pędem
 // od fali → 3 s fizyki. Wcześniej żaden test nie łączył świeżo wyciętych, stykających się kawałków z solverem: regresja W5 (warm start 1,0
@@ -99,3 +99,36 @@ describe("PG-7 w linię ścian poligonu: fala biegnąca wzdłuż ścian nie łam
     expect(shot(3)).toEqual([]);
   });
 });
+
+// Zgłoszenie 2026-12-22/23: „ściana EU po trafieniu HEAT cała się rozsypała”. Dwa braki w analizie paneli: (1) linia szukania żeber przez krater
+// łączyła przęsła po obu stronach otworu (ścianka pustaka liczona jako płyta 0,85–1,2 m zamiast 0,18 m) i pękała cała warstwa zamiast przęseł przy
+// wyłomie; (2) wycinanie warstwy brało w kolumnach żeber całą grubość ściany, więc reszta (żebra, ścianki wewnętrzne, tynk) zostawała bez połączenia
+// z gruntem i odpadała. Przed poprawką z 59 tys. węzłów ściany zostawało 24 tys. (41%); po niej ok. 51 tys. (86%): wyłom i odpryski przy nim.
+describe("PG-7 prosto w ścianę EU (pustak): wyłom, nie rozsypanie całej ściany", () => {
+  it("ściana zachowuje ponad 75% materiału, po zerwaniu paneli nic nie zostaje bez połączenia z gruntem", () => {
+    const f = buildRangeLab();
+    const wh = getWarhead("pg7");
+    const E = wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1);
+    const c = { x: 14.1, y: 1.4, z: 3.45 };
+    const x0 = Math.floor(13.0 / CELL), x1 = Math.ceil(15.3 / CELL), z0 = Math.floor(3.3 / CELL), z1 = Math.ceil(3.9 / CELL), y1 = Math.ceil(3 / CELL);
+    const count = () => { let n = 0; for (let k = z0; k <= z1; k++) for (let j = 0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const q = f.idx(i, j, k); if (f.density[q]! >= ISO && f.material[q] !== 0 && materialIdFromIndex(f.material[q]!) !== "soil") n++; } return n; };
+    const n0 = count();
+    const bj = new BlastJob(f, mats, c.x, c.y, c.z, E, undefined, undefined, wh.sourceRadiusM ?? 0);
+    while (!bj.done) bj.step(1e5);
+    const br = bj.result();
+    const crumble = (mi: number) => { const fr = mats.get(materialIdFromIndex(mi))?.fracture; return fr === "crumble" || fr === "powder"; };
+    if (br.removedBounds) crumbleThin(f, br.removedBounds, 3, undefined, crumble);
+    if (br.bounds) detachFloating(f, br.bounds, mats);
+    const job = new AirPanelJob(f, mats, c, Eair, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, Eair), c, to, (len) => airOverpressurePa(Eair, len)));
+    while (!job.done) job.step(1e5);
+    expect(job.hits.length).toBeGreaterThan(0); // ścianki przy wyłomie pękają
+    for (const h of job.hits) {
+      const alive = h.nodes()!.filter((q) => f.density[q]! >= ISO);
+      for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [alive]) detachPoints(f, Int32Array.from(p), mats);
+    }
+    const floating = br.bounds ? detachFloating(f, br.bounds, mats).filter((r) => r.kind === "fragment").reduce((a, r) => a + (r.kind === "fragment" ? r.fragment.mass : 0), 0) : 0;
+    expect(count() / n0).toBeGreaterThan(0.75);
+    expect(floating).toBeLessThan(5);
+  });
+});
+

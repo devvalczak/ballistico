@@ -406,6 +406,8 @@ export class AirPanelJob {
     // trzech linii w każdym kierunku; płytą jest największe pole między żebrami, a nie cała ściana. Wcześniej ścianka pustaka 5 cm liczona jako
     // płyta 0,7 × 2,5 m (zamiast ok. 0,18 m między żebrami) pękała od 14 kPa zamiast ok. 200 kPa.
     let bayU = extU, bayV = extV;
+    // Największe przęsło bez otworu (między dwoma żebrami lub żebrem i krawędzią panelu): nośność przęseł z dala od wyłomu.
+    let intactU = extU, intactV = extV;
     {
       const rc = members[Math.floor(n / 2)]!;
       const faC = (rStart[rc]! + Math.floor(rLen[rc]! / 2)) * SA + (SA >> 1);
@@ -421,17 +423,37 @@ export class AirPanelJob {
           const a0 = (alongU ? umin : vmin) * s, a1 = (alongU ? umax : vmax) * s + s - 1;
           const o0 = alongU ? vmin : umin, o1 = alongU ? vmax : umax;
           const other = Math.round((o0 + frac * (o1 - o0)) * s + half);
-          let last = a0 - 1, gap = 0;
+          // Otwór w warstwie (krater, wyłom) nie jest częścią płyty: odcinek od żebra do krawędzi otworu to wspornik (moment wL²/2 zamiast wL²/8 przy
+          // podparciu z obu stron, czyli zastępcza rozpiętość 2L), a odcinek między dwoma otworami nie niesie w tym kierunku. Wcześniej linia przez
+          // krater łączyła przęsła po obu stronach otworu w jedno (0,85–1,2 m zamiast 0,18 m): ścianka pustaka po wybuchu odpadała w całości.
+          let last = a0 - 1, gap = 0, free = false, intact = 0;
           for (let x = a0; x <= a1; x++) {
-            if (alongU ? isRib(x, other) : isRib(other, x)) { gap = Math.max(gap, x - last - 1); last = x; }
+            const fu = alongU ? x : other, fv = alongU ? other : x;
+            const q = node(faC, fu, fv);
+            if (q < 0 || f.density[q]! < ISO) {
+              if (last < x - 1 && !free) gap = Math.max(gap, 2 * (x - last - 1));
+              last = x; free = true;
+              continue;
+            }
+            if (isRib(fu, fv)) {
+              gap = Math.max(gap, (free ? 2 : 1) * (x - last - 1));
+              if (!free) intact = Math.max(intact, x - last - 1);
+              last = x; free = false;
+            }
           }
-          gap = Math.max(gap, a1 - last);
+          gap = Math.max(gap, (free ? 2 : 1) * (a1 - last));
+          if (!free) intact = Math.max(intact, a1 - last);
           worst = Math.max(worst, gap);
+          worstIntact = Math.max(worstIntact, intact);
         }
         return worst * c;
       };
+      let worstIntact = 0;
       bayU = Math.min(extU, Math.max(gapAlong(true), c));
+      intactU = Math.min(bayU, Math.max(worstIntact * c, c));
+      worstIntact = 0;
       bayV = Math.min(extV, Math.max(gapAlong(false), c));
+      intactV = Math.min(bayV, Math.max(worstIntact * c, c));
     }
     const span = Math.min(bayU, bayV), longSide = Math.max(bayU, bayV);
     // Podparte krawędzie: tuż za krawędzią panelu (na wysokości jego warstwy) jest materiał (ściana, strop, grunt) na co najmniej połowie długości.
@@ -657,10 +679,16 @@ export class AirPanelJob {
     const materialId = materialIdFromIndex(dominant || 1);
 
     // Węzły panelu: ciągły materiał wokół próbki w każdej kolumnie członków (pełna grubość, także krawędzie poza próbkami).
+    // Tylko warstwa panelu: grubość z kolumny próbki (tam warstwa jest ograniczona pustką z obu stron). Kolumna trafiająca w żebro ma materiał dalej
+    // wzdłuż normalnej (żebro, ścianki wewnętrzne, tynk z drugiej strony): warstwa odpada na styku z żebrem, a żebro zostaje. Wcześniej z każdą
+    // kolumną żebra wycinała się cała grubość ściany: zerwana zewnętrzna ścianka pustaka zabierała wszystkie żebra, a resztka ściany odpadała jako
+    // materiał bez połączenia z gruntem (PG-7 w ścianę EU: z 59 tys. węzłów zostawało 24 tys.).
     const columnNodes = (list: number[], u: number, v: number, fa: number): boolean => {
+      const [l0, l1] = this.fineRun(axis, u * s + half, v * s + half, fa);
       for (let dv = 0; dv < s; dv++) for (let du = 0; du < s; du++) {
         const fu = u * s + du, fv = v * s + dv;
-        const [lo, hi] = this.fineRun(axis, fu, fv, fa);
+        const [lo0, hi0] = this.fineRun(axis, fu, fv, fa);
+        const lo = Math.max(lo0, Math.min(l0, fa)), hi = Math.min(hi0, Math.max(l1, fa));
         for (let a = lo; a <= hi; a++) {
           const q = node(a, fu, fv);
           if (q >= 0) list.push(q);
@@ -753,9 +781,37 @@ export class AirPanelJob {
       contactMemo = ct;
       return ct;
     };
+    // Panel z żebrami (przęsło mniejsze niż panel: ścianka pustaka między żebrami, poszycie między słupkami) to zbiór niezależnych przęseł, każde pod
+    // własnym ciśnieniem: przy zerwaniu płyty odpadają tylko przęsła, w których ciśnienie miejscowe (spadek z odległością od ładunku, przy tym samym
+    // przepuszczaniu i współczynniku dynamicznym co średnio na panelu) przekracza nośność. Wcześniej pękała cała warstwa: PG-7 w ścianę EU zrywał
+    // 2 m² zewnętrznej ścianki, a za nią resztę ściany bez połączenia z gruntem. Połączenie (oderwanie od podpór) dotyczy zawsze całego panelu.
+    const ribbed = bayU < extU - c || bayV < extV - c;
+    // Nośność przęsła z dala od otworu: zginanie płyty skaluje się jak 1/L² krótszego przęsła (to samo podparcie i materiał).
+    const failIntactPa = failPa * (span / Math.max(c, Math.min(intactU, intactV))) ** 2;
+    const bayFails = (r: number): boolean => {
+      const pos = [0, 0, 0];
+      pos[axis] = ((rStart[r]! + rLen[r]! / 2) * SA + (SA >> 1)) * c; pos[uAxis] = (rU[r]! * s + half) * c; pos[vAxis] = (rV[r]! * s + half) * c;
+      const dm = Math.max(0.05, Math.hypot(pos[0]! - center.x, pos[1]! - center.y, pos[2]! - center.z));
+      return p * (airOverpressurePa(energyJ, dm) / airOverpressurePa(energyJ, Math.max(0.05, dist))) * L.dlf >= failIntactPa;
+    };
     const build = (withOverlap = false): Int32Array | null => {
       const list: number[] = [];
-      for (const r of members) {
+      let chosen = members;
+      if (ribbed && !withOverlap) {
+        chosen = members.filter(bayFails);
+        if (chosen.length === 0) {
+          // Średnie obciążenie przekracza nośność, a żadne przęsło osobno nie: odpada przęsło najbliższe ładunkowi.
+          let best = members[0]!, bd = Infinity;
+          for (const r of members) {
+            const pos = [0, 0, 0];
+            pos[axis] = ((rStart[r]! + rLen[r]! / 2) * SA + (SA >> 1)) * c; pos[uAxis] = (rU[r]! * s + half) * c; pos[vAxis] = (rV[r]! * s + half) * c;
+            const d2 = (pos[0]! - center.x) ** 2 + (pos[1]! - center.y) ** 2 + (pos[2]! - center.z) ** 2;
+            if (d2 < bd) { bd = d2; best = r; }
+          }
+          chosen = [best];
+        }
+      }
+      for (const r of chosen) {
         if (!columnNodes(list, rU[r]!, rV[r]!, (rStart[r]! + Math.floor(rLen[r]! / 2)) * SA + (SA >> 1))) return null;
       }
       if (withOverlap) for (const [u, v, fa] of contact().overlap) if (!columnNodes(list, u, v, fa)) return null;
