@@ -13,7 +13,7 @@ Legenda: [x] zrobione, [~] częściowo, [ ] do zrobienia. Najpierw zadania otwar
   5. pomiar w Chrome;
   6. `npm run typecheck && npm test && npx vite build`;
   7. test e2e w grze;
-  8. dokumenty (w tym docs/FEATURES.md).
+  8. dokumenty (w tym docs/FEATURES.md, TASKS.md i CLAUDE.md, jeśli zadanie je zmienia).
 
 ---
 

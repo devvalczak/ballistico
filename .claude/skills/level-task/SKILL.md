@@ -13,5 +13,5 @@ Spec: docs/LEVELS.md (decyzje domyślne, architektura, spec poziomu Lx). Kolejno
 5. **UI:** wpis w rejestrze poziomów (panel, formularz z `ParamSpec`, tekst „co testujemy”, wykres, Enter/R). Nowy etap pętli w `guard`.
 6. **e2e:** scenariusz `level-<id>` w `src/e2e/scenarios.ts`; w Chrome tylko jeśli rozszerzenie połączone (skill `game-test`), inaczej zapisz „niesprawdzone w grze”.
 7. **Weryfikacja:** `npm run typecheck && npm test && npx vite build`.
-8. **Dokumenty:** docs/FEATURES.md (wiersz poziomu ⬜→✅), docs/LEVELS.md (odchylenia), docs/TEST-RESULTS.md, TASKS.md (odhacz uczciwie).
+8. **Dokumenty:** docs/FEATURES.md (wiersz poziomu ⬜→✅), docs/LEVELS.md (odchylenia), docs/TEST-RESULTS.md, TASKS.md (odhacz uczciwie), CLAUDE.md (jeśli zmienia się konwencja, moduł lub klawisz).
 9. Commit na gałęzi `levels` (jeden na poziom), bez pushowania. Niezrobionego celu nie zaokrąglaj w górę.

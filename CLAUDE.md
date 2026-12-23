@@ -17,6 +17,7 @@ Przeglądarkowy FPS z zaawansowaną balistyką i destrukcją. Zakres i zadania: 
 - Każda zmiana modelu fizyki = aktualizacja `docs/BALLISTICS.md` (balistyka) lub `docs/MATERIALS.md` (materiały, nośność, ciała) i testów.
 - Po zmianie kodu uruchom `npm run typecheck && npm test`.
 - Każda dodana, zmieniona lub usunięta funkcja (model fizyki, stoisko, amunicja, narzędzie, poziom testowy) = aktualizacja `docs/FEATURES.md` (wiersz: kod, testy, gdzie w grze, status) w tym samym kroku.
+- **Po skończeniu każdego zadania** (przed commitem i raportem) sprawdź i w razie potrzeby zaktualizuj: `TASKS.md` (status punktu [x]/[~], nowe punkty i blokady z powodem) oraz `CLAUDE.md` (nowe moduły, klawisze, konwencje, zasady, które musi znać następna sesja). Gdy nic się nie zmieniło, napisz to w raporcie.
 
 ## Jeden wspólny model materiałów (najważniejsza zasada)
 Wszystko, co jest w polu gęstości (ściana, słup, deska, wspornik, belka, kawałek na zawiasie), sprawdza **ten sam** kod. Nie dodajemy osobnych implementacji ani progów pod konkretne przypadki (np. „deska smukła”, „szyjka węższa niż X”). Gdy coś zachowuje się inaczej niż w rzeczywistości, szukamy braku w modelu, a nie wyjątku w kodzie.
