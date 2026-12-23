@@ -136,19 +136,27 @@ export function postDetach(summary: string, dump: Promise<object>): void {
 
 /** Uruchamia etap; wyjątek jest zapisywany, a etap pomijany (reszta klatki działa). Zwraca true, gdy etap się udał. */
 export function guard(stage: string, fn: () => void): boolean {
+  const outer = currentStage;
   currentStage = stage;
   worker?.postMessage({ stage });
   const t0 = performance.now();
   let ok = true;
+  guardDepth++;
   try {
     fn();
   } catch (err) {
     ok = false;
     failedThisFrame++;
     report("error", stage, err);
+  } finally {
+    guardDepth--;
   }
   const ms = performance.now() - t0;
   stageMs.set(stage, (stageMs.get(stage) ?? 0) + ms);
+  // Etap zagnieżdżony (np. „trafienie pocisku” wewnątrz „pociski”) jest w rozbiciu, ale do czasu etapów klatki liczy się tylko zewnętrzny:
+  // wcześniej oba, więc „etapy gry” przekraczały odstęp między klatkami, a „reszta” wychodziła ujemna (do −460 ms, LOG-T5c).
+  if (guardDepth === 0) topStageMs += ms;
+  if (guardDepth > 0) { currentStage = outer; worker?.postMessage({ stage: outer }); }
   if (ms > SLOW_STAGE_MS) {
     // Treść błędu bez liczby: ten sam etap zgłasza się przy 1., 10., 100. razie, a gorsze zacięcie (≥ 2×) od razu.
     const prev = worstStage.get(stage) ?? 0;
@@ -160,6 +168,9 @@ export function guard(stage: string, fn: () => void): boolean {
 }
 
 const stageMs = new Map<string, number>();
+/** Czas etapów najwyższego poziomu w tej klatce (bez zagnieżdżonych), do bilansu klatki. */
+let topStageMs = 0;
+let guardDepth = 0;
 let prevStages = new Map<string, number>();
 const worstStage = new Map<string, number>();
 const topStages = (m: Map<string, number>, n = 6): Array<[string, number]> => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, +v.toFixed(1)]);
@@ -224,8 +235,7 @@ export function frameStart(): void {
   if (lastFrameAt > 0 && nowMs - lastFrameAt <= 2000) {
     const gap = nowMs - lastFrameAt;
     // Rozbicie poprzedniej klatki: etapy gry (CPU) kontra reszta (GPU, vsync, GC, kod poza etapami).
-    let sum = 0;
-    for (const v of stageMs.values()) sum += v;
+    const sum = topStageMs;
     if (gap > SLOW_FRAME_MS) {
       const top = topStages(stageMs, 1)[0];
       const key = `frame|${top?.[0] ?? "—"}|${sum / gap > 0.6 ? "cpu" : "reszta"}`;
@@ -240,6 +250,7 @@ export function frameStart(): void {
   }
   prevStages = new Map(stageMs);
   stageMs.clear();
+  topStageMs = 0;
   watchHeap(nowMs);
   lastFrameAt = nowMs;
   longTaskMs = 0;

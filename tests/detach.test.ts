@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
 import { fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
+import { detachReport } from "../src/render/replay";
 import { bakeFragment, detachFloating, detachOverloaded, findFloating, grainFactor, setDetachProbe } from "../src/world/detach";
 import { analyzeDetach } from "../src/world/detachreport";
 import { materialIdFromIndex } from "../src/world/field";
@@ -344,5 +345,21 @@ describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
     expect(a.contact.byMaterial.concrete).toBe(36);
     expect(a.groundReachable).toBe(true);
     expect(a.floatingNow.pieceShare).toBe(0);
+  });
+
+  it("raport z kontekstem analizy (LOG-T2): wycinek obejmuje okno analizy, a kontekst (okno, zmiany pola) trafia do raportu", async () => {
+    const f = gate();
+    const idxs: number[] = [];
+    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < 10; i++) { const n = f.idx(i, j, k); if (f.density[n]! >= ISO) idxs.push(n); }
+    const piece = { i0: 0, j0: 28, k0: 0, i1: 9, j1: f.ny - 1, k1: f.nz - 1 };
+    const window = { i0: f.nx - 6, j0: 2, k0: 0, i1: f.nx - 1, j1: 10, k1: 5 }; // daleko od bryły
+    const plain = await detachReport(f, Int32Array.from(idxs), piece, "test", 1)! as { version: number; region: Bounds; analysis?: unknown };
+    expect(plain.version).toBe(2);
+    expect(plain.analysis).toBeUndefined();
+    const rep = await detachReport(f, Int32Array.from(idxs), piece, "test", 1, { analysis: { path: "detachOverloadedGen", editsInArea: { count: 3 } }, include: window })! as { bounds: Bounds; region: Bounds; analysis: { editsInArea: { count: number } } };
+    expect(rep.bounds).toEqual(piece); // bryła bez zmian
+    expect(rep.region.i1).toBeGreaterThanOrEqual(window.i1);
+    expect(plain.region.i1).toBeLessThan(window.i0); // bez okna wycinek kończy się przy bryle (+ margines)
+    expect(rep.analysis.editsInArea.count).toBe(3);
   });
 });

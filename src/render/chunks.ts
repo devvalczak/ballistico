@@ -226,7 +226,10 @@ export class ChunkManager {
    * Chunk (start s) zależy od punktów [s-1, s+CHUNK], więc zmieniony punkt p
    * dotyka chunków o indeksie od ceil((p-CHUNK)/CHUNK) do floor((p+1)/CHUNK).
    */
+  /** Każde oznaczenie zmiany pola (dziennik zmian `FieldEditLog` w `main.ts`: czy pole zmieniło się w trakcie analizy rozłożonej na klatki). */
+  onMark?: (b: Bounds, low: boolean) => void;
   markBounds(b: Bounds, low = false): void {
+    this.onMark?.(b, low);
     // Przebudowę zaczynamy od chunków najbliższych ostatniej zmianie (krater widać od środka, a nie w kolejności dodania).
     // `low`: zmiana tylko wyglądu (np. przyciemnienie od uszkodzeń): przebudowa po wszystkich chunkach z usuniętym materiałem
     // i bez wpływu na kolejność (inaczej szeroka, ledwo widoczna strefa spękań opóźniałaby krater).

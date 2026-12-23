@@ -117,8 +117,15 @@ export async function unpackField(d: FieldDump): Promise<DensityField> {
  * i od góry, zmniejszany przy dużej bryle; od dołu zawsze do dna świata) i węzły bryły w indeksach wycinka. Kopia wycinka jest synchroniczna (pole zaraz się zmieni), pakowanie w tle.
  * Zwraca null, gdy wycinek przekracza 24 mln węzłów.
  */
-export function detachReport(f: DensityField, idxs: Int32Array, b: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }, why: string, massKg: number): Promise<object> | null {
+export function detachReport(
+  f: DensityField, idxs: Int32Array, b0: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }, why: string, massKg: number,
+  /** `analysis`: kontekst drogi odrywania (np. okno analizy przeciążeń i zmiany pola w jej trakcie); `include`: obszar dołączany do wycinka (okno). */
+  extra?: { analysis?: object; include?: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number } },
+): Promise<object> | null {
   // Od dna świata (j = 0): grunt w wycinku jest prawdziwym gruntem, więc „dojście do gruntu” i `findFloating` w narzędziu znaczą to samo co w grze.
+  // Okno analizy w wycinku: narzędzie powtarza analizę w tym samym oknie (zalewanie poza wycinkiem jest obcięte, patrz `tools/detach-report.ts`).
+  const w = extra?.include;
+  const b = w ? { i0: Math.min(b0.i0, w.i0), j0: Math.min(b0.j0, w.j0), k0: Math.min(b0.k0, w.k0), i1: Math.max(b0.i1, w.i1), j1: Math.max(b0.j1, w.j1), k1: Math.max(b0.k1, w.k1) } : b0;
   let M = 16;
   const region = () => ({ i0: Math.max(0, b.i0 - M), j0: 0, k0: Math.max(0, b.k0 - M), i1: Math.min(f.nx, b.i1 + M + 1), j1: Math.min(f.ny, b.j1 + M + 1), k1: Math.min(f.nz, b.k1 + M + 1) });
   const size = (r: ReturnType<typeof region>) => (r.i1 - r.i0) * (r.j1 - r.j0) * (r.k1 - r.k0);
@@ -133,7 +140,7 @@ export function detachReport(f: DensityField, idxs: Int32Array, b: { i0: number;
     local[q] = i - r.i0 + rx * (j - r.j0 + ry * (k - r.k0));
   }
   return (async () => ({
-    version: 1, why, massKg, cell: f.cell, bounds: b, nodes: idxs.length,
+    version: 2, why, massKg, cell: f.cell, bounds: b0, nodes: idxs.length, ...(extra?.analysis ? { analysis: extra.analysis } : {}),
     region: { ...r, margin: M, field: await packField(raw) }, piece: await packBytes(new Uint8Array(local.buffer)),
   }))();
 }

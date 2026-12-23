@@ -26,8 +26,9 @@ import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
-import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach } from "./world/detach";
+import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult } from "./world/detach";
 import { ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
+import { FieldEditLog } from "./world/editlog";
 import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
 import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
@@ -101,12 +102,16 @@ const flightHooks: FlightHooks = {
 };
 let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
+/** Dziennik zmian pola (każde `markBounds`): raport oderwania pokazuje, czy pole zmieniło się w trakcie analizy rozłożonej na klatki (LOG-T2). */
+const editLog = new FieldEditLog();
+function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); }
 /** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
 const onHoldExpired = (ageMs: number): void => {
   note(`blokada chunku wygasła po ${(ageMs / 1000).toFixed(1)} s: chunk przebudowany bez ciała z siatką (kolejka siatek ${fragments.meshQueue.jobs}, najstarsza ${fragments.meshQueue.oldestS} s, tworzenie ${spawnQueue.length})`);
   extreme("blokada chunku czekająca na ciało [s]", ageMs / 1000, 0, ChunkManager.HOLD_MAX_MS / 1000, () => ({ spawnQueue: spawnQueue.length, work: work.length, meshJobs: fragments.meshQueue.jobs, meshOldestS: fragments.meshQueue.oldestS, bodies: fragments.count }));
 };
 chunks.onHoldExpired = onHoldExpired;
+chunks.onMark = onFieldMark;
 chunks.enableWorkers(); // siatkowanie w web workerach (bez Worker: synchronicznie); patrz render/chunks.ts, world/meshjob.ts
 scene.add(chunks.group);
 const labelsGroup = addLabels(scene, RANGE_LABELS); // podpisy ścian (tylko poligon)
@@ -221,7 +226,8 @@ setDetachProbe((f, idxs, b, why) => {
   for (const n of idxs) kg += (matByIdx(f.material[n]!)?.densityKgM3 ?? 2000) * vol;
   if (kg < DETACH_REPORT_KG) return;
   const summary = `${kg.toFixed(0)} kg: ${why}`;
-  const rep = detachReport(f, idxs, b, why, kg);
+  const ov = overloadSlice ? activeOverload : null;
+  const rep = detachReport(f, idxs, b, why, kg, ov ? { analysis: overloadAnalysis(ov, b), include: ov.job.b } : undefined);
   if (!rep) { note(`raport oderwania pominięty (wycinek ponad 24 mln węzłów): ${summary}`); return; }
   postDetach(summary, rep);
 });
@@ -987,6 +993,7 @@ function resetScene(): void {
   world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
   chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
   chunks.onHoldExpired = onHoldExpired;
+  chunks.onMark = onFieldMark;
   chunks.enableWorkers();
   scene.add(chunks.group);
   buildAll();
@@ -1563,18 +1570,41 @@ function stepFire(dt: number): void {
   });
 }
 /** Analiza nośności w toku: generator w plastrach (duża konstrukcja to 50–200 ms naraz), po jednym zadaniu z kolejki. */
-let activeOverload: { job: OverloadJob; gen: ReturnType<typeof detachOverloadedGen>; spentMs: number } | null = null;
+let activeOverload: { job: OverloadJob; gen: ReturnType<typeof detachOverloadedGen>; spentMs: number; seq0: number; t0: number; slices: number } | null = null;
+/** Trwa plaster analizy przeciążeń (sonda oderwania wie, że wycięcie pochodzi z tej analizy). */
+let overloadSlice = false;
+/**
+ * Kontekst analizy przeciążeń do raportu oderwania (LOG-T2): okno, zasięg zalewania, czas od startu, liczba plastrów (klatek) i zmiany pola
+ * w obszarze analizy (okno + zasięg) oraz na samej bryle od startu analizy do wycięcia. Zmiany ≠ 0 znaczą, że przekrój liczono na innym stanie pola.
+ */
+function overloadAnalysis(ov: NonNullable<typeof activeOverload>, piece: Bounds): object {
+  const w = ov.job.b, R = OVERLOAD_REACH_BLOCKS * 2; // zasięg zalewania w komórkach (blok = 2 komórki)
+  const area = { i0: Math.max(0, w.i0 - R), j0: Math.max(0, w.j0 - R), k0: Math.max(0, w.k0 - R), i1: Math.min(field.nx - 1, w.i1 + R), j1: Math.min(field.ny - 1, w.j1 + R), k1: Math.min(field.nz - 1, w.k1 + R) };
+  const now = performance.now();
+  const fmt = (e: ReturnType<typeof editLog.since>) => ({ count: e.count, lowCount: e.lowCount, union: e.union, truncated: e.truncated, first: e.first.map((x) => ({ agoMs: Math.round(now - x.t), low: x.low, b: x.b })) });
+  return {
+    path: "detachOverloadedGen", window: { ...w }, reachCells: R, area, startedAgoMs: Math.round(now - ov.t0), slices: ov.slices, spentMs: +ov.spentMs.toFixed(1),
+    editsInArea: fmt(editLog.since(ov.seq0, area)), editsOnPiece: fmt(editLog.since(ov.seq0, piece)),
+  };
+}
 const OVERLOAD_BUDGET_MS = 3;
 function processOverload(): void {
   if (!activeOverload) {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
     overloadQueue.shift();
-    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`), spentMs: 0 };
+    activeOverload = { job, gen: detachOverloadedGen(field, job.b, materials, (r) => { if (!(r.kind === "dust" && r.points === 0)) holdCut(r.bounds); }, `przeciążenie po ${job.e.blast ? "wybuchu" : "trafieniu"}`), spentMs: 0, seq0: editLog.seq, t0: performance.now(), slices: 0 };
   }
   const t0 = performance.now();
-  let r = activeOverload.gen.next();
-  while (!r.done && performance.now() - t0 < OVERLOAD_BUDGET_MS) r = activeOverload.gen.next();
+  activeOverload.slices++;
+  overloadSlice = true;
+  let r: IteratorResult<void, DetachResult[]>;
+  try {
+    r = activeOverload.gen.next();
+    while (!r.done && performance.now() - t0 < OVERLOAD_BUDGET_MS) r = activeOverload.gen.next();
+  } finally {
+    overloadSlice = false;
+  }
   activeOverload.spentMs += performance.now() - t0;
   if (!r.done) return;
   const { job, spentMs } = activeOverload;

@@ -30,6 +30,18 @@ describe("łapanie zacięć (crashlog)", () => {
     expect((r!.detail as { value: number }).value).toBe(99);
   });
 
+  it("bilans klatki liczy czas etapu zagnieżdżonego raz (LOG-T5c: ujemna „reszta”, gdy etap wewnątrz etapu doliczał się dwa razy)", () => {
+    frameStart();
+    guard("zewnętrzny-test", () => { busy(35); guard("wewnętrzny-test", () => busy(35)); });
+    frameStart();
+    const r = reports.find((x) => x.kind === "frame" && x.stage === "zewnętrzny-test");
+    expect(r).toBeTruthy();
+    const d = r!.detail as { gapMs: number; stagesMs: number; otherMs: number; topStages: Array<[string, number]> };
+    expect(d.stagesMs).toBeLessThanOrEqual(d.gapMs + 0.5);
+    expect(d.otherMs).toBeGreaterThanOrEqual(-0.5);
+    expect(d.topStages.map(([k]) => k)).toContain("wewnętrzny-test"); // w rozbiciu oba etapy
+  });
+
   it("etap dłuższy niż 40 ms jest zgłaszany jako slow z listą etapów ostatniej klatki", () => {
     guard("etap-A-test", () => busy(60));
     const r = reports.find((x) => x.kind === "slow" && x.stage === "etap-A-test");
@@ -43,7 +55,7 @@ describe("łapanie zacięć (crashlog)", () => {
     frameStart();
     guard("render-test", () => busy(70));
     frameStart();
-    const r = reports.find((x) => x.kind === "frame");
+    const r = reports.find((x) => x.kind === "frame" && x.stage === "render-test");
     expect(r).toBeTruthy();
     const d = r!.detail as { topStages: Array<[string, number]>; gapMs: number; stagesMs: number };
     expect(d.topStages[0]![0]).toBe("render-test");
