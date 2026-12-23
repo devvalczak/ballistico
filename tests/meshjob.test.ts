@@ -4,7 +4,7 @@ import { CHUNK, meshChunk } from "../src/world/surfaceNets";
 import { buildRangeLab } from "../src/world/scene";
 import { DensityField } from "../src/world/field";
 
-const same = (a: Float32Array | Uint32Array, b: Float32Array | Uint32Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+const same = (a: Float32Array | Uint32Array | Uint8Array, b: Float32Array | Uint32Array | Uint8Array): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
 describe("siatkowanie z wycinka pola (worker) = siatkowanie bezpośrednie", () => {
   it("wycinek ma rozmiar chunku z marginesem", () => {
@@ -30,6 +30,7 @@ describe("siatkowanie z wycinka pola (worker) = siatkowanie bezpośrednie", () =
       expect(same(a.indices, b.indices)).toBe(true);
       expect(same(a.glassIndices, b.glassIndices)).toBe(true);
       expect(same(a.crack, b.crack)).toBe(true);
+      expect(same(a.mats, b.mats)).toBe(true);
     }
     expect(compared).toBeGreaterThan(100);
     expect(nonNull).toBeGreaterThan(20);

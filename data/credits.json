@@ -1,10 +1,117 @@
 {
-  "comment": "Zasoby zewnętrzne wymagające podpisu (CC BY 4.0). Wyświetlane w menu → Autorzy i w CREDITS.md. Pliki w public/models/weapons/.",
+  "comment": "Zasoby zewnętrzne (modele CC BY 4.0 wymagają podpisu; tekstury CC0 podpisujemy dobrowolnie). Wyświetlane w menu → Autorzy i w CREDITS.md. Modele w public/models/weapons/, tekstury w public/textures/ (przeskalowane do 512 px).",
   "assets": [
-    { "title": "Low-Poly Beretta 92fs", "author": "TastyTony", "license": "CC BY 4.0", "url": "https://sketchfab.com/3d-models/859943889553467eaa0203400117c595", "use": "pistolet 9 mm", "file": "public/models/weapons/low-poly_beretta_92fs.glb" },
-    { "title": "Low-Poly M4a1", "author": "TastyTony", "license": "CC BY 4.0", "url": "https://sketchfab.com/3d-models/8cab1cbeb82c4396a154f9fc8771417b", "use": "karabin 5.56", "file": "public/models/weapons/low-poly_m4a1.glb" },
-    { "title": "Low-Poly FN SCAR H", "author": "TastyTony", "license": "CC BY 4.0", "url": "https://sketchfab.com/3d-models/c52bc2a8ddaa47caa34e94d69ff72d96", "use": "karabin 7.62", "file": "public/models/weapons/low-poly_fn_scar_h.glb" },
-    { "title": "Low-Poly Remington 870", "author": "TastyTony", "license": "CC BY 4.0", "url": "https://sketchfab.com/3d-models/8766498ce778479aa03c3b6078937510", "use": "strzelba 12ga", "file": "public/models/weapons/low-poly_remington_870.glb" },
-    { "title": "Low-Poly RPG-7", "author": "TastyTony", "license": "CC BY 4.0", "url": "https://sketchfab.com/3d-models/5243ac034391491f9a47f797ea212afe", "use": "RPG-7", "file": "public/models/weapons/low-poly_rpg-7.glb" }
+    {
+      "title": "Low-Poly Beretta 92fs",
+      "author": "TastyTony",
+      "license": "CC BY 4.0",
+      "url": "https://sketchfab.com/3d-models/859943889553467eaa0203400117c595",
+      "use": "pistolet 9 mm",
+      "file": "public/models/weapons/low-poly_beretta_92fs.glb"
+    },
+    {
+      "title": "Low-Poly M4a1",
+      "author": "TastyTony",
+      "license": "CC BY 4.0",
+      "url": "https://sketchfab.com/3d-models/8cab1cbeb82c4396a154f9fc8771417b",
+      "use": "karabin 5.56",
+      "file": "public/models/weapons/low-poly_m4a1.glb"
+    },
+    {
+      "title": "Low-Poly FN SCAR H",
+      "author": "TastyTony",
+      "license": "CC BY 4.0",
+      "url": "https://sketchfab.com/3d-models/c52bc2a8ddaa47caa34e94d69ff72d96",
+      "use": "karabin 7.62",
+      "file": "public/models/weapons/low-poly_fn_scar_h.glb"
+    },
+    {
+      "title": "Low-Poly Remington 870",
+      "author": "TastyTony",
+      "license": "CC BY 4.0",
+      "url": "https://sketchfab.com/3d-models/8766498ce778479aa03c3b6078937510",
+      "use": "strzelba 12ga",
+      "file": "public/models/weapons/low-poly_remington_870.glb"
+    },
+    {
+      "title": "Low-Poly RPG-7",
+      "author": "TastyTony",
+      "license": "CC BY 4.0",
+      "url": "https://sketchfab.com/3d-models/5243ac034391491f9a47f797ea212afe",
+      "use": "RPG-7",
+      "file": "public/models/weapons/low-poly_rpg-7.glb"
+    },
+    {
+      "title": "Concrete 034",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Concrete034",
+      "use": "faktura: beton, zaprawa, cegła, szamot",
+      "file": "public/textures/Concrete034_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Plaster 001",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Plaster001",
+      "use": "faktura: tynk, płyta g-k",
+      "file": "public/textures/Plaster001_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Wood 099",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Wood099",
+      "use": "faktura: drewno, sklejka",
+      "file": "public/textures/Wood099_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Metal 049A",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Metal049A",
+      "use": "faktura: stal, blacha",
+      "file": "public/textures/Metal049A_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Ground 109",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Ground109",
+      "use": "faktura: grunt",
+      "file": "public/textures/Ground109_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Ground 080",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Ground080",
+      "use": "faktura: piasek",
+      "file": "public/textures/Ground080_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Asphalt 031",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Asphalt031",
+      "use": "faktura: asfalt",
+      "file": "public/textures/Asphalt031_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Fabric 086",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Fabric086",
+      "use": "faktura: tkanina (worki)",
+      "file": "public/textures/Fabric086_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Cardboard 001",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Cardboard001",
+      "use": "faktura: karton",
+      "file": "public/textures/Cardboard001_{color,normal,rough,height}.jpg"
+    }
   ]
 }

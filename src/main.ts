@@ -14,6 +14,7 @@ import { FragmentSystem } from "./render/fragments";
 import { addLabels } from "./render/labels";
 import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/projectile";
 import { FxSystem } from "./render/fx";
+import { loadTerrainTextures } from "./render/textures";
 import { ViewModel } from "./render/viewmodel";
 import { recoilVelocity } from "./core/weapon";
 import { AudioEngine } from "./audio/engine";
@@ -76,6 +77,7 @@ sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 const terrainMaterial = createTerrainMaterial();
+loadTerrainTextures(renderer, (m) => note(m)); // faktury materiałów (public/textures, data/textures.json); do wczytania: szum proceduralny
 const glassMaterial = createGlassMaterial();
 let field = buildRangeLab();
 // Świat dla balistyki: teren plus ruchome, oderwane kawałki (też można w nie strzelać).

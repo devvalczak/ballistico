@@ -140,7 +140,9 @@ export class ViewAnim {
     if (!this.slideHold) this.slide = Math.max(0, this.slide - dt / 0.05);
     const target = inp.aiming && !this.reload && !this.sw ? 1 : 0;
     const rate = dt / Math.max(0.05, inp.adsTimeS);
-    this.ads = target > this.ads ? Math.min(1, this.ads + rate) : Math.max(0, this.ads - rate * 1.3);
+    // Do celu i stop (przy ads = cel nic się nie zmienia: wcześniej równość szła w gałąź cofania i broń drgała co klatkę).
+    if (target > this.ads) this.ads = Math.min(1, this.ads + rate);
+    else if (target < this.ads) this.ads = Math.max(0, this.ads - rate * 1.3);
     if (this.reload) {
       this.reload.t += dt;
       if (this.reload.t >= this.reload.dur) this.reload = null;

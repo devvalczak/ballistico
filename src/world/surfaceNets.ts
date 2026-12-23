@@ -22,8 +22,10 @@ export interface MeshData {
   indices: Uint32Array;
   /** Trójkąty, których wszystkie wierzchołki są szklane (rysowane przezroczyście); nie ma ich w `indices`. */
   glassIndices: Uint32Array;
-  /** Per wierzchołek: stopień spękania szkła 0..1 (0 dla innych materiałów); decyduje o bieli i kryciu szyby. */
+  /** Per wierzchołek: uszkodzenie z pola 0..1 (pęknięcia po wybuchu). Szkło: biel i krycie szyby; inne materiały: rysy, kurz i okopcenie w shaderze terenu. */
   crack: Float32Array;
+  /** Per wierzchołek: indeks materiału (jak w polu: pozycja w `materials.json` + 1); tekstura w shaderze terenu. */
+  mats: Uint8Array;
 }
 
 // 12 krawędzi komórki jako pary indeksów narożników (bit0=x, bit1=y, bit2=z).
@@ -66,6 +68,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
   const quads: number[] = []; // v0, v1, v2, v3, s0 (dla scalania płaskich)
   const isGlass: number[] = [];
   const crack: number[] = [];
+  const mats: number[] = [];
   // Węzeł „pełny” dla siatki: ≥ ISO albo pęknięte szkło (≥ GLASS_ISO).
   const solidN = (dv: number, x: number, y: number, z: number): boolean =>
     dv >= ISO || (dv >= GLASS_ISO && isGlassMat(f.getMaterial(x, y, z)));
@@ -145,17 +148,16 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
     const glassHere = isGlassMat(mat);
     isGlass.push(glassHere ? 1 : 0);
     const [r, g, b] = colorOf(mat);
-    // Uszkodzenie (pęknięcia po wybuchu) przyciemnia materiał: strefa spękań jest widoczna na ścianie.
-    let shade = 1;
+    // Uszkodzenie (pęknięcia po wybuchu): kolor zostaje, wygląd strefy spękań rysuje shader (rysy, kurz, okopcenie;
+    // szkło: biel i krycie w `addChunkMeshes`).
+    let dmg = 0;
     if (f.damage) {
       const gi = gx + (best & 1), gj = gy + ((best >> 1) & 1), gk = gz + ((best >> 2) & 1);
-      if (f.inRange(gi, gj, gk)) shade = 1 - 0.45 * (f.damage.get(f.idx(gi, gj, gk)) / 255);
+      if (f.inRange(gi, gj, gk)) dmg = f.damage.get(f.idx(gi, gj, gk)) / 255;
     }
-    if (glassHere) {
-      crack.push(1 - shade > 0 ? (1 - shade) / 0.45 : 0);
-      shade = 1; // szkło nie ciemnieje: pęknięcie jest białe i mniej przezroczyste (patrz `addChunkMeshes`)
-    } else crack.push(0);
-    col.push(r * shade, g * shade, b * shade);
+    crack.push(dmg);
+    col.push(r, g, b);
+    mats.push(mat);
 
     vidx[key] = vcount;
     return vcount++;
@@ -192,7 +194,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
         }
       }
 
-  if (opts.mergeFlat) mergeFlatQuads(quads, pos, nor, col, crack, isGlass, cell, idx);
+  if (opts.mergeFlat) mergeFlatQuads(quads, pos, nor, col, crack, isGlass, mats, cell, idx);
   if (idx.length === 0) return null;
   const solid: number[] = [];
   const glass: number[] = [];
@@ -208,6 +210,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
     indices: new Uint32Array(solid),
     glassIndices: new Uint32Array(glass),
     crack: new Float32Array(crack),
+    mats: new Uint8Array(mats),
   };
 }
 
@@ -217,7 +220,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
  * koloru i zwrotu łączymy zachłannie w największe prostokąty; reszta idzie bez zmian. Wynik trafia do `out` (trójkąty).
  * Klucze są liczbami (bez napisów): scalanie kosztuje ułamek czasu samego meshowania.
  */
-function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: number[], crack: number[], isGlass: number[], cell: number, out: number[]): void {
+function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: number[], crack: number[], isGlass: number[], mats: number[], cell: number, out: number[]): void {
   const eps = 1e-4;
   const emit = (v0: number, v1: number, v2: number, v3: number, s0: number): void => {
     if (s0) out.push(v0, v1, v2, v0, v2, v3);
@@ -245,6 +248,7 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
           const x = vs[i]!;
           for (let a = 0; a < 3; a++) if (Math.abs(nor[x * 3 + a]! - nor[v0 * 3 + a]!) > eps) flat = false;
           for (let k = 0; k < 3; k++) if (Math.abs(col[x * 3 + k]! - col[v0 * 3 + k]!) > eps) flat = false;
+          if (mats[x] !== mats[v0]) flat = false; // tekstura wg materiału: prostokąt nie może łączyć dwóch materiałów
           if (Math.abs(at(x, axis) - at(v0, axis)) > eps * cell) flat = false;
         }
       }

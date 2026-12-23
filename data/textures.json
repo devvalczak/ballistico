@@ -1,0 +1,178 @@
+{
+  "comment": "Faktury materiałów (shader terenu, src/render/textures.ts). Pliki w public/textures/<id>_{color,normal,rough}.jpg: ambientCG, CC0, przeskalowane do 512 px. sizeM: ile metrów [szer., wys.] obejmuje jedna kafla tekstury. Kolor zostaje z palety materiału (world/palette.ts): tekstura daje tylko fakturę (jasność względem średniej podniesiona do potęgi detail: 1 = pełny kontrast, 0,5 = ściśnięty), relief (normalne, normalStrength) i chropowatość. Materiały spoza listy: dotychczasowy szum proceduralny. Kafelkowanie heksagonalne (losowe przesunięcie kafla w komórkach; rotate: true = także losowy obrót, tylko dla materiałów bez kierunku) usuwa powtarzanie. Mapa wysokości (<id>_height.jpg, displacement) decyduje o mieszaniu kafli na styku komórek i ciemni zagłębienia (cavity: siła, 0 = brak).",
+  "textures": {
+    "Concrete034": {
+      "sizeM": [
+        1.2,
+        0.6
+      ],
+      "source": "https://ambientcg.com/view?id=Concrete034",
+      "rotate": true
+    },
+    "Plaster001": {
+      "sizeM": [
+        1.0,
+        1.0
+      ],
+      "source": "https://ambientcg.com/view?id=Plaster001",
+      "rotate": true
+    },
+    "Wood099": {
+      "sizeM": [
+        0.8,
+        0.4
+      ],
+      "source": "https://ambientcg.com/view?id=Wood099",
+      "rotate": false
+    },
+    "Metal049A": {
+      "sizeM": [
+        0.8,
+        0.8
+      ],
+      "source": "https://ambientcg.com/view?id=Metal049A",
+      "rotate": false
+    },
+    "Ground109": {
+      "sizeM": [
+        3.0,
+        3.0
+      ],
+      "source": "https://ambientcg.com/view?id=Ground109",
+      "rotate": true
+    },
+    "Ground080": {
+      "sizeM": [
+        1.2,
+        1.2
+      ],
+      "source": "https://ambientcg.com/view?id=Ground080",
+      "rotate": true
+    },
+    "Asphalt031": {
+      "sizeM": [
+        1.5,
+        1.5
+      ],
+      "source": "https://ambientcg.com/view?id=Asphalt031",
+      "rotate": true
+    },
+    "Fabric086": {
+      "sizeM": [
+        0.4,
+        0.4
+      ],
+      "source": "https://ambientcg.com/view?id=Fabric086",
+      "rotate": false
+    },
+    "Cardboard001": {
+      "sizeM": [
+        0.6,
+        0.6
+      ],
+      "source": "https://ambientcg.com/view?id=Cardboard001",
+      "rotate": false
+    }
+  },
+  "materials": {
+    "concrete": {
+      "tex": "Concrete034",
+      "detail": 0.55,
+      "normalStrength": 0.5,
+      "cavity": 0.8
+    },
+    "mortar": {
+      "tex": "Concrete034",
+      "detail": 0.42,
+      "normalStrength": 0.42,
+      "cavity": 0.6
+    },
+    "masonry_mortar": {
+      "tex": "Concrete034",
+      "detail": 0.42,
+      "normalStrength": 0.42,
+      "cavity": 0.6
+    },
+    "brick": {
+      "tex": "Concrete034",
+      "detail": 0.49,
+      "normalStrength": 0.49,
+      "scale": 0.6,
+      "cavity": 0.6
+    },
+    "fireclay": {
+      "tex": "Concrete034",
+      "detail": 0.42,
+      "normalStrength": 0.42,
+      "scale": 0.6,
+      "cavity": 0.6
+    },
+    "plaster": {
+      "tex": "Plaster001",
+      "detail": 0.42,
+      "normalStrength": 0.49,
+      "cavity": 0.6
+    },
+    "gypsum": {
+      "tex": "Plaster001",
+      "detail": 0.35,
+      "normalStrength": 0.3,
+      "cavity": 0.3
+    },
+    "wood": {
+      "tex": "Wood099",
+      "detail": 0.6,
+      "normalStrength": 0.5,
+      "cavity": 0.4
+    },
+    "plywood": {
+      "tex": "Wood099",
+      "detail": 0.5,
+      "normalStrength": 0.4,
+      "scale": 0.7,
+      "cavity": 0.3
+    },
+    "steel": {
+      "tex": "Metal049A",
+      "detail": 0.49,
+      "normalStrength": 0.42,
+      "cavity": 0.4
+    },
+    "sheet_steel": {
+      "tex": "Metal049A",
+      "detail": 0.42,
+      "normalStrength": 0.35,
+      "cavity": 0.4
+    },
+    "soil": {
+      "tex": "Ground109",
+      "detail": 0.5,
+      "normalStrength": 0.4,
+      "cavity": 1.0
+    },
+    "sand": {
+      "tex": "Ground080",
+      "detail": 0.45,
+      "normalStrength": 0.4,
+      "cavity": 0.8
+    },
+    "asphalt": {
+      "tex": "Asphalt031",
+      "detail": 0.5,
+      "normalStrength": 0.4,
+      "cavity": 0.9
+    },
+    "fabric": {
+      "tex": "Fabric086",
+      "detail": 0.56,
+      "normalStrength": 0.56,
+      "cavity": 0.7
+    },
+    "cardboard": {
+      "tex": "Cardboard001",
+      "detail": 0.56,
+      "normalStrength": 0.42,
+      "cavity": 0.5
+    }
+  }
+}

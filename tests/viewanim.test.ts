@@ -40,6 +40,15 @@ describe("animacja broni w kadrze", () => {
     expect(r.rest).toBeLessThan(0.002);
   });
 
+  it("celowanie: przy trzymanym PPM broń stoi w przyrządach (bez drgania co klatkę, także przy nierównym dt)", () => {
+    const a = new ViewAnim();
+    const aim = { ...still, aiming: true, adsTimeS: 0.14 };
+    run(a, 0.3, aim);
+    let min = 1;
+    for (let i = 0; i < 60; i++) { a.update(i % 2 ? 1 / 30 : 1 / 60, aim); min = Math.min(min, a.ads); }
+    expect(min).toBe(1);
+  });
+
   it("celowanie: broń dochodzi do przyrządów w czasie złożenia i wraca po puszczeniu PPM", () => {
     const a = new ViewAnim();
     run(a, 0.25, { ...still, aiming: true, adsTimeS: 0.2 });

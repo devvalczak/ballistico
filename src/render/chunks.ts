@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Bounds, DensityField } from "../world/field";
 import { snapshotChunk } from "../world/meshjob";
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
+import { MAX_MATERIALS, TERRAIN_TEX_GLSL, TERRAIN_TEX_UNIFORMS } from "./textures";
 
 export interface RebuildStats {
   chunks: number;
@@ -12,15 +13,29 @@ export interface RebuildStats {
 export function createTerrainMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.0 });
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, TERRAIN_TEX_UNIFORMS);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWPos = position;");
+      .replace("#include <common>", "#include <common>\nvarying vec3 vWPos;\nattribute float matId;\nflat varying float vMat;\nvarying vec3 vObjN;\nattribute float dmg;\nvarying float vDmg;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWPos = position;\nvMat = matId;\nvObjN = normal;\nvDmg = dmg;");
     shader.fragmentShader = shader.fragmentShader
       .replace(
         "#include <common>",
         `#include <common>
 varying vec3 vWPos;
+${TERRAIN_TEX_GLSL}
 float h31(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+// Krawędź komórek Voronoi 3D: x = F2 − F1 (0 na granicy komórek), y = los komórki najbliższej (0..1).
+vec2 voronoiEdge(vec3 p){
+  vec3 i = floor(p); vec3 f = fract(p);
+  float d1 = 8.0, d2 = 8.0; float id = 0.0;
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 g = vec3(float(x), float(y), float(z));
+    vec3 o = vec3(h31(i + g), h31(i + g + 31.7), h31(i + g + 71.3));
+    float dd = length(g + o - f);
+    if (dd < d1) { d2 = d1; d1 = dd; id = h31(i + g + 13.1); } else if (dd < d2) d2 = dd;
+  }
+  return vec2(d2 - d1, id);
+}
 float vnoise(vec3 x){
   vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
   return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),f.x),
@@ -32,10 +47,88 @@ float vnoise(vec3 x){
       .replace(
         "#include <color_fragment>",
         `#include <color_fragment>
-float n = 0.5*vnoise(vWPos*18.0) + 0.3*vnoise(vWPos*55.0) + 0.2*vnoise(vWPos*160.0);
-diffuseColor.rgb *= 0.65 + 0.7*n;`,
+// Faktura materiału (render/textures.ts): trójplanarnie, każdy rzut kafelkowany heksagonalnie (bez widocznego powtarzania);
+// kolor z palety (wierzchołek) × jasność tekstury względem jej średniej; do tego zmienność jasności w skali metrów.
+int tMi = int(vMat + 0.5);
+float tLayer = tMi < ${MAX_MATERIALS} ? uLayer[tMi] : -1.0;
+vec3 tN = normalize(vObjN);
+vec3 tW = triW(tN);
+vec3 tPdx = dFdx(vWPos), tPdy = dFdy(vWPos); // pochodne poza gałęziami (wymóg GLSL)
+float tRough = 0.0;
+vec3 tObjN = tN;
+if (tLayer >= 0.0) {
+  vec2 tS = uTexScale[tMi];
+  float tRot = uRot[tMi];
+  vec2 tHs = uHStat[int(tLayer)];
+  float tH = 0.0;
+  vec3 tc = vec3(0.0);
+  vec3 nx = vec3(0.0, 0.0, 1.0), ny = nx, nz = nx;
+  if (tW.x > 0.02) {
+    Hex h = hexTile(vWPos.zy * tS, tPdx.zy * tS, tPdy.zy * tS, tRot);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); nx = hexNormal(uNormArr, h, tLayer);
+  }
+  if (tW.y > 0.02) {
+    Hex h = hexTile(vWPos.xz * tS, tPdx.xz * tS, tPdy.xz * tS, tRot);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); ny = hexNormal(uNormArr, h, tLayer);
+  }
+  if (tW.z > 0.02) {
+    Hex h = hexTile(vWPos.xy * tS, tPdx.xy * tS, tPdy.xy * tS, tRot);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); nz = hexNormal(uNormArr, h, tLayer);
+  }
+  float tSum = (tW.x > 0.02 ? tW.x : 0.0) + (tW.y > 0.02 ? tW.y : 0.0) + (tW.z > 0.02 ? tW.z : 0.0);
+  tc /= tSum; tRough /= tSum; tH /= tSum;
+  // Kontrast faktury: potęga < 1 ściska odchylenia od średniej (kształt wzoru zostaje, znikają skrajne plamy), a z odległością
+  // faktura i relief słabną: drobny szczegół nie migocze i nie „żyje” przy ruchu kamery.
+  float tFar = 1.0 - 0.6 * smoothstep(6.0, 30.0, length(vViewPosition));
+  vec3 det = pow(clamp(tc / max(uAvg[int(tLayer)], vec3(0.02)), 0.05, 3.0), vec3(uDetail[tMi] * tFar));
+  float macro = 0.6 * vnoise(vWPos * 0.31) + 0.4 * vnoise(vWPos * 1.13 + 7.0); // plamy 1–3 m: łamią jednolitość na dużych płaszczyznach
+  diffuseColor.rgb *= det * mix(1.0, 0.9 + 0.2 * macro, uDetail[tMi]);
+  // Zacienienie zagłębień: miejsca niżej niż średnia mapy wysokości (spoiny, szczeliny, dołki między kamykami) ciemniejsze.
+  diffuseColor.rgb *= mix(1.0, clamp(1.0 + 0.14 * tH, 0.62, 1.08), uCavity[tMi] * tFar);
+  // Mapy normalnych trójplanarnie (mieszanie „whiteout”) w układzie obiektu.
+  nx = vec3(nx.xy + tN.zy, abs(nx.z) * tN.x);
+  ny = vec3(ny.xy + tN.xz, abs(ny.z) * tN.y);
+  nz = vec3(nz.xy + tN.xy, abs(nz.z) * tN.z);
+  tObjN = normalize(nx.zyx * tW.x + ny.xzy * tW.y + nz.xyz * tW.z);
+  tObjN = normalize(mix(tN, tObjN, uNormStr[tMi] * tFar));
+} else {
+  float n = 0.5*vnoise(vWPos*18.0) + 0.3*vnoise(vWPos*55.0) + 0.2*vnoise(vWPos*160.0);
+  diffuseColor.rgb *= 0.65 + 0.7*n;
+}
+// Strefa spękań (DensityField.damage): sieć rys rośnie z uszkodzeniem, skruszona powierzchnia jaśnieje od pyłu,
+// najmocniej uszkodzone miejsca (blisko ładunku) są okopcone. Rysy są wklęsłe: ciemne i matowe.
+float tCrackLine = 0.0;
+if (vDmg > 0.02) {
+  float d = clamp(vDmg, 0.0, 1.0);
+  float nWob = vnoise(vWPos * 9.0);
+  vec2 c1 = voronoiEdge(vWPos * 11.0 + nWob * 0.6);   // duże płyty ~9 cm
+  vec2 c2 = voronoiEdge(vWPos * 31.0 + nWob * 1.3);   // drobne rysy ~3 cm
+  // Komórka pęka (ma rysę na brzegu), gdy jej los < uszkodzenie: więcej uszkodzeń = gęstsza sieć; szerokość też rośnie.
+  float w1 = mix(0.015, 0.06, d), w2 = mix(0.01, 0.04, d);
+  float l1 = (1.0 - smoothstep(w1 * 0.5, w1, c1.x)) * step(c1.y, d * 1.4);
+  float l2 = (1.0 - smoothstep(w2 * 0.5, w2, c2.x)) * step(c2.y, d * d * 1.2);
+  tCrackLine = max(l1, 0.7 * l2);
+  float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+  float speck = vnoise(vWPos * 70.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum * 1.15 + 0.04), 0.35 * d * (0.6 + 0.4 * speck)); // pył ze skruszonego materiału
+  float soot = smoothstep(0.55, 1.0, d) * (0.5 + 0.5 * vnoise(vWPos * 2.3 + 3.0));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.055, 0.05), 0.55 * soot);              // okopcenie
+  diffuseColor.rgb *= 1.0 - 0.75 * tCrackLine;
+}`,
+      )
+      .replace(
+        "#include <roughnessmap_fragment>",
+        `#include <roughnessmap_fragment>
+if (tLayer >= 0.0) roughnessFactor = mix(roughnessFactor, tRough, 0.85);
+roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.0, 1.0)));`,
+      )
+      .replace(
+        "#include <normal_fragment_maps>",
+        `#include <normal_fragment_maps>
+if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
+  mat.customProgramCacheKey = () => "terrain-tex-v6";
   return mat;
 }
 
@@ -65,7 +158,11 @@ export function addChunkMeshes(group: THREE.Group, data: MeshData, solid: THREE.
         rgba[v * 4 + 3] = GLASS_CLEAR_ALPHA + (GLASS_CRACK_ALPHA - GLASS_CLEAR_ALPHA) * k;
       }
       g.setAttribute("color", new THREE.BufferAttribute(rgba, 4));
-    } else g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+    } else {
+      g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+      if (data.mats) g.setAttribute("matId", new THREE.BufferAttribute(data.mats, 1)); // faktura materiału w shaderze terenu
+      g.setAttribute("dmg", new THREE.BufferAttribute(data.crack, 1)); // uszkodzenie: rysy, kurz, okopcenie
+    }
     g.setIndex(new THREE.BufferAttribute(indices, 1));
     place?.(g);
     g.computeBoundingSphere();
