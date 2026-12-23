@@ -107,7 +107,7 @@ let replays = 0;
  * (ostatnie strzały i detonacje) i migawką stanu gry. Odtwarzanie: `npx tsx tools/replay.ts logs/<plik>`.
  */
 export function postReplay(dump: Promise<object>): void {
-  if (replays >= 12) return;
+  if (replays >= 30) return;
   replays++;
   const at = new Date().toISOString(), ns = [...notes];
   let snapshot: unknown;

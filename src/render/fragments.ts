@@ -102,7 +102,8 @@ const pairKey = (a: { id: number }, b: { id: number }): number => (a.id < b.id ?
 const HIST_STEPS = 16;
 const HIST_COLS = 11;
 const FS_LEN = 34;
-const REPLAY_MAX = 12;
+const REPLAY_MAX = 30;
+const REPLAY_PER_NAME = 3;
 const REPLAY_BODIES = 60;
 const REPLAY_TERRAIN_NODES = 4_000_000;
 /** Okno średniej tempa symulacji (s czasu gry). */
@@ -1006,6 +1007,7 @@ export class FragmentSystem {
   private events: Array<{ clock: number; id: number; what: string }> = [];
   private replayWant: { name: string; value: number; id: number } | null = null;
   private replayCount = 0;
+  private replayNames = new Map<string, number>();
   private replayAt = -Infinity;
 
   /** Zmiana prędkości ciała spoza solvera (fala, pocisk, podział, masa): `lastWrite` i dziennik zdarzeń zrzutu. */
@@ -1060,7 +1062,7 @@ export class FragmentSystem {
     return out;
   }
 
-  /** Ekstremum ciała `id` w tej klatce: na końcu klatki powstanie zrzut (pierwsze zgłoszenie klatki; najwyżej `REPLAY_MAX`, co ≥ 1 s symulacji). */
+  /** Ekstremum ciała `id` w tej klatce: na końcu klatki powstanie zrzut (pierwsze zgłoszenie klatki; najwyżej `REPLAY_MAX`, `REPLAY_PER_NAME` na rodzaj, co ≥ 1 s symulacji). */
   private wantReplay(name: string, value: number, id: number): void {
     if (this.onReplay && !this.replayWant) this.replayWant = { name, value, id };
   }
@@ -1069,9 +1071,13 @@ export class FragmentSystem {
     const want = this.replayWant;
     this.replayWant = null;
     if (!want || !this.onReplay || this.replayCount >= REPLAY_MAX || this.clock - this.replayAt < 1) return;
+    // Limit na rodzaj ekstremum: seria drobnych przenikań nie zabiera miejsca rzadkiemu wystrzeleniu ciała.
+    const perName = this.replayNames.get(want.name) ?? 0;
+    if (perName >= REPLAY_PER_NAME) return;
     const root = this.bodies.find((b) => b.id === want.id);
     if (!root) return;
     this.replayCount++;
+    this.replayNames.set(want.name, perName + 1);
     this.replayAt = this.clock;
     const field = this.getField();
     const cur = this.frameNo;
