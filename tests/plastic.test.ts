@@ -135,3 +135,22 @@ describe("zdolność obrotu przegubu a rozciąganie osiowe", () => {
     expect(ductileRotationCapacity(1.3, -1)).toBe(1.3);
   });
 });
+
+describe("sprężyna zawiasu: całkowanie stabilne przy każdej sztywności", () => {
+  it("sztywny zawias (√(k/I_min)·dt ≈ 4, ponad granicą jawnego Eulera) nie rozkołysuje ciała z niczego (logs/ 2026-12-23: ściana 468 kg, 65 rad/s)", () => {
+    const s = cantilever("steel", 300);
+    const root = detachOverloaded(s.f, s.box, mats).find((r) => r.kind === "fragment" && r.neck && r.neck.load!.mode === "tension");
+    if (!root || root.kind !== "fragment" || !root.neck) throw new Error("oczekiwano zawiasu");
+    const m = mats.get(materialIdFromIndex(root.neck.materialIdx))!, j = m.joint!;
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => s.f, () => {});
+    sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 1e12, yieldPa: 1e12, ultimatePa: 1e12, maxBend: 10, held: () => true });
+    const b = (sys as unknown as { bodies: Array<{ w: THREE.Vector3; invI: THREE.Vector3; joint: { stiffness: number; q0: THREE.Quaternion } | null }> }).bodies[0]!;
+    const dt = 1 / 240, iMax = Math.max(b.invI.x, b.invI.y, b.invI.z);
+    b.joint!.stiffness = (4 / dt) ** 2 / iMax; // najszybsza oś: √(k·I⁻¹)·dt = 4
+    b.w.set(0.3, 0.3, 0.3);
+    let wMax = 0;
+    for (let t = 0; t < 2; t += 1 / 60) { sys.update(1 / 60); wMax = Math.max(wMax, b.w.length()); }
+    expect(b.joint).not.toBeNull();
+    expect(wMax).toBeLessThan(1); // drgania gasną; jawny Euler: 800 rad/s (bezpiecznik MAX_OMEGA)
+  });
+});

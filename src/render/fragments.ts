@@ -1977,17 +1977,21 @@ export class FragmentSystem {
       if (vl > 1e-9) {
         // Moment sprężyny τ = −k·θ (k = I_zawiasu·ω² = 3EI/L dla belki), przeliczony na przyspieszenie kątowe wokół środka masy przez prawdziwy tensor
         // bezwładności ciała (I⁻¹·τ), a nie przez jedną liczbę ω² dla wszystkich osi: ciężki kawałek na końcu długiego wspornika ugina się wtedy o M/k.
-        const kk = (-jt.stiffness * springAngle) / vl;
-        const acc = this.invInertia(b, this.tmpA.set(rel.x * kk, rel.y * kk, rel.z * kk), this.tmpB);
-        // Tłumienie drgań dotyczy ruchu sprężystego względem pozycji spoczynkowej: obrót, w którym sama pozycja spoczynkowa podąża za ciałem (płynięcie
-        // plastyczne, `wP`), nie jest drganiem i nie dostaje dodatkowego oporu lepkiego (rozprasza go przegub: M_cap·θ).
-        const ax = rel.x / vl, ay = rel.y / vl, az = rel.z / vl;
-        const dmp = 2 * jt.damping * jt.omega;
-        b.w.x += (acc.x - dmp * (b.w.x - ax * jt.wP)) * dt;
-        b.w.y += (acc.y - dmp * (b.w.y - ay * jt.wP)) * dt;
-        b.w.z += (acc.z - dmp * (b.w.z - az * jt.wP)) * dt;
+        // Całkowanie niejawne (Euler wstecz) w osiach głównych ciała: w' = (w + dt·(−k·I⁻¹·θ + c·w_P)) / (1 + dt·c + dt²·k·I⁻¹).
+        // Jawne było stabilne tylko przy √(k·I⁻¹)·dt < 2, a k jest jedno dla wszystkich osi, więc oś o małej bezwładności (ściana skręcana wokół
+        // własnej długości, pręt) drgała szybciej niż krok: w testach √(k/I)·dt do 1,5, a w grze ponad 2 i ciężka ściana 468 kg rozkołysała się
+        // „z niczego” do 65 rad/s, zerwała zawias i odleciała z 60 m/s (logs/ 2026-12-23 17:22). Przy √(k/I)·dt ≪ 1 wynik jest ten sam co dawniej.
+        const inv = this.tmpQ2.copy(b.q).invert();
+        const th = this.tmpA.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(springAngle).applyQuaternion(inv);
+        const wp = this.tmpC.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(jt.wP).applyQuaternion(inv);
+        const wl = this.tmpB.copy(b.w).applyQuaternion(inv);
+        const c = 2 * jt.damping * jt.omega, k = jt.stiffness;
+        wl.x = (wl.x + dt * (-k * b.invI.x * th.x + c * wp.x)) / (1 + dt * c + dt * dt * k * b.invI.x);
+        wl.y = (wl.y + dt * (-k * b.invI.y * th.y + c * wp.y)) / (1 + dt * c + dt * dt * k * b.invI.y);
+        wl.z = (wl.z + dt * (-k * b.invI.z * th.z + c * wp.z)) / (1 + dt * c + dt * dt * k * b.invI.z);
+        b.w.copy(wl.applyQuaternion(b.q));
       } else {
-        b.w.multiplyScalar(1 - 2 * jt.damping * jt.omega * dt);
+        b.w.divideScalar(1 + 2 * jt.damping * jt.omega * dt);
       }
       jt.acc.set(0, 0, 0);
     }
