@@ -919,8 +919,18 @@ export class FragmentSystem {
       extreme("ciało swobodne: czas bez ruchu i kontaktu w powietrzu [s]", b.hover, 0, 1.5, info);
       if (b.asleep) continue;
       if (extreme("ciało: prędkość liniowa [m/s]", speed, 0, MAX_BODY_SPEED, info)) b.v.clampLength(0, MAX_BODY_SPEED); // ucinamy, żeby jeden błąd nie wyrzucił ciała poza świat
-      // Obrót ograniczamy prędkością punktu na obrysie (ω·R), tą samą granicą co ruch postępowy: mała cegła kręci się szybciej niż duży blok.
-      extreme("ciało: prędkość kątowa [rad/s]", b.w.length(), 0, MAX_BODY_SPEED / Math.max(b.radius, 0.03), info);
+      // Obrót ograniczamy prędkością punktu na obrysie, tą samą granicą co ruch postępowy: mała cegła kręci się szybciej niż duży blok. Zgrubnie ω·R
+      // (R = promień obejmujący); gdy to przekracza granicę, liczymy prawdziwą największą |ω × r| po próbkach ciała: pręt 3 m kręcący się wokół
+      // własnej osi (L6: 90 rad/s po uderzeniu w krawędź płotu, punkty 3 m/s) nie jest błędem, choć ω·R = 134 m/s (e2e L6, 2026-12-23).
+      const wl = b.w.length();
+      let reach = Math.max(b.radius, 0.03);
+      if (wl * reach > MAX_BODY_SPEED && b.samples.length > 0) {
+        const wLoc = b.w.clone().applyQuaternion(b.q.clone().invert()); // próbki są w układzie ciała
+        let vmax2 = 0;
+        for (const r of b.samples) vmax2 = Math.max(vmax2, new THREE.Vector3().crossVectors(wLoc, r).lengthSq());
+        reach = Math.max(Math.sqrt(vmax2) / Math.max(wl, 1e-9), 0.03);
+      }
+      extreme("ciało: prędkość kątowa [rad/s]", wl, 0, MAX_BODY_SPEED / reach, info);
       extreme("ciało: zmiana prędkości w jednej klatce [m/s]", Math.abs(speed - b.lastSpeed), 0, MAX_BODY_SPEED, info);
       b.lastSpeed = Number.isFinite(speed) ? speed : 0;
     }

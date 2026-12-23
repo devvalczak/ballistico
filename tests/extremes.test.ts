@@ -68,3 +68,26 @@ describe("ekstrema w ciałach sztywnych", () => {
     expect(b.sys.count).toBe(0);
   });
 });
+
+describe("prędkość kątowa: granica z prędkości punktów ciała, nie z promienia obejmującego", () => {
+  const spin = (axis: THREE.Vector3): number => {
+    events.length = 0;
+    setExtremeSink((e) => events.push(e));
+    const f = new DensityField(200, 50, 200, CELL);
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    sys.materials = mats;
+    const mini = new DensityField(124, 6, 6, CELL); // pręt stalowy 3 m × 5 × 5 cm wzdłuż x
+    mini.fillBox(2, 2, 2, 122, 4, 4, "steel");
+    const frag = fragmentFromField(mini, mats);
+    frag.origin = { x: 1, y: 0.9, z: 2.5 };
+    sys.add(frag, new THREE.Vector3());
+    const b = (sys as unknown as { bodies: Array<{ w: THREE.Vector3 }> }).bodies[0]!;
+    b.w.copy(axis).multiplyScalar(90);
+    sys.update(1 / 60);
+    return events.filter((e) => e.name.startsWith("ciało: prędkość kątowa")).length;
+  };
+  it("pręt 3 m kręcący się wokół własnej osi z 90 rad/s (punkty ok. 3 m/s) nie jest ekstremum, koziołkujący z 90 rad/s (końce 135 m/s) jest", () => {
+    expect(spin(new THREE.Vector3(1, 0, 0))).toBe(0);
+    expect(spin(new THREE.Vector3(0, 0, 1))).toBeGreaterThan(0);
+  });
+});
