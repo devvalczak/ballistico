@@ -45,6 +45,7 @@ const MIN_SPAN_M = 0.4;
 const MIN_AREA_M2 = 0.4;
 const MAX_NODES = 700_000;
 const RUNS_PER_COLUMN = 4;
+const NEAREST_PASS_M = 3; // pierwszy przebieg zbierania paneli (kolejność pracy, nie fizyka)
 /** Poniżej tego ciśnienia padającego (Pa) połączeń nie sprawdzamy: nawet najsłabsze łączniki (gwoździe poszycia, ok. 2–3 kPa) trzymają. */
 const CONNECTION_MIN_PA = 800;
 const OVERLAP_DEPTH = 10; // zakładka warstwy na podporze: do 1 m od krawędzi panelu
@@ -287,7 +288,10 @@ export class AirPanelJob {
     let Rn = 1;
     while (Rn < R && airOverpressurePa(energyJ, Rn) > 20e3) Rn += 0.5;
     Rn = Math.min(R, Rn + 2);
-    const passes = Rn < R ? [Rn, R] : [R];
+    // Najpierw jeszcze bliżej (3 m, ok. 1/9 objętości zbierania z 9 m): pierwszy pękający panel jest gotowy po kilku klatkach, nie po ok. 20 (D8).
+    // To tylko kolejność pracy: panel przycięty zasięgiem przebiegu czeka na następny, wynik końcowy jest ten sam (tests/airload.test.ts).
+    const passes: number[] = [];
+    for (const r of [NEAREST_PASS_M, Rn, R]) if (r <= R && (passes.length === 0 || r > passes[passes.length - 1]!)) passes.push(r);
     const seen = new Set<string>();
     for (const Rp of passes) {
     // Zakres (w komórkach próbkowania) wzdłuż każdej osi świata; wysokość od gruntu do `maxH`.

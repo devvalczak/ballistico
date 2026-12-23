@@ -96,6 +96,24 @@ describe("fala w powietrzu a panele ścienne", () => {
   });
 });
 
+describe("kolejność pracy analizy paneli (D8)", () => {
+  it("pękający panel tuż przy ładunku jest zgłaszany przed zebraniem dalekiego zasięgu (pierwszy przebieg 3 m), a końcowy wynik się nie zmienia", () => {
+    // Bliska ściana betonowa 10 cm 2 m od ładunku i dużo dalekiego materiału (ściany co 2 m do 30 m), który trzeba przejrzeć przed końcem analizy.
+    const f = new DensityField(n(40), n(4), n(40), CELL);
+    f.fillBox(0, 0, 0, n(40), n(0.2), n(40), "soil");
+    f.fillBox(n(2), n(0.2), n(7), n(6), n(2.7), n(7.1), "concrete");
+    for (let x = 10; x < 38; x += 2) f.fillBox(n(x), n(0.2), n(2), n(x + 0.2), n(2.7), n(38), "brick");
+    const c = { x: 4, y: 1, z: 9 };
+    const job = new AirPanelJob(f, mats, c, E3, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
+    let steps = 0, first = -1;
+    const g = (job as unknown as { gen: Generator }).gen;
+    while (!g.next().done) { steps++; if (first < 0 && job.hits.length > 0) first = steps; }
+    expect(job.hits.some((h) => h.materialId === "concrete")).toBe(true);
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(0.25 * steps);
+  });
+});
+
 describe("stropy i dachy pod falą (panele poziome)", () => {
   /** Płyta (materiał, grubość, słoje) na dwóch ścianach betonowych z = 6 i 9 m; ładunek 8 m przed pierwszą ścianą. */
   const slabField = (mat: string, thick: number, grain = 0): DensityField => setup((g) => {

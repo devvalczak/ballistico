@@ -478,3 +478,14 @@ Audyt wiszących brył: dach domku (log 08:51) odtworzony bez grafiki i poprawio
 ## Wydajność: próbki powierzchni ciała w kubełkach (2026-12-23; bez grafiki)
 
 `pickSamples` (najdalszy punkt, do 512 próbek z 6000 punktów) był większością kosztu podziału ciała, kruszenia przy styku i przebudowy: 11,6 → 1,7 ms na wywołanie (kubełki przestrzenne, pomijanie kubełków, które nie mogą się zmienić; wynik identyczny co do bitu, `tests/picksamples.test.ts`, także dla płyty i odcinka). Najgorsza klatka ciał w serii 7 strzałów 45 → 39 ms (teraz dominuje solver kontaktów przy kilkunastu ruchomych ciałach; pomiar z instrumentacją każdego wywołania, więc zawyżony). Cel 8,3 ms nieosiągnięty.
+
+## D8: pierwszy pękający panel, przebieg 3 m (2026-12-23, bez gry)
+Poligon, PG-7, analiza paneli z budżetem 4 ms na klatkę (skrypt `firsthit`, kod zbudowany esbuild, rozgrzany).
+
+| Ładunek | Pierwszy panel przed | Po (przebieg 3 m) | Łączny koszt przed / po |
+|---|---|---|---|
+| (11,67; 1,79; 3,49) | brak paneli | brak paneli | 455 / 433 ms |
+| (14,1; 1,4; 3,45) | 15 klatek (0,25 s) | 3 klatki (0,05 s) | 405 / 407 ms |
+| (28,29; 1,6; 4,53) | 19 klatek (0,32 s) | 5 klatek (0,08 s) | 399 / 409 ms |
+
+Wynik końcowy (posortowane panele, ślad, pomieszczenia) identyczny co do bajtu w 10 wybuchach (5 miejsc × 2 ładunki).
