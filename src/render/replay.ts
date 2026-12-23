@@ -22,6 +22,8 @@ export interface BodyState {
   restOn: { pts: number[]; bodies: Array<{ id: number; x: number; y: number; z: number }> } | null;
   /** Ciało na zawiasie albo linie: zrzut odtwarza je jako swobodne (ostrzeżenie w narzędziu). */
   joint: boolean; tether: boolean; meshPending: boolean;
+  /** Zawias z początku klatki (wszystkie liczby; `held` odtwarzane z terenu zrzutu). */
+  jointData?: import("./fragments").JointData | null;
   /** Pole ciała zmieniło się w trakcie tej klatki (udar w kroku): zrzut ma pole po zmianie, odtworzenie jest przybliżone. */
   fieldChanged: boolean;
   /** Ciało powstało w trakcie tej klatki (podział, wybuch): stan jest z końca klatki. */

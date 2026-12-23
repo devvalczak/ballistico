@@ -154,3 +154,43 @@ describe("sprężyna zawiasu: całkowanie stabilne przy każdej sztywności", ()
     expect(wMax).toBeLessThan(1); // drgania gasną; jawny Euler: 800 rad/s (bezpiecznik MAX_OMEGA)
   });
 });
+
+describe("zrzut do odtworzenia z ciałem na zawiasie (render/replay.ts)", () => {
+  it("zawias z początku klatki jest zapisany i odtworzony: odtworzenie daje te same położenia i zgięcie przez 30 klatek", async () => {
+    const s = cantilever("steel", 900);
+    const root = detachOverloaded(s.f, s.box, mats).find((r) => r.kind === "fragment" && r.neck && r.neck.load!.mode === "tension");
+    if (!root || root.kind !== "fragment" || !root.neck) throw new Error("oczekiwano zawiasu");
+    const m = mats.get(materialIdFromIndex(root.neck.materialIdx))!, j = m.joint!;
+    const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => s.f, () => {});
+    sys.materials = mats;
+    sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: 230e6, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+    for (let i = 0; i < 40; i++) sys.update(1 / 60);
+    const dumps: Array<Promise<import("../src/render/replay").ReplayDump>> = [];
+    sys.onReplay = (p) => dumps.push(p);
+    let asked = false;
+    sys.onStepEnd = () => { if (!asked) { asked = true; (sys as unknown as { wantReplay: (n: string, v: number, id: number) => void }).wantReplay("test", 0, 1); } };
+    sys.update(1 / 60);
+    sys.onStepEnd = null;
+    const track = (x: FragmentSystem, frames: number) => { const out: number[][] = []; for (let i = 0; i < frames; i++) { x.update(1 / 60); x.stepLimit = Infinity; const b = (x as unknown as { bodies: Array<{ pos: THREE.Vector3 }> }).bodies[0]!; out.push([b.pos.x, b.pos.y, b.pos.z, x.jointInfo(1)?.bend ?? -1]); } return out; };
+    expect(dumps.length).toBe(1);
+    const d = JSON.parse(JSON.stringify(await dumps[0]!)) as import("../src/render/replay").ReplayDump;
+    expect(d.bodies[0]!.state.jointData).toBeTruthy();
+    // Oryginał od początku zapisanej klatki: nowy układ z tego samego stanu co przed zrzutem.
+    const { unpackField } = await import("../src/render/replay");
+    const terrain = await unpackField(d.terrain.field);
+    const sys2 = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => terrain, () => {});
+    sys2.materials = mats;
+    const warn = await sys2.restoreReplay(d);
+    expect(warn.some((w) => w.includes("swobodne"))).toBe(false);
+    const ox = d.terrain.i0 * CELL, oy = d.terrain.j0 * CELL, oz = d.terrain.k0 * CELL;
+    // Klatka zrzutu w oryginale już się odbyła: porównujemy stan po niej (sys) z odtworzeniem tej klatki (sys2), potem kolejne klatki obu.
+    const a = (sys as unknown as { bodies: Array<{ pos: THREE.Vector3 }> }).bodies[0]!.pos.clone();
+    const r = track(sys2, 1)[0]!;
+    expect(Math.abs(r[0]! + ox - a.x) + Math.abs(r[1]! + oy - a.y) + Math.abs(r[2]! + oz - a.z)).toBeLessThan(1e-4);
+    const A = track(sys, 30), B = track(sys2, 30);
+    for (let i = 0; i < 30; i++) {
+      expect(Math.abs(B[i]![1]! + oy - A[i]![1]!)).toBeLessThan(1e-3);
+      expect(Math.abs(B[i]![3]! - A[i]![3]!)).toBeLessThan(1e-3);
+    }
+  });
+});
