@@ -231,6 +231,11 @@ const CLS_SLICE = 60_000;
 export class AirPanelJob {
   done = false;
   hits: PanelHit[] = [];
+  /**
+   * Płyty ciągliwe, które przekroczyły nośność, ale nie granicę obrotu: zostają ugięte trwale (y_trwałe = y_max − y_spręż., Biggs 1964).
+   * `dir` = znak przesunięcia na osi panelu (od ładunku; dach w dół), `radiusM` = połowa krótszego boku (zasięg ugięcia od środka).
+   */
+  bends: Array<{ center: { x: number; y: number; z: number }; axis: 0 | 1 | 2; dir: number; radiusM: number; permanentM: number; distance: number; materialId: string }> = [];
   /** Liczba przeanalizowanych paneli (diagnostyka). */
   panels = 0;
   /** Diagnostyka: każdy oceniony panel (także ten, który wytrzymał). */
@@ -717,17 +722,19 @@ export class AirPanelJob {
       // Panel mało obciążony (p < 10% nośności) nie może pęknąć: wystarcza przybliżenie DLF zamiast całkowania.
       let resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa, lastArr) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
       // Płyta ciągliwa (stal, żelbet) po przekroczeniu nośności płynie plastycznie; odpada dopiero, gdy obrót podpory przekroczy granicę materiału.
-      let rotDeg = 0;
+      let rotDeg = 0, permM = 0;
       if (domDuctile) {
-        const pl = rotLimitDeg < Infinity && resp.peakPa >= failPa ? plasticPlateResponse(omega, load, endS, failPa, rho * thick, rotLimitM, lastArr) : { maxDeflM: 0, failS: Infinity };
+        // Ugięcie plastyczne liczymy też bez granicy obrotu (materiał bez `blastRotationDeg` nie odpada, ale zostaje ugięty).
+        const pl = resp.peakPa >= failPa ? plasticPlateResponse(omega, load, endS, failPa, rho * thick, rotLimitM, lastArr) : { maxDeflM: 0, failS: Infinity };
         rotDeg = (Math.atan(pl.maxDeflM / (span / 2)) * 180) / Math.PI;
-        resp = { peakPa: resp.peakPa, failS: pl.failS };
+        permM = Math.max(0, pl.maxDeflM - failPa / (omega * omega * rho * thick));
+        resp = { peakPa: resp.peakPa, failS: rotLimitM < Infinity ? pl.failS : Infinity };
       }
       // Impuls netto do kryterium przewrócenia: faza dodatnia lica przedniego minus tylnego (średnie z punktów). Przewracanie trwa setki ms, więc
       // pęd od lica tylnego, choć przychodzi później, odbiera ścianie ruch.
       const meanImp = (pts: typeof fP) => (pts.length ? pts.reduce((acc, q) => acc + friedlanderImpulse(q.p, q.dur), 0) / pts.length : 0);
       const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP)) : friedlanderImpulse(p, dur);
-      return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse, rotDeg };
+      return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse, rotDeg, permM };
     };
     let L = loadFor(false);
     const materialId = materialIdFromIndex(dominant || 1);
@@ -903,6 +910,7 @@ export class AirPanelJob {
     this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: L.eq, distance: dist, rotationDeg: L.rotDeg });
     if (d.plate) this.fail(cand, p, L.eq, L.dlf);
     else if (d.conn) this.fail(cand, p, p, 1, "polaczenie");
+    else if (cand.ductile && L.permM > 0) this.bends.push({ center: ctr, axis, dir: uw, radiusM: span / 2, permanentM: L.permM, distance: dist, materialId });
   }
 
   private fail(c: Cand, p: number, eq: number, dlf: number, mode: "plyta" | "polaczenie" = "plyta"): void {

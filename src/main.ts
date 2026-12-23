@@ -459,7 +459,7 @@ function blastShield(a: { x: number; y: number; z: number }, b: { x: number; y: 
 const airWaves: Array<{ at: number; run: () => void }> = [];
 const AIR_BLAST_RANGE_M = 40;
 // Panele ścienne pod falą (`world/airload.ts`): analiza przyrostowa po detonacji, upadek panelu w chwili nadejścia fali.
-interface PanelRun { job: AirPanelJob; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field; ms?: number; frames?: number; start?: number; taken?: number; scheduled?: number }
+interface PanelRun { job: AirPanelJob; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field; ms?: number; frames?: number; start?: number; taken?: number; scheduled?: number; bent?: number }
 const panelJobs: PanelRun[] = [];
 const PANEL_BUDGET_MS = 4;
 const MAX_PANELS_PER_BLAST = 40;
@@ -480,6 +480,26 @@ function processAirPanels(): void {
   }
   // Panele zgłoszone przez analizę idą od razu (B9), nie po przejrzeniu całego zasięgu: analiza trwa 0,3 s obliczeń w ok. 50 klatkach, a ciała
   // paneli czekały na jej koniec (opóźnienie detonacja → ciało ok. 1,1 s). Limit MAX_PANELS_PER_BLAST na wybuch.
+  // Płyty ciągliwe ugięte trwale (przekroczona nośność, nie granica obrotu): pole wygina się w chwili dojścia fali (`DensityField.warp`, zanik ku podporom).
+  const bent = run.bent ?? 0;
+  if (run.job.bends.length > bent) {
+    run.bent = run.job.bends.length;
+    for (const bd of run.job.bends.slice(bent)) {
+      if (bd.permanentM < 0.1 * field.cell) continue; // poniżej rozdzielczości pola nic nie widać
+      airWaves.push({
+        at: run.t0 + airArrivalS(bd.distance) * 1000,
+        run: () => work.push(() => {
+          if (run.field !== field) return;
+          const u = bd.dir * bd.permanentM;
+          const b = field.warp(bd.center.x, bd.center.y, bd.center.z, bd.radiusM, bd.axis === 0 ? u : 0, bd.axis === 1 ? u : 0, bd.axis === 2 ? u : 0);
+          if (!b) return;
+          note(`fala w powietrzu: płyta ${bd.materialId} ugięta trwale o ${(bd.permanentM * 100).toFixed(1)} cm (w ${bd.distance.toFixed(1)} m)`);
+          chunks.markBounds(b);
+          visibleChange("fala: ugięcie trwałe płyty", `${(bd.permanentM * 100).toFixed(1)} cm`);
+        }),
+      });
+    }
+  }
   const taken = run.taken ?? 0;
   if (run.job.hits.length <= taken) return;
   run.taken = run.job.hits.length;

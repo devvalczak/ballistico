@@ -340,6 +340,7 @@ describe("płyta ciągliwa: odpowiedź sprężysto-plastyczna i granica obrotu p
     expect(lim.failS).toBeLessThan(0.2);
   });
 
+  const n0 = (m: number) => Math.round(m / CELL);
   const steelSlab = (): DensityField => setup((g) => {
     g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete");
     g.fillBox(n(2.5), n(0.2), n(9), n(5.5), n(2.7), n(9.2), "concrete");
@@ -349,7 +350,7 @@ describe("płyta ciągliwa: odpowiedź sprężysto-plastyczna i granica obrotu p
     const f = steelSlab(), c = { x: 4, y: 1, z: 6 - d };
     const job = new AirPanelJob(f, mats, c, kg * TNT_J_PER_KG, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
     while (!job.done) job.step(1000);
-    return { t: job.trace.find((t) => t.axis === 1)!, hits: job.hits.filter((h) => h.axis === 1) };
+    return { t: job.trace.find((t) => t.axis === 1)!, hits: job.hits.filter((h) => h.axis === 1), bends: job.bends.filter((x) => x.axis === 1), f };
   };
   it("strop stalowy 5 cm (rozpiętość 2,9 m): 30 kg TNT z 1 m ugina go trwale o kilka stopni i zostaje, 1 t z 2 m przekracza 12° i odpada", () => {
     const bend = slab(30, 1);
@@ -357,6 +358,17 @@ describe("płyta ciągliwa: odpowiedź sprężysto-plastyczna i granica obrotu p
     expect(bend.t.rotationDeg).toBeGreaterThan(1);
     expect(bend.t.rotationDeg).toBeLessThan(12);
     expect(bend.hits.filter((h) => h.mode === "plyta")).toHaveLength(0);
+    // Ugięcie trwałe = ugięcie maksymalne minus sprężyste (Biggs): mniejsze niż maksymalne z obrotu, dodatnie; płyta zerwana go nie ma.
+    expect(bend.bends).toHaveLength(1);
+    const ymax = (bend.t.spanM / 2) * Math.tan((bend.t.rotationDeg * Math.PI) / 180);
+    expect(bend.bends[0]!.permanentM).toBeGreaterThan(0.3 * ymax);
+    expect(bend.bends[0]!.permanentM).toBeLessThan(ymax);
+    expect(bend.bends[0]!.dir).toBe(-1); // kierunek obciążenia panelu poziomego w modelu (`uw`): w dół
+    // Zastosowane do pola (jak w grze, `DensityField.warp`): środek płyty przesuwa się, podpory nie.
+    const bd = bend.bends[0]!, fy = (y: number) => { let n = 0; for (let k = n0(bd.center.z); k <= n0(bd.center.z); k++) for (let j = 0; j < bend.f.ny; j++) if (bend.f.density[bend.f.idx(n0(bd.center.x), j, k)]! >= 0.5) n += j; return n; };
+    const before = fy(0);
+    bend.f.warp(bd.center.x, bd.center.y, bd.center.z, bd.radiusM, 0, bd.dir * bd.permanentM, 0);
+    expect(fy(0)).not.toBe(before);
     const blow = slab(1000, 2);
     expect(blow.t.rotationDeg).toBeGreaterThan(12);
     expect(blow.hits.some((h) => h.mode === "plyta")).toBe(true);
