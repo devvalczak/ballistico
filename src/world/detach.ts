@@ -817,17 +817,21 @@ export function crumbleThin(f: DensityField, b: Bounds, margin = 3, threshold = 
 export function surfaceSamples(f: DensityField, comLocal: { x: number; y: number; z: number }): Float32Array {
   const c = f.cell;
   const surface: number[] = [];
-  for (let k = 0; k < f.nz; k++)
-    for (let j = 0; j < f.ny; j++)
-      for (let i = 0; i < f.nx; i++) {
-        if (f.density[f.idx(i, j, k)]! < ISO) continue;
+  const d = f.density, nx = f.nx, ny = f.ny, nz = f.nz, sy = nx, sz = nx * ny;
+  // Sąsiedzi wprost z tablicy (poza polem = pusto, jak `f.get`); dawniej 12 wywołań `get` ze sprawdzaniem zakresu na węzeł (ok. 1/3 czasu `remesh`).
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0, q = sz * k + sy * j; i < nx; i++, q++) {
+        if (d[q]! < ISO) continue;
         // Normalna na zewnątrz = suma kierunków do pustych sąsiadów. Punkt siatki leży pół komórki pod powierzchnią (ISO jest
         // w połowie między punktem pełnym a pustym), więc przesuwamy próbkę na powierzchnię: bez tego bryła wnika w teren o ~1,2 cm.
-        const ex = (f.get(i + 1, j, k) < ISO ? 1 : 0) - (f.get(i - 1, j, k) < ISO ? 1 : 0);
-        const ey = (f.get(i, j + 1, k) < ISO ? 1 : 0) - (f.get(i, j - 1, k) < ISO ? 1 : 0);
-        const ez = (f.get(i, j, k + 1) < ISO ? 1 : 0) - (f.get(i, j, k - 1) < ISO ? 1 : 0);
-        const open = f.get(i + 1, j, k) < ISO || f.get(i - 1, j, k) < ISO || f.get(i, j + 1, k) < ISO || f.get(i, j - 1, k) < ISO || f.get(i, j, k + 1) < ISO || f.get(i, j, k - 1) < ISO;
-        if (!open) continue;
+        const px = i + 1 >= nx || d[q + 1]! < ISO, mx = i === 0 || d[q - 1]! < ISO;
+        const py = j + 1 >= ny || d[q + sy]! < ISO, my = j === 0 || d[q - sy]! < ISO;
+        const pz = k + 1 >= nz || d[q + sz]! < ISO, mz = k === 0 || d[q - sz]! < ISO;
+        if (!(px || mx || py || my || pz || mz)) continue;
+        const ex = (px ? 1 : 0) - (mx ? 1 : 0);
+        const ey = (py ? 1 : 0) - (my ? 1 : 0);
+        const ez = (pz ? 1 : 0) - (mz ? 1 : 0);
         const el = Math.hypot(ex, ey, ez);
         const off = el > 0 ? (0.5 * c) / el : 0;
         surface.push(i * c + ex * off - comLocal.x, j * c + ey * off - comLocal.y, k * c + ez * off - comLocal.z);

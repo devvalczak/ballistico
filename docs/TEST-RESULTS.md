@@ -489,3 +489,6 @@ Poligon, PG-7, analiza paneli z budżetem 4 ms na klatkę (skrypt `firsthit`, ko
 | (28,29; 1,6; 4,53) | 19 klatek (0,32 s) | 5 klatek (0,08 s) | 399 / 409 ms |
 
 Wynik końcowy (posortowane panele, ślad, pomieszczenia) identyczny co do bajtu w 10 wybuchach (5 miejsc × 2 ładunki).
+
+## surfaceSamples bez `get` (2026-12-23, bez gry)
+Punkty powierzchni ciała (po każdym `remesh`, kruszeniu i podziale) czytają sąsiadów wprost z tablicy zamiast 12 wywołań `DensityField.get` na węzeł. Wynik identyczny co do bitu (test `picksamples` „surfaceSamples”, 12 losowych brył z materiałem na brzegu pola). Profil serii strzałów (`prof`): czas własny `surfaceSamples` 26 → 21 ms łącznie; `breakPieces` po zmianie `pickSamples` ok. 5–10 ms na wywołanie (było ok. 13 ms, pojedynczo do 43 ms przy pierwszym wywołaniu). Najgorsza klatka ciał w skrypcie nadal 49 ms (pierwsze kruszenie przy udarze: `crush` + `remesh` dużego ciała); liczby wywołań solvera w tym skrypcie są zawyżone przez obwijanie funkcji do pomiaru.
