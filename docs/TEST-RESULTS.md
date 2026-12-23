@@ -440,3 +440,14 @@ Chrome: niesprawdzone.
 ## Seria PG-7 w gruz ściany EU (2026-12-23; bez grafiki, `tests/rubble-shots.test.ts`)
 
 Logi z gry po 3a93664: gruz przy ścianie EU dostawał 1,9e5 i 2,7e7 m/s kilka sekund po wybuchu, bez udaru. Odtworzone bez grafiki (3. strzał w gruz, t = 23,78 s: ciała 59 i 146 kg z 0 do 64–80 m/s w jednej klatce; zakleszczone między stykami terenu o przeciwnych normalnych, impulsy do 49 600 N·s). Przyczyna: pseudo-impulsy korekty wnikania bez limitu. Po limicie 0,3 m/s na ciało: 0 ekstremów ciał w 3 strzałach; bez limitu test oblewa (24 ekstrema). Test łańcucha w domek mierzy teraz prędkość obwodową po próbkach ciała (|ω × r|), nie |ω|·promień otoczki (listwa 0,9 kg obracająca się wokół długiej osi dawała 24,5 m/s „na obwodzie”).
+
+## Ściana EU, drzwi stalowe, wiszące bryły (2026-12-23; bez grafiki)
+
+| Pomiar | Przed | Po |
+|---|---|---|
+| PG-7 prosto w ścianę EU: materiał ściany po następstwach | 39% (24 z 59 tys. węzłów) | 86% (51 tys.), odpada ok. 28 kg ścianek przy wyłomie |
+| Strzał w ścianę USA: panel z drzwiami stalowymi 4 m dalej | „beton” 3,68 m² z drzwiami, eq 39,6 / nośność 40,6 kPa (w grze 23 / 22 kPa: pękał w 4 częściach) | beton 2,16 m² (eq 36 / 44 kPa) i osobne skrzydło ze stali (ugina się, nie pęka) |
+| Wiszący dach po serii strzałów w domek (log) | 38 tys. węzłów, wycięty przez audyt po 2,5 s | nie odtworzony na obecnym kodzie |
+| Ciało „w powietrzu” 40,8 kg, 0 własnych styków, v = 0 (log) | zgłaszane | styki innych ciał liczą się jako podparcie; przyczyna niepotwierdzona |
+
+Chrome: niesprawdzone.

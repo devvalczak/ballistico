@@ -327,6 +327,8 @@ interface Body {
   /** Liczba kontaktów w ostatnim kroku i czas (s) bez ruchu i bez kontaktu (wykrywanie ciał wiszących w powietrzu, `checkExtremes`). */
   nc: number;
   hover: number;
+  /** Krok (zegar), w którym ciało było ostatnio dociskane przez styk należący do innego ciała (jego próbki w tym ciele): też jest podparte. */
+  pressedAt?: number;
   /** Rzuty ciała na osie lokalne x, y, z (m²), liczone z jego pola przy pierwszym wybuchu; po zmianie pola (`remesh`) liczone od nowa. */
   areas: [number, number, number] | null;
   age: number;
@@ -894,7 +896,10 @@ export class FragmentSystem {
       const speed = b.v.length();
       // Ciało bez ruchu i bez żadnego kontaktu wisi w powietrzu: swobodne spada, więc to nie może trwać; na zawiasie/linie to
       // bywa poprawne (wtedy w szczegółach jest `kind` i czy zawias jeszcze trzyma).
-      if (!b.joint && !b.tether && !b.persistent && b.nc === 0 && speed < 0.05 && b.w.length() < 0.1) b.hover += 1 / 60;
+      // Bez kontaktu: ani własnych próbek w czymkolwiek, ani cudzych próbek dociskających to ciało w ostatnich 0,1 s (duże ciało o rzadkich próbkach
+      // leżące na cegle jest trzymane stykami należącymi do cegły; dawniej zgłaszane jako „wiszące w powietrzu”, logs/ 2026-12-22).
+      const pressed = b.pressedAt !== undefined && this.clock - b.pressedAt < 0.1;
+      if (!b.joint && !b.tether && !b.persistent && b.nc === 0 && !pressed && speed < 0.05 && b.w.length() < 0.1) b.hover += 1 / 60;
       else b.hover = 0;
       extreme("ciało swobodne: czas bez ruchu i kontaktu w powietrzu [s]", b.hover, 0, 1.5, info);
       if (b.asleep) continue;
@@ -1839,6 +1844,7 @@ export class FragmentSystem {
     for (let c = 0; c < nc; c++) {
       const ct = this.contacts[c]!;
       if (ct.accN <= 0) continue;
+      if (ct.other) ct.other.pressedAt = this.clock;
       const old = this.warm.get(ct.key);
       if (old) { old[0] = ct.accN; old[1] = ct.accT1; old[2] = ct.accT2; next.set(ct.key, old); }
       else next.set(ct.key, [ct.accN, ct.accT1, ct.accT2]);
