@@ -1594,6 +1594,7 @@ function frame(now: number): void {
   frameStart();
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
+  advanceGameClock(dt);
   fpsAcc += dt;
   fpsFrames++;
   worstWindow = Math.max(worstWindow, dt * 1000);
@@ -1818,7 +1819,23 @@ setSnapshot(() => ({
 requestAnimationFrame(frame);
 
 // Do debugowania z konsoli / automatyzacji.
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/**
+ * Czas gry (suma kroków klatek, każdy ≤ 0,1 s). Testy e2e czekają na czas gry, nie zegar ścienny: przeglądarka wstrzymuje klatki (okno zasłonięte,
+ * ciężka karta obok; w dzienniku przerwy 17–113 s) i test czekający `setTimeout` odczytywał wynik, zanim gra go policzyła (L1 200 kg „trzyma, brak ciał”
+ * tylko w pełnym przebiegu). Bez klatek przez 180 s zegara ściennego czekanie i tak się kończy (z notatką), żeby test nie wisiał w nieskończoność.
+ */
+let gameClockMs = 0;
+const clockWaiters: Array<{ at: number; done: () => void }> = [];
+function advanceGameClock(dt: number): void {
+  gameClockMs += dt * 1000;
+  for (let i = clockWaiters.length - 1; i >= 0; i--) if (clockWaiters[i]!.at <= gameClockMs) { clockWaiters[i]!.done(); clockWaiters.splice(i, 1); }
+}
+const sleep = (ms: number): Promise<void> => new Promise((r) => {
+  let settled = false;
+  const done = (): void => { if (!settled) { settled = true; clearTimeout(cap); r(); } };
+  const cap = setTimeout(() => { note(`E2E: brak klatek przez 180 s (czekano ${ms} ms czasu gry)`); done(); }, Math.max(180_000, ms * 4));
+  clockWaiters.push({ at: gameClockMs + ms, done });
+});
 const countSolid = (p: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }): number => {
   let n = 0;
   for (let k = p.k0; k < p.k1; k++) for (let j = p.j0; j < p.j1; j++) for (let i = p.i0; i < p.i1; i++) if (field.density[field.idx(i, j, k)]! >= ISO) n++;
@@ -1903,10 +1920,10 @@ const e2eApi: E2EApi = {
     startLevel();
     const lastPanelNote = (): string | undefined => recentNotes(200).filter((x) => x.includes("paneli ściennych")).pop();
     const panel0 = lastPanelNote();
-    await new Promise((r) => setTimeout(r, activeLevel.built?.blast ? 6000 : 4500));
+    await sleep(activeLevel.built?.blast ? 6000 : 4500);
     // Analiza paneli pod falą idzie w tle (kolejka z budżetem klatki): czekamy na jej wynik w dzienniku, do 40 s.
-    if (activeLevel.built?.blast?.air) for (let w = 0; w < 80 && lastPanelNote() === panel0; w++) await new Promise((r) => setTimeout(r, 500));
-    if (activeLevel.built?.blast?.air) await new Promise((r) => setTimeout(r, 2500));
+    if (activeLevel.built?.blast?.air) for (let w = 0; w < 80 && lastPanelNote() === panel0; w++) await sleep(500);
+    if (activeLevel.built?.blast?.air) await sleep(2500);
     const lostCm3 = (solid0 - solidCount()) * field.cell ** 3 * 1e6;
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
     const w = activeLevel.built!.windows[0] ?? { i0: 0, j0: 0, k0: 0, i1: 0, j1: 0, k1: 0 };
@@ -1925,14 +1942,14 @@ const e2eApi: E2EApi = {
  * nie wystarczało po ciężkim scenariuszu (przebudowa trwała dłużej) i kolejny test startował na niegotowej scenie: porażki zależne od kolejności.
  */
 async function settleScene(minMs: number): Promise<void> {
-  await new Promise((r) => setTimeout(r, minMs));
-  const t0 = performance.now();
+  await sleep(minMs);
+  const t0 = gameClockMs;
   let quiet = 0;
-  while (performance.now() - t0 < 20000) {
+  while (gameClockMs - t0 < 20000) {
     const idle = work.length === 0 && !genBusy && genQueue.length === 0 && chunks.pending === 0 && panelJobs.length === 0;
     quiet = idle ? quiet + 1 : 0;
     if (quiet >= 5) return; // pięć kolejnych sprawdzeń (ok. 0,5 s) bez pracy w tle
-    await new Promise((r) => setTimeout(r, 100));
+    await sleep(100);
   }
   note("E2E: scena nie uspokoiła się w 20 s, test startuje mimo to");
 }
