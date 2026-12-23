@@ -344,6 +344,35 @@ export function plateEquivalentPa(omega: number, load: (t: number) => number, en
 }
 
 /** Jak `plateEquivalentPa`, a dodatkowo pierwsza chwila (s), w której obciążenie równoważne ugięciu osiąga `failPa` (Infinity, gdy nie osiąga). */
+/**
+ * Odpowiedź sprężysto-idealnie plastyczna płyty (układ o jednym stopniu swobody, Biggs 1964 rozdz. 2; UFC 3-340-02 rozdz. 3): opór rośnie liniowo
+ * (sztywność ω² na jednostkę masy) do nośności `ruPa`, potem płyta płynie przy stałym oporze i wraca sprężyście. `u` = m·y (jak w `plateResponse`),
+ * ugięcie rzeczywiste y = u / `arealKgM2`. `failS`: chwila, w której ugięcie przekracza `limitDeflM` (obrót podpory ponad granicę materiału).
+ * Po końcu całkowania płyta, która dalej płynie, zatrzymuje się po drodze v²/(2·r_u) (opór stały).
+ */
+export function plasticPlateResponse(omega: number, load: (t: number) => number, endS: number, ruPa: number, arealKgM2: number, limitDeflM: number, loadEndS = endS): { maxDeflM: number; failS: number } {
+  const dt = Math.min(endS / 400, 0.05 / omega);
+  const steps = Math.min(20000, Math.ceil(endS / dt));
+  const h = endS / steps;
+  const w2 = omega * omega;
+  const limitU = limitDeflM * arealKgM2;
+  let u = 0, v = 0, up = 0, peak = 0, failS = Infinity, r = 0;
+  for (let i = 0; i < steps; i++) {
+    const t = i * h;
+    r = w2 * (u - up);
+    if (r > ruPa) { r = ruPa; up = u - ruPa / w2; } else if (r < -ruPa) { r = -ruPa; up = u + ruPa / w2; }
+    v += ((t < loadEndS ? load(t) : 0) - r) * h;
+    u += v * h;
+    peak = Math.max(peak, Math.abs(u));
+    if (failS === Infinity && peak >= limitU) failS = (i + 1) * h;
+  }
+  if (Math.abs(r) >= ruPa * 0.999 && Math.sign(v) === Math.sign(r) && v !== 0) {
+    const extra = Math.abs(u) + (v * v) / (2 * ruPa);
+    if (extra > peak) { peak = extra; if (failS === Infinity && peak >= limitU) failS = endS; }
+  }
+  return { maxDeflM: peak / arealKgM2, failS };
+}
+
 export function plateResponse(omega: number, load: (t: number) => number, endS: number, failPa = Infinity, loadEndS = endS): { peakPa: number; failS: number } {
   const dt = Math.min(endS / 400, 0.05 / omega);
   const steps = Math.min(20000, Math.ceil(endS / dt));

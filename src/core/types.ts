@@ -52,6 +52,11 @@ export interface Material {
   /** Wytrzymałość litego materiału na zginanie (MPa): z naprężeniem rozciągającym wzdłuż włókien i w poprzek nich (belki). */
   flexMPa?: number;
   crossFlexMPa?: number;
+  /**
+   * Graniczny obrót podpory (°) płyty zginanej falą, po którym płyta ciągliwa (stal, żelbet) przestaje nieść i odpada (zniszczenie niebezpieczne,
+   * PDC-TR-06-08 / UFC 3-340-02). Panel złożony bierze najmniejszy z materiałów nośnych; brak = płyta ugina się bez granicy (tylko połączenia).
+   */
+  blastRotationDeg?: number;
   /** Wytrzymałość litego materiału na ściskanie (MPa): wzdłuż włókien i w poprzek nich (zgniatanie przekroju pod ciężarem). */
   compMPa?: number;
   crossCompMPa?: number;

@@ -155,6 +155,7 @@
       "omega": 70
     },
     "flexMPa": 3,
+    "blastRotationDeg": 10,
     "crossFlexMPa": 3,
     "compMPa": 30,
     "crossCompMPa": 30,
@@ -238,6 +239,7 @@
       "maxBendRad": 1.3
     },
     "flexMPa": 250,
+    "blastRotationDeg": 12,
     "crossFlexMPa": 250,
     "compMPa": 250,
     "crossCompMPa": 250,
@@ -792,6 +794,7 @@
       "maxBendRad": 1.3
     },
     "flexMPa": 0.4,
+    "blastRotationDeg": 12,
     "crossFlexMPa": 0.4,
     "compMPa": 10,
     "crossCompMPa": 10,

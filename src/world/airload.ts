@@ -1,4 +1,4 @@
-import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateResponse, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
+import { plasticPlateResponse, friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, AIR_SOUND_SPEED, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, friedlanderPa, interiorPressureSeries, plateEquivalentPa, plateResponse, plateFailurePa, plateNaturalOmega, type InteriorOpening } from "../core/blast";
 import { FIELD_DAMAGE_TENSION_LOSS, compositeTensionPa, sectionStrengthPa } from "../core/section";
 import { connectionSpec, releaseUnderLoad } from "../core/connection";
 import type { Material } from "../core";
@@ -67,6 +67,9 @@ interface Cand {
   endS: number;
   /** Materiał dominujący ciągliwy: przekroczenie zginania to trwałe ugięcie, nie oderwanie (odrywa tylko zerwanie połączeń). */
   ductile: boolean;
+  /** Płyta ciągliwa: ugięcie graniczne (m, z obrotu podpory `blastRotationDeg`; Infinity = bez granicy) i masa powierzchniowa (kg/m²) do odpowiedzi plastycznej. */
+  rotLimitM: number;
+  arealKgM2: number;
   /** Połączenia z podporami (liczone leniwie, raz): patrz `Contact`. */
   contact: () => Contact;
 }
@@ -228,7 +231,7 @@ export class AirPanelJob {
   /** Liczba przeanalizowanych paneli (diagnostyka). */
   panels = 0;
   /** Diagnostyka: każdy oceniony panel (także ten, który wytrzymał). */
-  trace: Array<{ axis: 0 | 1 | 2; materialId: string; thicknessM: number; spanM: number; longM: number; areaM2: number; failPa: number; equivalentPa: number; distance: number }> = [];
+  trace: Array<{ axis: 0 | 1 | 2; materialId: string; thicknessM: number; spanM: number; longM: number; areaM2: number; failPa: number; equivalentPa: number; distance: number; rotationDeg: number }> = [];
   /** Wszystkie ocenione panele (także te, które wytrzymały): wejście do drugiego przebiegu (ciśnienie wewnątrz pomieszczeń). */
   private cands: Cand[] = [];
   /** Diagnostyka pomieszczeń: kubatura, liczba otworów, szczytowe nadciśnienie wewnątrz (Pa). */
@@ -540,7 +543,7 @@ export class AirPanelJob {
     // Zginanie wzdłuż krótszej rozpiętości: rozciąganie działa wzdłuż tej osi (słoje drewna w poprzek rozpiętości dają wytrzymałość poprzeczną).
     const unit = (a: number) => ({ x: a === 0 ? 1 : 0, y: a === 1 ? 1 : 0, z: a === 2 ? 1 : 0 });
     const parts: Array<{ m: Material | undefined; weight: number; g: number }> = [];
-    let eSum = 0, rhoSum = 0, structW = 0, ductile = false, grainDom = 0;
+    let eSum = 0, rhoSum = 0, structW = 0, ductile = false, grainDom = 0, rotLimitDeg = Infinity;
     for (const [m, w] of counts) {
       const mm = materials.get(materialIdFromIndex(m || 1));
       rhoSum += (mm?.densityKgM3 ?? 2000) * w;
@@ -550,6 +553,7 @@ export class AirPanelJob {
       if (m === dominant) grainDom = g;
       eSum += young(mm) * w; structW += w;
       if (mm?.fracture === "ductile") ductile = true;
+      if (mm?.blastRotationDeg !== undefined) rotLimitDeg = Math.min(rotLimitDeg, mm.blastRotationDeg);
     }
     if (parts.length === 0 || structW === 0) return;
     const avgDmg = dmg / total;
@@ -688,6 +692,9 @@ export class AirPanelJob {
     const fP = pulse(frontPts);
     const dlfApprox = dynamicLoadFactor(omega, dur);
     // Obciążenie i odpowiedź płyty; lico tylne (`withBack`) może je tylko zmniejszyć, więc liczymy je dopiero, gdy panel zawodzi przy samym przednim.
+    const domDuctile = domMat.fracture === "ductile";
+    // Ugięcie graniczne: obrót podpory θ przy połowie rozpiętości (y = L/2 · tg θ).
+    const rotLimitM = rotLimitDeg < Infinity ? (span / 2) * Math.tan((rotLimitDeg * Math.PI) / 180) : Infinity;
     const loadFor = (withBack: boolean) => {
       const bP = withBack && backQ.length ? pulse(backQ.map(backAt)) : [];
       const load = (t: number): number => {
@@ -701,12 +708,19 @@ export class AirPanelJob {
       const lastArr = Math.max(...fP.map((q) => q.arr + 4 * q.dur), ...bP.map((q) => q.arr + 4 * q.dur));
       const endS = lastArr + Math.PI / omega + 0.002; // szczyt ugięcia płyty po impulsie przychodzi po ok. ćwierć okresu
       // Panel mało obciążony (p < 10% nośności) nie może pęknąć: wystarcza przybliżenie DLF zamiast całkowania.
-      const resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa, lastArr) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
+      let resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa, lastArr) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
+      // Płyta ciągliwa (stal, żelbet) po przekroczeniu nośności płynie plastycznie; odpada dopiero, gdy obrót podpory przekroczy granicę materiału.
+      let rotDeg = 0;
+      if (domDuctile) {
+        const pl = rotLimitDeg < Infinity && resp.peakPa >= failPa ? plasticPlateResponse(omega, load, endS, failPa, rho * thick, rotLimitM, lastArr) : { maxDeflM: 0, failS: Infinity };
+        rotDeg = (Math.atan(pl.maxDeflM / (span / 2)) * 180) / Math.PI;
+        resp = { peakPa: resp.peakPa, failS: pl.failS };
+      }
       // Impuls netto do kryterium przewrócenia: faza dodatnia lica przedniego minus tylnego (średnie z punktów). Przewracanie trwa setki ms, więc
       // pęd od lica tylnego, choć przychodzi później, odbiera ścianie ruch.
       const meanImp = (pts: typeof fP) => (pts.length ? pts.reduce((acc, q) => acc + friedlanderImpulse(q.p, q.dur), 0) / pts.length : 0);
       const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP)) : friedlanderImpulse(p, dur);
-      return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse };
+      return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse, rotDeg };
     };
     let L = loadFor(false);
     const materialId = materialIdFromIndex(dominant || 1);
@@ -852,7 +866,7 @@ export class AirPanelJob {
     };
     const uw = axis === 1 ? -1 : (Math.sign(axis === 0 ? to.x : to.z) || 1);
     const massKg = rho * thick * area;
-    const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact, load: L.load, endS: L.endS, ductile: domMat.fracture === "ductile" };
+    const cand: Cand = { axis, ctr, thick, span, longSide, area, failPa, omega, pExt: p, dur, dist, failed: false, materialId, build, uw, massKg, contact, load: L.load, endS: L.endS, ductile: domDuctile, rotLimitM, arealKgM2: rho * thick };
     this.cands.push(cand);
     // Ściana niezbrojona z materiału kruchego (mur, beton bez stali) po zarysowaniu stoi dalej i przewraca się dopiero, gdy impuls fali
     // przekroczy `rockingCollapseImpulse` (praca ciężaru na wychylenie o grubość). Bez tego zarysowanie (próg rzędu 10 kPa) odrywało całe ściany:
@@ -865,7 +879,7 @@ export class AirPanelJob {
     // 5 cm trafiona PG-7 odrywała się w całości (2 t) z samego zginania.
     // Gdy zawodzi i płyta, i połączenie, rozstrzyga kolejność w czasie: łącznik puszcza po kilku mm przesuwu, płyta pęka dopiero przy szczytowym
     // ugięciu; panel oderwany od podpór przestaje się zginać.
-      const plateFails = !cand.ductile && p >= 0.2 * failPa && L.eq >= failPa && !standsCracked;
+      const plateFails = p >= 0.2 * failPa && (cand.ductile ? L.resp.failS < Infinity : L.eq >= failPa && !standsCracked);
       const connS = p >= CONNECTION_MIN_PA ? this.connectionReleaseS(cand, L.load, Math.max(L.endS, dist / AIR_SOUND_SPEED + 5 * dur + 0.01)) : Infinity;
       return { plate: plateFails && L.resp.failS <= connS, conn: connS < Infinity };
     };
@@ -879,7 +893,7 @@ export class AirPanelJob {
       let full: ReturnType<typeof loadFor> | null = null;
       cand.load = (t) => (full ??= loadFor(true)).load(t);
     }
-    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: L.eq, distance: dist });
+    this.trace.push({ axis, materialId, thicknessM: thick, spanM: span, longM: longSide, areaM2: area, failPa, equivalentPa: L.eq, distance: dist, rotationDeg: L.rotDeg });
     if (d.plate) this.fail(cand, p, L.eq, L.dlf);
     else if (d.conn) this.fail(cand, p, p, 1, "polaczenie");
   }
@@ -1020,9 +1034,10 @@ export class AirPanelJob {
         const pk = series.reduce((m, v) => Math.max(m, v), 0);
         this.rooms.push({ volumeM3: room.volume, openings: ops.length, peakPa: pk });
         const load = (t: number): number => c.load(t) - rs * uw * series[Math.min(series.length - 1, Math.floor(t / dt))]!;
-        const { peakPa: eq, failS } = plateResponse(c.omega, load, endS, c.failPa);
+        let { peakPa: eq, failS } = plateResponse(c.omega, load, endS, c.failPa);
+        if (c.ductile) failS = c.rotLimitM < Infinity && eq >= c.failPa ? plasticPlateResponse(c.omega, load, endS, c.failPa, c.arealKgM2, c.rotLimitM).failS : Infinity;
         const connS = this.connectionReleaseS(c, load, endS);
-        if (!c.ductile && eq >= c.failPa && failS <= connS) { this.fail(c, c.pExt, eq, c.pExt > 0 ? eq / c.pExt : 0); added = true; }
+        if ((c.ductile ? failS < Infinity : eq >= c.failPa) && failS <= connS) { this.fail(c, c.pExt, eq, c.pExt > 0 ? eq / c.pExt : 0); added = true; }
         else if (connS < Infinity) { this.fail(c, c.pExt, Math.max(eq, c.pExt), 1, "polaczenie"); added = true; }
         yield;
       }

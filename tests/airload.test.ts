@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
+import { plasticPlateResponse } from "../src/core/blast";
 import { airRoute, blastTransmission } from "../src/world/blast";
 import { DamageStore, DensityField, GRAIN, materialIdFromIndex } from "../src/world/field";
 const materialIdOf = (f: DensityField, q: number): string => materialIdFromIndex(f.material[q]! || 1);
@@ -319,5 +320,45 @@ describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)
     }
     expect(pairs).toBeGreaterThan(1000);
     expect(cut).toBe(0);
+  });
+});
+
+// Płyty ciągliwe (stal, żelbet z przeważającą stalą) po przekroczeniu nośności płyną plastycznie i odpadają dopiero po przekroczeniu granicznego
+// obrotu podpory: PDC-TR-06-08 (żelbet: 2° umiarkowane, 5° ciężkie, 10° zniszczenie niebezpieczne), UFC 3-340-02 (stal: 12°). Dawniej płyta
+// ciągliwa nie odpadała od zginania nigdy (tylko przez połączenia), więc nawet tona TNT obok stalowego stropu go nie zrywała.
+describe("płyta ciągliwa: odpowiedź sprężysto-plastyczna i granica obrotu podpory", () => {
+  it("impuls krótki: ugięcie maksymalne z bilansu energii I²/(2m) = r_u·(y_m − y_e/2) (Biggs 1964)", () => {
+    const omega = 100, ru = 1e4, m = 50, p0 = 3e5, td = 1e-3; // I = 300 Pa·s, ω·t_d = 0,1
+    const r = plasticPlateResponse(omega, (t) => (t < td ? p0 : 0), 0.2, ru, m, Infinity, td);
+    const I = p0 * td, ue = ru / omega ** 2;
+    const ym = (I * I / (2 * ru) + ue / 2) / m;
+    expect(r.maxDeflM).toBeGreaterThan(ym * 0.93);
+    expect(r.maxDeflM).toBeLessThan(ym * 1.07);
+    expect(r.failS).toBe(Infinity);
+    // Ta sama płyta z granicą ugięcia poniżej y_m zawodzi, a czas zawiedzenia leży w fazie plastycznej.
+    const lim = plasticPlateResponse(omega, (t) => (t < td ? p0 : 0), 0.2, ru, m, ym / 2, td);
+    expect(lim.failS).toBeLessThan(0.2);
+  });
+
+  const steelSlab = (): DensityField => setup((g) => {
+    g.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete");
+    g.fillBox(n(2.5), n(0.2), n(9), n(5.5), n(2.7), n(9.2), "concrete");
+    g.fillBox(n(2.5), n(2.7), n(6), n(5.5), n(2.75), n(9.2), "steel");
+  });
+  const slab = (kg: number, d: number) => {
+    const f = steelSlab(), c = { x: 4, y: 1, z: 6 - d };
+    const job = new AirPanelJob(f, mats, c, kg * TNT_J_PER_KG, (to) => ({ t: 1, length: Math.hypot(to.x - c.x, to.y - c.y, to.z - c.z) }), { maxRangeM: 60, minPa: 500 });
+    while (!job.done) job.step(1000);
+    return { t: job.trace.find((t) => t.axis === 1)!, hits: job.hits.filter((h) => h.axis === 1) };
+  };
+  it("strop stalowy 5 cm (rozpiętość 2,9 m): 30 kg TNT z 1 m ugina go trwale o kilka stopni i zostaje, 1 t z 2 m przekracza 12° i odpada", () => {
+    const bend = slab(30, 1);
+    expect(bend.t.equivalentPa).toBeGreaterThan(bend.t.failPa); // przekroczona nośność sprężysta: płynie plastycznie
+    expect(bend.t.rotationDeg).toBeGreaterThan(1);
+    expect(bend.t.rotationDeg).toBeLessThan(12);
+    expect(bend.hits.filter((h) => h.mode === "plyta")).toHaveLength(0);
+    const blow = slab(1000, 2);
+    expect(blow.t.rotationDeg).toBeGreaterThan(12);
+    expect(blow.hits.some((h) => h.mode === "plyta")).toBe(true);
   });
 });
