@@ -294,6 +294,8 @@ interface Body {
   id: number;
   /** Promień kuli otaczającej próbki (m), do szybkiego odrzucania par ciał. */
   radius: number;
+  /** Ostatnia poza dla promieni (`poseOf`), ważna, dopóki położenie, obrót i pole ciała się nie zmienią. */
+  poseCache?: { pose: BodyPose; frag: Body["frag"]; r: number; qx: number; qy: number; qz: number; qw: number };
   /** Świat do rzucania promieni w pole kawałka (układ lokalny). */
   ray: FieldWorld;
   frag: Fragment;
@@ -1067,12 +1069,23 @@ export class FragmentSystem {
   }
 
   private poseOf(b: Body): BodyPose {
+    // Poza promieniami pocisków wołane setki razy na klatkę (osłanianie fali przez ciała: każdy promień pyta o wszystkie ciała), więc poza
+    // ciała jest pamiętana, dopóki się nie zmieni (nowa macierz obrotu na każde pytanie kosztowała więcej niż sam test).
+    const pc = b.poseCache;
+    if (pc && pc.frag === b.frag && pc.pose.com.x === b.pos.x && pc.pose.com.y === b.pos.y && pc.pose.com.z === b.pos.z && pc.qx === b.q.x && pc.qy === b.q.y && pc.qz === b.q.z && pc.qw === b.q.w && pc.r === b.radius && pc.pose.world === b.ray) return pc.pose;
+    const pose = this.freshPose(b);
+    b.poseCache = { pose, frag: b.frag, r: b.radius, qx: b.q.x, qy: b.q.y, qz: b.q.z, qw: b.q.w };
+    return pose;
+  }
+
+  private freshPose(b: Body): BodyPose {
     return {
       id: b.id,
       world: b.ray,
       com: { x: b.pos.x, y: b.pos.y, z: b.pos.z },
       e: new THREE.Matrix4().makeRotationFromQuaternion(b.q).elements,
       comLocal: b.frag.comLocal,
+      radius: b.radius + 2 * b.frag.field.cell, // promień z próbek powierzchni: zapas na węzły między próbkami
     };
   }
 

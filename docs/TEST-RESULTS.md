@@ -459,3 +459,7 @@ Seria 7 strzałów PG-7 (domek, ściana EU), 6 s symulacji po każdym, budżet s
 ## Wydajność: analiza paneli bez alokacji przy zbieraniu przebiegów (2026-12-23; bez grafiki)
 
 Strzał PG-7 w ścianę USA (57 paneli): całość `AirPanelJob` 1217 → 477 ms; najdłuższy pojedynczy krok 72 → 30 ms przy zimnym JIT (pierwszy wybuch w sesji), 11 ms po rozgrzaniu (wcześniej ok. 31 ms). Przyczyna: odczyt próbki tworzył tablicę [x, y, z] przy każdym wywołaniu (1/4 czasu), a przerwania były co dwa rzędy kolumn niezależnie od ich długości; teraz co 60 tys. odczytów. Wyniki paneli bez zmian (pełny zestaw testów).
+
+## Wydajność: promienie przez ciała (2026-12-23; bez grafiki)
+
+Osłanianie fali przez ciała (`bodiesTransmission`, 5 promieni na ciało przy każdym wybuchu; każdy promień pytał wszystkie ciała, każde pytanie tworzyło nową macierz obrotu każdego ciała): 155 promieni przy 31 ciałach 14,6 → 9,5 ms (kula otaczająca w `CompositeWorld`, pamiętana poza ciała). Koszt rośnie z kwadratem liczby ciał; w grze przy 91 ciałach etap „detonacja: pęd ciał” miał 36–66 ms (po zmianie niezmierzone w grze).

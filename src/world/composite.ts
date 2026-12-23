@@ -10,6 +10,8 @@ export interface BodyPose {
   e: ArrayLike<number>;
   /** Środek masy w układzie pola kawałka (m). */
   comLocal: Vec3;
+  /** Promień kuli wokół `com` zawierającej cały materiał kawałka (m); promień, który jej nie przecina, pomijamy bez marszu w polu. */
+  radius?: number;
 }
 
 /** Wektor z układu świata do układu ciała (obrót odwrotny = transpozycja). */
@@ -59,6 +61,15 @@ export class CompositeWorld implements World {
   raycast(origin: Vec3, dir: Vec3, maxDist: number): SurfaceHit | null {
     let best = this.main.raycast(origin, dir, maxDist);
     for (const b of this.bodies()) {
+      if (b.radius !== undefined) {
+        // Najbliższy punkt odcinka promienia do środka kuli (kierunek jednostkowy): bez przecięcia nie ma trafienia.
+        const lim = best ? Math.min(maxDist, best.distance) : maxDist;
+        const ox = b.com.x - origin.x, oy = b.com.y - origin.y, oz = b.com.z - origin.z;
+        const dl = Math.hypot(dir.x, dir.y, dir.z) || 1, ux = dir.x / dl, uy = dir.y / dl, uz = dir.z / dl;
+        const t = Math.max(0, Math.min(lim, ox * ux + oy * uy + oz * uz));
+        const qx = ox - ux * t, qy = oy - uy * t, qz = oz - uz * t;
+        if (qx * qx + qy * qy + qz * qz > b.radius * b.radius) continue;
+      }
       const h = b.world.raycast(pointToLocal(b, origin), dirToLocal(b, dir), best ? Math.min(maxDist, best.distance) : maxDist);
       if (!h || (best && h.distance >= best.distance)) continue;
       best = {
