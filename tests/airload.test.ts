@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa } from "../src/core";
+import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressurePa, TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, dynamicLoadFactor, materialMap, plateFailurePa, plateNaturalOmega, friedlanderPa, interiorPressureSeries, plateEquivalentPa, getWarhead } from "../src/core";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { plasticPlateResponse } from "../src/core/blast";
 import { airRoute, blastTransmission } from "../src/world/blast";
@@ -7,6 +7,7 @@ import { DamageStore, DensityField, GRAIN, materialIdFromIndex } from "../src/wo
 const materialIdOf = (f: DensityField, q: number): string => materialIdFromIndex(f.material[q]! || 1);
 import { buildBrickWall } from "../src/world/builders";
 import { buildUsWall } from "../src/world/scene";
+import { buildStreet } from "../src/world/street";
 
 const mats = materialMap();
 const CELL = 0.025;
@@ -188,6 +189,27 @@ describe("stropy i dachy pod falą (panele poziome)", () => {
     expect(near.length).toBeGreaterThan(0);
     expect(near[0]!.nodes()!.length).toBeGreaterThan(1000);
   });
+});
+
+// Zgłoszenie 2026-12-23 (logs/ 19:09): PG-7 wewnątrz domu na ulicy podniósł cały dach. Dach dwuspadowy jest w polu schodkowy (deskowanie
+// 15 cm, ok. 27°), a analiza paneli szukała jego warstwy na jednej wysokości: w wierszu widziała materiał co kilka komórek i przęsło 0,03 m,
+// próg zginania 84 MPa, więc dach nie pękał nigdy, tylko po zerwaniu połączeń odlatywał w całości (jedna bryła 5,4 t).
+describe("dach pochyły jest płytą o rozpiętości między ścianami (warstwa szukana w każdej kolumnie)", () => {
+  it("dach domu na ulicy: rozpiętość 3,6 m, pęka od zginania na części, a nie jako jedna bryła po połączeniach", () => {
+    const f = buildStreet();
+    const wh = getWarhead("pg7");
+    const c = { x: 16.87, y: 1.97, z: 4.31 }; // punkt detonacji z logu gry
+    const E = wh.blastEnergyJ * (wh.airBlastFraction ?? 1);
+    const job = new AirPanelJob(f, mats, c, E, (to) => airRoute((a, b) => blastTransmission(f, mats, a, b, E), c, to, (len) => airOverpressurePa(E, len)));
+    while (!job.done) job.step(1e5);
+    const roof = job.trace.find((t) => t.axis === 1 && t.materialId === "wood" && t.longM > 4.5 && t.distance < 3)!;
+    expect(roof).toBeDefined();
+    expect(roof.spanM).toBeGreaterThan(3); // przed poprawką 0,025 m
+    expect(roof.failPa).toBeLessThan(20e3); // przed poprawką 84 MPa
+    const hit = job.hits.find((h) => h.axis === 1 && h.materialId === "wood" && h.spanM > 3)!;
+    expect(hit).toBeDefined();
+    expect(hit.mode).toBe("plyta");
+  }, 60_000);
 });
 
 describe("czysta fizyka fali: czas fazy dodatniej i obciążenie dynamiczne płyty", () => {

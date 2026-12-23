@@ -466,15 +466,47 @@ export class AirPanelJob {
     // trzech linii w każdym kierunku; płytą jest największe pole między żebrami, a nie cała ściana. Wcześniej ścianka pustaka 5 cm liczona jako
     // płyta 0,7 × 2,5 m (zamiast ok. 0,18 m między żebrami) pękała od 14 kPa zamiast ok. 200 kPa.
     let bayU = extU, bayV = extV;
+    // Położenie warstwy panelu wzdłuż normalnej w każdej kolumnie (środek jej przebiegu), a nie jedno wspólne dla całego panelu: dach pochyły
+    // (w polu schodkowy) jest panelem o normalnej pionowej, ale jego warstwa w każdej kolumnie leży na innej wysokości. Sprawdzany na jednej
+    // wysokości miał materiał tylko w wąskim pasie, a reszta linii wyglądała jak otwór: przęsło 1 komórka (0,03 m), próg zginania 84 MPa, więc dach
+    // domu na ulicy nie pękał nigdy, tylko po zerwaniu połączeń odlatywał w całości jako jedna bryła 5,4 t (logs/ 2026-12-23 19:09).
+    // W kolumnie bierzemy punkt jej przebiegu najbliższy wysokości odniesienia (środek przebiegu kolumny środkowej panelu): w ścianie z żebrami
+    // (pustak) przebieg kolumny żebra sięga w głąb żebra, a ścianka leży tam, gdzie w pozostałych kolumnach, więc wynik jest jak dawniej; w dachu
+    // pochyłym punkt odniesienia leży poza warstwą większości kolumn i bierzemy najbliższy brzeg ich własnej warstwy.
+    // Wysokość odniesienia: obejmowana przez najwięcej kolumn panelu (płaszczyzna samej warstwy; dawniej środek przebiegu kolumny środkowej,
+    // który w ścianie z żebrami wypadał raz w ściance, raz w głębi żebra).
+    let faRef = (rStart[members[Math.floor(n / 2)]!]! + Math.floor(rLen[members[Math.floor(n / 2)]!]! / 2)) * SA + (SA >> 1);
+    {
+      const cover = new Map<number, number>();
+      for (const r of members) for (let a = rStart[r]!; a < rStart[r]! + rLen[r]!; a++) cover.set(a, (cover.get(a) ?? 0) + 1);
+      let best = -1;
+      for (const [a, k] of cover) if (k > best || (k === best && Math.abs(a * SA + (SA >> 1) - faRef) < 1e-9)) { best = k; faRef = a * SA + (SA >> 1); }
+    }
+    // Panel pochyły (któraś kolumna próbek nie obejmuje wysokości odniesienia): warstwa przesuwa się też w obrębie kolumny próbek (dach 27°:
+    // o komórkę na dwie), więc w każdej kolumnie węzłów szukamy jej w odległości do grubości panelu. Panele płaskie (ściany, płyty) bez zmian.
+    const layerAt = new Map<number, number>(), tilted = new Set<number>();
+    for (const r of members) {
+      const lo = rStart[r]! * SA, hi = (rStart[r]! + rLen[r]!) * SA - 1, key = rU[r]! * 65536 + rV[r]!;
+      if (faRef >= lo && faRef <= hi) layerAt.set(key, faRef);
+      else { layerAt.set(key, Math.max(lo + (SA >> 1), Math.min(hi - (SA >> 1), faRef))); tilted.add(key); }
+    }
+    const tReach = Math.max(1, Math.round(thick / c));
+    const faAt = (fu: number, fv: number): number => {
+      const key = Math.floor(fu / s) * 65536 + Math.floor(fv / s), fa = layerAt.get(key);
+      if (fa === undefined) return faRef; // kolumna spoza próbek panelu: wysokość odniesienia
+      if (tilted.size === 0) return fa; // panel płaski: jak dotąd (otwór to otwór)
+      for (let d = 0; d <= tReach; d++) for (const a of d === 0 ? [fa] : [fa - d, fa + d]) { const q = node(a, fu, fv); if (q >= 0 && f.density[q]! >= ISO) return a; }
+      return fa;
+    };
     // Największe przęsło bez otworu (między dwoma żebrami lub żebrem i krawędzią panelu): nośność przęseł z dala od wyłomu.
     let intactU = extU, intactV = extV;
     {
       const rc = members[Math.floor(n / 2)]!;
       const faC = (rStart[rc]! + Math.floor(rLen[rc]! / 2)) * SA + (SA >> 1);
       const tCells = Math.max(1, Math.round(thick / c));
-      const isRib = (fu: number, fv: number): boolean => {
-        if (node(faC, fu, fv) < 0 || f.density[node(faC, fu, fv)]! < ISO) return false;
-        const [lo, hi] = this.fineRun(axis, fu, fv, faC);
+      const isRib = (fa: number, fu: number, fv: number): boolean => {
+        if (node(fa, fu, fv) < 0 || f.density[node(fa, fu, fv)]! < ISO) return false;
+        const [lo, hi] = this.fineRun(axis, fu, fv, fa);
         return hi - lo + 1 > tCells + 2;
       };
       const gapAlong = (alongU: boolean): number => {
@@ -489,13 +521,14 @@ export class AirPanelJob {
           let last = a0 - 1, gap = 0, free = false, intact = 0;
           for (let x = a0; x <= a1; x++) {
             const fu = alongU ? x : other, fv = alongU ? other : x;
-            const q = node(faC, fu, fv);
+            const fa = faAt(fu, fv);
+            const q = fa < 0 ? -1 : node(fa, fu, fv);
             if (q < 0 || f.density[q]! < ISO) {
               if (last < x - 1 && !free) gap = Math.max(gap, 2 * (x - last - 1));
               last = x; free = true;
               continue;
             }
-            if (isRib(fu, fv)) {
+            if (isRib(fa, fu, fv)) {
               gap = Math.max(gap, (free ? 2 : 1) * (x - last - 1));
               if (!free) intact = Math.max(intact, x - last - 1);
               last = x; free = false;
@@ -522,10 +555,13 @@ export class AirPanelJob {
       const rc = members[Math.floor(n / 2)]!;
       const faC = (rStart[rc]! + Math.floor(rLen[rc]! / 2)) * SA + (SA >> 1);
       const fixed = alongU ? (hi ? vmax * s + s : vmin * s - 1) : (hi ? umax * s + s : umin * s - 1);
+      const inside = alongU ? (hi ? vmax * s : vmin * s) : (hi ? umax * s : umin * s);
       const a0 = (alongU ? umin : vmin) * s, a1 = (alongU ? umax : vmax) * s + s - 1;
       let solid = 0, all = 0;
       for (let x = a0; x <= a1; x += 2) {
-        const q = alongU ? node(faC, x, fixed) : node(faC, fixed, x);
+        // Wysokość warstwy z kolumny brzegowej panelu (dach pochyły: inna przy każdej krawędzi); brak kolumny: środek panelu jak dotąd.
+        const fa = alongU ? faAt(x, inside) : faAt(inside, x);
+        const q = alongU ? node(fa, x, fixed) : node(fa, fixed, x);
         all++;
         if (q >= 0 && f.density[q]! >= ISO) solid++;
       }

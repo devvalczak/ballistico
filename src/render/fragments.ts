@@ -96,6 +96,20 @@ const PUMP_SLACK_M = 0.005;
 /** Przenikanie: tyle próbek w pełni wewnątrz cudzej bryły przez tyle sekund to zgłoszenie. */
 const PENETRATION_SAMPLES = 3;
 const PENETRATION_LOG_S = 0.25;
+/** Zawias bez funkcji `held` (zrzut do odtworzenia; wektory i kwaterniony jako tablice, `pivot` i `restW` w świecie). */
+export type JointData = Omit<Joint, "held" | "pivot" | "rl" | "q0" | "n" | "q00" | "acc" | "force" | "ignore" | "restW"> & {
+  pivot: number[]; rl: number[]; q0: number[]; n: number[]; q00: number[]; acc: number[]; force: number[]; ignore: number[]; restW: number[];
+};
+function jointData(j: Joint): JointData {
+  const { held: _h, pivot, rl, q0, n, q00, acc, force, ignore, restW, ...rest } = j;
+  return { ...rest, pivot: pivot.toArray(), rl: rl.toArray(), q0: q0.toArray(), n: n.toArray(), q00: q00.toArray(), acc: acc.toArray(), force: force.toArray(), ignore: Array.from(ignore), restW: Array.from(restW) };
+}
+function jointFromData(d: JointData, pivot: THREE.Vector3, restW: Float32Array, held: () => boolean): Joint {
+  return {
+    ...d, pivot, rl: new THREE.Vector3().fromArray(d.rl), q0: new THREE.Quaternion().fromArray(d.q0), n: new THREE.Vector3().fromArray(d.n), q00: new THREE.Quaternion().fromArray(d.q00),
+    acc: new THREE.Vector3().fromArray(d.acc), force: new THREE.Vector3().fromArray(d.force), ignore: Uint8Array.from(d.ignore), restW, held,
+  };
+}
 /** Klucz pary ciał niezależny od kolejności. */
 const pairKey = (a: { id: number }, b: { id: number }): number => (a.id < b.id ? a.id * 2 ** 26 + b.id : b.id * 2 ** 26 + a.id);
 /** Zrzut do odtworzenia: historia kroków ciała, układ migawki z początku klatki, limity zrzutu (liczba w sesji, ciała w grupie, węzły terenu). */
@@ -104,7 +118,7 @@ const HIST_COLS = 11;
 const FS_LEN = 34;
 const REPLAY_MAX = 30;
 const REPLAY_PER_NAME = 3;
-const REPLAY_BODIES = 60;
+const REPLAY_BODIES = 250;
 const REPLAY_TERRAIN_NODES = 4_000_000;
 /** Okno średniej tempa symulacji (s czasu gry). */
 const TEMPO_WINDOW_S = 0.5;
@@ -435,6 +449,7 @@ interface Body {
   fs?: Float64Array;
   fsRestOn?: Body["restOn"];
   fsRestsOn?: number[];
+  fsJoint?: JointData | null;
   /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
   deepStepT?: number;
   deepStepB?: number;
@@ -1042,6 +1057,7 @@ export class FragmentSystem {
       f[24] = b.sleepTick; f[25] = b.hover; f[26] = b.pressedAt ?? NaN; f[27] = b.lastImpact; f[28] = b.age; f[29] = b.lastSpeed;
       f[30] = b.carryScale ?? NaN; f[31] = this.frameNo; f[32] = b.meshPending ? 1 : 0; f[33] = b.radius;
       b.fsRestOn = b.restOn;
+      b.fsJoint = b.joint ? jointData(b.joint) : null;
       const ro = (b.fsRestsOn ??= []);
       ro.length = 0;
       if (b.restsOn) for (const o of b.restsOn) ro.push(o.id);
@@ -1134,7 +1150,7 @@ export class FragmentSystem {
         carryScale: Number.isNaN(f[30]!) ? null : f[30]!, persistent: b.persistent,
         restsOn: f[31] === cur ? [...(b.fsRestsOn ?? [])] : (b.restsOn ?? []).map((o) => o.id),
         restOn: (() => { const ro = f[31] === cur ? b.fsRestOn : b.restOn; return ro ? { pts: Array.from(ro.pts), bodies: ro.bodies.map((x) => ({ id: x.b.id, x: x.x, y: x.y, z: x.z })) } : null; })(),
-        joint: !!b.joint, tether: !!b.tether, meshPending: f[32] === 1, fieldChanged: (b.fieldAt ?? -Infinity) > this.fsClock, bornInFrame: f[31] !== cur,
+        joint: f[31] === cur ? !!b.fsJoint : !!b.joint, jointData: (f[31] === cur ? b.fsJoint : b.joint ? jointData(b.joint) : null) ?? null, tether: !!b.tether, meshPending: f[32] === 1, fieldChanged: (b.fieldAt ?? -Infinity) > this.fsClock, bornInFrame: f[31] !== cur,
       };
       return { state, frag: { comLocal: [fr.comLocal.x, fr.comLocal.y, fr.comLocal.z], mass: fr.mass, inertia: [fr.inertia.x, fr.inertia.y, fr.inertia.z], materialIdx: fr.materialIdx, points: fr.points }, samples: fr.samples.slice(), raw: copyFieldRegion(fr.field, 0, 0, 0, fr.field.nx, fr.field.ny, fr.field.nz) };
     });
@@ -1177,7 +1193,15 @@ export class FragmentSystem {
       b.rest = s0.rest; b.supported = s0.supported; b.sleepTick = s0.sleepTick; b.hover = s0.hover; b.pressedAt = s0.pressedAt ?? undefined;
       b.lastImpact = s0.lastImpact; b.age = s0.age; b.lastSpeed = s0.lastSpeed; b.carryScale = s0.carryScale ?? undefined; b.persistent = s0.persistent;
       b.meshPending = s0.meshPending; b.meshArriving = undefined;
-      if (s0.joint || s0.tether) warn.push(`ciało ${s0.id}: ${s0.joint ? "zawias" : "lina"} odtworzone jako swobodne`);
+      if (s0.jointData) {
+        // Zawias z początku klatki; „czy przekrój jeszcze istnieje” sprawdza teren zrzutu wokół punktu obrotu (jak `held` w main.ts).
+        const jd = s0.jointData, pv = new THREE.Vector3(jd.pivot[0]! - ox, jd.pivot[1]! - oy, jd.pivot[2]! - oz), tf = this.getField(), cl = tf.cell;
+        const held = (): boolean => { let n = 0; for (let dk = -3; dk <= 3; dk++) for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) if (tf.sample(pv.x + di * cl, pv.y + dj * cl, pv.z + dk * cl) >= ISO) n++; return n >= 3; };
+        const restW = Float32Array.from(jd.restW.map((v, i) => v - (i % 3 === 0 ? ox : i % 3 === 1 ? oy : oz)));
+        b.joint = jointFromData(jd, pv, restW, held);
+        b.w.set(s0.w[0]!, s0.w[1]!, s0.w[2]!);
+        warn.push(`ciało ${s0.id}: zawias odtworzony z początku klatki (\`held\` sprawdza teren zrzutu)`);
+      } else if (s0.joint || s0.tether) warn.push(`ciało ${s0.id}: ${s0.joint ? "zawias" : "lina"} odtworzone jako swobodne`);
       if (s0.bornInFrame) warn.push(`ciało ${s0.id}: powstało w tej klatce (stan z jej końca)`);
       if (s0.fieldChanged) warn.push(`ciało ${s0.id}: pole zmienione w trakcie klatki (zrzut ma pole po zmianie)`);
       byId.set(s0.id, b);
