@@ -1,0 +1,358 @@
+/**
+ * Dźwięk gry: synteza w Web Audio bez plików (wystrzały, trafienia wg materiału, rykoszety, wybuchy, przeładowanie, łuski).
+ * Każde zdarzenie w świecie ma pozycję: dźwięk dochodzi z opóźnieniem d/c, ciszej (1/r) i ciemniej (pochłanianie w powietrzu),
+ * z kierunku (HRTF). Kontekst audio powstaje dopiero po geście gracza (wymóg przeglądarek); do tego czasu wszystko jest no-op,
+ * więc e2e i wczytywanie bez kliknięcia działają bez dźwięku.
+ */
+import type { Ammo, Material } from "../core/types";
+import {
+  BAR_MODES, airCutoffHz, arrivalDelayS, blastAtListener, distanceGain, explosionGain, gunshotGain, impactGain, impactVoice,
+  isSupersonic, muzzleEnergyJ, type Voice,
+} from "./acoustics";
+import { reloadEvents } from "../render/viewanim";
+
+export interface V3 { x: number; y: number; z: number }
+
+/** Najwięcej jednoczesnych zdarzeń dźwiękowych (śrut i odłamki dają dziesiątki trafień naraz). */
+const MAX_VOICES = 40;
+/** Zdarzenia dalej niż to (m) pomijamy (ok. −50 dB względem 2 m). */
+const MAX_DISTANCE_M = 600;
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private master!: GainNode;
+  private sfx!: GainNode;
+  private reverbIn!: GainNode;
+  private noise!: AudioBuffer;
+  private voices = 0;
+  private volume = 0.8;
+  private listener: V3 = { x: 0, y: 0, z: 0 };
+  private reloadBus: GainNode | null = null;
+  /** Liczba zdarzeń pominiętych z braku głosów (diagnostyka). */
+  dropped = 0;
+
+  get active(): boolean { return !!this.ctx && this.ctx.state === "running"; }
+  get voiceCount(): number { return this.voices; }
+
+  /** Wołaj w obsłudze gestu (kliknięcie, klawisz): tworzy albo wznawia kontekst. */
+  unlock(): void {
+    if (typeof window === "undefined" || !("AudioContext" in window)) return;
+    if (!this.ctx) this.build();
+    if (this.ctx && this.ctx.state === "suspended") void this.ctx.resume();
+  }
+
+  setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.ctx) this.master.gain.setTargetAtTime(this.volume * this.volume, this.ctx.currentTime, 0.02);
+  }
+
+  /** Pozycja i orientacja słuchacza (kamera), co klatkę. */
+  setListener(pos: V3, fwd: V3, up: V3): void {
+    this.listener = { x: pos.x, y: pos.y, z: pos.z };
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const l = ctx.listener;
+    if (l.positionX) {
+      const t = ctx.currentTime;
+      l.positionX.setValueAtTime(pos.x, t); l.positionY.setValueAtTime(pos.y, t); l.positionZ.setValueAtTime(pos.z, t);
+      l.forwardX.setValueAtTime(fwd.x, t); l.forwardY.setValueAtTime(fwd.y, t); l.forwardZ.setValueAtTime(fwd.z, t);
+      l.upX.setValueAtTime(up.x, t); l.upY.setValueAtTime(up.y, t); l.upZ.setValueAtTime(up.z, t);
+    } else {
+      l.setPosition(pos.x, pos.y, pos.z);
+      l.setOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+    }
+  }
+
+  private build(): void {
+    const ctx = new AudioContext({ latencyHint: "interactive" });
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.volume * this.volume;
+    // Kompresor chroni przed przesterowaniem przy serii i wybuchu (wiele głosów naraz).
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 10; comp.ratio.value = 6; comp.attack.value = 0.002; comp.release.value = 0.25;
+    this.master.connect(comp).connect(ctx.destination);
+    this.sfx = ctx.createGain();
+    this.sfx.connect(this.master);
+    // Pogłos otwartej przestrzeni z budynkami: szum z zanikiem 1,6 s i kilka wczesnych odbić.
+    const conv = ctx.createConvolver();
+    conv.buffer = this.impulse(1.6);
+    this.reverbIn = ctx.createGain();
+    this.reverbIn.gain.value = 0.35;
+    this.reverbIn.connect(conv).connect(this.master);
+    const len = ctx.sampleRate * 2;
+    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  private impulse(seconds: number): AudioBuffer {
+    const ctx = this.ctx!;
+    const n = Math.floor(ctx.sampleRate * seconds);
+    const b = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2);
+      for (const [t, g] of [[0.011, 0.5], [0.023, 0.35], [0.041, 0.3], [0.067, 0.2]] as const) {
+        const k = Math.floor((t + ch * 0.003) * ctx.sampleRate);
+        if (k < n) d[k]! += g;
+      }
+    }
+    return b;
+  }
+
+  /**
+   * Łańcuch jednego zdarzenia: wejście → filtr pochłaniania → kierunek → wyjście (+ pogłos). Zwraca wejście, chwilę startu
+   * (z opóźnieniem dojścia dźwięku) i funkcję zwalniającą głos. `null`, gdy brak kontekstu, za daleko albo za dużo głosów.
+   */
+  private open(at: V3 | null, gain: number, lengthS: number, reverb = 0.3, extraDelayS = 0): { input: GainNode; t: number } | null {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return null;
+    const L = this.listener;
+    const d = at ? Math.hypot(at.x - L.x, at.y - L.y, at.z - L.z) : 0;
+    if (d > MAX_DISTANCE_M) return null;
+    if (this.voices >= MAX_VOICES) { this.dropped++; return null; }
+    const g = gain * distanceGain(d);
+    if (g < 0.003) return null;
+    const t = ctx.currentTime + 0.005 + arrivalDelayS(d) + extraDelayS;
+    const input = ctx.createGain();
+    input.gain.value = g;
+    let out: AudioNode = input;
+    if (d > 8) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = airCutoffHz(d);
+      lp.Q.value = 0.5;
+      out = out.connect(lp);
+    }
+    if (at && d > 0.3) {
+      const p = ctx.createPanner();
+      p.panningModel = "HRTF";
+      p.distanceModel = "linear"; // tłumienie odległością liczymy sami (distanceGain), panner daje tylko kierunek
+      p.rolloffFactor = 0;
+      if (p.positionX) { p.positionX.value = at.x; p.positionY.value = at.y; p.positionZ.value = at.z; } else p.setPosition(at.x, at.y, at.z);
+      out = out.connect(p);
+    }
+    out.connect(this.sfx);
+    if (reverb > 0) {
+      // Dalekie zdarzenia słychać bardziej przez odbicia (stosunek pogłosu do dźwięku bezpośredniego rośnie z odległością).
+      const s = ctx.createGain();
+      s.gain.value = Math.min(1.5, reverb * (1 + d / 40));
+      out.connect(s).connect(this.reverbIn);
+    }
+    this.voices++;
+    setTimeout(() => { this.voices--; input.disconnect(); }, (t - ctx.currentTime + lengthS + 0.2) * 1000);
+    return { input, t };
+  }
+
+  // --- klocki syntezy ---
+
+  /** Szum przez filtr z obwiednią (atak `attack`, zanik wykładniczy do −60 dB w `decay`). */
+  private noiseHit(dst: AudioNode, t: number, type: BiquadFilterType, hz: number, q: number, peak: number, decay: number, attack = 0.001, sweepTo?: number): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = 0.9 + Math.random() * 0.2;
+    const f = ctx.createBiquadFilter();
+    f.type = type; f.frequency.value = hz; f.Q.value = q;
+    if (sweepTo) f.frequency.setValueAtTime(hz, t), f.frequency.exponentialRampToValueAtTime(sweepTo, t + decay * 0.7);
+    const g = ctx.createGain();
+    env(g.gain, t, peak, attack, decay);
+    src.connect(f).connect(g).connect(dst);
+    src.start(t, Math.random() * 1.5);
+    src.stop(t + attack + decay + 0.05);
+  }
+
+  /** Ton (sinus/trójkąt) z obwiednią i opcjonalnym zjazdem częstotliwości. */
+  private tone(dst: AudioNode, t: number, hz: number, peak: number, decay: number, type: OscillatorType = "sine", toHz?: number, attack = 0.001): void {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(hz, t);
+    if (toHz) o.frequency.exponentialRampToValueAtTime(Math.max(20, toHz), t + decay);
+    const g = ctx.createGain();
+    env(g.gain, t, peak, attack, decay);
+    o.connect(g).connect(dst);
+    o.start(t);
+    o.stop(t + attack + decay + 0.05);
+  }
+
+  /** Drobne trzaski sypiącego się materiału (kruszywo, szkło) przez `spanS`. */
+  private grit(dst: AudioNode, t: number, n: number, hz: number, peak: number, spanS: number): void {
+    for (let i = 0; i < n; i++) {
+      const dt = Math.pow(Math.random(), 1.6) * spanS;
+      this.noiseHit(dst, t + dt, "bandpass", hz * (0.6 + Math.random() * 0.9), 2.5, peak * (1 - dt / spanS) * (0.4 + Math.random() * 0.6), 0.012 + Math.random() * 0.02);
+    }
+  }
+
+  // --- zdarzenia gry ---
+
+  /** Wystrzał przy graczu (pozycja broni ≈ słuchacz). */
+  gunshot(ammo: Ammo, velocityFactor = 1, at: V3 | null = null): void {
+    const E = muzzleEnergyJ(ammo, velocityFactor);
+    const launcher = !!ammo.warhead;
+    const v = this.open(at, (launcher ? 0.9 : gunshotGain(E)) * 0.9, launcher ? 1.6 : 0.9, launcher ? 0.25 : 0.45);
+    if (!v) return;
+    const { input, t } = v;
+    if (launcher) {
+      // Granatnik: głuchy wyrzut ładunkiem startowym, potem syk silnika odlatującej rakiety.
+      this.tone(input, t, 110, 0.9, 0.25, "sine", 45);
+      this.noiseHit(input, t, "lowpass", 900, 0.7, 0.8, 0.18);
+      this.noiseHit(input, t + 0.05, "bandpass", 1800, 0.8, 0.35, 1.2, 0.08, 600);
+      return;
+    }
+    const shotgun = (ammo.pellets ?? 0) > 1 || ammo.caliber === "12ga";
+    const crack = isSupersonic(ammo.muzzleVelocityMs * velocityFactor);
+    // Podmuch gazów (szerokopasmowy szum z szybkim atakiem), dudnienie i — dla pocisku naddźwiękowego — ostry trzask.
+    this.noiseHit(input, t, "lowpass", shotgun ? 1400 : 2600, 0.6, 1.0, shotgun ? 0.32 : 0.22);
+    this.noiseHit(input, t, "highpass", shotgun ? 1200 : 1800, 0.7, crack ? 0.9 : 0.5, crack ? 0.05 : 0.035);
+    this.tone(input, t, shotgun ? 95 : 140, shotgun ? 0.9 : 0.6, shotgun ? 0.3 : 0.18, "sine", 40);
+    if (crack) this.noiseHit(input, t + 0.002, "bandpass", 5200, 1.2, 0.4, 0.02);
+    // Mechanizm (zamek) – ciche metaliczne kliknięcie zaraz po strzale.
+    this.tone(input, t + 0.045, 2300, 0.05, 0.03, "triangle");
+  }
+
+  /** Suchy spust (pusty magazynek). */
+  dryFire(): void {
+    const v = this.open(null, 0.35, 0.1, 0.05);
+    if (!v) return;
+    this.tone(v.input, v.t, 1800, 0.25, 0.025, "square");
+    this.noiseHit(v.input, v.t, "bandpass", 3500, 2, 0.3, 0.02);
+  }
+
+  /** Przeładowanie: zwolnienie magazynka, wyjęcie, włożenie, zamek (rozłożone na czas przeładowania broni). */
+  reload(durationS: number, shotgun = false): void {
+    this.cancelReload();
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const bus = ctx.createGain();
+    bus.gain.value = 0.5;
+    bus.connect(this.sfx);
+    this.reloadBus = bus;
+    const t0 = ctx.currentTime + 0.01;
+    const click = (at: number, hz: number, g: number, len = 0.03) => {
+      this.noiseHit(bus, t0 + at, "bandpass", hz, 3, g, len);
+      this.tone(bus, t0 + at, hz * 0.5, g * 0.4, len * 1.5, "triangle");
+    };
+    // Te same chwile co animacja broni (`reloadEvents` w `render/viewanim.ts`).
+    for (const e of reloadEvents(durationS, shotgun)) {
+      switch (e.kind) {
+        case "release": click(e.t, 2600, 0.5); break;
+        case "magOut": this.noiseHit(bus, t0 + e.t, "bandpass", 900, 1.2, 0.35, 0.08); break;
+        case "magIn": click(e.t, 1500, 0.9, 0.04); break;
+        case "bolt": click(e.t, 2000, 0.8); break;
+        case "boltHome": click(e.t, 1200, 0.9, 0.05); break;
+        case "shell": click(e.t, 1400, 0.6, 0.04); break;
+        case "pumpBack": click(e.t, 900, 0.8, 0.05); break;
+        case "pumpFwd": click(e.t, 1300, 0.8, 0.05); break;
+      }
+    }
+    setTimeout(() => { if (this.reloadBus === bus) this.reloadBus = null; bus.disconnect(); }, (durationS + 0.5) * 1000);
+  }
+
+  /** Przerwane przeładowanie (zmiana broni): wycisza zaplanowane kliknięcia. */
+  cancelReload(): void {
+    if (!this.reloadBus) return;
+    this.reloadBus.disconnect();
+    this.reloadBus = null;
+  }
+
+  /** Trafienie w materiał: barwa z `data/sounds.json`, głośność z energii oddanej materiałowi. */
+  impact(at: V3, material: Pick<Material, "id" | "fracture"> | undefined, energyJ: number, outcome: string): void {
+    const voice = impactVoice(material);
+    const g = impactGain(energyJ) * (outcome === "penetrate" ? 1 : 0.85);
+    const v = this.open(at, g, voice.decayS + 0.3, 0.25);
+    if (!v) return;
+    this.playVoice(v.input, v.t, voice, energyJ, outcome === "penetrate");
+  }
+
+  private playVoice(dst: AudioNode, t: number, vo: Voice, energyJ: number, through: boolean): void {
+    const jitter = 0.92 + Math.random() * 0.16;
+    switch (vo.recipe) {
+      case "knock":
+        this.noiseHit(dst, t, "bandpass", vo.noiseHz * jitter, vo.q, 0.9, vo.decayS);
+        this.tone(dst, t, vo.toneHz * jitter, 0.6, vo.decayS * 1.4, "sine", vo.toneHz * 0.7);
+        if (vo.grit > 0) this.grit(dst, t + 0.01, Math.round(vo.grit * Math.min(14, 3 + energyJ / 300)), vo.noiseHz * 1.6, 0.3, 0.25 + vo.grit * 0.1);
+        break;
+      case "ring": {
+        // Metal: mody giętne o stosunkach belki swobodnej, wyższe gasną szybciej; uderzenie to krótki szum.
+        this.noiseHit(dst, t, "highpass", vo.noiseHz, vo.q, 0.8, 0.025);
+        BAR_MODES.forEach((r, i) => this.tone(dst, t, vo.toneHz * r * jitter, 0.35 / (i + 1), vo.decayS / (1 + i * 0.8), "sine"));
+        if (through) this.noiseHit(dst, t, "bandpass", vo.noiseHz * 0.6, 1, 0.4, 0.08);
+        break;
+      }
+      case "shatter":
+        this.noiseHit(dst, t, "highpass", vo.noiseHz, 0.7, 0.8, 0.06);
+        this.noiseHit(dst, t, "bandpass", 1200, 1, 0.5, 0.03);
+        // Kawałki szkła: wysokie, krótkie tony w losowych chwilach (spadające odłamki).
+        for (let i = 0; i < (through ? 14 : 6); i++) {
+          const dt = Math.pow(Math.random(), 1.3) * vo.decayS * 1.6;
+          this.tone(dst, t + dt, vo.toneHz * (0.6 + Math.random() * 1.4), 0.12 * (1 - dt / (vo.decayS * 1.8)), 0.04 + Math.random() * 0.08);
+        }
+        break;
+      case "thud":
+        this.noiseHit(dst, t, "lowpass", vo.noiseHz * jitter, vo.q, 1.0, vo.decayS);
+        this.tone(dst, t, vo.toneHz, 0.5, vo.decayS * 1.2, "sine", vo.toneHz * 0.6);
+        if (vo.grit > 0) this.grit(dst, t + 0.01, Math.round(vo.grit * 6), vo.noiseHz * 2, 0.2, 0.2);
+        break;
+    }
+  }
+
+  /** Rykoszet: świst pocisku odbitego (zjazd częstotliwości przez efekt Dopplera odlatującego pocisku) z miejsca odbicia. */
+  ricochet(at: V3, speedAfterMs: number): void {
+    const v = this.open(at, 0.45, 0.7, 0.3);
+    if (!v) return;
+    const f0 = 2200 + Math.random() * 2600;
+    const len = 0.25 + Math.min(0.35, speedAfterMs / 1500);
+    this.tone(v.input, v.t, f0, 0.35, len, "triangle", f0 * (0.35 + Math.random() * 0.2), 0.01);
+    this.noiseHit(v.input, v.t, "bandpass", f0 * 1.3, 4, 0.3, len * 0.8, 0.01, f0 * 0.5);
+  }
+
+  /** Wybuch: trzask czoła fali, huk z zanikiem rosnącym z energią, dudnienie i trzaski spadającego gruzu. Przy dużym nadciśnieniu chwilowe przytłumienie. */
+  explosion(at: V3, energyJ: number): { shake: number; delayS: number } {
+    const L = this.listener;
+    const d = Math.hypot(at.x - L.x, at.y - L.y, at.z - L.z);
+    const b = blastAtListener(energyJ, d);
+    const big = Math.log10(Math.max(energyJ, 1e4) / 1e4); // 0 przy 10 kJ, 2,6 przy 4 MJ
+    const tail = 1.2 + big * 0.7;
+    const v = this.open(at, explosionGain(energyJ), tail + 1.5, 0.7);
+    if (v) {
+      const { input, t } = v;
+      this.noiseHit(input, t, "highpass", 1500, 0.6, 0.9, 0.05);
+      this.noiseHit(input, t, "lowpass", 2400, 0.7, 1.0, tail, 0.004, 140);
+      this.tone(input, t, 70, 1.0, tail * 0.8, "sine", 22, 0.01);
+      this.noiseHit(input, t + 0.03, "lowpass", 300, 1, 0.8, tail * 1.2, 0.03);
+      this.grit(input, t + 0.25, Math.round(6 + big * 6), 2400, 0.25, tail);
+    }
+    if (b.ringing > 0) this.ring(b.ringing, b.delayS);
+    return { shake: b.shake, delayS: b.delayS };
+  }
+
+  /** Po bardzo głośnym wybuchu reszta dźwięków jest na chwilę przytłumiona (bez tonu szumu w uszach: był męczący). */
+  private ring(strength: number, delayS: number): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return;
+    const t = ctx.currentTime + delayS;
+    const len = 1 + strength * 2;
+    this.sfx.gain.cancelScheduledValues(t);
+    this.sfx.gain.setValueAtTime(1, t);
+    this.sfx.gain.linearRampToValueAtTime(1 - 0.6 * strength, t + 0.05);
+    this.sfx.gain.setTargetAtTime(1, t + 0.3, len / 3);
+  }
+
+  /** Łuska spadająca na podłoże (mosiądz dzwoni, łuska plastikowa śrutu stuka). */
+  casing(at: V3, speed: number, plastic: boolean): void {
+    const v = this.open(at, Math.min(0.25, 0.05 + speed * 0.04), 0.4, 0.1);
+    if (!v) return;
+    if (plastic) { this.noiseHit(v.input, v.t, "bandpass", 900, 2, 0.6, 0.04); return; }
+    const f0 = 3100 + Math.random() * 900;
+    BAR_MODES.slice(0, 3).forEach((r, i) => this.tone(v.input, v.t, f0 * r, 0.25 / (i + 1), 0.18 / (1 + i)));
+  }
+}
+
+/** Obwiednia: 0 → szczyt w `attack`, potem zanik wykładniczy (stała czasowa decay/6,9, czyli −60 dB po `decay`). */
+function env(p: AudioParam, t: number, peak: number, attack: number, decay: number): void {
+  p.setValueAtTime(0, t);
+  p.linearRampToValueAtTime(peak, t + attack);
+  p.setTargetAtTime(0, t + attack, Math.max(0.002, decay / 6.9));
+}

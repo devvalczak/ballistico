@@ -252,7 +252,9 @@ Plan: docs/TEST-PLAN.md; niesprawdzone punkty: docs/FIX-PLAN.md „Niesprawdzone
 - [ ] Ocena wyglądu przez użytkownika: kratery, tunel HEAT, bujanie, kolor `char`, pożar, szyba pancerna, śrut, blacha 2 mm, krawędzie szyb.
 
 ### Render, edytor, treść gry
-- [ ] Materiały per komórka, tekstury triplanarne; decale otworów; smuga pocisku, gilzy, iskry i pył przy trafieniu.
+- [~] Materiały per komórka, tekstury triplanarne; decale otworów; smuga pocisku, gilzy, iskry i pył przy trafieniu. Zrobione 2026-12-23 (gałąź `fx-audio`, `render/fx.ts`): ślady po trafieniach, smugi, łuski, iskry, błysk wylotowy, wstrząs kamery; wygląd do oceny przez użytkownika. Otwarte: materiały per komórka, tekstury triplanarne.
+- [ ] Dźwięk zderzeń ciał i pękania konstrukcji (hak w `render/fragments.ts`, po ustabilizowaniu solvera).
+- [ ] **Tłumienie dźwięku przez ściany i ugięcie wokół nich (odłożone 2026-12-23, decyzja użytkownika).** Samo „jest ściana na linii = wycisz” brzmi źle na poligonie z wolnostojącymi ścianami (dźwięk obchodzi murek górą i bokiem). Plan: (1) przenikanie z prawa masy TL ≈ 20·log₁₀(m″·f) − 47 dB, m″ = Σ gęstość·grubość warstw z `world.raycast` (zależne od częstotliwości: filtr dolnoprzepustowy + tłumienie); (2) ugięcie na krawędzi wg Maekawy z różnicy dróg przez górę i boki przeszkody, słychać głośniejszą drogę; (3) krótszy pogłos w zamkniętych pomieszczeniach (wykrywanie jak w modelu fali). Źródła pobrać do docs/sources/, test: ściana 200 kg/m² przy 500 Hz ≈ 53 dB. Koszt: promień na zdarzenie (śrut, odłamki) → limit / pamięć podręczna. Raycast czyta ciała z `fragments.ts` (tylko odczyt). docs/AUDIO-FX.md „Ograniczenia”.
 - [ ] Ocena Dual Contouring, jeśli rogi ścian będą zbyt zaokrąglone.
 - [ ] Edytor: ergonomia sterowania, zapis zniszczeń (dziś tylko operacje edytora), większe płaszczyzny (limit pamięci), skrzynki i ciała w edytorze, przesuwanie zaznaczenia.
 - [ ] Narzędzia: panel strojenia parametrów w locie (hot-reload JSON), replay strzału z seedem; debug: histogram czasu klatek, eksport zrzutu z nakładkami i metadanymi, zapis i odczyt stanu sceny.
@@ -260,10 +262,10 @@ Plan: docs/TEST-PLAN.md; niesprawdzone punkty: docs/FIX-PLAN.md „Niesprawdzone
 - [ ] Stoisko z cieńszą ścianą drewnianą, żeby pokazać granicę widocznego kołysania (lita ściana 10 cm ugina się od karabinu tylko ok. 2 mm).
 - [ ] MVP (M4/M5):
   - mapa strzelnica + budynek;
-  - 4 bronie z animacjami i dźwiękiem;
+  - [x] bronie z animacjami i dźwiękiem: 5 modeli GLB (TastyTony, CC BY 4.0), odrzut, przeładowanie (magazynek i zamek na kościach w M4A1 i SCAR-H), zmiana broni, kołysanie, celowanie PPM (`render/viewmodel.ts`, `render/viewanim.ts`, gałąź `fx-audio`, 2026-12-23). Otwarte: ręce, osobne suwadło/czółenko w pistolecie i strzelbie, celownik PGO-7 dla RPG;
   - [x] UI wyboru amunicji: grupy 1–4 i kółko myszy (`src/ui`, gałąź `ui`, 2026-12-23);
   - cele strzeleckie (tarcze, butelki) z licznikiem;
-  - dźwięk (strzały, trafienia per materiał, rykoszety);
+  - [x] dźwięk (strzały, trafienia per materiał, rykoszety, wybuchy, przeładowanie, łuski; `src/audio/`, gałąź `fx-audio`, 2026-12-23);
   - [~] menu, ustawienia, build produkcyjny: menu pauzy z wyborem mapy i poziomu oraz ustawienia gotowe (2026-12-23); build produkcyjny (dzielenie paczki > 500 kB, endpoint crashlogu tylko w dev) otwarty;
   - skok i kolizje gracza z podłożem;
   - przeciwnicy (poza zakresem MVP).

@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+import { AMMO, WEAPONS, muzzleRise, recoilVelocity } from "../src/core";
+import { ViewAnim, reloadEvents, KICK_TIME_S } from "../src/render/viewanim";
+import views from "../data/viewmodels.json";
+import credits from "../data/credits.json";
+import { existsSync } from "node:fs";
+
+const hip = { x: 0.13, y: -0.15, z: -0.36 }, ads = { x: 0, y: -0.06, z: -0.26 };
+const still = { aiming: false, adsTimeS: 0.2, speed: 0, lookYaw: 0, lookPitch: 0 };
+const run = (a: ViewAnim, s: number, inp = still) => { for (let t = 0; t < s; t += 1 / 120) a.update(1 / 120, inp); };
+const weapon = (id: string) => WEAPONS.find((w) => w.id === id)!;
+const ammoOf = (id: string) => AMMO.find((a) => a.caliber === weapon(id).caliber)!;
+
+describe("animacja broni w kadrze", () => {
+  it("przeładowanie: zdarzenia w kolejności i w czasie przeładowania (karabin i strzelba)", () => {
+    for (const [d, sg] of [[2.2, false], [3.5, true]] as const) {
+      const ev = reloadEvents(d, sg);
+      expect(ev.length).toBeGreaterThan(2);
+      for (let i = 1; i < ev.length; i++) expect(ev[i]!.t).toBeGreaterThan(ev[i - 1]!.t);
+      expect(ev[0]!.t).toBeGreaterThan(0);
+      expect(ev[ev.length - 1]!.t).toBeLessThan(d);
+    }
+    expect(reloadEvents(3.5, true).filter((e) => e.kind === "shell").length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("odrzut: cofnięcie rzędu v·12 ms (centymetry), mocniejsza broń kopie dalej, po 0,6 s broń wraca", () => {
+    const peak = (id: string) => {
+      const a = new ViewAnim();
+      a.fire(recoilVelocity(ammoOf(id), weapon(id)), muzzleRise(ammoOf(id), weapon(id)));
+      let max = 0;
+      for (let t = 0; t < 0.3; t += 1 / 240) { a.update(1 / 240, still); max = Math.max(max, a.pose(hip, ads).z - hip.z); }
+      run(a, 0.6);
+      return { max, rest: Math.abs(a.pose(hip, ads).z - hip.z) };
+    };
+    const r = peak("rifle"), d = peak("dmr");
+    expect(r.max).toBeGreaterThan(0.005);
+    expect(r.max).toBeLessThan(0.05);
+    expect(d.max).toBeGreaterThan(r.max);
+    expect(r.max).toBeLessThan(recoilVelocity(ammoOf("rifle"), weapon("rifle")) * KICK_TIME_S * 1.5);
+    expect(r.rest).toBeLessThan(0.002);
+  });
+
+  it("celowanie: broń dochodzi do przyrządów w czasie złożenia i wraca po puszczeniu PPM", () => {
+    const a = new ViewAnim();
+    run(a, 0.25, { ...still, aiming: true, adsTimeS: 0.2 });
+    expect(a.ads).toBe(1);
+    const p = a.pose(hip, ads);
+    expect(Math.abs(p.x - ads.x)).toBeLessThan(0.005);
+    expect(Math.abs(p.y - ads.y)).toBeLessThan(0.005);
+    run(a, 0.3);
+    expect(a.ads).toBe(0);
+  });
+
+  it("zmiana broni: model podmieniany raz, w trakcie broń jest poza kadrem, potem wraca", () => {
+    const a = new ViewAnim();
+    let swaps = 0;
+    a.onSwap = () => { swaps++; expect(a.pose(hip, ads).y).toBeLessThan(hip.y - 0.2); };
+    a.switchWeapon();
+    expect(a.switching).toBe(true);
+    run(a, 0.6);
+    expect(swaps).toBe(1);
+    expect(a.switching).toBe(false);
+    expect(Math.abs(a.pose(hip, ads).y - hip.y)).toBeLessThan(0.003);
+  });
+
+  it("przeładowanie wraca do pozycji wyjściowej; w trakcie nie da się celować", () => {
+    const a = new ViewAnim();
+    a.startReload(2.2, false);
+    run(a, 1, { ...still, aiming: true });
+    expect(a.ads).toBe(0);
+    expect(a.pose(hip, ads).y).toBeLessThan(hip.y - 0.03);
+    run(a, 1.3);
+    expect(a.reloading).toBe(false);
+    expect(Math.abs(a.pose(hip, ads).y - hip.y)).toBeLessThan(0.003);
+  });
+
+  it("każda broń z weapons.json ma wpis w data/viewmodels.json", () => {
+    for (const w of WEAPONS) expect(views.weapons, w.id).toHaveProperty(w.id);
+  });
+
+  it("każdy plik modelu istnieje w public/ i ma wpis autora w data/credits.json (CC BY wymaga podpisu)", () => {
+    for (const [id, v] of Object.entries(views.weapons)) {
+      expect(existsSync(`public/${v.file}`), `${id}: public/${v.file}`).toBe(true);
+      expect(credits.assets.some((a) => a.file === `public/${v.file}`), `${id}: brak podpisu`).toBe(true);
+    }
+  });
+});

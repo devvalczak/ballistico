@@ -127,6 +127,14 @@ export class ProjectileSystem {
   get active(): number {
     return this.flights.length;
   }
+  /** Pociski w locie: pozycja, kierunek, przebyta droga i prędkość wizualna (smugi w `render/fx.ts`). */
+  *heads(): Generator<{ pos: THREE.Vector3; dir: THREE.Vector3; travelled: number; speed: number; diameterM: number }> {
+    const dir = new THREE.Vector3();
+    for (const f of this.flights) {
+      dir.copy(Y).applyQuaternion(f.mesh.quaternion);
+      yield { pos: f.mesh.position, dir, travelled: f.s, speed: f.speed, diameterM: f.ammo.diameterM };
+    }
+  }
   get restingCount(): number {
     return this.resting.length;
   }

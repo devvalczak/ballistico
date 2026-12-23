@@ -135,5 +135,31 @@ Kod w `src/ui/` (bez fizyki; `main.ts` podaje stan przez `GameUi.frame()` i haki
 | Szybki wybór w grupach: 1 krótka, 2 długa, 3 strzelby, 4 wyrzutnie (`slot` w `weapons.json`); ponowne naciśnięcie = następna amunicja w grupie, powrót do ostatnio używanej; kółko myszy przewija całą listę; panel grup przez 1,6 s | `ui/loadout.ts`, `ui/hud.ts` | `ui` | klawisze 1–4, kółko | ✅ |
 | Menu pauzy (Esc) i ekran startowy: wznów, mapy, poziomy testowe (z wyborem sceny, komunikat Enter/R/L), ustawienia, sterowanie; pauza zatrzymuje symulację (ekran startowy i `__e2e.run` nie) | `ui/menu.ts`, `ui/index.ts` | | Esc | ✅ |
 | Tryb debugowania bez przeładowania: magazynek się nie opróżnia, przeładowanie wyłączone (odrzut i szybkostrzelność bez zmian); ikona „∞ bez przeładowania”, niebieska ramka i licznik ∞ na HUD, komunikat przy przełączeniu | `main.ts` (`noReload`, `toggleNoReload`), `ui/hud.ts` | | klawisz B, F3 → Scena | ✅ |
-| Ustawienia w `localStorage`: czułość, odwrócenie Y, FOV, skala rozdzielczości, licznik wydajności | `ui/settings.ts` | `ui` | menu → Ustawienia | ✅ |
+| Ustawienia w `localStorage`: czułość, odwrócenie Y, FOV, skala rozdzielczości, licznik wydajności, głośność | `ui/settings.ts` | `ui` | menu → Ustawienia | ✅ |
 | Statystyki dawnego HUD (solver, cele, lot pocisku, magazynek, kamera) | `main.ts` (`debugStats`) | | F3 | ✅ |
+
+## 11. Dźwięk i efekty trafień (gałąź `fx-audio`, 2026-12-23; opis: docs/AUDIO-FX.md)
+Tylko odbiór (bez wpływu na fizykę). Dźwięk syntezowany w Web Audio, bez plików; kontekst audio rusza po pierwszym kliknięciu lub klawiszu.
+| Funkcja | Kod | Testy | W grze | Status |
+|---|---|---|---|---|
+| Akustyka: opóźnienie d/343 m/s, −6 dB na podwojenie odległości, pochłanianie wysokich tonów w powietrzu, poziom szczytowy wybuchu przy graczu z `airOverpressurePa` | `audio/acoustics.ts` | `acoustics` | wybuch daleko: najpierw błysk, potem huk | ✅ |
+| Wystrzały: podmuch, dudnienie, trzask pocisku naddźwiękowego, zamek; głośność z energii wylotowej; granatnik: wyrzut i syk silnika | `audio/engine.ts` (`gunshot`) | `acoustics` (głośność) | każda broń | ✅ |
+| Trafienia wg materiału: mur, beton, tynk, drewno, sklejka, stal (mody belki 1 : 2,76 : 5,40 : 8,93), blacha, szkło, plastik, grunt, piasek, liście; barwy w `data/sounds.json` | `audio/engine.ts` (`impact`), `data/sounds.json` | `acoustics` (każdy materiał ma barwę) | ściany poligonu | ✅ |
+| Rykoszet (świst z miejsca odbicia), suchy spust, przeładowanie (magazynek; strzelba nabój po naboju), łuski na podłożu | `audio/engine.ts` | | V, pusty magazynek | ✅ |
+| Wybuch: trzask, huk z zanikiem rosnącym z energią, gruz; chwilowe przytłumienie przy poziomie > 165 dB szczytowo (bez tonu szumu w uszach, usunięty na prośbę użytkownika); odłamki i strumień kumulacyjny bez własnych dźwięków trafień i rykoszetów | `audio/engine.ts` (`explosion`), `audio/acoustics.ts` (`blastAtListener`) | `acoustics` | RPG, poziomy z wybuchem | ✅ |
+| Głośność w ustawieniach | `ui/settings.ts`, `ui/menu.ts` | `acoustics` | menu → Ustawienia | ✅ |
+| Błysk wylotowy (światło punktowe + gwiazdka), łuski wyrzucane w prawo (mosiądz, łuska śrutu czerwona) z odbiciem od podłoża | `render/fx.ts` | | każdy strzał | ✅ (wygląd do oceny) |
+| Smuga za pociskiem w locie (długość = droga w ok. 1/30 s, nie dłuższa niż przebyty tor) | `render/fx.ts`, `render/projectile.ts` (`heads`) | | slow-mo i pełna prędkość | ✅ (wygląd do oceny) |
+| Ślady po trafieniach (wejście i wyjście po przebiciu, rozmiar wg materiału, obwódka w kolorze materiału); znikają, gdy pod nimi zniknie materiał | `render/fx.ts` (`decal`) | | ściany poligonu | ✅ |
+| Iskry przy rykoszecie od twardego materiału i trafieniu w stal; wstrząs kamery od fali (nadciśnienie przy graczu, z opóźnieniem dojścia) | `render/fx.ts` | | stal, RPG | ✅ (wygląd do oceny) |
+
+## 12. Broń w kadrze i celowanie (gałąź `fx-audio`, 2026-12-23; opis: docs/AUDIO-FX.md „Broń w kadrze”)
+| Funkcja | Kod | Testy | W grze | Status |
+|---|---|---|---|---|
+| Modele 5 broni (TastyTony, CC BY 4.0; podpisy w menu → Autorzy i `CREDITS.md`), skalowane do długości broni, osobna scena rysowana na wyczyszczonej głębi (nie wchodzi w ściany), stałe pole widzenia 54°, oświetlenie słońcem i mapą otoczenia; model zastępczy z brył, gdy pliku brak | `render/viewmodel.ts`, `data/viewmodels.json`, `data/credits.json`, `public/models/weapons/` | `viewanim` (pliki i podpisy) | każda broń | ✅ (wygląd do oceny) |
+| Materiały spec-gloss z eksportu Sketchfab przepisane na metal/roughness (Three r187 ich nie czyta) | `render/viewmodel.ts` (`fixSpecGloss`) | | Beretta, Remington, RPG | ✅ |
+| Odrzut broni w kadrze: sprężyna z prędkości odrzutu swobodnej broni (`recoilVelocity`, cofnięcie ≈ v·12 ms) i uniesienia lufy | `render/viewanim.ts` | `viewanim` | strzał | ✅ |
+| Przeładowanie w rytmie dźwięku (`reloadEvents`, wspólne z `audio/engine.ts`); M4A1 i SCAR-H: magazynek i zamek na kościach modelu | `render/viewanim.ts`, `render/viewmodel.ts` | `viewanim` | V | ✅ |
+| Zmiana broni (chowanie / wyjmowanie, bez strzału w trakcie), kołysanie przy ruchu, bezwładność przy obrocie, oddech | `render/viewanim.ts`, `main.ts` | `viewanim` | 1–4, ruch | ✅ |
+| Celowanie PPM: przyrządy w osi wzroku (wysokość muszki z geometrii modelu), powiększenie FOV wg broni, czułość skalowana z FOV, krzyżyk znika; tylko przy przechwyconym kursorze (w F3 i edytorze PPM obraca kamerą jak dotąd) | `render/viewanim.ts`, `render/viewmodel.ts`, `main.ts` | `viewanim` | PPM | ✅ (wygląd do oceny) |
+| Błysk i łuski z gniazd modelu (wylot, okno wyrzutowe) przeliczonych na ekran | `render/viewmodel.ts` (`socketWorld`) | | strzał | ✅ |
