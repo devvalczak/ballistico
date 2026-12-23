@@ -455,3 +455,7 @@ Chrome: niesprawdzone.
 ## Wydajność: udar ciał w plastrach (2026-12-23; bez grafiki, siatki ciał w osobnym zadaniu jak w workerach)
 
 Seria 7 strzałów PG-7 (domek, ściana EU), 6 s symulacji po każdym, budżet solvera 6 ms. Najgorsza klatka `FragmentSystem.update`: 100 ms (analiza przekrojów udaru 30–70 ms w jednej klatce) → 45 ms; dalej kosztują kruszenie przy styku z przebudową pola (do 25 ms) i podział ciała po pęknięciu (`breakPieces`, do 20 ms). W grze (logi 2026-12-23) etap „ciała sztywne” miał 92–161 ms. Cel 8,3 ms nieosiągnięty. Przebiegi przed i po nie są identyczne (inne czasy wyniku udaru), więc porównanie jest przybliżone.
+
+## Wydajność: analiza paneli bez alokacji przy zbieraniu przebiegów (2026-12-23; bez grafiki)
+
+Strzał PG-7 w ścianę USA (57 paneli): całość `AirPanelJob` 1217 → 477 ms; najdłuższy pojedynczy krok 72 → 30 ms przy zimnym JIT (pierwszy wybuch w sesji), 11 ms po rozgrzaniu (wcześniej ok. 31 ms). Przyczyna: odczyt próbki tworzył tablicę [x, y, z] przy każdym wywołaniu (1/4 czasu), a przerwania były co dwa rzędy kolumn niezależnie od ich długości; teraz co 60 tys. odczytów. Wyniki paneli bez zmian (pełny zestaw testów).

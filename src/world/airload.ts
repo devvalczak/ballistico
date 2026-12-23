@@ -225,6 +225,9 @@ export interface AirPanelOpts {
   openings?: Array<{ center: { x: number; y: number; z: number }; areaM2: number; pressurePa: number; distance: number }>;
 }
 
+/** Odczytów próbek przy zbieraniu przebiegów materiału między punktami przerwania analizy (ok. 1–2 ms). */
+const CLS_SLICE = 60_000;
+
 export class AirPanelJob {
   done = false;
   hits: PanelHit[] = [];
@@ -295,11 +298,15 @@ export class AirPanelJob {
       const runId = new Int32Array(Nu * Nv * RUNS_PER_COLUMN).fill(-1);
       const rStart: number[] = [], rLen: number[] = [], rU: number[] = [], rV: number[] = [];
       /** 0 puste, 1 materiał konstrukcyjny, 2 grunt. */
+      // Odczyt próbki bez alokacji (dawniej tablica [x, y, z] na każde wywołanie: 1/4 czasu analizy i kroki do 70 ms).
+      const strideOf = [1, nx, nx * ny], dimOf = [nx, ny, f.nz];
+      const sA = strideOf[axis]!, sU = strideOf[uAxis]!, sV = strideOf[vAxis]!, dA = dimOf[axis]!, dU = dimOf[uAxis]!, dV = dimOf[vAxis]!;
+      let clsWork = 0;
       const cls = (a: number, u: number, v: number): number => {
-        const p = [0, 0, 0];
-        p[axis] = a * SA + (SA >> 1); p[uAxis] = u * s + half; p[vAxis] = v * s + half;
-        if (p[0]! >= nx || p[1]! >= ny || p[2]! >= f.nz) return 0;
-        const n = p[0]! + nx * (p[1]! + ny * p[2]!);
+        clsWork++;
+        const pa = a * SA + (SA >> 1), pu = u * s + half, pv = v * s + half;
+        if (pa >= dA || pu >= dU || pv >= dV) return 0;
+        const n = pa * sA + pu * sU + pv * sV;
         if (dens[n]! < ISO) return 0;
         return mat[n] === soilIdx ? 2 : 1;
       };
@@ -319,7 +326,7 @@ export class AirPanelJob {
             }
           }
         }
-        if ((v - v0) % 2 === 1) yield;
+        if (clsWork >= CLS_SLICE) { clsWork = 0; yield; }
       }
       // 2) Panele: zlewanie przebiegów sąsiednich kolumn o podobnym położeniu i grubości (union-find).
       const nr = rStart.length;
