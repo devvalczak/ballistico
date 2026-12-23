@@ -171,3 +171,29 @@ describe("udar o grunt: siła styku ograniczona nośnością gruntu", () => {
     expect(capped).toBeLessThan(0.1); // 31 kN / 0,04 m² = 0,8 MPa wobec 35 MPa
   });
 });
+
+describe("udar nie zależy od tempa klatek", () => {
+  it("słup betonowy L6 z 2 m na płot: te same części przy 60, 30 i 10 Hz (udar rozpatrywany w kroku, w którym mija okno)", async () => {
+    const { levelById, sceneParams } = await import("../src/world/levels");
+    const L = levelById("l6")!;
+    const parts = (dt: number): string => {
+      const b = L.build("fence", sceneParams(L, "fence"));
+      const f = b.field;
+      const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+      sys.materials = mats;
+      const sp = b.spawn![0]!;
+      const frag = fragmentFromField(sp.mini, mats);
+      frag.origin = { ...sp.origin };
+      sys.add(frag, new THREE.Vector3());
+      const list = () => (sys as unknown as { bodies: Array<{ frag: { mass: number }; w: THREE.Vector3 }> }).bodies;
+      list()[0]!.w.set(0, 0, 0); // bez losowego obrotu przy dodaniu
+      // Ten sam czas symulacji (przy 10 Hz klatka daje najwyżej 8 kroków po 1/240 s, więc zegar symulacji idzie wolniej niż ścienny).
+      while ((sys as unknown as { clock: number }).clock < 2.5) sys.update(dt);
+      return list().map((x) => x.frag.mass.toFixed(1)).sort().join(",");
+    };
+    const at60 = parts(1 / 60);
+    expect(at60.split(",").length).toBeGreaterThan(1); // pęka
+    expect(parts(1 / 30)).toBe(at60);
+    expect(parts(0.1)).toBe(at60);
+  });
+});

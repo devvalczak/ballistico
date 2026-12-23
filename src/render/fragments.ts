@@ -883,6 +883,10 @@ export class FragmentSystem {
       this.toWake.length = 0;
       this.stepChains(STEP);
       this.clock += STEP;
+      // Udar rozpatrujemy w kroku, w którym mija jego okno (`due`), a nie po całej klatce: punkty styku są w układzie świata i przeliczane na układ ciała
+      // pozą z chwili rozpatrzenia. Po klatce (do 8 kroków później) ciało już się odbiło: przy 30 Hz punkty wypadały poza bryłę i słup L6 z 2 m nie pękał
+      // (przy 60 Hz pękał). Wynik zależał od tempa klatek; teraz jest ten sam przy każdym dt (tests/impact.test.ts).
+      if (this.impacts.length > 0 && this.impacts.some((e) => e.due <= this.clock)) this.processImpacts();
     }
     this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
     this.checkExtremes();
