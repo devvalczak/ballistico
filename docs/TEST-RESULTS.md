@@ -436,3 +436,7 @@ Model: docs/BALLISTICS.md „Obciążenie panelu z obu lic”. W grze (Chrome) n
 | j.w., solver bez grafiki | 16–20 ms/klatkę | ok. 9 ms/klatkę |
 
 Chrome: niesprawdzone.
+
+## Seria PG-7 w gruz ściany EU (2026-12-23; bez grafiki, `tests/rubble-shots.test.ts`)
+
+Logi z gry po 3a93664: gruz przy ścianie EU dostawał 1,9e5 i 2,7e7 m/s kilka sekund po wybuchu, bez udaru. Odtworzone bez grafiki (3. strzał w gruz, t = 23,78 s: ciała 59 i 146 kg z 0 do 64–80 m/s w jednej klatce; zakleszczone między stykami terenu o przeciwnych normalnych, impulsy do 49 600 N·s). Przyczyna: pseudo-impulsy korekty wnikania bez limitu. Po limicie 0,3 m/s na ciało: 0 ekstremów ciał w 3 strzałach; bez limitu test oblewa (24 ekstrema). Test łańcucha w domek mierzy teraz prędkość obwodową po próbkach ciała (|ω × r|), nie |ω|·promień otoczki (listwa 0,9 kg obracająca się wokół długiej osi dawała 24,5 m/s „na obwodzie”).

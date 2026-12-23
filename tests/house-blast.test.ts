@@ -50,7 +50,12 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     let vMax = 0, rimMax = 0;
     for (let t = 0; t < 3; t += 1 / 60) {
       sys.update(1 / 60);
-      for (const b of bodies) { vMax = Math.max(vMax, b.v.length()); rimMax = Math.max(rimMax, b.w.length() * b.radius); }
+      // Prędkość obwodowa: największe |ω × r| po próbkach ciała (rzeczywisty obrys), nie |ω|·promień otoczki: cienka listwa (0,9 kg, połowa długości
+      // 0,62 m) obracająca się wokół własnej długiej osi ma punkty powierzchni o kilka cm od osi.
+      for (const b of bodies) {
+        vMax = Math.max(vMax, b.v.length());
+        for (const r of (b as unknown as { world: THREE.Vector3[] }).world) rimMax = Math.max(rimMax, new THREE.Vector3().crossVectors(b.w, r).length());
+      }
     }
     // Spadek z wysokości domku (≤ 3 m) dodaje najwyżej √(2·g·3) ≈ 7,7 m/s; kontakty nie mogą dodać energii.
     expect(vMax).toBeLessThan(v0 + 8);

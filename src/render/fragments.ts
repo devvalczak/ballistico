@@ -1933,6 +1933,12 @@ export class FragmentSystem {
     }
     b.pos.addScaledVector(b.v, dt);
     // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
+    // Prędkość korekty całego ciała ograniczona jak pojedynczego styku (MAX_PAIR_BIAS, także na obwodzie przy obrocie): ciało zakleszczone między
+    // stykami o przeciwnych normalnych (szczelina węższa niż ono) zbierało pseudo-impulsy bez końca (znoszące się w pędzie, ale nie w momencie),
+    // obracało się skokowo w głąb terenu, a następny krok solvera rozpędzał je do 80–100 m/s (seria PG-7 w gruz ściany EU, logs/ 2026-12-22;
+    // `tests/rubble-shots.test.ts`).
+    if (b.pv && b.pv.lengthSq() > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pv.setLength(MAX_PAIR_BIAS);
+    if (b.pw && b.pw.lengthSq() * b.radius * b.radius > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pw.setLength(MAX_PAIR_BIAS / Math.max(b.radius, 1e-3));
     const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
     if (b.pv && b.pv.lengthSq() > 0) { b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
     this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
