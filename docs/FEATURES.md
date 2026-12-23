@@ -7,12 +7,12 @@
 |---|---|---|---|---|
 | Lot pocisku: opór, grawitacja, sweep bez tunelowania | `core/ballistics.ts`, `core/simulate.ts` | `ballistics`, `projectile` | strzał | ✅ |
 | Penetracja, rykoszet, ściany warstwowe | `core/impact.ts` | `impact`, `walls`, `calibration` | `npm run lab`, `tools/lab.ts` | ✅ |
-| Odrzut, magazynki, rate of fire | `core/weapon.ts` | `weapon` | HUD, klawisz V | ✅ |
+| Odrzut, magazynki, rate of fire | `core/weapon.ts` | `weapon` | HUD (magazynek, pasek przeładowania), klawisz V | ✅ |
 | Śrut (wiele kulek) | `core/pellets.ts` | `pellets` | amunicja `12ga_00buck` | ✅ |
 | Pęd pocisku przekazywany ciałom | `core/collision.ts` (`projectileImpulse`) | `bulletmomentum` | stoisko GRUZ | ✅ |
 | Szyba pancerna wg EN 1063 / UL 752 | `data/materials.json`, `world/damage.ts` | `glass` | stoisko SZYBA PANCERNA | ✅ |
 | Cele (manekiny, strefy ciała, powalenie) | `core/targets.ts` | `targets` | stoisko CELE | 🟡 (bez AI) |
-| Dane: 5 broni, 11 rodzajów amunicji, 3 głowice | `data/weapons.json`, `ammo.json`, `warheads.json` | `warheads` | klawisze 1–7 | ✅ |
+| Dane: 5 broni, 11 rodzajów amunicji, 3 głowice | `data/weapons.json`, `ammo.json`, `warheads.json` | `warheads` | grupy 1–4 i kółko myszy (`ui/loadout.ts`) | ✅ |
 
 ## 2. Materiały i destrukcja (docs/MATERIALS.md)
 | Funkcja | Kod | Testy | W grze / narzędzie | Status |
@@ -125,3 +125,14 @@ Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecio
 | Katalog edytora: Blachy stalowe 1–20 mm | `world/catalog.ts` (`buildSheet`) | `sheet`, `catalog` | edytor (Tab) → Blachy | ✅ |
 | Umocnienie stali w przegubie plastycznym (M_p → M_p·f_u/f_y z obrotem) | `core/section.ts` (`hardeningFactor`), `render/fragments.ts`, `core/levels/plastic.ts`, `world/levels/l5.ts` | `plastic`, `levels-l5`, `loadstands` | L5, stoisko PLASTYCZNOŚĆ STALI | ✅ |
 | Zdolność obrotu przegubu maleje z rozciąganiem osiowym | `core/section.ts` (`ductileRotationCapacity`), `render/fragments.ts` | `plastic` | przegub plastyczny (L5, stoisko) | ✅ |
+
+## 10. Interfejs gracza (UI, gałąź `ui`, 2026-12-23)
+Kod w `src/ui/` (bez fizyki; `main.ts` podaje stan przez `GameUi.frame()` i haki menu). Style: `src/ui/ui.css`.
+| Funkcja | Kod | Testy | W grze | Status |
+|---|---|---|---|---|
+| HUD broni: grupa, nazwa broni i amunicji, typ, v₀, masa, magazynek graficznie (naboje), pasek przeładowania, stan „pusty / mało” | `ui/hud.ts` | | prawy dolny róg | ✅ |
+| Licznik wydajności: FPS, czas klatki (średni i maks.), praca CPU klatki, `renderer.render`, zapas lub opóźnienie względem odświeżania ekranu (szacowane z 10. percentyla odstępów), spóźnione klatki | `ui/perf.ts` (`FrameMeter`), `ui/hud.ts` | `ui` | lewy górny róg; wyłączany w ustawieniach | ✅ |
+| Szybki wybór w grupach: 1 krótka, 2 długa, 3 strzelby, 4 wyrzutnie (`slot` w `weapons.json`); ponowne naciśnięcie = następna amunicja w grupie, powrót do ostatnio używanej; kółko myszy przewija całą listę; panel grup przez 1,6 s | `ui/loadout.ts`, `ui/hud.ts` | `ui` | klawisze 1–4, kółko | ✅ |
+| Menu pauzy (Esc) i ekran startowy: wznów, mapy, poziomy testowe (z wyborem sceny, komunikat Enter/R/L), ustawienia, sterowanie; pauza zatrzymuje symulację (ekran startowy i `__e2e.run` nie) | `ui/menu.ts`, `ui/index.ts` | | Esc | ✅ |
+| Ustawienia w `localStorage`: czułość, odwrócenie Y, FOV, skala rozdzielczości, licznik wydajności | `ui/settings.ts` | `ui` | menu → Ustawienia | ✅ |
+| Statystyki dawnego HUD (solver, cele, lot pocisku, magazynek, kamera) | `main.ts` (`debugStats`) | | F3 | ✅ |

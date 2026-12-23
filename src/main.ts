@@ -28,6 +28,7 @@ import { MapEditor, isTyping } from "./render/editor";
 import { BASES, BASE_LIST, buildMapField } from "./world/maps";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
 import { LevelPanel } from "./render/levelpanel";
+import { GameUi, BASE_SENSITIVITY_RAD_PER_PX } from "./ui";
 import { scanSections } from "./world/structure";
 import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
@@ -107,7 +108,6 @@ let mapFile: MapFile = newMapFile("Poligon", "range");
 const sceneMaps = new Map<BaseId, MapFile>([["range", mapFile]]);
 let sceneSelect: HTMLSelectElement | null = null;
 
-const hud = document.getElementById("hud")!;
 let shadowDirty = false;
 let lastShadowAt = 0;
 let renderMs = 0;
@@ -233,13 +233,9 @@ const debug = new DebugOverlay({
   },
   fire: () => { guard("strzał", shoot); },
   onToggle: (on) => {
-    if (on) {
-      document.exitPointerLock();
-      help.style.display = "none";
-    } else {
-      help.style.display = "flex";
-      lockPointer();
-    }
+    if (on) document.exitPointerLock();
+    else lockPointer();
+    syncUi();
   },
 });
 
@@ -254,11 +250,33 @@ let locked = false;
 function lockPointer(): void {
   try { (renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => undefined); } catch { /* za wcześnie po wyjściu z blokady */ }
 }
-const help = document.getElementById("help")!;
-help.addEventListener("click", () => lockPointer());
+// Interfejs gracza (src/ui): HUD, szybki wybór broni w grupach, menu pauzy (Esc) z wyborem poziomu i ustawieniami.
+const ui = new GameUi({
+  weapons: WEAPONS,
+  ammo: AMMO,
+  scenes: BASE_LIST.filter((b) => b.id !== "levels").map((b) => ({ id: b.id, name: b.name })),
+  levels: LEVELS.map((l) => ({ id: l.id, title: l.title, what: l.what, scenes: l.scenes.map((s) => ({ id: s.id, title: s.title })) })),
+  current: () => ({ sceneId: mapFile.base, levelId: mapFile.base === "levels" ? activeLevel.levelId : undefined, levelSceneId: activeLevel.sceneId }),
+  resume: () => lockPointer(),
+  selectScene: (id) => { switchScene(id as BaseId); lockPointer(); },
+  selectLevel: (levelId, sceneId) => {
+    guard("menu: poziom", () => levelPanel?.select(levelId, sceneId));
+    ui.hud.toast(`${LEVELS.find((l) => l.id === levelId)?.title ?? levelId}  ·  Enter: start  ·  R: restart  ·  L: panel poziomu`, 5);
+    lockPointer();
+  },
+  openLevelPanel: () => levelPanel?.setOpen(true),
+  applySettings: (s) => {
+    camera.fov = s.fov;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * s.resolutionScale);
+  },
+});
+/** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
+function syncUi(): void { ui.syncMenu(locked, uiFree()); }
 document.addEventListener("pointerlockchange", () => {
   locked = document.pointerLockElement === renderer.domElement;
-  help.style.display = locked || uiFree() ? "none" : "flex";
+  if (locked) firing = false;
+  syncUi();
 });
 // Tryb debugowania: kursor odblokowany; rozglądanie się przy wciśniętym prawym przycisku myszy.
 let rmb = false;
@@ -276,8 +294,9 @@ addEventListener("contextmenu", (e) => {
 });
 document.addEventListener("mousemove", (e) => {
   if (!locked && !(uiFree() && rmb)) return;
-  yaw -= e.movementX * 0.0022;
-  pitch = Math.max(-1.55, Math.min(1.55, pitch - e.movementY * 0.0022));
+  const k = BASE_SENSITIVITY_RAD_PER_PX * ui.settings.sensitivity;
+  yaw -= e.movementX * k;
+  pitch = Math.max(-1.55, Math.min(1.55, pitch - e.movementY * k * (ui.settings.invertY ? -1 : 1)));
 });
 addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // pola formularza edytora
@@ -290,6 +309,7 @@ addEventListener("keydown", (e) => {
     e.preventDefault();
     debug.toggle();
   }
+  if (e.code === "Escape" && ui.menu.open) { lockPointer(); return; }
   if (e.code === "KeyL") { e.preventDefault(); levelPanel?.toggle(); return; }
   if (mapFile.base === "levels" && !e.repeat) {
     if (e.code === "Enter") { guard("poziom: start", startLevel); return; }
@@ -297,9 +317,19 @@ addEventListener("keydown", (e) => {
   }
   if (e.code === "KeyV") startReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
-  const n = e.code === "Digit0" ? 10 : Number(e.key);
-  if (n >= 1 && n <= AMMO.length && n - 1 !== ammoIdx) { ammoIdx = n - 1; reloadLeft = 0; } // zmiana broni przerywa przeładowanie
+  const m = /^Digit([1-9])$/.exec(e.code);
+  if (m && !e.repeat) selectAmmo(ui.pressSlot(Number(m[1]), ammoIdx));
 });
+addEventListener("wheel", (e) => {
+  if (!locked || e.deltaY === 0) return;
+  selectAmmo(ui.wheel(e.deltaY > 0 ? 1 : -1, ammoIdx));
+}, { passive: true });
+/** Zmiana amunicji (grupa 1–9 albo kółko); zmiana broni przerywa przeładowanie. */
+function selectAmmo(i: number | null): void {
+  if (i === null || i === ammoIdx) return;
+  if (AMMO[i]!.caliber !== AMMO[ammoIdx]!.caliber) reloadLeft = 0;
+  ammoIdx = i;
+}
 addEventListener("keyup", (e) => keys.delete(e.code));
 addEventListener("blur", () => keys.clear());
 addEventListener("resize", () => {
@@ -907,8 +937,8 @@ editor.bind(field, mapFile);
 function toggleEditor(): void {
   const on = editor.toggle();
   document.getElementById("cross")!.style.display = on ? "none" : "";
-  if (on) { document.exitPointerLock(); help.style.display = "none"; firing = false; }
-  else if (!debug.enabled && !levelPanel?.open) help.style.display = locked ? "none" : "flex";
+  if (on) { document.exitPointerLock(); firing = false; }
+  syncUi();
 }
 
 function placeCamera(base: BaseId): void {
@@ -988,10 +1018,11 @@ levelPanel = new LevelPanel({
   restart: restartLevel,
   onOpenChange: (open) => {
     document.getElementById("cross")!.style.display = open || editor.active ? "none" : "";
-    if (open) { document.exitPointerLock(); help.style.display = "none"; firing = false; }
-    else if (!debug.enabled && !editor.active) help.style.display = locked ? "none" : "flex";
+    if (open) { document.exitPointerLock(); firing = false; }
+    syncUi();
   },
 });
+syncUi(); // ekran startowy
 
 // --- devtools: akcje i stoiska (dawne skróty klawiszowe) ---
 {
@@ -1582,7 +1613,6 @@ const REBUILD_BUDGET_MS = 4;
 const REBUILD_BUDGET_LOAD_MS = 60;
 /** W trakcie wybuchu przebudowa dostaje więcej czasu, żeby krater na ekranie nadążał za frontem fali. */
 const REBUILD_BUDGET_BLAST_MS = 7;
-let hudAcc = 1;
 let last = performance.now();
 let fpsAcc = 0;
 let fpsFrames = 0;
@@ -1593,7 +1623,9 @@ let worstMs = 0; // najdłuższa klatka z ostatnich ~2 s (skoki widać tu, nie w
 function frame(now: number): void {
   requestAnimationFrame(frame); // najpierw: wyjątek w etapie nie może zatrzymać pętli
   frameStart();
-  const dt = Math.min((now - last) / 1000, 0.1);
+  const workStart = performance.now();
+  const intervalMs = now - last;
+  const dt = Math.min(intervalMs / 1000, 0.1);
   last = now;
   advanceGameClock(dt);
   fpsAcc += dt;
@@ -1611,7 +1643,7 @@ function frame(now: number): void {
     fpsFrames = 0;
   }
 
-  const speed = (keys.has("ShiftLeft") ? 8 : 3) * dt;
+  const speed = ui.paused ? 0 : (keys.has("ShiftLeft") ? 8 : 3) * dt;
   const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
   const r = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   if (keys.has("KeyW")) camera.position.addScaledVector(f, speed);
@@ -1625,7 +1657,7 @@ function frame(now: number): void {
 
   // Lot pocisków; każde dotarcie do powierzchni zadaje zniszczenia, a chunki przebudowujemy raz na klatkę.
   let dirtyFrame = false;
-  const sdt = debug.simDt(dt); // pauza / krok / skala czasu w trybie debugowania
+  const sdt = ui.paused ? 0 : debug.simDt(dt); // menu pauzy (Esc); pauza / krok / skala czasu w trybie debugowania
   guard("odłamki głowicy", processFragments);
   guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => {
     extreme("pocisk: energia oddana materiałowi [J]", e.result.energyDeposited, 0, 1e7, () => ({ ammo: ammo.name, outcome: e.result.outcome, material: e.hit.materialId, thicknessM: e.hit.thickness }));
@@ -1732,11 +1764,6 @@ function frame(now: number): void {
   updateRecoil(dt);
   if (firing && cooldown <= 0) pullTrigger();
 
-  hudAcc += dt;
-  if (hudAcc >= 0.25) {
-    hudAcc = 0;
-    guard("HUD", updateHud);
-  }
 
   guard("debug", () => debug.update(dt));
   guard("render", () => {
@@ -1754,35 +1781,30 @@ function frame(now: number): void {
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
     lastRender = renderer.info.render;
   });
+  guard("HUD", () => {
+    const w = currentWeapon();
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft });
+  });
 }
 let lastRender = { calls: 0, triangles: 0 } as { calls: number; triangles: number };
 function debugStats(): string[] {
   const info = renderer.info;
   const dt = worstMs;
   return [
-    `FPS ${fps.toFixed(0)}  najgorsza klatka (2 s) ${dt.toFixed(1)} ms  budżet 120 Hz = 8.3 ms`,
+    `FPS ${fps.toFixed(0)}  najgorsza klatka (2 s) ${dt.toFixed(1)} ms  budżet 120 Hz = 8.3 ms  (HUD: ekran ${ui.meter.reading.refreshHz} Hz, zapas ${ui.meter.reading.headroomMs.toFixed(1)} ms)`,
     `render() ${renderMs.toFixed(1)} ms (CPU)  cienie co ${SHADOW_MIN_INTERVAL_MS} ms najczęściej`,
     `wywołania rysowania ${lastRender.calls}  trójkąty na ekranie ${lastRender.triangles.toLocaleString()}  w chunkach ${chunks.triangles.toLocaleString()}`,
     `geometrie ${info.memory.geometries}  tekstury ${info.memory.textures}  chunków w budowie ${chunks.pending}${chunks.usesWorkers ? ` (workery: ${chunks.workerJobs} siatek, śr. ${(chunks.workerMs / Math.max(1, chunks.workerJobs)).toFixed(1)} ms)` : ""}`,
     `symulacja strzału ${lastSim.toFixed(1)} ms  przebudowa ${lastRebuild.chunks} chunków / ${lastRebuild.ms.toFixed(1)} ms  pełna ${buildMs.toFixed(0)} ms`,
     `analiza nośności ${lastDetachMs.toFixed(1)} ms  kolejka ${overloadQueue.length}  pole ${field.nx}×${field.ny}×${field.nz} (${(field.nx * field.ny * field.nz / 1e6).toFixed(1)} mln komórek, komórka ${(field.cell * 100).toFixed(1)} cm)`,
     `pociski w locie ${projectiles.active}, wbite ${projectiles.restingCount} (w ciałach ${projectiles.embedded}), odłamki ${debris.count}, ciała ${fragments.count}, strzały ${shots}`,
-    `czas sim: ${debug.paused ? "PAUZA" : `x${debug.timeScale.toFixed(2)}`}  amunicja ${AMMO[ammoIdx]!.name}`,
+    `czas sim: ${debug.paused ? "PAUZA" : `x${debug.timeScale.toFixed(2)}`}  amunicja [${ammoIdx + 1}/${AMMO.length}] ${AMMO[ammoIdx]!.name}  magazynek ${magazines.get(currentWeapon().id)}/${currentWeapon().magazine}`,
+    `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count} (w ruchu ${fragments.activeCount}${fragments.slowdown > 0.02 ? `, spowolnienie ${(fragments.slowdown * 100).toFixed(0)}%` : ""})`,
+    `lot pocisku: ${VIS_SPEEDS[visIdx]} m/s${visIdx === 0 ? " (slow-mo)" : ""}   w locie ${projectiles.active}, w ścianach ${projectiles.restingCount}, pyłu ${dust.count}, szukanie oderwań ${lastDetachMs.toFixed(1)} ms`,
+    targetStatusLine(),
     ...beams.info().map((b) => `belka ${b.name}: obciążenie ${b.load.toFixed(0)} N  ugięcie ${(b.sag * 1000).toFixed(1)} mm  naprężenie/wytrzymałość ${b.ratio.toFixed(2)}${b.broken ? "  PĘKŁA" : ""}`),
     `kamera ${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}   ostatni strzał: ${lastShot}`,
   ];
-}
-function updateHud(): void {
-  const ammo = AMMO[ammoIdx]!;
-  hud.textContent =
-    `FPS ${fps.toFixed(0)}  najgorsza klatka ${worstMs.toFixed(1)} ms   trójkąty ${chunks.triangles.toLocaleString()}   pełna budowa ${buildMs.toFixed(0)} ms\n` +
-    `amunicja [${ammoIdx + 1}/${AMMO.length}] ${ammo.name}  (${ammo.muzzleVelocityMs} m/s, ${(ammo.massKg * 1000).toFixed(1)} g)\n` +
-    `magazynek ${magazines.get(currentWeapon().id)}/${currentWeapon().magazine}${reloadLeft > 0 ? `  PRZEŁADOWANIE ${reloadLeft.toFixed(1)} s` : ""}   [V] przeładuj\n` +
-    `${targetStatusLine()}\n` +
-    `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count} (w ruchu ${fragments.activeCount}${fragments.slowdown > 0.02 ? `, spowolnienie ${(fragments.slowdown * 100).toFixed(0)}%` : ""})\n` +
-    `lot pocisku: ${VIS_SPEEDS[visIdx]} m/s${visIdx === 0 ? " (slow-mo)" : ""}   w locie ${projectiles.active}, w ścianach ${projectiles.restingCount}, odłamków ${debris.count}, pyłu ${dust.count}, oderwanych ${fragments.count} (szukanie ${lastDetachMs.toFixed(1)} ms)\n` +
-    `strzały ${shots}   symulacja ${lastSim.toFixed(1)} ms   przebudowa ${lastRebuild.chunks} chunków / ${lastRebuild.ms.toFixed(1)} ms\n` +
-    `ostatni: ${lastShot}`;
 }
 
 // Rozgrzewka: pierwsze użycie każdego rodzaju obiektu kompiluje shader (przycinka w trakcie gry), więc robimy to przy starcie.
@@ -1967,6 +1989,7 @@ async function settleScene(minMs: number): Promise<void> {
   /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */
   meshStats: () => ({ pending: chunks.pending, workers: chunks.usesWorkers, jobs: chunks.workerJobs, avgMs: chunks.workerMs / Math.max(1, chunks.workerJobs), triangles: chunks.triangles }),
   run: async (filter?: string) => {
+    ui.menu.started = false; // menu nie zatrzymuje symulacji w trakcie testów (przeglądarka bez przejętego kursora)
     const res = await runScenarios(e2eApi, filter);
     (window as unknown as Record<string, unknown>).__e2eResults = res;
     note(`E2E: ${res.filter((r) => r.pass).length}/${res.length} zaliczonych`);

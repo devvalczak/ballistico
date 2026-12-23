@@ -3,25 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ballistic FPS – prototyp Surface Nets</title>
+    <title>Ballistic FPS</title>
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc3e8; font-family: ui-monospace, Menlo, monospace; }
       canvas { display: block; }
-      #hud { position: fixed; top: 8px; left: 8px; color: #fff; background: rgba(0,0,0,.55); padding: 8px 10px; font-size: 12px; line-height: 1.5; white-space: pre; pointer-events: none; border-radius: 4px; }
       #cross { position: fixed; top: 50%; left: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; }
       #cross::before, #cross::after { content: ""; position: absolute; background: #fff; mix-blend-mode: difference; }
       #cross::before { left: 6px; top: 0; width: 2px; height: 14px; }
       #cross::after { top: 6px; left: 0; height: 2px; width: 14px; }
-      #help { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; background: rgba(0,0,0,.45); font-size: 15px; text-align: center; cursor: pointer; white-space: pre; line-height: 1.7; }
     </style>
   </head>
   <body>
-    <div id="hud"></div>
     <div id="cross"></div>
-    <div id="help">Kliknij, aby zacząć
-WASD – ruch, Shift – szybko, Spacja/C – góra/dół (noclip)
-LPM – strzał (przytrzymaj: ogień ciągły), V – przeładuj, 1–9, 0 – amunicja (8–0 = RPG-7: HEAT, HE-Frag, termobaryczny)
-J – zrzut stanu bryły pod celownikiem do logu, Tab – EDYTOR MAPY, F3 – DEVTOOLS (sceny, stoiska, reset, diagnostyka, zrzut ekranu)</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

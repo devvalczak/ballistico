@@ -66,6 +66,7 @@ export class LevelPanel {
     this.level = l;
     this.sceneId = sceneId && l.scenes.some((s) => s.id === sceneId) ? sceneId : l.scenes[0]!.id;
     this.params = this.hooks.defaults(l, this.sceneId);
+    this.first = false; // wybrany z zewnątrz (menu): pierwsze otwarcie panelu nie przebudowuje sceny drugi raz
     this.changed(true);
   }
 

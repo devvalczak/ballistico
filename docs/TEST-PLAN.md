@@ -21,7 +21,7 @@ Oznaczenia: **[L]** wartość z literatury, **[R]** obliczenie ręczne (test w `
 - [ ] Śrut/slug 12 ga: obsługa strzału < 20 ms (shootlab).
 
 ## 2. Wybuchy i fala [L][W]
-Stoisko WYBUCHY (domek, osłona, skrzynie), RPG-7 (8–0), HE-Frag, termobaryczna.
+Stoisko WYBUCHY (domek, osłona, skrzynie), RPG-7 (grupa 4), HE-Frag, termobaryczna.
 - [ ] Szyby pękają od ok. 1 kPa, lekkie uszkodzenia 3 kPa, domy 7 kPa, ściany i dachy 15–20 kPa, wszystko bez zbrojenia 70 kPa (progi TNO): sprawdź, czy odległości pękania szyb nie są przesadzone (użytkownik już raz uznał PG-7 za przesadzone).
 - [ ] TBG-7V ≈ 5,5 kg TNT: zasięg i krater w cegle/betonie; krater gładki, bez „kwadratów”.
 - [ ] Domek: ściany z zaprawy, dach drewniany, przegroda; fala łamie ściany, strop, dach; ciśnienie wewnątrz zamkniętego pomieszczenia (otwory z szyb i złamanych paneli).

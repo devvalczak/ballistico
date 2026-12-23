@@ -1,0 +1,78 @@
+import "./ui.css";
+import type { Ammo, Weapon } from "../core/types";
+import { Hud, type WeaponState } from "./hud";
+import { Loadout } from "./loadout";
+import { PauseMenu, type MenuHooks } from "./menu";
+import { FrameMeter } from "./perf";
+import { loadSettings, saveSettings, type Settings } from "./settings";
+
+export type { WeaponState } from "./hud";
+export { BASE_SENSITIVITY_RAD_PER_PX } from "./settings";
+
+export interface GameUiHooks extends Omit<MenuHooks, "settings" | "changeSettings"> {
+  weapons: readonly Weapon[];
+  ammo: readonly Ammo[];
+  /** Zastosuj ustawienia w grze (FOV, rozdzielczość); wołane przy starcie i po każdej zmianie. */
+  applySettings: (s: Settings) => void;
+}
+
+/**
+ * Interfejs gracza (HUD, szybki wybór, menu pauzy, ustawienia). `main.ts` podaje stan gry przez `weapon()` i `frame()`;
+ * moduł nie czyta zmiennych gry bezpośrednio, więc zmiany fizyki go nie dotykają.
+ */
+export class GameUi {
+  readonly loadout: Loadout;
+  readonly hud: Hud;
+  readonly menu: PauseMenu;
+  readonly meter = new FrameMeter();
+  settings: Settings;
+  private store = (() => { try { return window.localStorage; } catch { return null; } })();
+
+  constructor(private hooks: GameUiHooks) {
+    this.loadout = new Loadout(hooks.weapons, hooks.ammo);
+    this.hud = new Hud(this.loadout);
+    this.settings = loadSettings(this.store);
+    this.menu = new PauseMenu({
+      ...hooks,
+      settings: () => this.settings,
+      changeSettings: (s) => this.setSettings(s),
+    });
+    this.hud.setPerfVisible(this.settings.showPerf);
+    hooks.applySettings(this.settings);
+  }
+
+  setSettings(s: Settings): void {
+    this.settings = s;
+    saveSettings(this.store, s);
+    this.hud.setPerfVisible(s.showPerf);
+    this.hooks.applySettings(s);
+  }
+
+  /** Symulacja stoi, gdy gracz otworzył menu pauzy (ekran startowy nie zatrzymuje świata: e2e i wczytywanie idą dalej). */
+  get paused(): boolean { return this.menu.open && this.menu.started; }
+
+  /** Pokaż menu, gdy kursor nie jest przejęty, a żaden panel narzędzi (devtools, edytor, poziom) go nie używa. */
+  syncMenu(locked: boolean, toolOpen: boolean): void {
+    if (locked) this.menu.started = true;
+    this.menu.setOpen(!locked && !toolOpen);
+  }
+
+  /** Klawisz grupy: nowy indeks amunicji albo `null`. */
+  pressSlot(key: number, current: number): number | null {
+    const next = this.loadout.press(key, current);
+    if (next !== null) this.hud.showSelector(next);
+    return next;
+  }
+
+  wheel(dir: 1 | -1, current: number): number {
+    const next = this.loadout.step(dir, current);
+    this.hud.showSelector(next);
+    return next;
+  }
+
+  /** Raz na klatkę: pomiar czasu i stan broni. */
+  frame(intervalMs: number, workMs: number, renderMs: number, weapon: WeaponState): void {
+    if (this.meter.push(intervalMs, workMs, renderMs) && this.settings.showPerf) this.hud.updatePerf(this.meter.reading);
+    this.hud.updateWeapon(weapon);
+  }
+}

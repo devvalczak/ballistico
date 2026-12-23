@@ -1,0 +1,188 @@
+import { DEFAULT_SETTINGS, SETTING_LIMITS, type Settings } from "./settings";
+
+export interface MenuScene { id: string; name: string; hint?: string }
+export interface MenuLevel { id: string; title: string; what: string; scenes: Array<{ id: string; title: string }> }
+
+export interface MenuHooks {
+  scenes: MenuScene[];
+  levels: MenuLevel[];
+  /** Bieżąca scena (baza mapy) i poziom testowy, żeby zaznaczyć je w menu. */
+  current: () => { sceneId: string; levelId?: string; levelSceneId?: string };
+  resume: () => void;
+  selectScene: (id: string) => void;
+  selectLevel: (levelId: string, sceneId: string) => void;
+  settings: () => Settings;
+  changeSettings: (s: Settings) => void;
+  /** Panel poziomu (formularz, wykresy) i devtools: istniejące narzędzia. */
+  openLevelPanel: () => void;
+}
+
+type Tab = "start" | "level" | "settings" | "controls";
+
+const CONTROLS: Array<[string, string]> = [
+  ["W A S D", "ruch (noclip)"],
+  ["Shift", "szybciej"],
+  ["Spacja / C", "w górę / w dół"],
+  ["LPM", "strzał (przytrzymaj: ogień ciągły)"],
+  ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
+  ["Kółko myszy", "poprzednia / następna amunicja"],
+  ["V", "przeładuj"],
+  ["Esc", "menu pauzy"],
+  ["L", "panel poziomu testowego (Enter: start, R: restart)"],
+  ["Tab", "edytor mapy"],
+  ["F3", "devtools: statystyki, stoiska, diagnostyka"],
+  ["J", "zrzut stanu bryły pod celownikiem do logu"],
+];
+
+const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  parent?.appendChild(e);
+  return e;
+};
+
+/** Menu pauzy: wznów, wybór sceny i poziomu testowego, ustawienia, sterowanie. Pierwsze otwarcie to ekran startowy. */
+export class PauseMenu {
+  readonly el: HTMLDivElement;
+  private nav: HTMLElement;
+  private content: HTMLDivElement;
+  private resumeBtn: HTMLButtonElement;
+  private tab: Tab = "start";
+  private navBtns = new Map<Tab, HTMLButtonElement>();
+  /** Gra już się zaczęła (pierwsze przejęcie kursora): menu jest odtąd menu pauzy. */
+  started = false;
+  open = false;
+
+  constructor(private hooks: MenuHooks) {
+    this.el = h("div", "ui-menu");
+    const panel = h("div", "panel", "", this.el);
+    this.nav = h("nav", "", "", panel);
+    h("div", "title", "BALLISTIC", this.nav);
+    h("div", "subtitle", "piaskownica balistyki i materiałów", this.nav);
+    this.resumeBtn = h("button", "primary", "GRAJ", this.nav);
+    this.resumeBtn.addEventListener("click", () => hooks.resume());
+    const tabs: Array<[Tab, string]> = [["start", "Start"], ["level", "Poziom i mapa"], ["settings", "Ustawienia"], ["controls", "Sterowanie"]];
+    for (const [t, label] of tabs) {
+      const b = h("button", "", label, this.nav);
+      b.addEventListener("click", () => this.show(t));
+      this.navBtns.set(t, b);
+    }
+    h("div", "spacer", "", this.nav);
+    h("div", "hint", "Esc – menu · F3 – devtools · Tab – edytor", this.nav);
+    this.content = h("div", "content", "", panel);
+    this.el.addEventListener("keydown", (e) => { if (e.code !== "Escape") e.stopPropagation(); });
+    document.body.appendChild(this.el);
+  }
+
+  setOpen(v: boolean): void {
+    if (v === this.open) return;
+    this.open = v;
+    this.el.classList.toggle("open", v);
+    if (v) {
+      this.resumeBtn.textContent = this.started ? "WZNÓW" : "GRAJ";
+      this.show(this.tab);
+    }
+  }
+
+  show(t: Tab): void {
+    this.tab = t;
+    for (const [k, b] of this.navBtns) b.classList.toggle("sel", k === t);
+    const c = this.content;
+    c.replaceChildren();
+    if (t === "start") this.renderStart(c);
+    else if (t === "level") this.renderLevel(c);
+    else if (t === "settings") this.renderSettings(c);
+    else this.renderControls(c);
+  }
+
+  private renderStart(c: HTMLElement): void {
+    const cur = this.hooks.current();
+    const scene = this.hooks.scenes.find((s) => s.id === cur.sceneId);
+    h("h2", "", this.started ? "Pauza" : "Witaj na poligonie", c);
+    const p = h("div", "", "", c);
+    p.style.cssText = "font-size:13px;line-height:1.6;color:var(--ui-dim)";
+    p.textContent = `Scena: ${scene?.name ?? cur.sceneId}.` + (cur.levelId ? ` Poziom testowy: ${this.hooks.levels.find((l) => l.id === cur.levelId)?.title ?? cur.levelId}.` : "");
+    h("h3", "", "Sterowanie w skrócie", c);
+    this.keys(c, CONTROLS.slice(0, 8));
+  }
+
+  private renderLevel(c: HTMLElement): void {
+    const cur = this.hooks.current();
+    h("h2", "", "Poziom i mapa", c);
+    h("h3", "", "Mapy", c);
+    const cards = h("div", "cards", "", c);
+    for (const s of this.hooks.scenes) {
+      const b = h("button", "card" + (s.id === cur.sceneId ? " current" : ""), s.name, cards);
+      if (s.hint) h("small", "", s.hint, b);
+      b.addEventListener("click", () => { this.hooks.selectScene(s.id); this.show("level"); });
+    }
+    h("h3", "", "Poziomy testowe (jeden poziom = jeden test fizyczny)", c);
+    const list = h("div", "levels", "", c);
+    for (const l of this.hooks.levels) {
+      const isCur = cur.sceneId === "levels" && cur.levelId === l.id;
+      const row = h("div", "level" + (isCur ? " current" : ""), "", list);
+      const info = h("div", "", "", row);
+      h("div", "", l.title, info);
+      h("small", "", l.what, info);
+      const sel = h("select", "", "", row);
+      for (const s of l.scenes) {
+        const o = h("option", "", s.title, sel);
+        o.value = s.id;
+      }
+      if (isCur && cur.levelSceneId) sel.value = cur.levelSceneId;
+      sel.style.display = l.scenes.length > 1 ? "" : "none";
+      const go = h("button", "btn", isCur ? "Wczytaj ponownie" : "Wczytaj", row);
+      go.addEventListener("click", () => this.hooks.selectLevel(l.id, sel.value));
+    }
+    const more = h("button", "btn", "Panel poziomu: parametry, teoria i wykresy (L)", c);
+    more.style.marginTop = "14px";
+    more.addEventListener("click", () => this.hooks.openLevelPanel());
+  }
+
+  private renderSettings(c: HTMLElement): void {
+    h("h2", "", "Ustawienia", c);
+    const s = this.hooks.settings();
+    const set = (patch: Partial<Settings>) => this.hooks.changeSettings({ ...this.hooks.settings(), ...patch });
+    const slider = (label: string, key: "sensitivity" | "fov" | "resolutionScale", fmt: (v: number) => string) => {
+      const row = h("label", "setting", "", c);
+      h("span", "", label, row);
+      const inp = h("input", "", "", row);
+      const lim = SETTING_LIMITS[key];
+      Object.assign(inp, { type: "range", min: String(lim.min), max: String(lim.max), step: String(lim.step), value: String(s[key]) });
+      const val = h("span", "val", fmt(s[key]), row);
+      inp.addEventListener("input", () => { const v = Number(inp.value); val.textContent = fmt(v); set({ [key]: v }); });
+    };
+    const check = (label: string, key: "invertY" | "showPerf") => {
+      const row = h("label", "setting", "", c);
+      h("span", "", label, row);
+      const inp = h("input", "", "", row);
+      inp.type = "checkbox";
+      inp.checked = s[key];
+      h("span", "", "", row);
+      inp.addEventListener("change", () => set({ [key]: inp.checked }));
+    };
+    slider("Czułość myszy", "sensitivity", (v) => `${v.toFixed(2)}×`);
+    check("Odwróć oś Y", "invertY");
+    slider("Pole widzenia (pion)", "fov", (v) => `${v.toFixed(0)}°`);
+    slider("Rozdzielczość renderu", "resolutionScale", (v) => `${Math.round(v * 100)}%`);
+    check("Licznik wydajności", "showPerf");
+    const reset = h("button", "btn", "Przywróć domyślne", c);
+    reset.style.marginTop = "14px";
+    reset.addEventListener("click", () => { this.hooks.changeSettings({ ...DEFAULT_SETTINGS }); this.show("settings"); });
+  }
+
+  private renderControls(c: HTMLElement): void {
+    h("h2", "", "Sterowanie", c);
+    this.keys(c, CONTROLS);
+  }
+
+  private keys(c: HTMLElement, list: Array<[string, string]>): void {
+    const g = h("div", "keys", "", c);
+    for (const [k, d] of list) {
+      const kc = h("div", "", "", g);
+      for (const part of k.split(" / ")) h("kbd", "", part, kc);
+      h("span", "", d, g);
+    }
+  }
+}

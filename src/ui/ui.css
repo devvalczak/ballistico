@@ -1,0 +1,104 @@
+/* Interfejs gracza (src/ui): HUD, wybór broni, menu pauzy. Devtools i edytor mają własne style. */
+:root {
+  --ui-bg: rgba(12, 16, 22, 0.72);
+  --ui-bg-solid: rgba(12, 16, 22, 0.94);
+  --ui-line: rgba(255, 255, 255, 0.12);
+  --ui-text: #e6edf3;
+  --ui-dim: #8b98a5;
+  --ui-accent: #ffb347;
+  --ui-good: #6ee7a8;
+  --ui-warn: #ffd166;
+  --ui-bad: #ff6b6b;
+  --ui-font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ui-mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.ui-root { position: fixed; inset: 0; pointer-events: none; font-family: var(--ui-font); color: var(--ui-text); z-index: 10; user-select: none; }
+.ui-root .num { font-family: var(--ui-mono); font-variant-numeric: tabular-nums; }
+
+/* --- wydajność (lewy górny róg) --- */
+.ui-perf { position: absolute; top: 40px; left: 10px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 6px; padding: 6px 10px; font-size: 11px; line-height: 1.5; min-width: 190px; backdrop-filter: blur(4px); }
+.ui-perf .fps { font-size: 18px; font-weight: 700; letter-spacing: 0.02em; }
+.ui-perf .fps small { font-size: 11px; font-weight: 500; color: var(--ui-dim); margin-left: 4px; }
+.ui-perf .row { display: flex; justify-content: space-between; gap: 12px; color: var(--ui-dim); }
+.ui-perf .row b { color: var(--ui-text); font-weight: 500; }
+.ui-perf .good { color: var(--ui-good) !important; }
+.ui-perf .warn { color: var(--ui-warn) !important; }
+.ui-perf .bad { color: var(--ui-bad) !important; }
+
+/* --- broń i magazynek (prawy dolny róg) --- */
+.ui-weapon { position: absolute; right: 18px; bottom: 18px; width: 300px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 8px; padding: 10px 14px 12px; backdrop-filter: blur(4px); }
+.ui-weapon .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ui-dim); text-transform: uppercase; letter-spacing: 0.08em; }
+.ui-weapon .key { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid var(--ui-dim); border-radius: 3px; font-size: 11px; color: var(--ui-text); font-family: var(--ui-mono); }
+.ui-weapon .ammo { font-size: 20px; font-weight: 700; margin: 4px 0 2px; }
+.ui-weapon .tags { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; color: var(--ui-dim); }
+.ui-weapon .tags span { border: 1px solid var(--ui-line); border-radius: 3px; padding: 0 5px; }
+.ui-weapon .tags .warhead { color: var(--ui-accent); border-color: rgba(255, 179, 71, 0.5); }
+.ui-weapon .mag { display: flex; align-items: flex-end; gap: 10px; margin-top: 10px; }
+.ui-weapon .count { font-family: var(--ui-mono); font-size: 30px; font-weight: 700; line-height: 1; }
+.ui-weapon .count small { font-size: 14px; color: var(--ui-dim); font-weight: 500; }
+.ui-weapon .pips { flex: 1; display: flex; flex-wrap: wrap-reverse; gap: 2px; justify-content: flex-end; align-content: flex-end; height: 34px; }
+.ui-weapon .pip { width: 5px; height: 15px; border-radius: 1px 1px 0 0; background: var(--ui-text); }
+.ui-weapon .pip.spent { background: rgba(255, 255, 255, 0.14); }
+.ui-weapon .pips.big .pip { width: 10px; height: 26px; border-radius: 4px 4px 1px 1px; }
+.ui-weapon .pips.huge .pip { width: 40px; height: 14px; border-radius: 0 8px 8px 0; }
+.ui-weapon.low .count { color: var(--ui-warn); }
+.ui-weapon.empty .count { color: var(--ui-bad); }
+.ui-weapon .reload { position: relative; height: 4px; margin-top: 8px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; visibility: hidden; }
+.ui-weapon .reload i { position: absolute; inset: 0 auto 0 0; background: var(--ui-accent); }
+.ui-weapon .status { font-size: 11px; color: var(--ui-dim); margin-top: 4px; height: 14px; }
+.ui-weapon.reloading .reload { visibility: visible; }
+.ui-weapon.reloading .status { color: var(--ui-accent); }
+.ui-weapon.empty .status { color: var(--ui-bad); }
+
+/* --- szybki wybór (u góry na środku) --- */
+.ui-selector { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; opacity: 0; transition: opacity 0.25s; }
+.ui-selector.show { opacity: 1; transition: opacity 0.08s; }
+.ui-selector .slot { background: var(--ui-bg-solid); border: 1px solid var(--ui-line); border-radius: 6px; min-width: 150px; padding: 6px 8px; font-size: 12px; }
+.ui-selector .slot.active { border-color: var(--ui-accent); }
+.ui-selector .slot h4 { margin: 0 0 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ui-dim); display: flex; gap: 6px; align-items: center; }
+.ui-selector .slot.active h4 { color: var(--ui-accent); }
+.ui-selector .slot h4 .key { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; border: 1px solid currentColor; border-radius: 3px; font-family: var(--ui-mono); font-size: 10px; }
+.ui-selector .wpn { font-size: 10px; color: var(--ui-dim); margin-top: 4px; }
+.ui-selector .entry { padding: 2px 6px; border-radius: 3px; white-space: nowrap; }
+.ui-selector .entry.current { background: var(--ui-accent); color: #1b1206; font-weight: 600; }
+
+/* --- komunikat (nad środkiem dołu) --- */
+.ui-toast { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 6px; padding: 6px 14px; font-size: 13px; opacity: 0; transition: opacity 0.3s; white-space: nowrap; }
+.ui-toast.show { opacity: 1; transition: opacity 0.08s; }
+
+/* --- menu pauzy --- */
+.ui-menu { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(8, 12, 18, 0.55), rgba(8, 12, 18, 0.85)); pointer-events: auto; z-index: 30; font-family: var(--ui-font); color: var(--ui-text); }
+.ui-menu.open { display: flex; }
+.ui-menu .panel { display: flex; width: min(900px, 94vw); height: min(560px, 90vh); background: var(--ui-bg-solid); border: 1px solid var(--ui-line); border-radius: 10px; overflow: hidden; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+.ui-menu nav { width: 220px; padding: 22px 16px; border-right: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 6px; }
+.ui-menu .title { font-size: 20px; font-weight: 800; letter-spacing: 0.14em; margin-bottom: 2px; }
+.ui-menu .subtitle { font-size: 11px; color: var(--ui-dim); margin-bottom: 18px; }
+.ui-menu nav button { all: unset; cursor: pointer; padding: 9px 12px; border-radius: 6px; font-size: 14px; color: var(--ui-dim); }
+.ui-menu nav button:hover { background: rgba(255, 255, 255, 0.06); color: var(--ui-text); }
+.ui-menu nav button.sel { background: rgba(255, 255, 255, 0.09); color: var(--ui-text); }
+.ui-menu nav button.primary { background: var(--ui-accent); color: #1b1206; font-weight: 700; text-align: center; margin-bottom: 10px; }
+.ui-menu nav button.primary:hover { filter: brightness(1.08); }
+.ui-menu nav .spacer { flex: 1; }
+.ui-menu nav .hint { font-size: 11px; color: var(--ui-dim); line-height: 1.5; }
+.ui-menu .content { flex: 1; padding: 22px 26px; overflow-y: auto; }
+.ui-menu h2 { margin: 0 0 14px; font-size: 16px; font-weight: 700; }
+.ui-menu h3 { margin: 18px 0 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ui-dim); }
+.ui-menu .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.ui-menu .card { all: unset; cursor: pointer; display: block; padding: 10px 12px; border: 1px solid var(--ui-line); border-radius: 6px; background: rgba(255, 255, 255, 0.03); font-size: 13px; }
+.ui-menu .card:hover { border-color: rgba(255, 255, 255, 0.3); }
+.ui-menu .card.current { border-color: var(--ui-accent); }
+.ui-menu .card small { display: block; color: var(--ui-dim); font-size: 11px; margin-top: 3px; line-height: 1.4; }
+.ui-menu .levels { display: flex; flex-direction: column; gap: 6px; }
+.ui-menu .level { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--ui-line); border-radius: 6px; font-size: 13px; }
+.ui-menu .level.current { border-color: var(--ui-accent); }
+.ui-menu .level small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ui-dim); font-size: 11px; margin-top: 2px; line-height: 1.4; }
+.ui-menu select, .ui-menu .btn { font: inherit; font-size: 12px; color: var(--ui-text); background: #1d2631; border: 1px solid var(--ui-line); border-radius: 4px; padding: 5px 8px; }
+.ui-menu .btn { cursor: pointer; }
+.ui-menu .btn:hover { border-color: var(--ui-accent); }
+.ui-menu .setting { display: grid; grid-template-columns: 180px 1fr 60px; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--ui-line); font-size: 13px; }
+.ui-menu .setting input[type="range"] { width: 100%; accent-color: var(--ui-accent); }
+.ui-menu .setting input[type="checkbox"] { accent-color: var(--ui-accent); width: 16px; height: 16px; }
+.ui-menu .setting .val { font-family: var(--ui-mono); text-align: right; color: var(--ui-dim); }
+.ui-menu .keys { display: grid; grid-template-columns: 150px 1fr; gap: 6px 14px; font-size: 13px; }
+.ui-menu .keys kbd { font-family: var(--ui-mono); font-size: 11px; border: 1px solid var(--ui-dim); border-bottom-width: 2px; border-radius: 3px; padding: 1px 5px; margin-right: 3px; }
+.ui-menu .keys span { color: var(--ui-dim); }

@@ -261,10 +261,10 @@ Plan: docs/TEST-PLAN.md; niesprawdzone punkty: docs/FIX-PLAN.md „Niesprawdzone
 - [ ] MVP (M4/M5):
   - mapa strzelnica + budynek;
   - 4 bronie z animacjami i dźwiękiem;
-  - UI wyboru amunicji;
+  - [x] UI wyboru amunicji: grupy 1–4 i kółko myszy (`src/ui`, gałąź `ui`, 2026-12-23);
   - cele strzeleckie (tarcze, butelki) z licznikiem;
   - dźwięk (strzały, trafienia per materiał, rykoszety);
-  - menu, ustawienia, build produkcyjny;
+  - [~] menu, ustawienia, build produkcyjny: menu pauzy z wyborem mapy i poziomu oraz ustawienia gotowe (2026-12-23); build produkcyjny (dzielenie paczki > 500 kB, endpoint crashlogu tylko w dev) otwarty;
   - skok i kolizje gracza z podłożem;
   - przeciwnicy (poza zakresem MVP).
 

@@ -1,0 +1,129 @@
+import type { Ammo, Weapon } from "../core/types";
+import type { Loadout } from "./loadout";
+import type { PerfReading } from "./perf";
+
+/** Stan broni do HUD (odczyt z gry co klatkę). */
+export interface WeaponState {
+  ammoIdx: number;
+  ammo: Ammo;
+  weapon: Weapon;
+  rounds: number;
+  /** Pozostały czas przeładowania (s); 0 = nie przeładowuje. */
+  reloadLeft: number;
+}
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  parent?.appendChild(e);
+  return e;
+};
+
+const TYPE_LABEL: Record<string, string> = { FMJ: "pełny płaszcz", HP: "grzybkujący", AP: "przeciwpancerny", SLUG: "breneka", HE: "głowica", BUCK: "śrut" };
+
+/** HUD gracza: wydajność (lewy górny), broń i magazynek (prawy dolny), szybki wybór (góra), komunikaty. */
+export class Hud {
+  readonly root: HTMLDivElement;
+  private perf: HTMLDivElement;
+  private weaponEl: HTMLDivElement;
+  private selector: HTMLDivElement;
+  private toastEl: HTMLDivElement;
+  private selectorTimer = 0;
+  private toastTimer = 0;
+  private lastKey = "";
+  private pips: HTMLElement[] = [];
+  private refs: { key: HTMLElement; wname: HTMLElement; ammo: HTMLElement; tags: HTMLElement; count: HTMLElement; pips: HTMLElement; bar: HTMLElement; status: HTMLElement };
+
+  constructor(private loadout: Loadout) {
+    this.root = el("div", "ui-root", document.body);
+    this.perf = el("div", "ui-perf", this.root);
+    this.weaponEl = el("div", "ui-weapon", this.root);
+    const head = el("div", "head", this.weaponEl);
+    const key = el("span", "key", head);
+    const wname = el("span", "", head);
+    const ammo = el("div", "ammo", this.weaponEl);
+    const tags = el("div", "tags", this.weaponEl);
+    const mag = el("div", "mag", this.weaponEl);
+    const count = el("div", "count", mag);
+    const pips = el("div", "pips", mag);
+    const bar = el("i", "", el("div", "reload", this.weaponEl));
+    const status = el("div", "status", this.weaponEl);
+    this.refs = { key, wname, ammo, tags, count, pips, bar, status };
+    this.selector = el("div", "ui-selector", this.root);
+    this.toastEl = el("div", "ui-toast", this.root);
+  }
+
+  setVisible(v: boolean): void { this.root.style.display = v ? "" : "none"; }
+  setPerfVisible(v: boolean): void { this.perf.style.display = v ? "" : "none"; }
+
+  /** Licznik wydajności: FPS, czas klatki, praca w głównym wątku i render, zapas lub opóźnienie względem odświeżania. */
+  updatePerf(r: PerfReading): void {
+    const head = r.headroomMs;
+    const cls = head >= r.budgetMs * 0.25 ? "good" : head >= 0 ? "warn" : "bad";
+    const fpsCls = r.fps >= r.refreshHz * 0.95 ? "good" : r.fps >= r.refreshHz * 0.6 ? "warn" : "bad";
+    this.perf.innerHTML =
+      `<div class="fps num ${fpsCls}">${r.fps.toFixed(0)}<small>FPS · ${r.refreshHz} Hz</small></div>` +
+      `<div class="row"><span>klatka</span><b class="num">${r.frameMs.toFixed(1)} ms <span style="color:var(--ui-dim)">(maks. ${r.worstFrameMs.toFixed(1)})</span></b></div>` +
+      `<div class="row"><span>praca CPU</span><b class="num">${r.workMs.toFixed(1)} ms <span style="color:var(--ui-dim)">(maks. ${r.worstWorkMs.toFixed(1)})</span></b></div>` +
+      `<div class="row"><span>render</span><b class="num">${r.renderMs.toFixed(1)} ms</b></div>` +
+      `<div class="row"><span>${head >= 0 ? "zapas" : "opóźnienie"}</span><b class="num ${cls}">${head >= 0 ? "+" : "−"}${Math.abs(head).toFixed(1)} ms / ${r.budgetMs.toFixed(1)}</b></div>` +
+      (r.missed > 0 ? `<div class="row"><span>spóźnione klatki</span><b class="num bad">${r.missed}/s</b></div>` : "");
+  }
+
+  updateWeapon(s: WeaponState): void {
+    const R = this.refs;
+    const key = `${s.ammoIdx}`;
+    if (key !== this.lastKey) {
+      this.lastKey = key;
+      R.key.textContent = String(s.weapon.slot ?? "–");
+      R.wname.textContent = s.weapon.name;
+      R.ammo.textContent = s.ammo.name;
+      R.tags.replaceChildren();
+      const tag = (t: string, cls = "") => { const e = el("span", cls, R.tags); e.textContent = t; };
+      tag(TYPE_LABEL[s.ammo.type] ?? s.ammo.type, s.ammo.warhead ? "warhead" : "");
+      tag(`${Math.round(s.ammo.muzzleVelocityMs * s.weapon.velocityFactor)} m/s`);
+      tag(s.ammo.massKg >= 0.1 ? `${s.ammo.massKg.toFixed(1)} kg` : `${(s.ammo.massKg * 1000).toFixed(1)} g`);
+      if (s.ammo.pellets) tag(`${s.ammo.pellets} kulek`);
+      const cap = s.weapon.magazine;
+      R.pips.className = "pips" + (cap <= 1 ? " huge" : cap <= 8 ? " big" : "");
+      R.pips.replaceChildren();
+      this.pips = Array.from({ length: cap }, () => el("i", "pip", R.pips));
+    }
+    const cap = s.weapon.magazine;
+    R.count.innerHTML = `${s.rounds}<small>/${cap}</small>`;
+    for (let i = 0; i < this.pips.length; i++) this.pips[i]!.classList.toggle("spent", i >= s.rounds);
+    const reloading = s.reloadLeft > 0;
+    this.weaponEl.classList.toggle("reloading", reloading);
+    this.weaponEl.classList.toggle("empty", !reloading && s.rounds === 0);
+    this.weaponEl.classList.toggle("low", !reloading && s.rounds > 0 && s.rounds <= Math.max(1, Math.floor(cap * 0.25)) && cap > 1);
+    R.bar.style.width = reloading ? `${(100 * (1 - s.reloadLeft / s.weapon.reloadS)).toFixed(1)}%` : "0";
+    R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 ? "pusty magazynek  [V] przeładuj" : s.rounds < cap ? "[V] przeładuj" : "";
+  }
+
+  /** Pokazuje grupy broni z zaznaczoną bieżącą amunicją przez chwilę po zmianie. */
+  showSelector(current: number, seconds = 1.6): void {
+    const active = this.loadout.slotOf(current)?.key;
+    this.selector.replaceChildren();
+    for (const s of this.loadout.slots) {
+      const col = el("div", "slot" + (s.key === active ? " active" : ""), this.selector);
+      const h = el("h4", "", col);
+      el("span", "key", h).textContent = String(s.key);
+      el("span", "", h).textContent = s.name;
+      let w = "";
+      for (const e of s.entries) {
+        if (e.weapon.id !== w) { w = e.weapon.id; el("div", "wpn", col).textContent = e.weapon.name; }
+        el("div", "entry" + (e.ammoIdx === current ? " current" : ""), col).textContent = e.ammo.name;
+      }
+    }
+    this.selector.classList.add("show");
+    window.clearTimeout(this.selectorTimer);
+    this.selectorTimer = window.setTimeout(() => this.selector.classList.remove("show"), seconds * 1000);
+  }
+
+  toast(text: string, seconds = 2.5): void {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add("show");
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove("show"), seconds * 1000);
+  }
+}

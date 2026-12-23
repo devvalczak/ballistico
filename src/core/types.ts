@@ -158,6 +158,8 @@ export interface Weapon {
   id: string;
   name: string;
   caliber: string;
+  /** Grupa szybkiego wyboru (klawisz 1–9): 1 krótka, 2 długa, 3 strzelby, 4 wyrzutnie. Tylko UI. */
+  slot?: number;
   rpm: number;
   spreadMoa: number;
   velocityFactor: number;
