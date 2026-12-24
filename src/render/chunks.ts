@@ -112,7 +112,10 @@ if (vDmg > 0.02 && uGpuTest.x < 0.5) {
   // Rozmiar piksela w komórkach wzoru: gdy piksel obejmuje pół komórki, rysy i tak migoczą (podpróbkowanie); wtedy zamiast
   // wzoru średnie zaciemnienie (udział rys w powierzchni ≈ 2·w na pękniętą komórkę) i bez liczenia Voronoi.
   float tPx = max(length(tPdx), length(tPdy));
-  float f1 = 1.0 - smoothstep(0.25, 0.5, tPx * 11.0), f2 = 1.0 - smoothstep(0.25, 0.5, tPx * 31.0);
+  // Do tego zasięg od kamery (uCrackRange): pełny wzór blisko, przejście w ostatnich 30% zasięgu (drobne rysy: połowa zasięgu).
+  float tDist = length(vViewPosition);
+  float f1 = (1.0 - smoothstep(0.25, 0.5, tPx * 11.0)) * (1.0 - smoothstep(0.7 * uCrackRange, uCrackRange, tDist));
+  float f2 = (1.0 - smoothstep(0.25, 0.5, tPx * 31.0)) * (1.0 - smoothstep(0.35 * uCrackRange, 0.5 * uCrackRange, tDist));
   float l1 = 2.0 * w1 * p1, l2 = 2.0 * w2 * p2;
   if (f1 > 0.0) {
     vec2 c1 = voronoiEdge(vWPos * 11.0 + nWob * 0.6);   // duże płyty ~9 cm
@@ -143,7 +146,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v8";
+  mat.customProgramCacheKey = () => "terrain-tex-v9";
   return mat;
 }
 

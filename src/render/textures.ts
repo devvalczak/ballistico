@@ -70,6 +70,11 @@ const TABLE = textureTable();
 export const TERRAIN_TEX_UNIFORMS = {
   /** Test kosztu GPU (devtools, LOG-T4): x = bez rys uszkodzeń, y = jeden rzut zamiast trzech, z = bez map normalnych, w = bez plam szumu. */
   uGpuTest: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /**
+   * Zasięg pełnego wzoru rys uszkodzeń od kamery (m): duże płyty do tej odległości, drobne rysy do połowy; dalej średnie zaciemnienie
+   * (rysy były połową czasu GPU przy zniszczeniach w widoku, 2026-12-24). Devtools: „Rysy: zasięg szczegółu”.
+   */
+  uCrackRange: { value: 8 },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
   uNormArr: { value: placeholder() as THREE.DataArrayTexture },
   /** R = chropowatość, G = wysokość (displacement). */
@@ -165,6 +170,7 @@ export function loadTerrainTextures(renderer: THREE.WebGLRenderer, onNote?: (m: 
 /** Kod GLSL: deklaracje do fragment shadera terenu. */
 export const TERRAIN_TEX_GLSL = /* glsl */ `
 uniform vec4 uGpuTest;
+uniform float uCrackRange;
 uniform sampler2DArray uColorArr;
 uniform sampler2DArray uNormArr;
 uniform sampler2DArray uRoughArr;

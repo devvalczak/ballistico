@@ -1234,6 +1234,7 @@ syncUi(); // ekran startowy
     TERRAIN_TEX_UNIFORMS.uGpuTest.value[key] = v ? 1 : 0;
     note(`test GPU: ${label} ${v ? "wł." : "wył."}`);
   });
+  debug.slider("Rysy: zasięg szczegółu [m] (drobne do połowy)", 2, 30, 1, TERRAIN_TEX_UNIFORMS.uCrackRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uCrackRange.value = v; });
   gpuPart("Teren: bez rys uszkodzeń (test GPU)", "x");
   gpuPart("Teren: jeden rzut tekstury zamiast trzech (test GPU)", "y");
   gpuPart("Teren: bez map normalnych (test GPU)", "z");
@@ -2043,7 +2044,7 @@ setFrameExtra(() => ({
   renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
-  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined,
+  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined, crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value,
 }));
 /**
  * Trójkąty brył i reszty sceny: wszystkie i w polu widzenia (po kuli otaczającej siatki), plus liczba siatek brył w widoku i ile z nich
