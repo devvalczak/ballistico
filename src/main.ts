@@ -1,5 +1,5 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu, setPerfExtra } from "./render/crashlog";
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
@@ -240,7 +240,8 @@ setDetachProbe((f, idxs, b, why) => {
   if (!rep) { note(`raport oderwania pominięty (wycinek ponad 24 mln węzłów): ${summary}`); return; }
   postDetach(summary, rep);
 });
-fragments.stepBudgetMs = 6; // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
+fragments.stepBudgetMs = 6;
+setPerfExtra(() => ({ physics: fragments.takePhysStats() })); // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
 projectiles.bodyGroup = (id) => fragments.groupOf(id);

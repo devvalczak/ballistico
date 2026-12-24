@@ -942,8 +942,13 @@ export class FragmentSystem {
     if (this.bodies.length === 0 && this.chains.length === 0) return;
     this.beginEnergyFrame();
     this.captureFrameStart();
+    const st = this.physStats;
+    st.realS += dt;
+    st.lostClampS += Math.max(0, this.acc + dt - STEP * MAX_STEPS_PER_FRAME);
     this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
     const t0 = this.stepBudgetMs < Infinity ? performance.now() : 0;
+    const tLoop = performance.now();
+    const steps0 = this.frameSteps;
     let dropped = 0;
     while (this.acc >= STEP && this.frameSteps < this.stepLimit) {
       // Budżet czasu solvera na klatkę: po jego przekroczeniu pozostały czas symulacji przepada (ciała zwalniają, gra nie staje).
@@ -1034,6 +1039,12 @@ export class FragmentSystem {
       this.onStepEnd?.();
     }
     this.slowdown = this.slowdown * 0.9 + 0.1 * Math.min(1, dropped / Math.max(dt, 1e-6));
+    st.lostBudgetS += dropped;
+    st.frames++;
+    st.steps += this.frameSteps - steps0;
+    st.stepLoopMs += performance.now() - tLoop;
+    st.activeSum += this.activeList.length;
+    st.bodiesSum += this.bodies.length;
     this.checkEnergy(dt);
     this.checkExtremes();
     this.flushReplay(dt);
@@ -2029,6 +2040,24 @@ export class FragmentSystem {
       else push();
     }
     return jobs;
+  }
+
+  /** Bilans czasu symulacji od ostatniego `takePhysStats` (raport `perf`): utrata przez limit kroków na klatkę i przez budżet czasu. */
+  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0 };
+  /**
+   * Podsumowanie fizyki od poprzedniego wywołania: tempo (czas symulacji / czas gry), część czasu utracona przez limit `MAX_STEPS_PER_FRAME`
+   * (klatka dłuższa niż 33 ms) i przez budżet `stepBudgetMs`, kroki na klatkę, koszt kroku, średnio ciał aktywnych (w ruchu) i wszystkich.
+   */
+  takePhysStats(): Record<string, number> | null {
+    const s = this.physStats;
+    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0 };
+    if (s.frames === 0 || s.realS <= 0) return null;
+    const r = (v: number, d = 2) => +v.toFixed(d);
+    return {
+      tempo: r(1 - (s.lostClampS + s.lostBudgetS) / s.realS, 3), lostClamp: r(s.lostClampS / s.realS, 3), lostBudget: r(s.lostBudgetS / s.realS, 3),
+      stepsPerFrame: r(s.steps / s.frames), msPerStep: s.steps > 0 ? r(s.stepLoopMs / s.steps, 3) : 0, stepLoopMsPerFrame: r(s.stepLoopMs / s.frames),
+      activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs,
+    };
   }
 
   /** Rozbicie czasu ostatniego `blast` w klatce detonacji (do okruszka w grze, gdy detonacja trwa długo). */
