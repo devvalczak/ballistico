@@ -90,3 +90,33 @@ describe("ciało sztywne to jedna spójna bryła", () => {
     expect(xs[1]).toBeCloseTo(0.2 + 51.5 * CELL, 2);
   });
 });
+
+describe("wykrywacz: duża bryła przenika przez sąsiada", () => {
+  it("cegła tkwiąca wewnątrz płyty 400 kg zgłasza `duża bryła przenika przez sąsiada`, a cegła obok płyty nie", async () => {
+    const { setExtremeSink } = await import("../src/core/extremes");
+    const run = (inside: boolean): string[] => {
+      const names: string[] = [];
+      setExtremeSink((e) => names.push(e.name));
+      const f = new DensityField(100, 60, 100, CELL);
+      const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+      sys.materials = mats;
+      // Płyta 1,5 × 1,5 m, 10 cm (cegła, ok. 400 kg) i cegła 20 × 10 × 10 cm; bez gruntu, w powietrzu (spadają razem, bez styku z terenem).
+      const pf = new DensityField(64, 8, 64, CELL);
+      pf.fillBox(2, 2, 2, 62, 6, 62, "brick");
+      const plate = fragmentFromField(pf, mats);
+      plate.origin = { x: 0.2, y: 1.0, z: 0.2 };
+      const bf = new DensityField(12, 8, 8, CELL);
+      bf.fillBox(2, 2, 2, 10, 6, 6, "brick");
+      const brick = fragmentFromField(bf, mats);
+      brick.origin = inside ? { x: 0.2 + 20 * CELL, y: 1.0, z: 0.2 + 20 * CELL } : { x: 0.2 + 20 * CELL, y: 1.0 + 12 * CELL, z: 0.2 + 20 * CELL };
+      sys.add(plate);
+      sys.add(brick);
+      (sys as unknown as { bodies: Array<{ meshPending?: boolean }> }).bodies.forEach((b) => { b.meshPending = false; });
+      for (let i = 0; i < 30; i++) sys.update(1 / 60);
+      setExtremeSink(null);
+      return names;
+    };
+    expect(run(true)).toContain("ciało: duża bryła przenika przez sąsiada [s]");
+    expect(run(false)).not.toContain("ciało: duża bryła przenika przez sąsiada [s]");
+  });
+});

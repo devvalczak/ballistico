@@ -122,6 +122,9 @@ const PUMP_SLACK_M = 0.005;
 /** Przenikanie: tyle próbek w pełni wewnątrz cudzej bryły przez tyle sekund to zgłoszenie. */
 const PENETRATION_SAMPLES = 3;
 const PENETRATION_LOG_S = 0.25;
+/** Wykrywacz przenikania dużej bryły przez sąsiada (`checkBigOverlap`): od tej masy, co tyle klatek. */
+const BIG_OVERLAP_KG = 200;
+const BIG_OVERLAP_EVERY = 6;
 /** Zawias bez funkcji `held` (zrzut do odtworzenia; wektory i kwaterniony jako tablice, `pivot` i `restW` w świecie). */
 export type JointData = Omit<Joint, "held" | "pivot" | "rl" | "q0" | "n" | "q00" | "acc" | "force" | "ignore" | "restW"> & {
   pivot: number[]; rl: number[]; q0: number[]; n: number[]; q00: number[]; acc: number[]; force: number[]; ignore: number[]; restW: number[];
@@ -496,6 +499,8 @@ interface Body {
   deepStepB?: number;
   /** Normalne własnej powierzchni w próbkach (lokalnie, na zewnątrz; 0 = brak kierunku), liczone dla zestawu `sampleNFor` (`ownNormal`). */
   sampleN?: Float32Array;
+  /** Czas (s), przez który sąsiad ma ≥ PENETRATION_SAMPLES próbek głęboko w tej (dużej) bryle (`checkBigOverlap`). */
+  overlapS?: number;
   sampleNFor?: THREE.Vector3[];
   deepMaxT?: number;
   deepMaxB?: number;
@@ -524,6 +529,7 @@ export class FragmentSystem {
   private tmpP2 = new THREE.Vector3();
   /** Macierze obrotu (wierszami) do pętli po próbkach (`rotMat`). */
   private rotA = new Float64Array(9);
+  private overlapTick = 0;
   private rotB = new Float64Array(9);
   private tmpOwn = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
@@ -1395,6 +1401,48 @@ export class FragmentSystem {
       this.bodyExtreme(b, "ciało: przenikanie przez inne ciało [s]", b.penBS, 0, PENETRATION_LOG_S, pinfo);
     }
     this.trackTempo(dt, dtSim, falling);
+    this.checkBigOverlap(dtSim);
+  }
+
+  /**
+   * Przenikanie dużej bryły (≥ BIG_OVERLAP_KG, np. dach, ściana; także na zawiasie i na łańcuchu) przez sąsiada, widziane od strony sąsiada:
+   * ile jego próbek leży głęboko w materiale dużej bryły (gęstość ≥ 0,9). Zwykły wykrywacz liczy tylko próbki ciała w ruchu, pomija zawiasy,
+   * a duża bryła styka się z innymi ciałami rzadkimi próbkami (co ok. 30 cm), więc cienka ściana albo uśpiona cegła mogły przez nią przechodzić
+   * bez zapisu (zgłoszenie 2026-12-24: „dach znowu przenika przez inne obiekty”). Co BIG_OVERLAP_EVERY klatek; czas utrzymania jak przy przenikaniu.
+   */
+  private checkBigOverlap(dtSim: number): void {
+    if (++this.overlapTick % BIG_OVERLAP_EVERY !== 0) return;
+    const dtw = dtSim * BIG_OVERLAP_EVERY;
+    for (const B of this.bodies) {
+      if (B.frag.mass < BIG_OVERLAP_KG || B.meshPending) continue;
+      if (B.asleep && !B.joint) { B.overlapS = 0; continue; }
+      const cl = B.frag.comLocal, field = B.frag.field, mb = rotMat(B.q, this.rotB);
+      let worst = 0, worstO: Body | null = null;
+      for (const o of this.bodies) {
+        if (o === B || o.meshPending) continue;
+        const dx0 = o.pos.x - B.pos.x, dy0 = o.pos.y - B.pos.y, dz0 = o.pos.z - B.pos.z, rr = B.radius + o.radius;
+        if (dx0 * dx0 + dy0 * dy0 + dz0 * dz0 > rr * rr) continue;
+        const mo = rotMat(o.q, this.rotA);
+        const nS = Math.min(o.samples.length, COARSE_SAMPLES);
+        let deep = 0;
+        for (let i = 0; i < nS; i++) {
+          const sm = o.samples[i]!;
+          const wx = mo[0]! * sm.x + mo[1]! * sm.y + mo[2]! * sm.z + dx0, wy = mo[3]! * sm.x + mo[4]! * sm.y + mo[5]! * sm.z + dy0, wz = mo[6]! * sm.x + mo[7]! * sm.y + mo[8]! * sm.z + dz0;
+          const fx = mb[0]! * wx + mb[3]! * wy + mb[6]! * wz + cl.x, fy = mb[1]! * wx + mb[4]! * wy + mb[7]! * wz + cl.y, fz = mb[2]! * wx + mb[5]! * wy + mb[8]! * wz + cl.z;
+          if (field.sample(fx, fy, fz) >= 0.9) deep++;
+        }
+        if (deep > worst) { worst = deep; worstO = o; }
+      }
+      B.overlapS = worst >= PENETRATION_SAMPLES ? (B.overlapS ?? 0) + dtw : 0;
+      if (worstO) {
+        const o = worstO, kind = (x: Body) => (x.joint ? "zawias" : x.tether ? "łańcuch" : x.persistent ? "trwałe" : "swobodne");
+        this.bodyExtreme(B, "ciało: duża bryła przenika przez sąsiada [s]", B.overlapS, 0, PENETRATION_LOG_S, () => ({
+          id: B.id, mass: +B.frag.mass.toFixed(1), kind: kind(B), asleep: B.asleep, v: +B.v.length().toFixed(2), w: +B.w.length().toFixed(2), pos: [B.pos.x, B.pos.y, B.pos.z].map((x) => +x.toFixed(2)), radius: +B.radius.toFixed(2), samples: B.samples.length,
+          otherId: o.id, otherMass: +o.frag.mass.toFixed(1), otherKind: kind(o), otherAsleep: o.asleep, otherV: +o.v.length().toFixed(2), otherDeepSamples: worst, otherSamples: Math.min(o.samples.length, COARSE_SAMPLES),
+          otherPos: [o.pos.x, o.pos.y, o.pos.z].map((x) => +x.toFixed(2)), tempo: +(1 - this.slowdown).toFixed(2),
+        }));
+      }
+    }
   }
 
   /**
