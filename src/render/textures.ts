@@ -80,7 +80,7 @@ export const TERRAIN_TEX_UNIFORMS = {
    * Zasięg map normalnych terenu od kamery (m): dalej bez odczytu (relief i tak słabnie z odległością do 40%); przejście w ostatnich 30%.
    * Mapy normalnych to ok. 3 ms GPU przy gruzie w widoku (pomiar 2026-12-24, render 75%). Devtools: „Mapy normalnych terenu: zasięg”.
    */
-  uNormRange: { value: 10 },
+  uNormRange: { value: 8 },
   /** Test kosztu GPU, część 2: x = jedna próbka kafelka heksagonalnego zamiast trzech, y = bez tekstur i szumu (sam kolor wierzchołka). */
   uGpuTest2: { value: new THREE.Vector4(0, 0, 0, 0) },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
