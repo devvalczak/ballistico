@@ -24,17 +24,21 @@ export function createTerrainMaterial(): THREE.MeshStandardMaterial {
 varying vec3 vWPos;
 ${TERRAIN_TEX_GLSL}
 float h31(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+// Skrót 3 → 3 (Hoskins, „Hash without Sine”): jedno wywołanie na komórkę zamiast trzech h31.
+vec3 h33(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 // Krawędź komórek Voronoi 3D: x = F2 − F1 (0 na granicy komórek), y = los komórki najbliższej (0..1).
+// Odległości w kwadracie (pierwiastek tylko dla dwóch najbliższych), los komórki raz po pętli: rysy były połową czasu GPU klatki
+// przy uszkodzonym terenie w widoku (test 2026-12-24: 16 → 30 kl./s bez rys).
 vec2 voronoiEdge(vec3 p){
   vec3 i = floor(p); vec3 f = fract(p);
-  float d1 = 8.0, d2 = 8.0; float id = 0.0;
+  float d1 = 64.0, d2 = 64.0; vec3 best = vec3(0.0);
   for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     vec3 g = vec3(float(x), float(y), float(z));
-    vec3 o = vec3(h31(i + g), h31(i + g + 31.7), h31(i + g + 71.3));
-    float dd = length(g + o - f);
-    if (dd < d1) { d2 = d1; d1 = dd; id = h31(i + g + 13.1); } else if (dd < d2) d2 = dd;
+    vec3 r = g + h33(i + g) - f;
+    float dd = dot(r, r);
+    if (dd < d1) { d2 = d1; d1 = dd; best = g; } else if (dd < d2) d2 = dd;
   }
-  return vec2(d2 - d1, id);
+  return vec2(sqrt(d2) - sqrt(d1), h31(i + best + 13.1));
 }
 float vnoise(vec3 x){
   vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
@@ -102,12 +106,22 @@ float tCrackLine = 0.0;
 if (vDmg > 0.02 && uGpuTest.x < 0.5) {
   float d = clamp(vDmg, 0.0, 1.0);
   float nWob = vnoise(vWPos * 9.0);
-  vec2 c1 = voronoiEdge(vWPos * 11.0 + nWob * 0.6);   // duże płyty ~9 cm
-  vec2 c2 = voronoiEdge(vWPos * 31.0 + nWob * 1.3);   // drobne rysy ~3 cm
   // Komórka pęka (ma rysę na brzegu), gdy jej los < uszkodzenie: więcej uszkodzeń = gęstsza sieć; szerokość też rośnie.
   float w1 = mix(0.015, 0.06, d), w2 = mix(0.01, 0.04, d);
-  float l1 = (1.0 - smoothstep(w1 * 0.5, w1, c1.x)) * step(c1.y, d * 1.4);
-  float l2 = (1.0 - smoothstep(w2 * 0.5, w2, c2.x)) * step(c2.y, d * d * 1.2);
+  float p1 = min(d * 1.4, 1.0), p2 = min(d * d * 1.2, 1.0);
+  // Rozmiar piksela w komórkach wzoru: gdy piksel obejmuje pół komórki, rysy i tak migoczą (podpróbkowanie); wtedy zamiast
+  // wzoru średnie zaciemnienie (udział rys w powierzchni ≈ 2·w na pękniętą komórkę) i bez liczenia Voronoi.
+  float tPx = max(length(tPdx), length(tPdy));
+  float f1 = 1.0 - smoothstep(0.25, 0.5, tPx * 11.0), f2 = 1.0 - smoothstep(0.25, 0.5, tPx * 31.0);
+  float l1 = 2.0 * w1 * p1, l2 = 2.0 * w2 * p2;
+  if (f1 > 0.0) {
+    vec2 c1 = voronoiEdge(vWPos * 11.0 + nWob * 0.6);   // duże płyty ~9 cm
+    l1 = mix(l1, (1.0 - smoothstep(w1 * 0.5, w1, c1.x)) * step(c1.y, p1), f1);
+  }
+  if (f2 > 0.0 && p2 > 0.01) {
+    vec2 c2 = voronoiEdge(vWPos * 31.0 + nWob * 1.3);   // drobne rysy ~3 cm
+    l2 = mix(l2, (1.0 - smoothstep(w2 * 0.5, w2, c2.x)) * step(c2.y, p2), f2);
+  }
   tCrackLine = max(l1, 0.7 * l2);
   float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
   float speck = vnoise(vWPos * 70.0);
@@ -129,7 +143,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v7";
+  mat.customProgramCacheKey = () => "terrain-tex-v8";
   return mat;
 }
 
