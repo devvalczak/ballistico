@@ -298,15 +298,158 @@ export class AudioEngine {
     }
   }
 
-  /** Jęk zombie (tryb lochów): niski piłokształtny ton opadający 95 → 65 Hz z chrapliwym szumem w paśmie formantu ok. 450 Hz. */
-  groan(at: V3): void {
-    const len = 0.9 + Math.random() * 0.8;
-    const v = this.open(at, 0.35, len + 0.3, 0.45);
+  // --- lochy: głos i ciało zombie ---
+
+  /**
+   * Głos (synteza formantowa): piłokształtne źródło krtaniowe z drżeniem (vibrato i jitter), chropowatością (modulacja amplitudy
+   * podharmoniczną, „charczenie”) i oddechem (szum) przez trzy filtry pasmowe formantów F1–F3, które przechodzą od samogłoski
+   * początkowej do końcowej. Pasmo 0,3–3 kHz: słychać go także z małych głośników.
+   */
+  private voice(dst: AudioNode, t: number, o: {
+    len: number; f0: [number, number, number]; from: [number, number, number]; to: [number, number, number];
+    rough: number; breath: number; peak: number; tremoloHz?: number;
+  }): void {
+    const ctx = this.ctx!;
+    const { len } = o;
+    const src = ctx.createOscillator();
+    src.type = "sawtooth";
+    src.frequency.setValueAtTime(o.f0[0], t);
+    src.frequency.linearRampToValueAtTime(o.f0[1], t + len * 0.3);
+    src.frequency.exponentialRampToValueAtTime(Math.max(30, o.f0[2]), t + len);
+    const vib = ctx.createOscillator();
+    vib.frequency.value = 4.5 + Math.random() * 3;
+    const vibG = ctx.createGain();
+    vibG.gain.value = o.f0[1] * 0.035;
+    vib.connect(vibG).connect(src.frequency);
+    // Chropowatość: amplituda drga z częstotliwością podharmonicznej (ok. 0,5·f0) i wolnego „bulgotu”.
+    const am = ctx.createGain();
+    am.gain.value = 1 - o.rough * 0.5;
+    const sub = ctx.createOscillator();
+    sub.type = "square";
+    sub.frequency.setValueAtTime(o.f0[0] * 0.5, t);
+    sub.frequency.exponentialRampToValueAtTime(Math.max(15, o.f0[2] * 0.5), t + len);
+    const subG = ctx.createGain();
+    subG.gain.value = o.rough * 0.5;
+    sub.connect(subG).connect(am.gain);
+    src.connect(am);
+    const mixIn = ctx.createGain();
+    am.connect(mixIn);
+    const nz = ctx.createBufferSource();
+    nz.buffer = this.noise;
+    const nzG = ctx.createGain();
+    nzG.gain.value = o.breath;
+    nz.connect(nzG).connect(mixIn);
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0, t);
+    out.gain.linearRampToValueAtTime(o.peak, t + Math.min(0.08, len * 0.2));
+    out.gain.linearRampToValueAtTime(o.peak * 0.7, t + len * 0.7);
+    out.gain.exponentialRampToValueAtTime(0.001, t + len);
+    if (o.tremoloHz) {
+      const tr = ctx.createOscillator();
+      tr.frequency.value = o.tremoloHz;
+      const trG = ctx.createGain();
+      trG.gain.value = o.peak * 0.45;
+      tr.connect(trG).connect(out.gain);
+      tr.start(t); tr.stop(t + len + 0.05);
+    }
+    const gains = [1, 0.55, 0.25];
+    for (let i = 0; i < 3; i++) {
+      const f = ctx.createBiquadFilter();
+      f.type = "bandpass";
+      f.frequency.setValueAtTime(o.from[i]!, t);
+      f.frequency.linearRampToValueAtTime(o.to[i]!, t + len * 0.8);
+      f.Q.value = o.from[i]! / (70 + i * 40);
+      const g = ctx.createGain();
+      g.gain.value = gains[i]! * 2.2;
+      mixIn.connect(f).connect(g).connect(out);
+    }
+    out.connect(dst);
+    for (const n of [src, vib, sub]) { n.start(t); n.stop(t + len + 0.05); }
+    nz.start(t, Math.random() * 1.5); nz.stop(t + len + 0.05);
+  }
+
+  /**
+   * Głos zombie: `groan` (jęk „uuoo”), `snarl` (warknięcie przy ataku, „aa” z charczeniem), `pain` (krótki skrzek po trafieniu),
+   * `death` (charczenie z bulgotem opadające do 50 Hz). `pitch` i `tract` to cechy postaci (wysokość głosu, długość krtani).
+   */
+  zombieVoice(at: V3, kind: "groan" | "snarl" | "pain" | "death", pitch = 1, tract = 1): number {
+    const r = () => 0.9 + Math.random() * 0.2;
+    const k = tract;
+    const U: [number, number, number] = [450 * k, 950 * k, 2400 * k], O: [number, number, number] = [520 * k, 850 * k, 2500 * k];
+    const A: [number, number, number] = [760 * k, 1250 * k, 2600 * k], E: [number, number, number] = [560 * k, 1750 * k, 2550 * k];
+    let o: Parameters<AudioEngine["voice"]>[2];
+    switch (kind) {
+      case "groan": { const len = 1.1 + Math.random() * 0.9; o = { len, f0: [95 * pitch * r(), 115 * pitch * r(), 70 * pitch], from: U, to: O, rough: 0.55, breath: 0.25, peak: 0.55 }; break; }
+      case "snarl": o = { len: 0.55 + Math.random() * 0.2, f0: [140 * pitch, 185 * pitch * r(), 120 * pitch], from: E, to: A, rough: 0.85, breath: 0.6, peak: 0.85 }; break;
+      case "pain": o = { len: 0.3 + Math.random() * 0.15, f0: [170 * pitch, 210 * pitch * r(), 120 * pitch], from: A, to: E, rough: 0.6, breath: 0.4, peak: 0.8 }; break;
+      case "death": o = { len: 1.3 + Math.random() * 0.4, f0: [120 * pitch, 95 * pitch, 50 * pitch], from: O, to: U, rough: 0.95, breath: 0.5, peak: 0.7, tremoloHz: 7 + Math.random() * 4 }; break;
+    }
+    const v = this.open(at, 0.75, o.len + 0.3, 0.4);
+    if (!v) return 0;
+    this.voice(v.input, v.t, o);
+    return o.len;
+  }
+
+  /**
+   * Trafienie w ciało: głuche uderzenie (sinus 140 → 55 Hz), mokre plaśnięcie i chlupnięcie (szum pasmowy opadający); w głowę także
+   * trzask kości; przestrzał: rozprysk z tyłu. Głośność rośnie z energią oddaną tkance.
+   */
+  flesh(at: V3, energyJ: number, head: boolean, through: boolean): void {
+    const k = Math.max(0.45, Math.min(1.3, 0.55 + Math.log10(Math.max(energyJ, 1) / 50) * 0.4));
+    const v = this.open(at, 0.95, 0.6, 0.3);
     if (!v) return;
-    const f = 80 + Math.random() * 30;
-    this.tone(v.input, v.t, f, 0.22, len, "sawtooth", f * 0.7, 0.15);
-    this.tone(v.input, v.t, f * 1.5, 0.08, len * 0.8, "triangle", f * 1.0, 0.2);
-    this.noiseHit(v.input, v.t, "bandpass", 450 + Math.random() * 200, 4, 0.35, len * 0.7, 0.12, 300);
+    const { input, t } = v;
+    this.tone(input, t, 140, 0.55 * k, 0.12, "sine", 55);
+    this.noiseHit(input, t, "bandpass", 1100, 1.1, 0.9 * k, 0.07, 0.001, 380);
+    this.noiseHit(input, t + 0.008, "bandpass", 2300, 3, 0.4 * k, 0.16, 0.006, 650);
+    if (head) {
+      this.noiseHit(input, t, "highpass", 2600, 0.7, 0.85 * k, 0.03);
+      this.tone(input, t, 950, 0.25 * k, 0.035, "triangle", 500);
+    }
+    if (through) this.grit(input, t + 0.03, 6, 1700, 0.28 * k, 0.14);
+  }
+
+  /** Krok zombie: szuranie podeszwy (szum pasmowy z wolnym atakiem) i stuknięcie; pełzanie: dłuższe szuranie ciała po posadzce. */
+  zombieStep(at: V3, crawl: boolean, heavy = 1): void {
+    const v = this.open(at, 0.32 * heavy, 0.5, 0.35);
+    if (!v) return;
+    const { input, t } = v;
+    if (crawl) {
+      this.noiseHit(input, t, "bandpass", 650 + Math.random() * 200, 0.9, 0.55, 0.35, 0.08, 420);
+      this.tone(input, t + 0.05, 85, 0.25, 0.08, "sine", 55);
+      return;
+    }
+    this.noiseHit(input, t, "bandpass", 1100 + Math.random() * 500, 0.8, 0.45, 0.16 + Math.random() * 0.1, 0.03, 700);
+    this.tone(input, t, 95, 0.35, 0.06, "sine", 60);
+    this.noiseHit(input, t, "lowpass", 600, 0.7, 0.3, 0.05);
+  }
+
+  /** Ciało uderza o posadzkę (ragdoll): głuche dudnienie, plaśnięcie, szelest ubrania; głośność od prędkości uderzenia. */
+  bodyFall(at: V3, speedMs: number): void {
+    const k = Math.max(0.15, Math.min(1, speedMs / 4));
+    const v = this.open(at, 0.85 * k, 0.6, 0.35);
+    if (!v) return;
+    const { input, t } = v;
+    this.tone(input, t, 75, 0.9, 0.22, "sine", 40);
+    this.noiseHit(input, t, "lowpass", 520, 0.8, 0.8, 0.14);
+    this.noiseHit(input, t + 0.01, "bandpass", 1400, 1.2, 0.35, 0.1, 0.004, 700);
+  }
+
+  /** Odcięcie kończyny: rozdarcie (szum opadający), trzask kości, mlaśnięcie. */
+  sever(at: V3): void {
+    const v = this.open(at, 0.9, 0.6, 0.3);
+    if (!v) return;
+    const { input, t } = v;
+    this.noiseHit(input, t, "bandpass", 1600, 2, 0.8, 0.22, 0.01, 550);
+    this.noiseHit(input, t + 0.02, "highpass", 3200, 0.7, 0.7, 0.025);
+    this.grit(input, t + 0.03, 8, 1500, 0.3, 0.25);
+  }
+
+  /** Gracz trafiony: krótkie stęknięcie (bez kierunku, przy słuchaczu). */
+  playerHurt(): void {
+    const v = this.open(null, 0.55, 0.5, 0.1);
+    if (!v) return;
+    this.voice(v.input, v.t, { len: 0.26, f0: [125, 150, 100], from: [600, 1000, 2400], to: [500, 900, 2300], rough: 0.25, breath: 0.35, peak: 0.6 });
   }
 
   /** Cios zombie w gracza: głuche uderzenie blisko słuchacza. */

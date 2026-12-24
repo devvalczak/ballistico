@@ -4,9 +4,9 @@ import { createRng } from "../core";
 import { PLAYER_CFG, PlayerHealth, WaveDirector, type ZombieNav } from "../core/zombie";
 import type { Bounds, DensityField } from "../world/field";
 import { DUNGEON_LIGHTS, DUNGEON_SPAWNS, DUNGEON_START } from "../world/dungeon";
-import { NavGrid, WalkColumns } from "../world/navgrid";
+import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
-import { ZombieSystem } from "./zombies";
+import { ZombieSystem, type ZombieAudio } from "./zombies";
 
 /**
  * Tryb gry w lochach (scena „Lochy”): chodzenie z grawitacją po podłodze z pola gęstości (`WalkColumns`), fale zombie, zdrowie gracza,
@@ -22,8 +22,8 @@ export interface DungeonDeps {
   raycastField: (o: Vec3, d: Vec3, maxDist: number) => SurfaceHit | null;
   decal: (at: THREE.Vector3, normal: THREE.Vector3, radius: number, color: [number, number, number]) => void;
   shake: (amount: number) => void;
-  groan: (at: Vec3) => void;
-  hurt: (at: Vec3) => void;
+  /** Dźwięki (AudioEngine): głos i ciało zombie, cios w gracza, stęknięcie gracza. */
+  audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void };
   note: (msg: string) => void;
   /** Odbudowa mapy (restart z nietkniętymi lochami). */
   resetMap: () => void;
@@ -32,6 +32,7 @@ export interface DungeonDeps {
 export class DungeonMode {
   active = false;
   private field: DensityField | null = null;
+  private collide: ReturnType<typeof fieldCollide> | null = null;
   private cols: WalkColumns | null = null;
   private nav: NavGrid | null = null;
   private navApi: ZombieNav;
@@ -63,6 +64,9 @@ export class DungeonMode {
         const h = d.raycastField(a, { x: dx / L, y: dy / L, z: dz / L }, L);
         return !!h && h.distance < L - 0.3;
       },
+      collide: (x, y, z, r) => this.collide?.(x, y, z, r) ?? null,
+      listener: () => d.camera.position,
+      audio: d.audio,
       rng: this.rng,
     });
     this.zombies.group.visible = false;
@@ -98,8 +102,11 @@ export class DungeonMode {
   /** Wołane po każdej zmianie sceny (po zbudowaniu pola). */
   setScene(isDungeon: boolean, field: DensityField): void {
     this.field = field;
+    this.collide = fieldCollide(field);
     if (!isDungeon) { this.leave(); return; }
     const t0 = performance.now();
+    this.zombies.prepare();
+    this.d.note(`lochy: modele zombie ${(performance.now() - t0).toFixed(0)} ms`);
     this.cols = new WalkColumns(field, PLAYER_CFG.eyeM - 0.02);
     this.nav = new NavGrid(this.cols, 0.25, PLAYER_CFG.stepM);
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
@@ -203,17 +210,16 @@ export class DungeonMode {
       const player = { x: cam.position.x, y: this.feet, z: cam.position.z };
       for (const e of this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive })) {
         const at = { x: e.zombie.x, y: e.zombie.y + 1.5, z: e.zombie.z };
-        if (e.kind === "groan" || (e.kind === "swing" && this.rng() < 0.5)) this.d.groan(at);
         if (e.kind === "attack") {
           this.health.damage(e.damage!);
           this.hurtA = Math.min(1, this.hurtA + 0.6);
           this.d.shake(0.25);
-          this.d.hurt(at);
+          this.d.audio.zombieHit(at);
+          this.d.audio.playerHurt();
           if (!this.health.alive) this.d.note(`lochy: gracz zginął (fala ${this.waves.wave}, zabite ${this.zombies.kills})`);
         }
       }
       this.health.step(sdt);
-      if (this.rng() < sdt * 0.15) { const z = this.zombies.zombies.find((q) => q.mode === "walk"); if (z) this.d.groan({ x: z.x, y: z.y + 1.5, z: z.z }); }
     }
     this.hud.style.display = "";
     if (this.waves.wave !== this.lastWave) { this.lastWave = this.waves.wave; this.bannerT = 2.5; }

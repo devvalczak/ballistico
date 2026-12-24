@@ -270,8 +270,7 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
     raycastField: (o, d, m) => { if (!fw || fw.field !== field) fw = new FieldWorld(field); return fw.raycast(o, d, m); },
     decal: (at, n, r, c) => fx.decal(at, n, r, c),
     shake: (a) => fx.shake(a),
-    groan: (at) => audio.groan(at),
-    hurt: (at) => audio.zombieHit(at),
+    audio,
     note,
     resetMap: () => { resetScene(); placeCamera(mapFile.base); },
   });
@@ -1917,7 +1916,6 @@ function frame(now: number): void {
       // Postać (zombie): energia do strefy ciała, krew; bez tunelu w terenie i odłamków materiału. Głowica i tak wybucha.
       guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo));
       addHitMarker(e.hit.point, e.result.outcome);
-      guard("trafienie: dźwięk zombie", () => audio.impact(e.hit.point, materials.get("tissue"), e.result.energyDeposited, e.result.outcome));
       if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
       return;
     }

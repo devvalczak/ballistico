@@ -255,3 +255,39 @@ export class NavGrid {
     return true;
   }
 }
+
+const PROBES: [number, number, number][] = (() => {
+  const d: [number, number, number][] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const k = Math.SQRT1_2;
+  for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) d.push([a * k, -k, b * k]); // skosy w dół (posadzka pod krawędzią)
+  return d;
+})();
+
+/**
+ * Zderzenie kuli (środek, promień r) z polem gęstości dla ragdolli i odłamków: próbki na powierzchni kuli (6 osi i 4 skosy w dół)
+ * i w środku; kierunek wypchnięcia = przeciwny do sumy kierunków próbek w materiale, głębokość = najmniejsze przesunięcie (krok r/4),
+ * po którym próbka w kierunku materiału jest już w powietrzu. Materiał = gęstość ≥ 0,5 (jak powierzchnia siatki).
+ */
+export function fieldCollide(f: DensityField): (x: number, y: number, z: number, r: number) => { nx: number; ny: number; nz: number; depth: number } | null {
+  return (x, y, z, r) => {
+    let sx = 0, sy = 0, sz = 0, hits = 0;
+    for (const [a, b, c] of PROBES) {
+      if (f.sample(x + a * r, y + b * r, z + c * r) >= 0.5) { sx += a; sy += b; sz += c; hits++; }
+    }
+    const inside = f.sample(x, y, z) >= 0.5;
+    if (!hits && !inside) return null;
+    let l = Math.hypot(sx, sy, sz);
+    if (l < 1e-6) { sx = 0; sy = -1; sz = 0; l = 1; } // otoczony materiałem: wypycha w górę
+    const nx = -sx / l, ny = -sy / l, nz = -sz / l;
+    const out = (t: number) => f.sample(x + nx * (t - r), y + ny * (t - r), z + nz * (t - r)) < 0.5;
+    if (out(0) && !inside) return null; // materiał tylko z boku kuli, nie w kierunku wypchnięcia
+    for (let k = 1; k <= 12; k++) {
+      let hi = (k * r) / 4;
+      if (!out(hi)) continue;
+      let lo = hi - r / 4;
+      for (let i = 0; i < 4; i++) { const m = (lo + hi) / 2; if (out(m)) hi = m; else lo = m; }
+      return { nx, ny, nz, depth: hi };
+    }
+    return { nx, ny, nz, depth: 3 * r };
+  };
+}
