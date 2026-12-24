@@ -128,6 +128,14 @@ export function postReplay(dump: Promise<object>): void {
   }).catch((e) => console.error("[crashlog] zrzut do odtworzenia nieudany", e));
 }
 
+/** Wynik pomiaru (np. GPU z devtools) do `logs/crash-*-bench.json`, z migawką stanu. */
+export function postBench(stage: string, data: object): void {
+  let snapshot: unknown;
+  try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
+  void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "bench", stage, at: new Date().toISOString(), notes: [...notes], snapshot, code: codeStamp(), ...data }) })
+    .catch((e) => console.error("[crashlog] pomiar nieudany", e));
+}
+
 let detachReports = 0;
 /**
  * Raport oderwania dużej bryły (`logs/*-detach.json`, `tools/detach-report.ts`): wycinek pola sprzed wycięcia, węzły bryły i powód.

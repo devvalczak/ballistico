@@ -12,6 +12,8 @@ export class GpuTimer {
   /** Ostatni zmierzony czas GPU (ms) i ile klatek temu go zmierzono. */
   ms: number | null = null;
   age = 0;
+  /** Liczba odebranych pomiarów (nowy wynik = wzrost licznika). */
+  samples = 0;
 
   constructor(private readonly gl: WebGL2RenderingContext | WebGLRenderingContext) {
     this.ext = "createQuery" in gl ? (gl.getExtension("EXT_disjoint_timer_query_webgl2") as TimerExt | null) : null;
@@ -59,6 +61,7 @@ export class GpuTimer {
     if (!disjoint) {
       this.ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) / 1e6;
       this.age = 0;
+      this.samples++;
     }
     gl.deleteQuery(q);
     this.query = null;

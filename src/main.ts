@@ -1,5 +1,5 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench } from "./render/crashlog";
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
@@ -1235,6 +1235,7 @@ syncUi(); // ekran startowy
     note(`test GPU: ${label} ${v ? "wł." : "wył."}`);
   });
   debug.slider("Rysy: zasięg szczegółu [m] (drobne do połowy)", 2, 30, 1, TERRAIN_TEX_UNIFORMS.uCrackRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uCrackRange.value = v; });
+  debug.button("Pomiar GPU: wszystkie warianty po kolei (1–2 min)", () => { void gpuBench(); }, "stój przed gruzem bez ruchu; wynik w logs/ (bench) i w konsoli");
   gpuPart("Teren: bez rys uszkodzeń (test GPU)", "x");
   gpuPart("Teren: jeden rzut tekstury zamiast trzech (test GPU)", "y");
   gpuPart("Teren: bez map normalnych (test GPU)", "z");
@@ -2089,6 +2090,74 @@ function triangleSplit(): Record<string, number> {
   visit(scene, false, "scene");
   return out;
 }
+/**
+ * Pomiar GPU (devtools): te same ujęcie, kolejne warianty rysowania (części shadera terenu, cienie, materiał, bryły, efekty),
+ * mediana czasu GPU z ok. 15 pomiarów na wariant po rozgrzewce (nowy wariant shadera kompiluje się w pierwszych klatkach).
+ * Wynik: okruszek, konsola i `logs/crash-*-bench.json`.
+ */
+let benchRunning = false;
+async function gpuBench(): Promise<void> {
+  if (benchRunning || !gpuTimer.available) { note(gpuTimer.available ? "pomiar GPU już trwa" : "pomiar GPU: brak rozszerzenia czasu GPU"); return; }
+  benchRunning = true;
+  const U = TERRAIN_TEX_UNIFORMS;
+  const nextFrame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
+  const measure = async (): Promise<{ medianMs: number; n: number; fps: number }> => {
+    for (let i = 0; i < 12; i++) await nextFrame(); // rozgrzewka: kompilacja wariantu, wyrównanie
+    const v: number[] = [];
+    let seen = gpuTimer.samples;
+    const t0 = performance.now();
+    let frames = 0;
+    while (v.length < 11 && frames < 70) {
+      await nextFrame();
+      frames++;
+      if (gpuTimer.samples !== seen && gpuTimer.ms !== null) { seen = gpuTimer.samples; v.push(gpuTimer.ms); }
+    }
+    v.sort((a, b) => a - b);
+    return { medianMs: +(v[v.length >> 1] ?? NaN).toFixed(2), n: v.length, fps: +((frames * 1000) / (performance.now() - t0)).toFixed(1) };
+  };
+  const texs = (): THREE.Texture[] => [U.uColorArr.value, U.uNormArr.value, U.uRoughArr.value];
+  const aniso0 = texs()[0]!.anisotropy;
+  const setAniso = (a: number) => { for (const t of texs()) { t.anisotropy = a; t.needsUpdate = true; } };
+  const setShadows = (on: boolean) => chunks.group.traverse((o) => { if (o instanceof THREE.Mesh) o.receiveShadow = on; });
+  const variants: Array<[string, () => void, () => void]> = [
+    ["bez zmian", () => {}, () => {}],
+    ["teren: bez rys", () => { U.uGpuTest.value.x = 1; }, () => { U.uGpuTest.value.x = 0; }],
+    ["teren: jeden rzut", () => { U.uGpuTest.value.y = 1; }, () => { U.uGpuTest.value.y = 0; }],
+    ["teren: bez map normalnych", () => { U.uGpuTest.value.z = 1; }, () => { U.uGpuTest.value.z = 0; }],
+    ["teren: bez plam szumu", () => { U.uGpuTest.value.w = 1; }, () => { U.uGpuTest.value.w = 0; }],
+    ["teren: jedna próbka heksagonu", () => { U.uGpuTest2.value.x = 1; }, () => { U.uGpuTest2.value.x = 0; }],
+    ["teren: bez tekstur i szumu", () => { U.uGpuTest2.value.y = 1; }, () => { U.uGpuTest2.value.y = 0; }],
+    ["teren: bez cieni", () => setShadows(false), () => setShadows(true)],
+    [`teren: anizotropia 4 (jest ${aniso0})`, () => setAniso(4), () => setAniso(aniso0)],
+    ["teren: anizotropia 2", () => setAniso(2), () => setAniso(aniso0)],
+    ["teren: anizotropia 1", () => setAniso(1), () => setAniso(aniso0)],
+    ["teren: prosty materiał", () => chunks.useMaterial(simpleBodyMaterial), () => chunks.useMaterial(terrainMaterial)],
+    ["bryły ukryte", () => { drawTest.hidden = true; }, () => { drawTest.hidden = false; }],
+    ["efekty ukryte", () => { drawTest.fxHidden = true; }, () => { drawTest.fxHidden = false; }],
+    ["bez zmian (kontrola)", () => {}, () => {}],
+  ];
+  // Pary: przed każdym wariantem pomiar bez zmian (ujęcie, symulacja i zegary karty dryfują o 2–3 ms w ciągu minuty); zysk = różnica w parze.
+  const results: Array<{ wariant: string; gpuMs: number; bazaMs: number; zyskMs: number; n: number; fps: number }> = [];
+  const draw0 = triangleSplit();
+  note("pomiar GPU: start");
+  try {
+    for (const [name, on, off] of variants.slice(1, -1)) {
+      const b = await measure();
+      on();
+      try {
+        const r = await measure();
+        results.push({ wariant: name, gpuMs: r.medianMs, bazaMs: b.medianMs, zyskMs: +(b.medianMs - r.medianMs).toFixed(2), n: r.n, fps: r.fps });
+      } finally { off(); }
+    }
+  } finally {
+    benchRunning = false;
+  }
+  results.sort((a, b) => b.zyskMs - a.zyskMs);
+  note(`pomiar GPU (zysk względem pomiaru tuż przed): ${results.map((r) => `${r.wariant} ${r.zyskMs} ms`).join("; ")}`);
+  console.table(results);
+  postBench("pomiar GPU", { results, pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: renderer.getPixelRatio(), crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value, draw: draw0, camera: [camera.position.x, camera.position.y, camera.position.z] });
+}
+
 /** Liczba obiektów w scenie (przechodzi całe drzewo: tylko do raportów, nie w każdej klatce). */
 function sceneObjectCount(): number {
   let n = 0;

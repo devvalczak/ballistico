@@ -15,7 +15,7 @@ export interface Settings {
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 1, showPerf: true, volume: 0.7 };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, showPerf: true, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },

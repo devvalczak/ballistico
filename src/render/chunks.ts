@@ -55,6 +55,8 @@ float vnoise(vec3 x){
 // kolor z palety (wierzchołek) × jasność tekstury względem jej średniej; do tego zmienność jasności w skali metrów.
 int tMi = int(vMat + 0.5);
 float tLayer = tMi < ${MAX_MATERIALS} ? uLayer[tMi] : -1.0;
+bool tPlain = uGpuTest2.y > 0.5; // test GPU: bez tekstur i szumu
+if (tPlain) tLayer = -1.0;
 vec3 tN = normalize(vObjN);
 vec3 tW = triW(tN);
 if (uGpuTest.y > 0.5) { float tMx = max(tW.x, max(tW.y, tW.z)); tW = step(tMx - 1e-4, tW); tW /= max(tW.x + tW.y + tW.z, 1.0); }
@@ -96,7 +98,7 @@ if (tLayer >= 0.0) {
   nz = vec3(nz.xy + tN.xy, abs(nz.z) * tN.z);
   tObjN = normalize(nx.zyx * tW.x + ny.xzy * tW.y + nz.xyz * tW.z);
   tObjN = normalize(mix(tN, tObjN, uNormStr[tMi] * tFar));
-} else {
+} else if (!tPlain) {
   float n = 0.5*vnoise(vWPos*18.0) + 0.3*vnoise(vWPos*55.0) + 0.2*vnoise(vWPos*160.0);
   diffuseColor.rgb *= 0.65 + 0.7*n;
 }
@@ -146,7 +148,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v9";
+  mat.customProgramCacheKey = () => "terrain-tex-v11";
   return mat;
 }
 

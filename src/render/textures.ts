@@ -76,6 +76,8 @@ export const TERRAIN_TEX_UNIFORMS = {
    * przez użytkownika (GPU ok. 20 ms zamiast 30 ms przy 8 m, wygląd z bliska bez zmian).
    */
   uCrackRange: { value: 2 },
+  /** Test kosztu GPU, część 2: x = jedna próbka kafelka heksagonalnego zamiast trzech, y = bez tekstur i szumu (sam kolor wierzchołka). */
+  uGpuTest2: { value: new THREE.Vector4(0, 0, 0, 0) },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
   uNormArr: { value: placeholder() as THREE.DataArrayTexture },
   /** R = chropowatość, G = wysokość (displacement). */
@@ -172,6 +174,7 @@ export function loadTerrainTextures(renderer: THREE.WebGLRenderer, onNote?: (m: 
 export const TERRAIN_TEX_GLSL = /* glsl */ `
 uniform vec4 uGpuTest;
 uniform float uCrackRange;
+uniform vec4 uGpuTest2;
 uniform sampler2DArray uColorArr;
 uniform sampler2DArray uNormArr;
 uniform sampler2DArray uRoughArr;
@@ -193,7 +196,11 @@ vec3 triW(vec3 n) { vec3 w = pow(abs(n), vec3(4.0)); return w / (w.x + w.y + w.z
 // heksagonalnej; każdy węzeł próbkuje teksturę z losowym przesunięciem (i obrotem dla materiałów bez kierunku), trzy próbki mieszane
 // wagą barycentryczną, a na styku komórek decyduje mapa wysokości (hexWeights), bez rozmycia. Usuwa widoczne powtarzanie kafla.
 const float HEX_RATE = 1.6; // komórki na kafel tekstury
-vec2 hexHash(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+// Próbki kafelka o wadze < HEX_SKIP pomijamy (wkład niewidoczny, a każda to odczyt tekstury na piksel); po mieszaniu wysokością
+// (hexWeights) zwykle zostaje jedna albo dwie.
+const float HEX_SKIP = 0.004;
+// Skrót 2 → 2 bez sinusa (Hoskins, „Hash without Sine”): 9 wywołań na rzut, sinus był wyraźnym kosztem na piksel.
+vec2 hexHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 struct Hex { vec2 uv[3]; vec2 dx[3]; vec2 dy[3]; mat2 R[3]; vec3 w; };
 Hex hexTile(vec2 uv, vec2 dUVdx, vec2 dUVdy, float rotAmt) {
   Hex h;
@@ -205,14 +212,14 @@ Hex hexTile(vec2 uv, vec2 dUVdx, vec2 dUVdy, float rotAmt) {
   float s = step(0.0, -t.z);
   float s2 = 2.0 * s - 1.0;
   h.w = vec3(-t.z * s2, s - t.y * s2, s - t.x * s2);
+  if (uGpuTest2.x > 0.5) { float mx = max(h.w.x, max(h.w.y, h.w.z)); h.w = step(mx - 1e-5, h.w); h.w /= h.w.x + h.w.y + h.w.z; } // test: jedna próbka
   vec2 v[3];
   v[0] = base + vec2(s, s);
   v[1] = base + vec2(s, 1.0 - s);
   v[2] = base + vec2(1.0 - s, s);
   for (int i = 0; i < 3; i++) {
-    vec2 r = hexHash(v[i]);
-    float a = (r.x * 2.0 - 1.0) * 3.14159265 * rotAmt;
-    float c = cos(a), sn = sin(a);
+    float c = 1.0, sn = 0.0;
+    if (rotAmt > 0.0) { float a = (hexHash(v[i]).x * 2.0 - 1.0) * 3.14159265 * rotAmt; c = cos(a); sn = sin(a); } // obrót tylko dla materiałów bez kierunku
     // Bez obrotu (słoje, splot): losowe odbicia lustrzane wzdłuż i w poprzek, kierunek wzoru zostaje, a wariantów jest 4×.
     vec2 fl = rotAmt > 0.5 ? vec2(1.0) : sign(hexHash(v[i] + 5.7) - 0.5);
     mat2 R = mat2(c * fl.x, sn * fl.y, -sn * fl.x, c * fl.y);
@@ -228,9 +235,11 @@ Hex hexTile(vec2 uv, vec2 dUVdx, vec2 dUVdy, float rotAmt) {
 // przenikania obu obrazów. s = 3·w + 0,5·z (z: wysokość w odchyleniach standardowych), waga = max(s − (max s − 0,3), 0)·w;
 // mnożnik w zeruje wagę na brzegu komórki (ciągłość). Zwraca chropowatość (R) i wysokość z (do zacienienia zagłębień).
 vec2 hexWeights(sampler2DArray tx, inout Hex h, float l, vec2 hs) {
-  vec2 a0 = textureGrad(tx, vec3(h.uv[0], l), h.dx[0], h.dy[0]).rg;
-  vec2 a1 = textureGrad(tx, vec3(h.uv[1], l), h.dx[1], h.dy[1]).rg;
-  vec2 a2 = textureGrad(tx, vec3(h.uv[2], l), h.dx[2], h.dy[2]).rg;
+  // Próbka o znikomej wadze geometrycznej nie wygra mieszania (waga końcowa = … · w): bez odczytu, wysokość najniższa.
+  vec2 lowest = vec2(0.0, hs.x - 3.0 * hs.y);
+  vec2 a0 = h.w.x > HEX_SKIP ? textureGrad(tx, vec3(h.uv[0], l), h.dx[0], h.dy[0]).rg : lowest;
+  vec2 a1 = h.w.y > HEX_SKIP ? textureGrad(tx, vec3(h.uv[1], l), h.dx[1], h.dy[1]).rg : lowest;
+  vec2 a2 = h.w.z > HEX_SKIP ? textureGrad(tx, vec3(h.uv[2], l), h.dx[2], h.dy[2]).rg : lowest;
   vec3 z = (vec3(a0.y, a1.y, a2.y) - hs.x) / hs.y;
   vec3 sc = 3.0 * h.w + 0.5 * clamp(z, -3.0, 3.0);
   float m = max(sc.x, max(sc.y, sc.z)) - 0.3;
@@ -240,14 +249,15 @@ vec2 hexWeights(sampler2DArray tx, inout Hex h, float l, vec2 hs) {
   return vec2(dot(W, vec3(a0.x, a1.x, a2.x)), dot(W, z));
 }
 vec3 hexColor(sampler2DArray tx, Hex h, float l) {
-  return h.w.x * textureGrad(tx, vec3(h.uv[0], l), h.dx[0], h.dy[0]).rgb
-       + h.w.y * textureGrad(tx, vec3(h.uv[1], l), h.dx[1], h.dy[1]).rgb
-       + h.w.z * textureGrad(tx, vec3(h.uv[2], l), h.dx[2], h.dy[2]).rgb;
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < 3; i++) if (h.w[i] > HEX_SKIP) c += h.w[i] * textureGrad(tx, vec3(h.uv[i], l), h.dx[i], h.dy[i]).rgb;
+  return c / max(dot(h.w, step(HEX_SKIP, h.w)), 1e-4);
 }
 // Normalna styczna w układzie rzutu (obrót kafla cofnięty: xy obracamy o R^T).
 vec3 hexNormal(sampler2DArray tx, Hex h, float l) {
   vec3 n = vec3(0.0);
   for (int i = 0; i < 3; i++) {
+    if (h.w[i] <= HEX_SKIP) continue;
     vec3 t = textureGrad(tx, vec3(h.uv[i], l), h.dx[i], h.dy[i]).xyz * 2.0 - 1.0;
     t.xy = transpose(h.R[i]) * t.xy;
     n += h.w[i] * t;
