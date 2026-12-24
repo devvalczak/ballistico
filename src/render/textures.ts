@@ -72,9 +72,10 @@ export const TERRAIN_TEX_UNIFORMS = {
   uGpuTest: { value: new THREE.Vector4(0, 0, 0, 0) },
   /**
    * Zasięg pełnego wzoru rys uszkodzeń od kamery (m): duże płyty do tej odległości, drobne rysy do połowy; dalej średnie zaciemnienie
-   * (rysy były połową czasu GPU przy zniszczeniach w widoku, 2026-12-24). Devtools: „Rysy: zasięg szczegółu”.
+   * (rysy były połową czasu GPU przy zniszczeniach w widoku, 2026-12-24). Devtools: „Rysy: zasięg szczegółu”. 2 m dobrane w grze
+   * przez użytkownika (GPU ok. 20 ms zamiast 30 ms przy 8 m, wygląd z bliska bez zmian).
    */
-  uCrackRange: { value: 8 },
+  uCrackRange: { value: 2 },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
   uNormArr: { value: placeholder() as THREE.DataArrayTexture },
   /** R = chropowatość, G = wysokość (displacement). */
