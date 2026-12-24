@@ -189,6 +189,11 @@ const run = (s: number): void => {
     if (process.env.CREEP) creepWatch(k);
     if (process.env.PAIR) pairWatch();
     if (process.env.BIRTHS) births();
+    if (process.env.POSDUMP && k % 6 === 5) {
+      // Położenia ciał co 0,1 s do porównania dwóch wersji kodu (równoważność optymalizacji).
+      const S = sys as unknown as { bodies: any[] };
+      console.log(`  [poz t=${simT.toFixed(2)}] ` + S.bodies.map((x) => `${x.id}:${x.pos.x.toFixed(9)},${x.pos.y.toFixed(9)},${x.pos.z.toFixed(9)}`).join(" "));
+    }
   }
 };
 

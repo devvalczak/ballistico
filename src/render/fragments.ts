@@ -176,6 +176,16 @@ const SPLIT_DI = [1, -1, 0, 0, 0, 0];
 const SPLIT_DJ = [0, 0, 1, -1, 0, 0];
 const SPLIT_DK = [0, 0, 0, 0, 1, -1];
 const IDENTITY_Q = new THREE.Quaternion();
+/** Macierz obrotu kwaternionu (wierszami, do `out`): w = M·v daje ten sam wynik co `v.applyQuaternion(q)`; Mᵀ obraca odwrotnie. */
+function rotMat(q: THREE.Quaternion, out: Float64Array): Float64Array {
+  const x = q.x, y = q.y, z = q.z, w = q.w;
+  const x2 = x + x, y2 = y + y, z2 = z + z;
+  const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+  out[0] = 1 - (yy + zz); out[1] = xy - wz; out[2] = xz + wy;
+  out[3] = xy + wz; out[4] = 1 - (xx + zz); out[5] = yz - wx;
+  out[6] = xz - wy; out[7] = yz + wx; out[8] = 1 - (xx + yy);
+  return out;
+}
 /** Tłumienie drgań na zawiasie (stosunek do krytycznego) i stała czasowa wygładzania siły reakcji (krok). */
 const JOINT_DAMPING = 0.18;
 const JOINT_SMOOTH = 0.25;
@@ -512,6 +522,9 @@ export class FragmentSystem {
   }
   private tmpP = new THREE.Vector3();
   private tmpP2 = new THREE.Vector3();
+  /** Macierze obrotu (wierszami) do pętli po próbkach (`rotMat`). */
+  private rotA = new Float64Array(9);
+  private rotB = new Float64Array(9);
   private tmpOwn = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
@@ -2607,7 +2620,18 @@ export class FragmentSystem {
     // Kolejność kroku (Euler półjawny): grawitacja → kontakty i więzy na prędkościach w bieżącej pozie → położenie z prędkości po solverze.
     // Całkowanie położenia przed solverem (jak dawniej) wpychało leżące ciało co krok o g·dt² w podłoże, a korekta wypychała je wzdłuż
     // skośnej normalnej styku: ciało oparte o pochyłość pełzło w bok ok. 4 cm/s (maskowało to sztuczne tłumienie przy kontakcie).
-    for (let i = 0; i < b.samples.length; i++) b.world[i]!.copy(b.samples[i]!).applyQuaternion(b.q);
+    {
+      // Próbki do świata macierzą obrotu (raz na ciało i krok) zamiast kwaternionu na próbkę: ten sam obrót, kilka razy taniej.
+      const m = rotMat(b.q, this.rotA);
+      const S = b.samples, W = b.world;
+      for (let i = 0; i < S.length; i++) {
+        const s = S[i]!, w = W[i]!;
+        const x = s.x, y = s.y, z = s.z;
+        w.x = m[0]! * x + m[1]! * y + m[2]! * z;
+        w.y = m[3]! * x + m[4]! * y + m[5]! * z;
+        w.z = m[6]! * x + m[7]! * y + m[8]! * z;
+      }
+    }
 
     // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście wszystkich ciał.
     b.cStart = this.nContacts;
@@ -2969,7 +2993,10 @@ export class FragmentSystem {
       const field = o.frag.field;
       const cl = o.frag.comLocal;
       const box = this.solidBox(o);
-      const inv = this.tmpQ2.copy(o.q).invert();
+      // Obrót świat → układ drugiego ciała (transpozycja jego macierzy obrotu), raz na parę: próbki odrzucane przez obwiednię bryły
+      // (zdecydowana większość) nie przechodzą już przez obiekty Vector3 i kwaternion.
+      const m = rotMat(o.q, this.rotB);
+      const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
       // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
       const reach = o.radius + 2 * field.cell, reach2 = reach * reach;
       // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
@@ -2980,10 +3007,11 @@ export class FragmentSystem {
         const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
         if (ex * ex + ey * ey + ez * ez > reach2) continue;
         this.physStats.pairSamples++;
+        const lx = m[0]! * ex + m[3]! * ey + m[6]! * ez, ly = m[1]! * ex + m[4]! * ey + m[7]! * ez, lz = m[2]! * ex + m[5]! * ey + m[8]! * ez;
+        if (lx < b0 || ly < b1 || lz < b2 || lx > b3 || ly > b4 || lz > b5) continue; // poza bryłą: gęstość < ISO
         const p = this.tmpP.copy(r).add(b.pos);
-        const lp = this.tmpR.copy(p).sub(o.pos).applyQuaternion(inv);
-        const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
-        if (fx < box[0]! || fy < box[1]! || fz < box[2]! || fx > box[3]! || fy > box[4]! || fz > box[5]!) continue; // poza bryłą: gęstość < ISO
+        const lp = this.tmpR.set(lx, ly, lz);
+        const fx = lx + cl.x, fy = ly + cl.y, fz = lz + cl.z;
         const d = field.sample(fx, fy, fz);
         if (d < ISO - SPECULATIVE_D) continue;
         const g = field.gradient(fx, fy, fz);
@@ -3071,10 +3099,13 @@ export class FragmentSystem {
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
   private samplesTouch(o: Body, b: Body): boolean {
     this.physStats.wakeTests++;
-    const inv = this.tmpQ2.copy(b.q).invert(), cl = b.frag.comLocal, field = b.frag.field, box = this.solidBox(b);
+    const cl = b.frag.comLocal, field = b.frag.field, box = this.solidBox(b);
+    // Złożenie obrotów raz na parę: lokalne próbki `o` → układ `b` = Rbᵀ·(Ro·s + (o.pos − b.pos)).
+    const mo = rotMat(o.q, this.rotA), mb = rotMat(b.q, this.rotB);
+    const dx = o.pos.x - b.pos.x, dy = o.pos.y - b.pos.y, dz = o.pos.z - b.pos.z;
     for (const sm of o.samples) {
-      const lp = this.tmpR.copy(sm).applyQuaternion(o.q).add(o.pos).sub(b.pos).applyQuaternion(inv);
-      const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
+      const wx = mo[0]! * sm.x + mo[1]! * sm.y + mo[2]! * sm.z + dx, wy = mo[3]! * sm.x + mo[4]! * sm.y + mo[5]! * sm.z + dy, wz = mo[6]! * sm.x + mo[7]! * sm.y + mo[8]! * sm.z + dz;
+      const fx = mb[0]! * wx + mb[3]! * wy + mb[6]! * wz + cl.x, fy = mb[1]! * wx + mb[4]! * wy + mb[7]! * wz + cl.y, fz = mb[2]! * wx + mb[5]! * wy + mb[8]! * wz + cl.z;
       if (fx < box[0]! - field.cell || fy < box[1]! - field.cell || fz < box[2]! - field.cell || fx > box[3]! + field.cell || fy > box[4]! + field.cell || fz > box[5]! + field.cell) continue;
       if (field.sample(fx, fy, fz) >= ISO * 0.5) return true;
     }
