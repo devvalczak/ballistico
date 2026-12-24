@@ -1024,7 +1024,7 @@ export class AirPanelJob {
     };
     interface Room { cells: Set<number> | null; volume: number }
     const roomOf = new Map<number, Room>();
-    // Zalewanie przerywane co 4 tys. komórek (generator; co 20 tys. dawało kroki do 200 ms w lochach): otwarta przestrzeń wokół domku to do 300 tys. komórek, ok. 130 ms w jednej klatce.
+    // Zalewanie przerywane co 1000 komórek (generator; co 20 tys. dawało kroki do 200 ms w lochach, co 4 tys. do 40 ms): otwarta przestrzeń wokół domku to do 300 tys. komórek, ok. 130 ms w jednej klatce.
     const flood = function* (i0: number, j0: number, k0: number): Generator<void, Room, void> {
       const cells = new Set<number>();
       const stack = [key(i0, j0, k0)];
@@ -1032,7 +1032,7 @@ export class AirPanelJob {
       let open = false;
       let visited = 0;
       while (stack.length > 0) {
-        if (++visited % 4_000 === 0) yield;
+        if (++visited % 1_000 === 0) yield;
         const kk = stack.pop()!;
         const i = kk % gx, j = Math.floor(kk / gx) % gy, k = Math.floor(kk / (gx * gy));
         for (const [di, dj, dk] of NEIGH) {

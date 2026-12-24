@@ -50,6 +50,7 @@ const VIS_SCALE = 3;
 const Y = new THREE.Vector3(0, 1, 0);
 const TMP = new THREE.Vector3();
 const MAX_RESTING = 300;
+const CULL_TMP = new THREE.Vector3();
 const GRAVITY = 9.81;
 
 const TIP_COLOR: Record<string, number> = { FMJ: 0xc8782a, HP: 0xb0b0b0, AP: 0x2a2a2e, SLUG: 0x8a8a92, HE: 0x4a5a3a };
@@ -137,6 +138,17 @@ export class ProjectileSystem {
   }
   get restingCount(): number {
     return this.resting.length;
+  }
+  /**
+   * Ukrywa leżące pociski i odłamki, które na ekranie mają mniej niż ok. 1,5 piksela (`pxPerRad` = piksele obrazu na radian).
+   * Odłamki głowicy OG-7V to 300 siatek na wybuch po 2 wywołania rysowania; z kilku metrów są niewidoczne, a koszt rysowania zostaje.
+   */
+  cullTiny(eye: THREE.Vector3, pxPerRad: number): void {
+    for (const r of this.resting) {
+      const p = r.mesh.parent === this.scene ? r.mesh.position : r.mesh.getWorldPosition(CULL_TMP);
+      const d = Math.max(1e-3, p.distanceTo(eye));
+      r.mesh.visible = ((2 * r.halfLen) / d) * pxPerRad > 1.5;
+    }
   }
   get fallingCount(): number {
     return this.falling.length;

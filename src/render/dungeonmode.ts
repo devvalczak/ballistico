@@ -53,6 +53,9 @@ export class DungeonMode {
   private dirty: Bounds[] = [];
   private dirtyT = 0;
   private flowT = 0;
+  /** Cel ostatniego pola przepływu i znacznik „mapa się zmieniła”. */
+  private flowAt = { x: Infinity, z: Infinity };
+  private flowStale = true;
   private hud: HTMLDivElement;
   private hurtEl: HTMLDivElement;
   private deathEl: HTMLDivElement;
@@ -147,6 +150,8 @@ export class DungeonMode {
     this.lastWave = 0;
     this.vy = 0;
     this.feet = DUNGEON_START.y - PLAYER_CFG.eyeM;
+    this.flowStale = true;
+    this.flowAt = { x: Infinity, z: Infinity };
     const s = DUNGEON_START;
     this.d.camera.position.set(s.x, s.y, s.z);
     this.deathEl.style.display = "none";
@@ -224,10 +229,19 @@ export class DungeonMode {
       }
       if (this.dirty.length === 0) this.dirtyT = 0.4;
       this.flowT = 0;
+      this.flowStale = true;
     }
     if (sdt > 0 && this.nav) {
       this.flowT -= sdt;
-      if (this.flowT <= 0) { this.flowT = 0.25; this.nav.flow(cam.position.x, cam.position.z); }
+      // Pole przepływu (Dijkstra po całym lochu, 8–11 ms) tylko po zmianie mapy albo gdy gracz odszedł > 0,5 m od celu ostatniego pola:
+      // dawniej co 0,25 s, 2–4 ms na klatkę. Ostatnie metry zombie idą prosto do gracza, gdy linia jest przejezdna (`moveOnNav`).
+      const moved = Math.hypot(cam.position.x - this.flowAt.x, cam.position.z - this.flowAt.z);
+      if (this.flowT <= 0 && (moved > 0.5 || this.flowStale)) {
+        this.flowT = 0.25;
+        this.flowStale = false;
+        this.flowAt.x = cam.position.x; this.flowAt.z = cam.position.z;
+        this.nav.flow(cam.position.x, cam.position.z);
+      }
       // Fale.
       const n = this.waves.step(sdt, this.zombies.aliveCount);
       for (let i = 0; i < n; i++) this.spawnOne();

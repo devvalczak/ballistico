@@ -2069,6 +2069,7 @@ function frame(now: number): void {
     if (drawTest.hidden) for (const g of fragments.groups) g.visible = false;
     const fxHid = drawTest.fxHidden ? fxObjects() : [];
     for (const o of fxHid) o.visible = false;
+    projectiles.cullTiny(camera.position, (renderer.domElement.height * upscaler.scale) / THREE.MathUtils.degToRad(camera.fov));
     gpuTimer.begin();
     const drawn = upscaler.render(renderer, scene, camera);
     lastRender = { calls: drawn.calls, triangles: drawn.triangles, shadow: shadowWas };

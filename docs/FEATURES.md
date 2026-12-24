@@ -210,6 +210,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk syntezowany w Web Audio, bez pl
 | Odcinanie kończyn i rozerwanie głowy | `render/zombies.ts` (`sever`, `burstHead`) | – (w grze) | lochy | ✅ |
 | Głos zombie (synteza formantowa), trafienie w ciało, kroki, upadek, oderwanie | `audio/engine.ts` (`zombieVoice`, `flesh`, `zombieStep`, `bodyFall`, `sever`, `playerHurt`) | – (w grze) | lochy | ✅ |
 | Świat w niższej rozdzielczości powiększany FSR 1 (EASU + RCAS), skala z suwaka „Rozdzielczość renderu” (35–100%) | `render/upscale.ts`, `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ (bez MSAA w buforze świata) |
+| Ukrywanie leżących pocisków i odłamków mniejszych niż ok. 1,5 px | `render/projectile.ts` (`cullTiny`), `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ |
 | Ukrywanie chunków zasłoniętych ścianami | `world/occlusion.ts`, `render/occlusioncull.ts` | `occlusion` | lochy (`__game.dungeon.culler`) | ✅ (tylko lochy) |
 | Światło lochów: pochodnie, lampy, pula 6 świateł punktowych, mgła, pył, latarka T z cieniem; zgaszenie po zniszczeniu mocowania | `render/ambience.ts` | `zombie` (mocowania) | lochy | ✅ |
 | Tryb gracza w lochach: chodzenie z grawitacją i kolizją z polem, HP z regeneracją, śmierć, Enter = od nowa | `render/dungeonmode.ts` | `zombie` | lochy | ✅ |

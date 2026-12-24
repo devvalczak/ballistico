@@ -15,7 +15,9 @@ const HOLD_S = 1.0;
 const NEAR_M = 4;
 const BUDGET_MS = 1.2;
 
-interface Entry { lo: [number, number, number]; hi: [number, number, number]; seen: number }
+interface Entry { lo: [number, number, number]; hi: [number, number, number]; seen: number; /** `castShadow` nadany przez ChunkManager (szkło i podgląd: false). */ cast: boolean }
+/** Siatki dalej niż tyle od kamery nie rzucają cienia (latarka: mapa cieni przerysowana co klatkę, zasięg światła 28 m). */
+const SHADOW_M = 10;
 
 export class OcclusionCuller {
   private grid: OcclusionGrid | null = null;
@@ -25,6 +27,8 @@ export class OcclusionCuller {
   enabled = true;
   /** Rysuj też sąsiadów widzianych chunków (zapas na ruch kosztem ok. 1/3 więcej siatek). */
   dilate = true;
+  /** Zasięg rzucania cienia przez siatki chunków (m; Infinity = bez ograniczenia). */
+  shadowM = SHADOW_M;
   /** Diagnostyka: siatki narysowane / wszystkie w ostatniej klatce, czas testów (ms). */
   stats = { drawn: 0, total: 0, ms: 0 };
 
@@ -39,7 +43,11 @@ export class OcclusionCuller {
   fieldChanged(b: Bounds): void { this.grid?.update(b); }
 
   release(): void {
-    for (const m of this.group().children) m.visible = true;
+    for (const m of this.group().children) {
+      m.visible = true;
+      const e = this.info.get(m);
+      if (e) m.castShadow = e.cast;
+    }
     this.grid = null;
   }
 
@@ -50,7 +58,7 @@ export class OcclusionCuller {
     if (!g) return null;
     if (!g.boundingBox) g.computeBoundingBox();
     this.box.copy(g.boundingBox!).applyMatrix4(m.matrixWorld);
-    e = { lo: [this.box.min.x, this.box.min.y, this.box.min.z], hi: [this.box.max.x, this.box.max.y, this.box.max.z], seen: now };
+    e = { lo: [this.box.min.x, this.box.min.y, this.box.min.z], hi: [this.box.max.x, this.box.max.y, this.box.max.z], seen: now, cast: m.castShadow };
     this.info.set(m, e);
     return e;
   }
@@ -71,7 +79,10 @@ export class OcclusionCuller {
   update(camera: THREE.Camera, now: number): void {
     const meshes = this.group().children;
     const grid = this.grid;
-    if (!grid || !this.enabled) { for (const m of meshes) m.visible = true; return; }
+    if (!grid || !this.enabled) {
+      for (const m of meshes) { m.visible = true; const e = this.info.get(m); if (e) m.castShadow = e.cast; }
+      return;
+    }
     const eye = camera.position;
     const t0 = performance.now();
     const n = meshes.length;
@@ -117,6 +128,7 @@ export class OcclusionCuller {
         for (let dz = -1; dz <= 1 && !vis; dz++) for (let dy = -1; dy <= 1 && !vis; dy++) for (let dx = -1; dx <= 1 && !vis; dx++) if (this.lit.has(k + dx + 1024 * dy + S * dz)) vis = true;
       }
       m.visible = vis;
+      if (vis) m.castShadow = e.cast && dist2(e, eye) < this.shadowM * this.shadowM;
       if (vis) drawn++;
     }
     this.stats = { drawn, total: n, ms: performance.now() - t0 };
