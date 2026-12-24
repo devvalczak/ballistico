@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type * as THREE from "three";
 import { ChunkManager, createTerrainMaterial } from "../src/render/chunks";
 import { DensityField } from "../src/world/field";
 import { CELL } from "../src/world/scene";
@@ -11,20 +10,18 @@ describe("przebudowa chunków", () => {
     const cm = new ChunkManager(f, createTerrainMaterial());
     cm.markAll();
     cm.rebuildDirty();
-    const before = cm.group.children.length;
-    expect(before).toBeGreaterThan(0);
+    expect(cm.triangles).toBeGreaterThan(0);
     // Zmiana daleko (x ≈ 140), potem blisko (x ≈ 10): ostatnia zmiana wyznacza ognisko.
     cm.markBounds({ i0: 138, j0: 10, k0: 10, i1: 142, j1: 14, k1: 14 });
     cm.markBounds({ i0: 8, j0: 10, k0: 10, i1: 12, j1: 14, k1: 14 });
     const pendingBefore = cm.pending;
     expect(pendingBefore).toBeGreaterThanOrEqual(2);
-    const meshes = [...cm.group.children];
+    const applied: number[] = [];
+    cm.onApply = (k) => applied.push(k);
     cm.rebuildDirty(0); // jeden chunk: najbliższy ostatniej zmianie
     expect(cm.pending).toBe(pendingBefore - 1);
-    const replaced = meshes.filter((m) => !cm.group.children.includes(m));
-    expect(replaced.length).toBe(1);
-    const mid = (replaced[0] as THREE.Mesh).geometry.boundingBox!;
-    expect((mid.min.x + mid.max.x) / 2).toBeLessThan(40 * CELL); // przy x ≈ 10, nie przy 140
+    expect(applied.length).toBe(1);
+    expect(cm.chunkCenter(applied[0]!)[0]).toBeLessThan(40); // przy x ≈ 10, nie przy 140
   });
   it("zmiana samego wyglądu (niski priorytet) czeka na chunki z geometrią i nie przestawia ogniska", () => {
     const f = new DensityField(160, 64, 64, CELL);
@@ -38,15 +35,39 @@ describe("przebudowa chunków", () => {
     expect(cm.pendingHigh).toBeGreaterThan(0);
     expect(cm.pending).toBeGreaterThan(cm.pendingHigh);
     const high = cm.pendingHigh;
-    const meshes = [...cm.group.children];
+    const applied: number[] = [];
+    cm.onApply = (k) => applied.push(k);
     for (let i = 0; i < high; i++) cm.rebuildDirty(0); // tyle kroków, ile chunków z geometrią
     expect(cm.pendingHigh).toBe(0);
     // Przebudowane zostały chunki przy kraterze (x ≈ 10), a nie ze strefy odcienia (x ≥ 100).
-    const replaced = meshes.filter((m) => !cm.group.children.includes(m)) as THREE.Mesh[];
-    expect(replaced.length).toBe(high);
-    for (const m of replaced) expect((m.geometry.boundingBox!.min.x + m.geometry.boundingBox!.max.x) / 2).toBeLessThan(40 * CELL);
+    expect(applied.length).toBe(high);
+    for (const k of applied) expect(cm.chunkCenter(k)[0]).toBeLessThan(40);
     expect(cm.pending).toBeGreaterThan(0); // odcień dochodzi później
     cm.rebuildDirty();
     expect(cm.pending).toBe(0);
+  });
+  it("nieprzezroczyste chunki w jednym BatchedMesh: przebudowa w miejscu, licznik trójkątów zgodny, bufor rośnie", () => {
+    const f = new DensityField(160, 64, 64, CELL);
+    f.fillBox(1, 1, 1, 159, 20, 63, "concrete");
+    const cm = new ChunkManager(f, createTerrainMaterial());
+    cm.markAll();
+    cm.rebuildDirty();
+    expect(cm.batch).not.toBeNull();
+    expect(cm.group.children.length).toBe(1); // bez szkła: tylko paczka
+    const total = cm.triangles, parts = cm.parts.length;
+    expect(parts).toBeGreaterThan(1);
+    // Mały krater: chunki przebudowane w miejscu (ta sama liczba części), licznik trójkątów liczony od nowa.
+    const b = f.carveSphere(43 * CELL, 20 * CELL, 23 * CELL, 3 * CELL)!;
+    cm.markBounds(b);
+    cm.rebuildDirty();
+    expect(cm.parts.length).toBe(parts);
+    expect(cm.triangles).not.toBe(total);
+    // Pełna przebudowa daje ten sam licznik co świeży menedżer na tym samym polu.
+    const fresh = new ChunkManager(f, createTerrainMaterial());
+    fresh.markAll();
+    fresh.rebuildDirty();
+    expect(cm.triangles).toBe(fresh.triangles);
+    // Części mają spójne indeksy na liście (usuwanie przez zamianę z ostatnim).
+    cm.parts.forEach((p, i) => expect(p.slot).toBe(i));
   });
 });

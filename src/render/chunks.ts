@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { note } from "./crashlog";
 import type { Bounds, DensityField } from "../world/field";
 import { snapshotChunk } from "../world/meshjob";
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
@@ -167,25 +168,7 @@ export function addChunkMeshes(group: THREE.Group, data: MeshData, solid: THREE.
   const out: THREE.Mesh[] = [];
   const make = (indices: Uint32Array, mat: THREE.Material, isGlass: boolean): void => {
     if (indices.length === 0) return;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
-    g.setAttribute("normal", new THREE.BufferAttribute(data.normals, 3));
-    if (isGlass) {
-      // Szyba: kolor + krycie z wierzchołka. Pęknięcie jest białe i prawie nieprzezroczyste, nieuszkodzone szkło prawie niewidoczne.
-      const n = data.crack.length;
-      const rgba = new Float32Array(n * 4);
-      for (let v = 0; v < n; v++) {
-        const k = data.crack[v]!;
-        for (let q = 0; q < 3; q++) rgba[v * 4 + q] = data.colors[v * 3 + q]! * (1 - 0.85 * k) + 0.95 * 0.85 * k;
-        rgba[v * 4 + 3] = GLASS_CLEAR_ALPHA + (GLASS_CRACK_ALPHA - GLASS_CLEAR_ALPHA) * k;
-      }
-      g.setAttribute("color", new THREE.BufferAttribute(rgba, 4));
-    } else {
-      g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
-      if (data.mats) g.setAttribute("matId", new THREE.BufferAttribute(data.mats, 1)); // faktura materiału w shaderze terenu
-      g.setAttribute("dmg", new THREE.BufferAttribute(data.crack, 1)); // uszkodzenie: rysy, kurz, okopcenie
-    }
-    g.setIndex(new THREE.BufferAttribute(indices, 1));
+    const g = chunkGeometry(data, indices, isGlass);
     place?.(g);
     g.computeBoundingSphere();
     g.computeBoundingBox();
@@ -202,9 +185,76 @@ export function addChunkMeshes(group: THREE.Group, data: MeshData, solid: THREE.
   return out;
 }
 
+/** Geometria z danych siatki dla podanych trójkątów: szyba (kolor z kryciem) albo materiał terenu (kolor, materiał, uszkodzenie). */
+function chunkGeometry(data: MeshData, indices: Uint32Array, isGlass: boolean): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(data.positions, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(data.normals, 3));
+    if (isGlass) {
+      // Szyba: kolor + krycie z wierzchołka. Pęknięcie jest białe i prawie nieprzezroczyste, nieuszkodzone szkło prawie niewidoczne.
+      const n = data.crack.length;
+      const rgba = new Float32Array(n * 4);
+      for (let v = 0; v < n; v++) {
+        const k = data.crack[v]!;
+        for (let q = 0; q < 3; q++) rgba[v * 4 + q] = data.colors[v * 3 + q]! * (1 - 0.85 * k) + 0.95 * 0.85 * k;
+        rgba[v * 4 + 3] = GLASS_CLEAR_ALPHA + (GLASS_CRACK_ALPHA - GLASS_CLEAR_ALPHA) * k;
+      }
+      g.setAttribute("color", new THREE.BufferAttribute(rgba, 4));
+    } else {
+      g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+      // Faktura materiału w shaderze terenu; zawsze obecna, bo wszystkie geometrie w `BatchedMesh` muszą mieć te same atrybuty.
+      g.setAttribute("matId", new THREE.BufferAttribute(data.mats ?? new Uint8Array(data.positions.length / 3), 1));
+      g.setAttribute("dmg", new THREE.BufferAttribute(data.crack, 1)); // uszkodzenie: rysy, kurz, okopcenie
+    }
+    g.setIndex(new THREE.BufferAttribute(indices, 1));
+    return g;
+}
+
+/**
+ * Część chunka do ukrywania (culler w lochach, `render/occlusioncull.ts`): pudełko w świecie i przełącznik widoczności. Nieprzezroczysta część
+ * chunka to instancja we wspólnym `BatchedMesh` (cień rzuca cała paczka, więc `shadow` dotyczy tylko osobnych siatek: szyb).
+ */
+export interface ChunkPart {
+  lo: [number, number, number];
+  hi: [number, number, number];
+  /** Ostatnia chwila (s, zegar cullera), w której część była widoczna z kamery. */
+  seen: number;
+  /** Rzuca cień, gdy widoczna (szyba: nie). */
+  cast: boolean;
+  /** Indeks na liście `ChunkManager.parts` (usuwanie przez zamianę z ostatnim). */
+  slot: number;
+  apply(visible: boolean, shadow: boolean): void;
+}
+
+interface SolidSlot { geo: number; inst: number; resV: number; resI: number; part: ChunkPart; tris: number }
+
+/** Początkowy rozmiar wspólnego bufora chunków (wierzchołki, indeksy, instancje); rośnie ×1,5 w miarę potrzeby. */
+const BATCH_VERTS = 1 << 20;
+const BATCH_INDICES = 1 << 21;
+const BATCH_INSTANCES = 2048;
+/** Zapas miejsca na chunk: przebudowa po trafieniu zwykle zmienia liczbę wierzchołków o kilka procent i mieści się w miejscu. */
+const RESERVE = 1.25;
+
 export class ChunkManager {
   readonly group = new THREE.Group();
+  /** Osobne siatki chunków: szyby (przezroczyste, po nieprzezroczystych). */
   private meshes = new Map<number, THREE.Mesh[]>();
+  /**
+   * Nieprzezroczyste siatki wszystkich chunków w jednym `BatchedMesh`: jedno wywołanie rysowania (multi-draw) zamiast jednego na chunk
+   * (lochy: 1300–3600 wywołań i 10–15 ms procesora na przygotowanie renderu). Chunk = geometria z zapasem miejsca i jedna instancja.
+   */
+  batch: THREE.BatchedMesh | null = null;
+  private solids = new Map<number, SolidSlot>();
+  private capV = BATCH_VERTS;
+  private capI = BATCH_INDICES;
+  /**
+   * Wolne miejsca w buforze: geometrie bez instancji po chunkach, które urosły ponad zapas albo zniknęły. Nowa siatka chunka trafia do najmniejszego
+   * wolnego miejsca, w którym się mieści (`setGeometryAt`), a dopiero bez takiego na koniec bufora. Bez tego każde przeniesienie zostawiało dziurę,
+   * bufor rósł w trakcie walki, a powiększenie przesyła na GPU cały bufor (zacięcie ok. 100 ms).
+   */
+  private free: Array<{ geo: number; resV: number; resI: number }> = [];
+  /** Części chunków do ukrywania (culler lochów). */
+  readonly parts: ChunkPart[] = [];
   /** Punkty próbne na szkle w każdym chunku (do fali w powietrzu): pozycje w świecie, kilka na chunk. */
   private glassSites = new Map<number, Array<{ x: number; y: number; z: number }>>();
   private dirty = new Set<number>();
@@ -229,6 +279,7 @@ export class ChunkManager {
   useMaterial(m: THREE.Material): void {
     const old = this.material;
     this.material = m;
+    if (this.batch) this.batch.material = m;
     this.group.traverse((o) => { if (o instanceof THREE.Mesh && o.material === old) o.material = m; });
   }
 
@@ -426,6 +477,10 @@ export class ChunkManager {
     // Bez tego każdy reset sceny zostawiał na GPU całą siatkę starego świata (500–700 geometrii na reset).
     for (const list of this.meshes.values()) for (const m of list) { m.geometry.dispose(); this.group.remove(m); }
     this.meshes.clear();
+    if (this.batch) { this.group.remove(this.batch); this.batch.dispose(); this.batch = null; }
+    this.solids.clear();
+    this.free = [];
+    this.parts.length = 0;
     this.triangles = 0;
   }
 
@@ -529,18 +584,27 @@ export class ChunkManager {
   }
 
   /** Podmienia siatki chunku na `data` (null = chunk pusty). */
+  /** Po podmianie siatki chunka (klucz; diagnostyka i testy kolejności przebudowy). */
+  onApply?: (key: number) => void;
+  /** Środek chunka o kluczu `key` w komórkach pola. */
+  chunkCenter(key: number): [number, number, number] {
+    const cx = key % this.ncx, cy = Math.floor(key / this.ncx) % this.ncy, cz = Math.floor(key / (this.ncx * this.ncy));
+    return [(cx + 0.5) * CHUNK, (cy + 0.5) * CHUNK, (cz + 0.5) * CHUNK];
+  }
   private applyMesh(key: number, data: MeshData | null): void {
+    this.onApply?.(key);
     const old = this.meshes.get(key);
     if (old) {
       for (const m of old) {
         this.triangles -= (m.geometry.index?.count ?? 0) / 3;
         m.geometry.dispose();
         this.group.remove(m);
+        this.dropPart(m.userData.part as ChunkPart);
       }
       this.meshes.delete(key);
     }
     this.glassSites.delete(key);
-    if (!data) return;
+    if (!data) { this.dropSolid(key); return; }
     if (data.glassIndices.length > 0) {
       const sites: Array<{ x: number; y: number; z: number }> = [];
       const tris = data.glassIndices.length / 3, step = Math.max(1, Math.floor(tris / 6));
@@ -550,7 +614,140 @@ export class ChunkManager {
       }
       this.glassSites.set(key, sites);
     }
-    this.meshes.set(key, addChunkMeshes(this.group, data, this.material, this.glassMaterial));
-    this.triangles += (data.indices.length + data.glassIndices.length) / 3;
+    // Szkło bez osobnego materiału rysujemy jak resztę, w tej samej geometrii.
+    let solid = data.indices;
+    if (!this.glassMaterial && data.glassIndices.length > 0) {
+      solid = new Uint32Array(data.indices.length + data.glassIndices.length);
+      solid.set(data.indices);
+      solid.set(data.glassIndices, data.indices.length);
+    }
+    if (solid.length > 0) this.putSolid(key, chunkGeometry(data, solid, false)).tris = solid.length / 3;
+    else this.dropSolid(key);
+    this.triangles += solid.length / 3;
+    if (this.glassMaterial && data.glassIndices.length > 0) {
+      const tmp = new THREE.Group();
+      const list = addChunkMeshes(tmp, { ...data, indices: new Uint32Array(0) }, this.material, this.glassMaterial);
+      for (const m of list) {
+        this.group.add(m);
+        const bb = m.geometry.boundingBox!;
+        const part: ChunkPart = { lo: [bb.min.x, bb.min.y, bb.min.z], hi: [bb.max.x, bb.max.y, bb.max.z], seen: performance.now() / 1000, cast: m.castShadow, slot: -1,
+          apply: (v, sh) => { m.visible = v; m.castShadow = sh; } };
+        m.userData.part = part;
+        this.addPart(part);
+        this.triangles += (m.geometry.index?.count ?? 0) / 3;
+      }
+      this.meshes.set(key, list);
+    }
+  }
+
+  private addPart(p: ChunkPart): void {
+    p.slot = this.parts.length;
+    this.parts.push(p);
+  }
+  private dropPart(p: ChunkPart | undefined): void {
+    if (!p || p.slot < 0) return;
+    const last = this.parts.pop()!;
+    if (last !== p) { this.parts[p.slot] = last; last.slot = p.slot; }
+    p.slot = -1;
+  }
+
+  /** Nieprzezroczysta geometria chunka do wspólnego `BatchedMesh`: w miejscu, gdy mieści się w zarezerwowanym, inaczej na nowo (z zapasem). */
+  private putSolid(key: number, g: THREE.BufferGeometry): SolidSlot {
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    const nv = g.attributes.position!.count, ni = g.index!.count;
+    const bb = g.boundingBox!;
+    const old = this.solids.get(key);
+    if (old && this.batch && nv <= old.resV && ni <= old.resI) {
+      this.batch.setGeometryAt(old.geo, g);
+      this.triangles -= old.tris;
+      old.tris = 0; // `applyMesh` dolicza nowe trójkąty
+      old.part.lo = [bb.min.x, bb.min.y, bb.min.z];
+      old.part.hi = [bb.max.x, bb.max.y, bb.max.z];
+      return old;
+    }
+    this.dropSolid(key);
+    let best = -1;
+    for (let n = 0; n < this.free.length; n++) {
+      const f = this.free[n]!;
+      if (f.resV >= nv && f.resI >= ni && (best < 0 || f.resV < this.free[best]!.resV)) best = n;
+    }
+    let geo: number, resV: number, resI: number, batch: THREE.BatchedMesh;
+    if (best >= 0) {
+      const f = this.free[best]!;
+      this.free[best] = this.free[this.free.length - 1]!;
+      this.free.pop();
+      batch = this.batch!;
+      batch.setGeometryAt(f.geo, g);
+      ({ geo, resV, resI } = f);
+    } else {
+      resV = Math.ceil(nv * RESERVE) + 64;
+      resI = Math.ceil(ni * RESERVE) + 192;
+      batch = this.reserve(resV, resI);
+      geo = batch.addGeometry(g, resV, resI);
+    }
+    if (batch.instanceCount >= batch.maxInstanceCount) batch.setInstanceCount(Math.ceil(batch.maxInstanceCount * 1.5));
+    const inst = batch.addInstance(geo);
+    const part: ChunkPart = { lo: [bb.min.x, bb.min.y, bb.min.z], hi: [bb.max.x, bb.max.y, bb.max.z], seen: performance.now() / 1000, cast: true, slot: -1,
+      apply: (v) => { batch.setVisibleAt(inst, v); } };
+    this.addPart(part);
+    const slot = { geo, inst, resV, resI, part, tris: 0 };
+    this.solids.set(key, slot);
+    return slot;
+  }
+
+  private dropSolid(key: number): void {
+    const s = this.solids.get(key);
+    if (!s || !this.batch) return;
+    this.batch.deleteInstance(s.inst); // geometria zostaje jako wolne miejsce
+    this.free.push({ geo: s.geo, resV: s.resV, resI: s.resI });
+    this.triangles -= s.tris;
+    this.dropPart(s.part);
+    this.solids.delete(key);
+  }
+
+  /** Wspólny bufor z miejscem na `v` wierzchołków i `i` indeksów na końcu: w razie potrzeby powiększenie ×1,5. */
+  private reserve(v: number, i: number): THREE.BatchedMesh {
+    if (!this.batch) {
+      this.capV = Math.max(BATCH_VERTS, v);
+      this.capI = Math.max(BATCH_INDICES, i);
+      const b = new THREE.BatchedMesh(BATCH_INSTANCES, this.capV, this.capI, this.material);
+      b.frustumCulled = false; // obwiednia całej paczki nie nadąża za przebudową; instancje są odrzucane po kolei (`perObjectFrustumCulled`)
+      b.sortObjects = false; // nieprzezroczyste; GPU kafelkowe i tak usuwa niewidoczne piksele
+      b.castShadow = true;
+      b.receiveShadow = true;
+      this.group.add(b);
+      this.batch = b;
+      return b;
+    }
+    const b = this.batch;
+    if (b.unusedVertexCount >= v && b.unusedIndexCount >= i) return b;
+    const usedV = this.capV - b.unusedVertexCount, usedI = this.capI - b.unusedIndexCount;
+    this.capV = Math.max(Math.ceil(this.capV * 1.5), usedV + v);
+    this.capI = Math.max(Math.ceil(this.capI * 1.5), usedI + i);
+    const t = performance.now();
+    b.setGeometrySize(this.capV, this.capI);
+    note(`chunki: bufor powiększony do ${(this.capV / 1e6).toFixed(2)} mln wierzchołków (${(performance.now() - t).toFixed(0)} ms, przesłanie na GPU w najbliższym renderze)`);
+    return b;
+  }
+
+  /** Wspólny bufor chunków (wierzchołki): pojemność, zajęte do końca, wolne miejsca w środku i ich liczba. */
+  get bufferStats(): { capV: number; usedV: number; freeV: number; free: number; parts: number } {
+    const b = this.batch;
+    return { capV: this.capV, usedV: b ? this.capV - b.unusedVertexCount : 0, freeV: this.free.reduce((a, f) => a + f.resV, 0), free: this.free.length, parts: this.parts.length };
+  }
+
+  /** Trójkąty i części nieprzezroczystych chunków w polu widzenia (diagnostyka `draw`; szyby liczy zwykły przegląd siatek). */
+  solidsInView(frustum: THREE.Frustum): { tris: number; parts: number } {
+    const box = new THREE.Box3();
+    let tris = 0, parts = 0;
+    for (const s of this.solids.values()) {
+      if (this.batch && !this.batch.getVisibleAt(s.inst)) continue;
+      box.min.set(...s.part.lo); box.max.set(...s.part.hi);
+      if (!frustum.intersectsBox(box)) continue;
+      tris += s.tris;
+      parts++;
+    }
+    return { tris, parts };
   }
 }

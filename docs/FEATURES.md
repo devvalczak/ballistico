@@ -212,6 +212,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk syntezowany w Web Audio, bez pl
 | Świat w niższej rozdzielczości powiększany FSR 1 (EASU + RCAS), skala z suwaka „Rozdzielczość renderu” (35–100%) | `render/upscale.ts`, `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ (bez MSAA w buforze świata) |
 | Styk ciało–ciało: kubełki próbek w układzie ciała (pomija próbki daleko od drugiego ciała, wynik identyczny) | `render/fragments.ts` (`pairBuckets`, `gatherBodies`) | wszystkie testy ciał | wszystkie sceny | ✅ |
 | Ukrywanie leżących pocisków i odłamków mniejszych niż ok. 1,5 px | `render/projectile.ts` (`cullTiny`), `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ |
+| Chunki w jednym `BatchedMesh` (jedno wywołanie rysowania na nieprzezroczysty teren; szyby osobno; przebudowa w miejscu z zapasem 25%, wolne miejsca używane ponownie, bufor rośnie ×1,5) | `render/chunks.ts` (`putSolid`, `parts`, `bufferStats`) | `chunks` | wszystkie sceny (`__game.chunks.bufferStats`) | ✅ |
 | Ukrywanie chunków zasłoniętych ścianami | `world/occlusion.ts`, `render/occlusioncull.ts` | `occlusion` | lochy (`__game.dungeon.culler`) | ✅ (tylko lochy) |
 | Światło lochów: pochodnie, lampy, pula 6 świateł punktowych, mgła, pył, latarka T z cieniem; zgaszenie po zniszczeniu mocowania | `render/ambience.ts` | `zombie` (mocowania) | lochy | ✅ |
 | Tryb gracza w lochach: chodzenie z grawitacją i kolizją z polem, HP z regeneracją, śmierć, Enter = od nowa | `render/dungeonmode.ts` | `zombie` | lochy | ✅ |

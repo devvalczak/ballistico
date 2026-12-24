@@ -6,6 +6,7 @@ import type { Bounds, DensityField } from "../world/field";
 import { DUNGEON_LIGHTS, DUNGEON_SPAWNS, DUNGEON_START } from "../world/dungeon";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
+import type { ChunkPart } from "./chunks";
 import { OcclusionCuller } from "./occlusioncull";
 import { ZombieSystem, type ZombieAudio } from "./zombies";
 
@@ -26,8 +27,8 @@ export interface DungeonDeps {
   /** Dźwięki (AudioEngine): głos i ciało zombie, cios w gracza, stęknięcie gracza. */
   audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void };
   note: (msg: string) => void;
-  /** Grupa siatek chunków bieżącej sceny (ukrywanie zasłoniętych, `OcclusionCuller`). */
-  chunkGroup: () => THREE.Object3D;
+  /** Części chunków bieżącej sceny (`ChunkManager.parts`; ukrywanie zasłoniętych, `OcclusionCuller`). */
+  chunkParts: () => readonly ChunkPart[];
   /** Odbudowa mapy (restart z nietkniętymi lochami). */
   resetMap: () => void;
 }
@@ -78,7 +79,7 @@ export class DungeonMode {
       rng: this.rng,
     });
     this.zombies.group.visible = false;
-    this.culler = new OcclusionCuller(d.chunkGroup);
+    this.culler = new OcclusionCuller(d.chunkParts);
     this.ambience = new DungeonAmbience({
       scene: d.scene, camera: d.camera, renderer: d.renderer, sun: d.sun,
       solidAt: (x, y, z) => !!this.field && this.field.sample(x, y, z) >= 0.5,

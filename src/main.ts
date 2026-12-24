@@ -275,7 +275,7 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
     shake: (a) => fx.shake(a),
     audio,
     note,
-    chunkGroup: () => chunks.group,
+    chunkParts: () => chunks.parts,
     resetMap: () => { resetScene(); placeCamera(mapFile.base); },
   });
 }
@@ -2112,7 +2112,11 @@ function triangleSplit(): Record<string, number> {
     if (!o.visible) return;
     const body = inBody || bodyGroups.has(o);
     cat = top.get(o) ?? cat;
-    if (o instanceof THREE.Mesh && o.geometry) {
+    if (o instanceof THREE.BatchedMesh) {
+      // Wspólny bufor chunków: trójkąty z części w widoku, nie z całego bufora.
+      const v = chunks.solidsInView(frustum);
+      out.terrainTrisInView += v.tris; out.terrainMeshesInView += v.parts; out.otherTris += chunks.triangles; out.otherTrisInView += v.tris;
+    } else if (o instanceof THREE.Mesh && o.geometry) {
       const g = o.geometry as THREE.BufferGeometry;
       const tris = (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
       if (!g.boundingSphere) g.computeBoundingSphere();
@@ -2428,4 +2432,4 @@ async function settleScene(minMs: number): Promise<void> {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, ui, upscaler };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler };

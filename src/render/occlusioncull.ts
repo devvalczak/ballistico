@@ -3,25 +3,25 @@ import type { Bounds, DensityField } from "../world/field";
 import { OcclusionGrid } from "../world/occlusion";
 import { CELL } from "../world/scene";
 import { CHUNK } from "../world/surfaceNets";
+import type { ChunkPart } from "./chunks";
 
 /**
  * Ukrywanie siatek chunków zasłoniętych murem (tryb lochów): lochy to wiele pomieszczeń, a z jednego widać ok. 20% chunków, więc
  * bez tego rysujemy ok. 2000 siatek i 3 mln trójkątów na klatkę. Test promieniami po zgrubnej siatce `OcclusionGrid`, rozłożony na
  * klatki (budżet czasu), z zapasem: chunk widziany w ostatniej sekundzie zostaje widoczny, a chunk bliżej niż `NEAR_M` od kamery
  * jest zawsze rysowany (brak dziur przy wejściu do nowego pomieszczenia). Nowa siatka (przebudowa) jest widoczna do pierwszego testu.
- * Zmienia tylko `mesh.visible` siatek w grupie chunków (ChunkManager tego pola nie używa); `release` przywraca wszystkie.
+ * Działa na częściach chunków (`ChunkManager.parts`: instancja we wspólnym `BatchedMesh` albo osobna siatka szyby); `release` przywraca wszystkie.
  */
 const HOLD_S = 1.0;
 const NEAR_M = 4;
 const BUDGET_MS = 1.2;
 
-interface Entry { lo: [number, number, number]; hi: [number, number, number]; seen: number; /** `castShadow` nadany przez ChunkManager (szkło i podgląd: false). */ cast: boolean }
+type Entry = ChunkPart;
 /** Siatki dalej niż tyle od kamery nie rzucają cienia (latarka: mapa cieni przerysowana co klatkę, zasięg światła 28 m). */
 const SHADOW_M = 10;
 
 export class OcclusionCuller {
   private grid: OcclusionGrid | null = null;
-  private info = new WeakMap<THREE.Object3D, Entry>();
   private cursor = 0;
   private box = new THREE.Box3();
   enabled = true;
@@ -32,35 +32,18 @@ export class OcclusionCuller {
   /** Diagnostyka: siatki narysowane / wszystkie w ostatniej klatce, czas testów (ms). */
   stats = { drawn: 0, total: 0, ms: 0 };
 
-  constructor(private group: () => THREE.Object3D) {}
+  constructor(private parts: () => readonly ChunkPart[]) {}
 
   enter(field: DensityField): void {
     this.grid = new OcclusionGrid(field);
-    this.info = new WeakMap();
     this.cursor = 0;
   }
 
   fieldChanged(b: Bounds): void { this.grid?.update(b); }
 
   release(): void {
-    for (const m of this.group().children) {
-      m.visible = true;
-      const e = this.info.get(m);
-      if (e) m.castShadow = e.cast;
-    }
+    for (const p of this.parts()) p.apply(true, p.cast);
     this.grid = null;
-  }
-
-  private entry(m: THREE.Object3D, now: number): Entry | null {
-    let e = this.info.get(m);
-    if (e) return e;
-    const g = (m as THREE.Mesh).geometry;
-    if (!g) return null;
-    if (!g.boundingBox) g.computeBoundingBox();
-    this.box.copy(g.boundingBox!).applyMatrix4(m.matrixWorld);
-    e = { lo: [this.box.min.x, this.box.min.y, this.box.min.z], hi: [this.box.max.x, this.box.max.y, this.box.max.z], seen: now, cast: m.castShadow };
-    this.info.set(m, e);
-    return e;
   }
 
   private cycleStart = 0;
@@ -77,10 +60,10 @@ export class OcclusionCuller {
   }
 
   update(camera: THREE.Camera, now: number): void {
-    const meshes = this.group().children;
+    const meshes = this.parts();
     const grid = this.grid;
     if (!grid || !this.enabled) {
-      for (const m of meshes) { m.visible = true; const e = this.info.get(m); if (e) m.castShadow = e.cast; }
+      for (const p of meshes) p.apply(true, p.cast);
       return;
     }
     const eye = camera.position;
@@ -94,10 +77,9 @@ export class OcclusionCuller {
     let scanned = 0;
     while (scanned < n && performance.now() - t0 < BUDGET_MS / 2) {
       if (this.viewCursor >= n) this.viewCursor = 0;
-      const m = meshes[this.viewCursor++]!;
+      const e = meshes[this.viewCursor++]!;
       scanned++;
-      const e = this.entry(m, now);
-      if (!e || now - e.seen < hold) continue;
+      if (now - e.seen < hold) continue;
       this.box.min.set(e.lo[0], e.lo[1], e.lo[2]); this.box.max.set(e.hi[0], e.hi[1], e.hi[2]);
       if (!this.frustum.intersectsBox(this.box)) continue;
       if (grid.boxVisible(eye.x, eye.y, eye.z, e.lo, e.hi)) e.seen = now;
@@ -106,29 +88,22 @@ export class OcclusionCuller {
     let tested = 0;
     while (tested < n && performance.now() - t0 < BUDGET_MS) {
       if (this.cursor >= n) { this.cursor = 0; this.cycleS = now - this.cycleStart; this.cycleStart = now; }
-      const m = meshes[this.cursor++]!;
+      const e = meshes[this.cursor++]!;
       tested++;
-      const e = this.entry(m, now);
-      if (e && grid.boxVisible(eye.x, eye.y, eye.z, e.lo, e.hi)) e.seen = now;
+      if (grid.boxVisible(eye.x, eye.y, eye.z, e.lo, e.hi)) e.seen = now;
     }
     // 3) Widoczne: blisko, widziane niedawno albo sąsiad (26 chunków wokół) widzianego: zapas na ruch, zanim obieg dojdzie do nowej siatki.
     this.lit.clear();
-    for (const m of meshes) {
-      const e = this.entry(m, now);
-      if (e && now - e.seen < hold) this.lit.add(this.key(e));
-    }
+    for (const e of meshes) if (now - e.seen < hold) this.lit.add(this.key(e));
     const S = 1024 * 1024;
     let drawn = 0;
-    for (const m of meshes) {
-      const e = this.entry(m, now);
-      if (!e) { m.visible = true; continue; }
+    for (const e of meshes) {
       let vis = dist2(e, eye) < NEAR_M * NEAR_M || now - e.seen < hold;
       if (!vis && this.dilate) {
         const k = this.key(e);
         for (let dz = -1; dz <= 1 && !vis; dz++) for (let dy = -1; dy <= 1 && !vis; dy++) for (let dx = -1; dx <= 1 && !vis; dx++) if (this.lit.has(k + dx + 1024 * dy + S * dz)) vis = true;
       }
-      m.visible = vis;
-      if (vis) m.castShadow = e.cast && dist2(e, eye) < this.shadowM * this.shadowM;
+      e.apply(vis, vis && e.cast && dist2(e, eye) < this.shadowM * this.shadowM);
       if (vis) drawn++;
     }
     this.stats = { drawn, total: n, ms: performance.now() - t0 };
