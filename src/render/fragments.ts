@@ -628,11 +628,11 @@ export class FragmentSystem {
   /** Początek kontaktów bieżącego ciała w `contacts` (faza końcowa kroku: uśpienie, udar, opór toczenia). */
   private cBase = 0;
   /** Impulsy kontaktów z poprzedniego kroku (klucz `Contact.key`): normalny i dwa styczne. */
-  private warm = new Map<number, [number, number, number]>();
+  private warm = new Map<number, [number, number, number, number]>();
   /** Dolne ciało pary w poprzednim kroku (`updatePairLower`); −1 = para zazębiona. */
   private pairLower = new Map<number, number>();
   private pairLowerNext = new Map<number, number>();
-  private warmNext = new Map<number, [number, number, number]>();
+  private warmNext = new Map<number, [number, number, number, number]>();
   private tmpM = new THREE.Matrix4();
   private acc = 0;
   private nextId = 1;
@@ -1225,9 +1225,9 @@ export class FragmentSystem {
       if (b.restsOn) for (const o of b.restsOn) ro.push(o.id);
     }
     const n = this.warm.size;
-    if (this.fsWarmK.length < n) { this.fsWarmK = new Float64Array(n * 2); this.fsWarmV = new Float64Array(n * 6); }
+    if (this.fsWarmK.length < n) { this.fsWarmK = new Float64Array(n * 2); this.fsWarmV = new Float64Array(n * 8); }
     let i = 0;
-    for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV[i * 3] = v[0]; this.fsWarmV[i * 3 + 1] = v[1]; this.fsWarmV[i * 3 + 2] = v[2]; i++; }
+    for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV.set(v, i * 4); i++; }
     this.fsWarmN = i;
     this.fsImpacts = this.impacts.slice();
     this.fsPairs = [...this.pairLower];
@@ -1318,7 +1318,7 @@ export class FragmentSystem {
     });
     const ids = new Set(group.map((b) => b.id));
     const warm: number[][] = [];
-    for (let i = 0; i < this.fsWarmN; i++) { const k = this.fsWarmK[i]!; if (ids.has(Math.floor(k / 2 ** 30))) warm.push([k, this.fsWarmV[i * 3]!, this.fsWarmV[i * 3 + 1]!, this.fsWarmV[i * 3 + 2]!]); }
+    for (let i = 0; i < this.fsWarmN; i++) { const k = this.fsWarmK[i]!; if (ids.has(Math.floor(k / 2 ** 30))) warm.push([k, this.fsWarmV[i * 4]!, this.fsWarmV[i * 4 + 1]!, this.fsWarmV[i * 4 + 2]!, this.fsWarmV[i * 4 + 3]!]); }
     const impacts = this.fsImpacts.filter((e) => ids.has(e.id)).map((e) => ({ id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: e.points.flatMap((p) => [p.x, p.y, p.z]), normal: [e.normal.x, e.normal.y, e.normal.z] }));
     const head = {
       extreme: { name: want.name, value: want.value, bodyId: want.id },
@@ -1382,7 +1382,8 @@ export class FragmentSystem {
       } else b.restOn = null;
     }
     this.warm.clear();
-    for (const [k, n, t1, t2] of d.warm) this.warm.set(k!, [n!, t1!, t2!]);
+    // Zrzuty sprzed 2026-12-24 mają tarcie w osiach styku (3 liczby): bez normalnej nie da się go przeliczyć, startuje od zera.
+    for (const w of d.warm) this.warm.set(w[0]!, w.length >= 5 ? [w[1]!, w[2]!, w[3]!, w[4]!] : [w[1]!, 0, 0, 0]);
     this.pairLower.clear();
     for (const [k, v] of d.pairLower ?? []) this.pairLower.set(k!, v!);
     this.impacts = d.impacts.map((e) => {
@@ -2790,9 +2791,11 @@ export class FragmentSystem {
       const ct = this.contacts[c]!;
       if (ct.accN <= 0) continue;
       if (ct.other) ct.other.pressedAt = this.clock;
+      // Tarcie jako wektor w świecie (warm start rzutuje go na osie styczne następnego kroku).
+      const tx = ct.accT1 * ct.t1.x + ct.accT2 * ct.t2.x, ty = ct.accT1 * ct.t1.y + ct.accT2 * ct.t2.y, tz = ct.accT1 * ct.t1.z + ct.accT2 * ct.t2.z;
       const old = this.warm.get(ct.key);
-      if (old) { old[0] = ct.accN; old[1] = ct.accT1; old[2] = ct.accT2; next.set(ct.key, old); }
-      else next.set(ct.key, [ct.accN, ct.accT1, ct.accT2]);
+      if (old) { old[0] = ct.accN; old[1] = tx; old[2] = ty; old[3] = tz; next.set(ct.key, old); }
+      else next.set(ct.key, [ct.accN, tx, ty, tz]);
     }
     this.warmNext = this.warm;
     this.warm = next;
@@ -3028,14 +3031,19 @@ export class FragmentSystem {
     c.accT1 = 0;
     c.accT2 = 0;
     c.warm0 = 0;
-    // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia.
+    // Warm start: impuls tego samego kontaktu z poprzedniego kroku (ułamek WARM_START), przycięty do stożka tarcia. Tarcie jest zapamiętane
+    // jako wektor w świecie i rzutowane na bieżące osie styczne. Dawniej zapamiętane były dwie liczby w osiach t1, t2, a te wyznacza normalna
+    // (iloczyn z osią x albo y, przełączany przy |nₓ| = 0,9): przy lekko zmiennej normalnej stary impuls tarcia pchał w inną stronę niż ten,
+    // który zatrzymał ciało, a przy przełączeniu osi o 90° w bok. Sterta gruzu pełzła wtedy po 1–3 cm/s i nie zasypiała (lochy, 4 × TBG-7V:
+    // fizyka w tempie 7% przy 110 ciałach w ruchu; tools/streetsim.ts SCENE=dungeon: bez tarcia w warm starcie wszystko śpi po 9 s).
     const w0 = this.warm.get(c.key);
     if (w0 && vn < BOUNCE_SPEED) {
       // Limit: impuls startowy nie większy niż potrzebny do zatrzymania bieżącego zbliżania i utrzymania ciężaru przez kilka kroków.
       // Bez niego ciało zakleszczone między terenem a nieruchomym kawałkiem zbierało impuls krok po kroku (46 → 253 tys. N·s)
       // i wyskakiwało z 30 m/s (PG-7 w domek: ciała do 80–100 m/s i 800 rad/s).
       const an = Math.min(w0[0] * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * dt) / c.kN), lim = c.mu * an;
-      const a1 = Math.max(-lim, Math.min(lim, w0[1] * WARM_START)), a2 = Math.max(-lim, Math.min(lim, w0[2] * WARM_START));
+      const wt1 = (w0[1] * c.t1.x + w0[2] * c.t1.y + w0[3] * c.t1.z) * WARM_START, wt2 = (w0[1] * c.t2.x + w0[2] * c.t2.y + w0[3] * c.t2.z) * WARM_START;
+      const a1 = Math.max(-lim, Math.min(lim, wt1)), a2 = Math.max(-lim, Math.min(lim, wt2));
       c.accN = an; c.accT1 = a1; c.accT2 = a2; c.warm0 = an;
       this.applyContact(b, c, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(c.t1, a1).addScaledVector(c.t2, a2));
     }
