@@ -1,0 +1,187 @@
+{
+ "comment": "Próbki dźwięku (public/sounds/<nazwa>.ogg, tools/build_sounds.py; nagrania CC0, data/credits.json). Lista = wersje losowane bez powtórzeń; gain = głośność względna. Brak pliku lub wpisu: dźwięk syntezowany.",
+ "shots": {
+  "9x19": {
+   "files": [
+    "shot_9x19-1",
+    "shot_9x19-2",
+    "shot_9x19-3"
+   ],
+   "gain": 1.15
+  },
+  "5.56x45": {
+   "files": [
+    "shot_556-1",
+    "shot_556-2",
+    "shot_556-3",
+    "shot_556-4"
+   ],
+   "gain": 0.95
+  },
+  "7.62x51": {
+   "files": [
+    "shot_762-1",
+    "shot_762-2",
+    "shot_762-3",
+    "shot_762-4"
+   ],
+   "gain": 1.1
+  },
+  "12ga": {
+   "files": [
+    "shot_12ga-1",
+    "shot_12ga-2",
+    "shot_12ga-3",
+    "shot_12ga-4"
+   ],
+   "gain": 1.15
+  }
+ },
+ "reload": {
+  "release": {
+   "files": [
+    "rl_release"
+   ],
+   "gain": 0.8
+  },
+  "magOut": {
+   "files": [
+    "rl_magOut"
+   ],
+   "gain": 0.9
+  },
+  "magIn": {
+   "files": [
+    "rl_magIn"
+   ],
+   "gain": 1
+  },
+  "bolt": {
+   "files": [
+    "rl_bolt"
+   ],
+   "gain": 0.8
+  },
+  "boltHome": {
+   "files": [
+    "rl_boltHome"
+   ],
+   "gain": 1
+  },
+  "shell": {
+   "files": [
+    "rl_shell-1",
+    "rl_shell-2",
+    "rl_shell-3",
+    "rl_shell-4"
+   ],
+   "gain": 0.9
+  },
+  "pumpBack": {
+   "files": [
+    "rl_pumpBack"
+   ],
+   "gain": 0.9
+  },
+  "pumpFwd": {
+   "files": [
+    "rl_pumpFwd"
+   ],
+   "gain": 1
+  }
+ },
+ "pistolReload": {
+  "magIn": {
+   "files": [
+    "rl_pistolIn"
+   ],
+   "gain": 1
+  },
+  "bolt": {
+   "files": [
+    "rl_slide"
+   ],
+   "gain": 0.8
+  },
+  "boltHome": {
+   "files": [
+    "rl_slideHome"
+   ],
+   "gain": 1
+  }
+ },
+ "dry": {
+  "files": [
+   "rl_dry"
+  ],
+  "gain": 0.8
+ },
+ "zombie": {
+  "groan": {
+   "files": [
+    "z_groan-1",
+    "z_groan-2",
+    "z_groan-3",
+    "z_groan-4",
+    "z_groan-5",
+    "z_groan-6",
+    "z_groan-7",
+    "z_groan-8",
+    "z_groan-9",
+    "z_groan-10"
+   ],
+   "gain": 0.7
+  },
+  "snarl": {
+   "files": [
+    "z_snarl-1",
+    "z_snarl-2",
+    "z_snarl-3",
+    "z_snarl-4",
+    "z_snarl-5",
+    "z_snarl-6",
+    "z_snarl-7"
+   ],
+   "gain": 0.95
+  },
+  "pain": {
+   "files": [
+    "z_pain-1",
+    "z_pain-2",
+    "z_pain-3",
+    "z_pain-4",
+    "z_pain-5",
+    "z_pain-6",
+    "z_pain-7"
+   ],
+   "gain": 0.85
+  },
+  "death": {
+   "files": [
+    "z_death-1",
+    "z_death-2",
+    "z_death-3",
+    "z_death-4",
+    "z_death-5"
+   ],
+   "gain": 0.95
+  }
+ },
+ "gore": {
+  "files": [
+   "z_gore-1",
+   "z_gore-2",
+   "z_gore-3",
+   "z_gore-4"
+  ],
+  "gain": 0.6
+ },
+ "hurt": {
+  "files": [
+   "z_hurt-1",
+   "z_hurt-2",
+   "z_hurt-3"
+  ],
+  "gain": 0.8
+ }
+}

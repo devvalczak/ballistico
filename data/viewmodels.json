@@ -1,10 +1,22 @@
 {
-  "comment": "Broń w kadrze (src/render/viewmodel.ts). lengthM: długość broni (dane producentów w przybliżeniu [P]); model GLB skalowany do niej. hip/adsZ: położenie środka broni względem kamery (m, kamera patrzy w −Z). zoom: powiększenie pola widzenia przy celowaniu. boreY: wysokość osi lufy (ułamek wysokości modelu od dołu), sightY: wysokość linii celowania (ułamek wysokości; 0 = najwyższy punkt przedniej 1/3 broni, czyli muszka). portZ: okno wyrzutowe (ułamek długości od wylotu). flip: model ma wylot w +Z po ustawieniu najdłuższej osi wzdłuż Z. rotationDeg: dodatkowy obrót (x, y, z) po ustawieniu osi.",
+  "comment": "Broń w kadrze (src/render/viewmodel.ts). lengthM: długość broni (dane producentów w przybliżeniu [P]); model GLB skalowany do niej. hip/adsZ: położenie środka broni względem kamery (m, kamera patrzy w −Z). zoom: powiększenie pola widzenia przy celowaniu. boreY: wysokość osi lufy (ułamek wysokości modelu od dołu), sightY: wysokość linii celowania (ułamek wysokości; 0 = najwyższy punkt przedniej 1/3 broni, czyli muszka). portZ: okno wyrzutowe (ułamek długości od wylotu). flip: model ma wylot w +Z po ustawieniu najdłuższej osi wzdłuż Z. rotationDeg: dodatkowy obrót (x, y, z) po ustawieniu osi. action: auto (domyślnie) / pump (czółenko po strzale) / launcher (głowica w rurze). parts: ruchome części modeli bez szkieletu (nazwy węzłów GLB; move w metrach: z = w tył; turnDeg wokół osi x w punkcie pivot = [ułamek długości od wylotu, ułamek wysokości]); skoki suwadła 45 mm i czółenka 95 mm oraz kąty [P].",
   "weapons": {
-    "pistol": { "file": "models/weapons/low-poly_beretta_92fs.glb", "lengthM": 0.217, "hip": [0.15, -0.15, -0.42], "adsZ": -0.45, "zoom": 1.1, "adsTimeS": 0.14, "boreY": 0.78, "sightY": 0, "portZ": 0.35, "flip": false, "rotationDeg": [0, 0, 0] },
+    "pistol": { "file": "models/weapons/low-poly_beretta_92fs.glb", "lengthM": 0.217, "hip": [0.15, -0.15, -0.42], "adsZ": -0.45, "zoom": 1.1, "adsTimeS": 0.14, "boreY": 0.78, "sightY": 0, "portZ": 0.35, "flip": false, "rotationDeg": [0, 0, 0], "parts": [
+      { "role": "slide", "nodes": ["Cube.006", "Cube.015", "Cylinder.008", "Cube.016"], "move": [0, 0, 0.045] },
+      { "role": "hammer", "nodes": ["Cube.007"], "turnDeg": 50, "pivot": [0.9, 0.74] },
+      { "role": "trigger", "nodes": ["Cube.004"], "turnDeg": -14, "pivot": [0.56, 0.68] },
+      { "role": "mag", "nodes": ["Cube.017", "Cube.008", "Cylinder.004"], "move": [0, -0.25, 0.05] }
+    ] },
     "rifle": { "file": "models/weapons/low-poly_m4a1.glb", "lengthM": 0.84, "hip": [0.16, -0.19, -0.5], "adsZ": -0.42, "zoom": 1.35, "adsTimeS": 0.22, "boreY": 0.62, "sightY": 0, "portZ": 0.58, "flip": false, "rotationDeg": [0, 0, 0] },
     "dmr": { "file": "models/weapons/low-poly_fn_scar_h.glb", "lengthM": 0.98, "hip": [0.16, -0.19, -0.56], "adsZ": -0.46, "zoom": 1.7, "adsTimeS": 0.28, "boreY": 0.6, "sightY": 0, "portZ": 0.6, "flip": false, "rotationDeg": [0, 0, 0] },
-    "shotgun": { "file": "models/weapons/low-poly_remington_870.glb", "lengthM": 1.0, "hip": [0.17, -0.2, -0.68], "adsZ": -0.62, "zoom": 1.15, "adsTimeS": 0.24, "boreY": 0.72, "sightY": 0, "sightFront": 0.75, "portZ": 0.62, "flip": false, "rotationDeg": [0, 0, 0] },
-    "rpg": { "file": "models/weapons/low-poly_rpg-7.glb", "lengthM": 0.95, "hip": [0.2, -0.13, -0.34], "adsZ": -0.26, "zoom": 1.3, "adsTimeS": 0.35, "boreY": 0.75, "sightY": 0, "portZ": 0.5, "flip": false, "rotationDeg": [0, 0, 0] }
+    "shotgun": { "file": "models/weapons/low-poly_remington_870.glb", "lengthM": 1.0, "hip": [0.17, -0.2, -0.68], "adsZ": -0.62, "zoom": 1.15, "adsTimeS": 0.24, "boreY": 0.72, "sightY": 0, "sightFront": 0.75, "portZ": 0.62, "flip": false, "rotationDeg": [0, 0, 0], "action": "pump", "parts": [
+      { "role": "pump", "nodes": ["Cylinder.007", "Cube.006", "Cube.010", "Cube.011"], "move": [0, 0, 0.095] },
+      { "role": "trigger", "nodes": ["Cube.002"], "turnDeg": -14, "pivot": [0.87, 0.65] }
+    ] },
+    "rpg": { "file": "models/weapons/low-poly_rpg-7.glb", "lengthM": 0.95, "hip": [0.2, -0.13, -0.34], "adsZ": -0.26, "zoom": 1.3, "adsTimeS": 0.35, "boreY": 0.75, "sightY": 0, "portZ": 0.5, "flip": false, "rotationDeg": [0, 0, 0], "action": "launcher", "parts": [
+      { "role": "warhead", "nodes": ["Cylinder.027", "Cube.014", "Cylinder.013"], "move": [0, 0, -0.34] },
+      { "role": "hammer", "nodes": ["Cube.004"], "turnDeg": 35, "pivot": [0.435, 0.32] },
+      { "role": "trigger", "nodes": ["Cube.003"], "turnDeg": -14, "pivot": [0.4, 0.45] }
+    ] }
   }
 }

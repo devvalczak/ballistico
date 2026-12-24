@@ -7,6 +7,8 @@ export interface Settings {
   fov: number;
   /** Skala rozdzielczości renderu względem `devicePixelRatio` (≤ 2). */
   resolutionScale: number;
+  /** Obróbka obrazu: AO, poświata, bloom, krzywa filmowa (`render/postfx.ts`). */
+  effects: boolean;
   /** Licznik wydajności w rogu ekranu. */
   showPerf: boolean;
   /** Głośność dźwięku 0–1 (wzmocnienie = głośność², bliżej odczuwanej skali). */
@@ -15,7 +17,7 @@ export interface Settings {
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, showPerf: true, volume: 0.7 };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, effects: true, showPerf: true, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
@@ -43,6 +45,7 @@ export function sanitize(raw: unknown): Settings {
     invertY: typeof o.invertY === "boolean" ? o.invertY : D.invertY,
     fov: clamp(o.fov, L.fov.min, L.fov.max, D.fov),
     resolutionScale: clamp(o.resolutionScale, L.resolutionScale.min, L.resolutionScale.max, D.resolutionScale),
+    effects: typeof o.effects === "boolean" ? o.effects : D.effects,
     showPerf: typeof o.showPerf === "boolean" ? o.showPerf : D.showPerf,
     volume: clamp(o.volume, L.volume.min, L.volume.max, D.volume),
   };

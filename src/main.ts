@@ -43,8 +43,10 @@ import { scanSections } from "./world/structure";
 import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
 import { FieldWorld } from "./world/raycast";
+import { PlayerMove } from "./render/playermove";
 import { DungeonMode } from "./render/dungeonmode";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
+import { createSky } from "./render/sky";
 import { FsrUpscaler } from "./render/upscale";
 
 installCrashLog(); // jak najwcześniej: błędy przy starcie modułu też trafiają do logs/
@@ -82,6 +84,8 @@ sc.left = -(WORLD_SIZE.x / 2 + 1); sc.right = WORLD_SIZE.x / 2 + 1; sc.top = 9; 
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
+
+scene.add(createSky(sun.position.clone().sub(sun.target.position), scene.background as THREE.Color));
 
 const terrainMaterial = createTerrainMaterial();
 /** Test kosztu GPU brył (devtools): ten sam kolor wierzchołków, bez tekstur trójplanarnych. */
@@ -163,7 +167,9 @@ warmDetach(field);
 // --- tor ostatniego strzału ---
 const traceGroup = new THREE.Group();
 scene.add(traceGroup);
-let showTrace = true;
+let showTrace = false;
+/** Świecąca smuga za pociskiem w locie (devtools „Pociski i diagnostyka”). */
+let showTracers = false;
 // Jedna linia o stałym buforze (bez alokacji geometrii na strzał) i wspólne zasoby znaczników trafień.
 const TRACE_MAX = 256;
 const traceBuf = new Float32Array(TRACE_MAX * 3);
@@ -173,6 +179,7 @@ traceGeo.setDrawRange(0, 0);
 const traceLine = new THREE.Line(traceGeo, new THREE.LineBasicMaterial({ color: 0xffdd33 }));
 traceLine.frustumCulled = false;
 traceGroup.add(traceLine);
+traceGroup.visible = showTrace;
 function clearTrace(): void {
   for (let i = traceGroup.children.length - 1; i >= 0; i--) if (traceGroup.children[i] !== traceLine) traceGroup.remove(traceGroup.children[i]!);
   traceGeo.setDrawRange(0, 0);
@@ -220,8 +227,9 @@ function spawnDebris(e: { hit: { point: { x: number; y: number; z: number }; nor
   }
 }
 
-// --- pociski w locie (slow-mo): prędkość wizualna, przełączana klawiszem T ---
-const VIS_SPEEDS = [25, 120, 600];
+// --- pociski w locie: 0 = prawdziwa prędkość (wylotowa broni, po przebiciu resztkowa), inne = stała prędkość do oglądania lotu (devtools) ---
+const VIS_SPEEDS = [0, 600, 120, 25];
+const visLabel = (v: number) => (v === 0 ? "prawdziwa" : `${v} m/s${v === 25 ? " (slow-mo)" : ""}`);
 let visIdx = 0;
 const inWorld = (p: THREE.Vector3) => {
   const m = 2;
@@ -269,13 +277,15 @@ const audio = new AudioEngine();
 const fx = new FxSystem(scene, solidAt);
 fx.onCasingBounce = (at, speed, plastic) => audio.casing(at, speed, plastic);
 addEventListener("pointerdown", () => audio.unlock(), { capture: true });
-// Lochy: zombie, światła, chodzenie z grawitacją (render/dungeonmode.ts); aktywne tylko w scenie „Lochy”.
+// Lochy: zombie, światła, fale (render/dungeonmode.ts); aktywne tylko w scenie „Lochy”.
 {
   let fw: FieldWorld | null = null;
   dungeon = new DungeonMode({
     scene, camera, renderer, sun,
+    playerFeet: () => player.feet.y,
     raycastField: (o, d, m) => { if (!fw || fw.field !== field) fw = new FieldWorld(field); return fw.raycast(o, d, m); },
-    decal: (at, n, r, c) => fx.decal(at, n, r, c),
+    decal: (at, n, r, c) => fx.decal(at, n, r, c, "blood"),
+    post: upscaler.post,
     shake: (a) => fx.shake(a),
     audio,
     note,
@@ -286,6 +296,10 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
 // Broń w kadrze (modele GLB z public/models/weapons/, zastępcze z brył) i celowanie PPM.
 const viewmodel = new ViewModel(renderer);
 viewmodel.onNote = (m) => note(m);
+viewmodel.sunlit = () => {
+  const d = sun.position.clone().sub(sun.target.position).normalize();
+  return !new FieldWorld(field).raycast(camera.position, d, 25);
+};
 (window as unknown as Record<string, unknown>).__viewmodel = viewmodel; // strojenie położenia modeli w konsoli
 /** Pole widzenia z ustawień (bez przybliżenia celowania) i obrót kamery z myszy w tej klatce (bezwładność broni). */
 let baseFov = 75;
@@ -328,6 +342,8 @@ camera.position.set(17.1, 1.7, 0.8); // środek dawnej mapy (stoiska GRUZ/SZKŁO
 let yaw = Math.PI;
 let pitch = 0;
 const keys = new Set<string>();
+/** Ruch gracza wspólny dla wszystkich scen: chodzenie z grawitacją albo lot (F). */
+const player = new PlayerMove(camera);
 let locked = false;
 // Chrome odrzuca ponowne przejęcie kursora tuż po jego opuszczeniu (wyjątek w obietnicy): to nie błąd gry.
 function lockPointer(): void {
@@ -354,6 +370,7 @@ const ui = new GameUi({
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     upscaler.scale = s.resolutionScale;
+    upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
   },
 });
@@ -406,6 +423,7 @@ addEventListener("keydown", (e) => {
     if (e.code === "Enter") { guard("poziom: start", startLevel); return; }
     if (e.code === "KeyR") { guard("poziom: restart", restartLevel); return; }
   }
+  if (e.code === "KeyF" && !e.repeat) note(`ruch: ${player.toggle() === "walk" ? "chodzenie" : "lot"}`);
   if (e.code === "KeyV") startReload();
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
@@ -449,7 +467,7 @@ function startReload(): void {
   const w = currentWeapon();
   if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine) return;
   reloadLeft = w.reloadS;
-  audio.reload(w.reloadS, w.id === "shotgun");
+  audio.reload(w.reloadS, w.id === "shotgun", w.id === "pistol");
   viewmodel.anim.startReload(w.reloadS, w.id === "shotgun");
   note(`przeładowanie ${w.name} (${w.reloadS} s)`);
 }
@@ -472,7 +490,7 @@ function pullTrigger(): void {
   guard("strzał", shoot);
   const kick = muzzleRise(AMMO[ammoIdx]!, w);
   recoilPending += kick;
-  viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, w.id === "pistol" && magazines.get(w.id) === 0 && !noReload);
+  viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, magazines.get(w.id) === 0 && !noReload, viewmodel.action);
   if (magazines.get(w.id) === 0) startReload();
 }
 function updateRecoil(dt: number): void {
@@ -576,11 +594,15 @@ function shotFx(ammo: Ammo, weapon: (typeof WEAPONS)[number], dir: THREE.Vector3
   const muzzle = viewmodel.socketWorld("muzzle", camera);
   const scale = ammo.warhead ? 2.2 : 0.6 + 0.6 * gunshotGain(muzzleEnergyJ(ammo, weapon.velocityFactor)) * ((ammo.pellets ?? 0) > 1 ? 1.3 : 1);
   fx.muzzleFlash(muzzle, dir, scale);
-  if (!ammo.warhead) {
-    const port = viewmodel.socketWorld("port", camera);
-    fx.ejectCasing(port, right, up, dir, ammo.caliber === "12ga");
-  }
+  // Strzelba wyrzuca łuskę dopiero przy ruchu czółenka w tył (`onPump`).
+  if (!ammo.warhead && viewmodel.action !== "pump") fx.ejectCasing(viewmodel.socketWorld("port", camera), right, up, dir, false);
 }
+viewmodel.anim.onPump = (kind, eject, sound) => {
+  if (sound) audio.pump(kind === "back" ? "pumpBack" : "pumpFwd");
+  if (!eject) return;
+  const dir = forward(), right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+  fx.ejectCasing(viewmodel.socketWorld("port", camera), right, new THREE.Vector3().crossVectors(right, dir).normalize(), dir, true);
+};
 
 /**
  * Dźwięk i ślady trafienia: barwa wg materiału, iskry przy rykoszecie od twardego materiału i przy trafieniu w stal,
@@ -835,7 +857,7 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
     const jb = createBullet(jet, { x: hit.x - dir.x * 0.02, y: hit.y - dir.y * 0.02, z: hit.z - dir.z * 0.02 }, { x: dir.x, y: dir.y, z: dir.z }, jet.muzzleVelocityMs);
     const jt = simulateShot(world, jet, jb, { rng: createRng((Math.random() * 2 ** 32) >>> 0), materials, maxTime: 0.05, maxEvents: 24 });
     drawTrace(jt.path);
-    projectiles.spawn(jt, jet, VIS_SPEEDS[VIS_SPEEDS.length - 1]!);
+    projectiles.spawn(jt, jet, 600);
   });
   // Ciała w zasięgu: zniszczenia w ich polach tym samym marszem promieni, w osobnej pętli obok frontu w polu świata (nie na końcu kolejki
   // następstw: tam czekały sekundami, LOG-T3); pęd od fali dostają ich części po zniszczeniu.
@@ -878,7 +900,7 @@ function processFragments(): void {
     const v = j.ammo.muzzleVelocityMs * (0.92 + 0.16 * rng());
     const b = createBullet(j.ammo, { x: j.c.x, y: j.c.y, z: j.c.z }, { x: dx, y: dy, z: dz }, v);
     const tr = simulateShot(world, j.ammo, b, { rng, materials, maxTime: 0.15, maxEvents: 6 });
-    projectiles.spawn(tr, j.ammo, VIS_SPEEDS[VIS_SPEEDS.length - 1]!, v);
+    projectiles.spawn(tr, j.ammo, 600, v);
   }
 }
 interface BlastRun {
@@ -1141,6 +1163,7 @@ function placeCamera(base: BaseId): void {
   camera.position.set(s.x, s.y, s.z);
   yaw = s.yaw;
   pitch = s.pitch;
+  player.mode = BASES[base].move;
 }
 function switchScene(id: BaseId): void {
   if (id === mapFile.base) return;
@@ -1256,7 +1279,8 @@ syncUi(); // ekran startowy
   debug.button("UDAR: upuść kawałki", onRange("UDAR: upuść kawałki", dropImpactPieces));
   debug.button("WYBUCHY: skrzynie sceny", onRange("WYBUCHY: skrzynie", spawnBlastCrates));
   debug.fold("Pociski i diagnostyka", false, true);
-  debug.select("Prędkość lotu pocisku", VIS_SPEEDS.map((v, i) => [String(i), `${v} m/s${i === 0 ? " (slow-mo)" : ""}`] as [string, string]), String(visIdx), (v) => { visIdx = Number(v); });
+  debug.select("Prędkość lotu pocisku", VIS_SPEEDS.map((v, i) => [String(i), visLabel(v)] as [string, string]), String(visIdx), (v) => { visIdx = Number(v); });
+  debug.check("Pokazuj smugę za pociskiem", showTracers, (v) => { showTracers = v; });
   debug.check("Pokazuj tor ostatniego strzału", showTrace, (v) => { showTrace = v; traceGroup.visible = v; });
   // Koszt GPU brył (LOG-T4: przy patrzeniu na gruz GPU 36–52 ms na klatkę): prosty materiał rozstrzyga shader kontra trójkąty, ukrycie daje udział brył.
   debug.check("Bryły: prosty materiał (test GPU)", drawTest.simple, (v) => { drawTest.simple = v; fragments.useMaterial(v ? simpleBodyMaterial : terrainMaterial); note(`test GPU: bryły ${v ? "prosty materiał" : "materiał terenu"}`); });
@@ -1899,18 +1923,11 @@ function frame(now: number): void {
     fpsFrames = 0;
   }
 
-  const speed = ui.paused ? 0 : (keys.has("ShiftLeft") ? 8 : 3) * dt;
-  const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-  const r = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-  if (dungeon?.active && !editor.active) guard("lochy: ruch gracza", () => dungeon!.move(keys, f, r, dt, ui.menu.open)); // chodzenie z grawitacją
-  else {
-    if (keys.has("KeyW")) camera.position.addScaledVector(f, speed);
-    if (keys.has("KeyS")) camera.position.addScaledVector(f, -speed);
-    if (keys.has("KeyD")) camera.position.addScaledVector(r, speed);
-    if (keys.has("KeyA")) camera.position.addScaledVector(r, -speed);
-    if (keys.has("Space")) camera.position.y += speed;
-    if (keys.has("KeyC")) camera.position.y -= speed;
-  }
+  if (!ui.paused && !ui.menu.open) guard("ruch gracza", () => {
+    const dead = !!dungeon?.active && !dungeon.health.alive;
+    player.crouch = dead ? 1.3 : 0;
+    player.update(field, keys, yaw, dt, { fly: editor.active, frozen: dead });
+  });
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   guard("dźwięk: słuchacz", () => audio.setListener(camera.position, forward(), new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
   fx.applyShake(camera);
@@ -2024,7 +2041,7 @@ function frame(now: number): void {
   guard("odłamki", () => debris.update(sdt));
   guard("eksplozje", () => explosions.update(sdt));
   guard("pył i dym", () => dust.update(sdt));
-  guard("efekty trafień", () => fx.update(sdt, ui.paused ? 0 : dt, projectiles.heads()));
+  guard("efekty trafień", () => fx.update(sdt, ui.paused ? 0 : dt, showTracers ? projectiles.heads() : []));
   guard("analiza przeciążeń", processOverload);
   guard("stos cegieł", spawnPileStep);
   guard("fala: panele ścienne", processAirPanels);
@@ -2045,6 +2062,7 @@ function frame(now: number): void {
     const aiming = (rmb && locked && !uiFree()) || viewmodel.debugAim;
     const speed = dt > 0 ? Math.hypot(camera.position.x - lastCamPos.x, camera.position.z - lastCamPos.z) / dt : 0;
     lastCamPos.copy(camera.position);
+    viewmodel.anim.loaded = (magazines.get(currentWeapon().id) ?? 0) > 0;
     viewmodel.update(ui.paused ? 0 : dt, { aiming, speed, lookYaw, lookPitch });
     lookYaw = 0; lookPitch = 0;
     // Celowanie: pole widzenia zwężone o powiększenie broni (tan(fov/2) / zoom), krzyżyk znika.
@@ -2076,9 +2094,10 @@ function frame(now: number): void {
     for (const o of fxHid) o.visible = false;
     projectiles.cullTiny(camera.position, (renderer.domElement.height * upscaler.scale) / THREE.MathUtils.degToRad(camera.fov));
     gpuTimer.begin();
-    const drawn = upscaler.render(renderer, scene, camera);
+    // Broń w kadrze: w tym samym buforze HDR co świat, przed AO, bloomem i krzywą filmową; bez efektów obrazu na płótnie po FSR.
+    const drawn = upscaler.render(renderer, scene, camera, () => viewmodel.render(renderer, camera, sun, upscaler.post.lights, true));
     lastRender = { calls: drawn.calls, triangles: drawn.triangles, shadow: shadowWas };
-    viewmodel.render(renderer, camera, sun);
+    if (!upscaler.postOn) viewmodel.render(renderer, camera, sun, upscaler.post.lights, false);
     const gpuSeen = gpuTimer.samples;
     gpuTimer.end();
     if (gpuTimer.samples !== gpuSeen && gpuTimer.ms !== null) perfGpu(gpuTimer.ms);
@@ -2237,7 +2256,7 @@ function debugStats(): string[] {
     `pociski w locie ${projectiles.active}, wbite ${projectiles.restingCount} (w ciałach ${projectiles.embedded}), odłamki ${debris.count}, ciała ${fragments.count}, strzały ${shots}`,
     `czas sim: ${debug.paused ? "PAUZA" : `x${debug.timeScale.toFixed(2)}`}  amunicja [${ammoIdx + 1}/${AMMO.length}] ${AMMO[ammoIdx]!.name}  magazynek ${magazines.get(currentWeapon().id)}/${currentWeapon().magazine}`,
     `solver ciał: ${solverMs.toFixed(2)} ms/klatkę (najgorsza ${solverWorst.toFixed(1)} ms), ciał ${fragments.count} (w ruchu ${fragments.activeCount}${fragments.slowdown > 0.02 ? `, spowolnienie ${(fragments.slowdown * 100).toFixed(0)}%` : ""})`,
-    `lot pocisku: ${VIS_SPEEDS[visIdx]} m/s${visIdx === 0 ? " (slow-mo)" : ""}   w locie ${projectiles.active}, w ścianach ${projectiles.restingCount}, pyłu ${dust.count}, szukanie oderwań ${lastDetachMs.toFixed(1)} ms`,
+    `lot pocisku: ${visLabel(VIS_SPEEDS[visIdx]!)}   w locie ${projectiles.active}, w ścianach ${projectiles.restingCount}, pyłu ${dust.count}, szukanie oderwań ${lastDetachMs.toFixed(1)} ms`,
     targetStatusLine(),
     ...beams.info().map((b) => `belka ${b.name}: obciążenie ${b.load.toFixed(0)} N  ugięcie ${(b.sag * 1000).toFixed(1)} mm  naprężenie/wytrzymałość ${b.ratio.toFixed(2)}${b.broken ? "  PĘKŁA" : ""}`),
     `kamera ${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}   ostatni strzał: ${lastShot}`,
@@ -2313,7 +2332,7 @@ const e2eApi: E2EApi = {
     camera.position.set(o.x, o.y, o.z); yaw = y; pitch = p; ammoIdx = idx;
     shoot();
     const impacts = lastImpacts;
-    await sleep(1500); // pocisk leci w zwolnionym tempie; zniszczenia i trafienia w cele dzieją się przy dolocie
+    await sleep(1500); // zniszczenia i trafienia w cele dzieją się przy dolocie pocisku, następstwa po nim
     return impacts;
   },
   sleep,
@@ -2430,11 +2449,12 @@ async function settleScene(minMs: number): Promise<void> {
   /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */
   meshStats: () => ({ pending: chunks.pending, workers: chunks.usesWorkers, jobs: chunks.workerJobs, avgMs: chunks.workerMs / Math.max(1, chunks.workerJobs), triangles: chunks.triangles }),
   run: async (filter?: string) => {
+    player.mode = "fly"; // testy stawiają kamerę w punkcie strzału: bez opadania na ziemię
     ui.menu.started = false; // menu nie zatrzymuje symulacji w trakcie testów (przeglądarka bez przejętego kursora)
-    const res = await runScenarios(e2eApi, filter);
+    const res = await runScenarios(e2eApi, filter).finally(() => { player.mode = BASES[mapFile.base].move; });
     (window as unknown as Record<string, unknown>).__e2eResults = res;
     note(`E2E: ${res.filter((r) => r.pass).length}/${res.length} zaliczonych`);
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player };

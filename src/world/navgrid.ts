@@ -2,7 +2,7 @@ import type { DensityField } from "./field";
 import type { Bounds } from "./field";
 
 /**
- * Przejezdność terenu dla chodzących postaci (gracz w trybie chodzenia, zombie) wprost z pola gęstości, bez osobnej mapy:
+ * Przejezdność terenu dla chodzących zombie (gracz: `walkworld.ts`) wprost z pola gęstości, bez osobnej mapy:
  * - `WalkColumns`: dla każdej kolumny węzłów (x, z) wysokość podłogi, nad którą jest co najmniej `clearM` wolnego miejsca
  *   (najniższa taka podłoga). Kraty, mury i niskie sklepienia nie mają takiej podłogi (NaN). Po zniszczeniu przeliczamy tylko kolumny
  *   w zmienionym obszarze (`update`): wybita dziura w murze od razu staje się przejściem.
@@ -48,25 +48,6 @@ export class WalkColumns {
     const i = Math.floor(x / this.cell + 0.5), k = Math.floor(z / this.cell + 0.5);
     if (i < 0 || k < 0 || i >= this.nx || k >= this.nz) return NaN;
     return this.floor[i + this.nx * k]!;
-  }
-
-  /**
-   * Podłoga pod kołem postaci o promieniu `r` stojącej stopami na `feetY`: najwyższa kolumna w kole nie wyższa niż `feetY + step`.
-   * `blocked` = w kole jest kolumna bez podłogi albo wyższa niż stopień (ściana, krata).
-   */
-  footprint(x: number, z: number, r: number, feetY: number, step: number): { floor: number; blocked: boolean } {
-    const c = this.cell, rc = Math.ceil(r / c);
-    const ci = Math.round(x / c), ck = Math.round(z / c);
-    let floor = -Infinity, blocked = false;
-    for (let k = ck - rc; k <= ck + rc; k++)
-      for (let i = ci - rc; i <= ci + rc; i++) {
-        const dx = i * c - x, dz = k * c - z;
-        if (dx * dx + dz * dz > r * r) continue;
-        const h = i < 0 || k < 0 || i >= this.nx || k >= this.nz ? NaN : this.floor[i + this.nx * k]!;
-        if (!(h <= feetY + step)) { blocked = true; continue; }
-        if (h > floor) floor = h;
-      }
-    return { floor, blocked };
   }
 }
 

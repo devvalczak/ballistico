@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { PostFx } from "./postfx";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
 
 /**
@@ -6,10 +7,11 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
  * algorytmu na GLSL, podpis w data/credits.json). Koszt GPU w lochach to niemal wyłącznie cieniowanie pikseli ścian (docs/DUNGEON.md),
  * więc liczba pikseli świata decyduje o klatkach; FSR zamiast rozciągnięcia płótna przez przeglądarkę zachowuje krawędzie.
  *
- * Kolejność: świat → bufor sRGB z MSAA w skali `scale` (suwak „Rozdzielczość renderu”) → EASU (skalowanie kierunkowe, 12 próbek,
+ * Kolejność: świat → bufor HDR z głębią w skali `scale` (suwak „Rozdzielczość renderu”) → obróbka obrazu `postfx.ts` (AO, poświata,
+ * bloom, krzywa filmowa; wynik sRGB) → EASU (skalowanie kierunkowe, 12 próbek,
  * jądro Lanczos-2 rozciągnięte wzdłuż krawędzi, ograniczenie do min/max 4 najbliższych przeciw obwódkom) → bufor w pełnej rozdzielczości
  * → RCAS (wyostrzenie adaptacyjne, 5 próbek) → ekran. Broń w kadrze rysuje się potem na ekranie w pełnej rozdzielczości.
- * Obliczenia w przestrzeni liniowej (bufory sRGB dekodowane sprzętowo przy odczycie). Przy `scale` ≥ 0,99 świat idzie prosto na ekran.
+ * Obliczenia w przestrzeni liniowej (bufory sRGB dekodowane sprzętowo przy odczycie). Przy `scale` ≥ 0,99 nie ma EASU, a przy wyłączonych efektach świat idzie wtedy prosto na ekran.
  */
 export class FsrUpscaler {
   /** Skala liniowa rozdzielczości świata względem płótna (0,5–1). */
@@ -23,6 +25,10 @@ export class FsrUpscaler {
   msaa = 0;
   /** Ostatnia rozdzielczość świata (px), diagnostyka. */
   readonly worldSize = new THREE.Vector2();
+  /** Obróbka obrazu (AO, bloom, krzywa filmowa); wyłączona = świat prosto do FSR, jak dawniej. */
+  readonly post = new PostFx();
+  postOn = true;
+  private rtHdr: THREE.WebGLRenderTarget | null = null;
   private rtWorld: THREE.WebGLRenderTarget | null = null;
   private rtEasu: THREE.WebGLRenderTarget | null = null;
   private easu: THREE.ShaderMaterial;
@@ -49,15 +55,16 @@ export class FsrUpscaler {
     this.quad = new FullScreenQuad(this.easu);
   }
 
-  /** Rysuje scenę (z powiększeniem, gdy skala < 1). Zwraca liczniki rysowania samej sceny (bez przejść FSR). */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): { calls: number; triangles: number } {
+  /** Rysuje scenę (`overlay`: warstwa na świecie w tym samym buforze HDR, przed obróbką obrazu: broń w kadrze) (z powiększeniem, gdy skala < 1). Zwraca liczniki rysowania samej sceny (bez przejść FSR). */
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, overlay?: () => void): { calls: number; triangles: number } {
     renderer.getDrawingBufferSize(this.full);
-    if (!this.enabled || this.scale >= 0.99) {
+    const native = !this.enabled || this.scale >= 0.99;
+    if (native && !this.postOn) {
       this.worldSize.copy(this.full);
       renderer.render(scene, camera);
       return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
     }
-    const w = Math.max(1, Math.round(this.full.x * this.scale)), h = Math.max(1, Math.round(this.full.y * this.scale));
+    const k = native ? 1 : this.scale, w = Math.max(1, Math.round(this.full.x * k)), h = Math.max(1, Math.round(this.full.y * k));
     this.worldSize.set(w, h);
     this.ensure(w, h);
     const prev = renderer.getRenderTarget();
@@ -67,11 +74,14 @@ export class FsrUpscaler {
       const m = (o as THREE.Points).material;
       if ((o as THREE.Points).isPoints && m && (m as THREE.PointsMaterial).isPointsMaterial && !pts.includes(m as THREE.PointsMaterial)) pts.push(m as THREE.PointsMaterial);
     });
-    for (const m of pts) m.size *= this.scale;
-    renderer.setRenderTarget(this.rtWorld);
+    for (const m of pts) m.size *= k;
+    renderer.setRenderTarget(this.postOn ? this.rtHdr : this.rtWorld);
     renderer.render(scene, camera);
-    for (const m of pts) m.size /= this.scale;
+    for (const m of pts) m.size /= k;
     const stats = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+    if (this.postOn) { overlay?.(); renderer.setRenderTarget(null); }
+    if (this.postOn) this.post.render(renderer, this.rtHdr!, camera, native ? this.rtEasu : this.rtWorld);
+    if (native) { this.sharpen(renderer, prev); return stats; }
     // EASU: niska rozdzielczość → pełna (bufor pośredni sRGB).
     this.easu.uniforms.tSrc!.value = this.rtWorld!.texture;
     (this.easu.uniforms.uSrcSize!.value as THREE.Vector2).set(w, h);
@@ -83,13 +93,17 @@ export class FsrUpscaler {
     }
     renderer.setRenderTarget(this.rtEasu);
     this.quad.render(renderer);
-    // RCAS: wyostrzenie na ekran.
+    this.sharpen(renderer, prev);
+    return stats;
+  }
+
+  /** RCAS: wyostrzenie na ekran. */
+  private sharpen(renderer: THREE.WebGLRenderer, prev: THREE.WebGLRenderTarget | null): void {
     this.rcas.uniforms.tSrc!.value = this.rtEasu!.texture;
     this.rcas.uniforms.uSharp!.value = Math.pow(2, -this.sharpness);
     this.quad.material = this.rcas;
     renderer.setRenderTarget(prev);
     this.quad.render(renderer);
-    return stats;
   }
 
   private ensure(w: number, h: number): void {
@@ -104,6 +118,12 @@ export class FsrUpscaler {
       this.rtWorld?.dispose();
       this.rtWorld = mk(w, h, this.msaa, true);
     }
+    if (this.postOn && (!this.rtHdr || this.rtHdr.width !== w || this.rtHdr.height !== h || this.rtHdr.samples !== this.msaa)) {
+      this.rtHdr?.depthTexture?.dispose();
+      this.rtHdr?.dispose();
+      this.rtHdr = new THREE.WebGLRenderTarget(w, h, { samples: this.msaa, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
+      this.rtHdr.texture.generateMipmaps = false;
+    }
     if (!this.rtEasu || this.rtEasu.width !== this.full.x || this.rtEasu.height !== this.full.y) {
       this.rtEasu?.dispose();
       this.rtEasu = mk(this.full.x, this.full.y, 0, false);
@@ -111,6 +131,9 @@ export class FsrUpscaler {
   }
 
   dispose(): void {
+    this.post.dispose();
+    this.rtHdr?.depthTexture?.dispose();
+    this.rtHdr?.dispose();
     this.rtWorld?.dispose();
     this.rtEasu?.dispose();
     this.easu.dispose();

@@ -1,5 +1,5 @@
 {
-  "comment": "Zasoby zewnętrzne (modele CC BY 4.0 wymagają podpisu; tekstury CC0 podpisujemy dobrowolnie). Wyświetlane w menu → Autorzy i w CREDITS.md. Modele w public/models/weapons/, tekstury w public/textures/ (przeskalowane do 512 px).",
+  "comment": "Zasoby zewnętrzne (modele CC BY 4.0 wymagają podpisu; tekstury CC0 podpisujemy dobrowolnie). Wyświetlane w menu → Autorzy i w CREDITS.md. Modele w public/models/weapons/, tekstury w public/textures/ (przeskalowane do 512 px). Postaci, animacje i nagrania dźwięków: public/models/zombies/, public/sounds/.",
   "assets": [
     {
       "title": "Low-Poly Beretta 92fs",
@@ -160,6 +160,86 @@
       "url": "https://github.com/GPUOpen-Effects/FidelityFX-FSR",
       "use": "powiększanie obrazu świata z niższej rozdzielczości (algorytm przepisany na GLSL)",
       "file": "src/render/upscale.ts"
+    },
+    {
+      "title": "MakeHuman: siatka bazowa, szkielet, skóry i ubrania",
+      "author": "MakeHuman Community",
+      "license": "CC0 1.0",
+      "url": "https://github.com/makehumancommunity/makehuman",
+      "use": "postaci zombie (modele złożone i przerobione w tools/zombie)",
+      "file": "public/models/zombies/{a,b,c,d,e}.bin, *.webp"
+    },
+    {
+      "title": "100STYLE",
+      "author": "Ian Mason, Sebastian Starke, Taku Komura",
+      "license": "CC BY 4.0",
+      "url": "https://zenodo.org/records/8127870",
+      "use": "chód zombie (ruch przeniesiony na szkielet gry, zapętlony, zmieniony)",
+      "file": "public/models/zombies/anims.bin"
+    },
+    {
+      "title": "CMU Graphics Lab Motion Capture Database",
+      "author": "Carnegie Mellon University (NSF EIA-0196217)",
+      "license": "użycie dowolne",
+      "url": "http://mocap.cs.cmu.edu",
+      "use": "bieg, pełzanie i wstawanie zombie",
+      "file": "public/models/zombies/anims.bin"
+    },
+    {
+      "title": "The Free Firearm Sound Library",
+      "author": "Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/the-free-firearm-sound-library",
+      "use": "wystrzały 9 mm, 5.56, 7.62 i 12ga",
+      "file": "public/sounds/shot_*.ogg"
+    },
+    {
+      "title": "Gun Reload Sounds",
+      "author": "SpringySpringo",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/gun-reload-sounds",
+      "use": "przeładowanie",
+      "file": "public/sounds/rl_*.ogg"
+    },
+    {
+      "title": "Gun Reload Sound Effects",
+      "author": "BMacZero",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/gun-reload-sound-effects",
+      "use": "przeładowanie",
+      "file": "public/sounds/rl_*.ogg"
+    },
+    {
+      "title": "Handgun Reload Sound Effect",
+      "author": "zer0_sol",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/handgun-reload-sound-effect",
+      "use": "przeładowanie pistoletu",
+      "file": "public/sounds/rl_*.ogg"
+    },
+    {
+      "title": "Shotgun Reload Sound Effects",
+      "author": "zer0_sol",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/shotgun-reload-sound-effects",
+      "use": "przeładowanie strzelby",
+      "file": "public/sounds/rl_*.ogg"
+    },
+    {
+      "title": "Zombies Sound Pack",
+      "author": "artisticdude",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/zombies-sound-pack",
+      "use": "głosy zombie",
+      "file": "public/sounds/z_*.ogg"
+    },
+    {
+      "title": "80 CC0 Creature SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/80-cc0-creature-sfx",
+      "use": "głosy zombie, trafienia w ciało",
+      "file": "public/sounds/z_*.ogg"
     }
   ]
 }

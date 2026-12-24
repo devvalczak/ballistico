@@ -16,6 +16,8 @@ interface Flight {
   ammo: Ammo;
   /** Prędkość fizyczna (m/s): do przeliczenia toru, gdy w drodze stanie ruchome ciało. */
   vel: number;
+  /** Leci z prawdziwą prędkością: po przebiciu lub rykoszecie zwalnia do resztkowej. */
+  real: boolean;
   retraces: number;
 }
 
@@ -168,6 +170,7 @@ export class ProjectileSystem {
     return { pts, cum, impacts };
   }
 
+  /** `speed` = prędkość na ekranie (m/s); 0 = prawdziwa (`muzzleMs`, po trafieniach resztkowa). */
   spawn(trace: ShotTrace, ammo: Ammo, speed: number, muzzleMs: number = ammo.muzzleVelocityMs): void {
     const u = ProjectileSystem.unpack(trace, false);
     if (!u) return;
@@ -175,7 +178,7 @@ export class ProjectileSystem {
     const mesh = createBulletModel(ammo);
     mesh.position.copy(pts[0]!);
     this.scene.add(mesh);
-    this.flights.push({ mesh, pts, cum, impacts, s: 0, speed, seg: 0, halfLen: (mesh.userData.length as number) / 2, ammo, vel: muzzleMs, retraces: 0 });
+    this.flights.push({ mesh, pts, cum, impacts, s: 0, speed: speed || muzzleMs, real: speed === 0, seg: 0, halfLen: (mesh.userData.length as number) / 2, ammo, vel: muzzleMs, retraces: 0 });
   }
 
   update(dt: number, onImpact: (e: ImpactEvent, ammo: Ammo) => void, hooks?: FlightHooks): void {
@@ -206,7 +209,7 @@ export class ProjectileSystem {
           im.done = true;
           const va = im.event.result.velAfter;
           const vAfter = Math.hypot(va.x, va.y, va.z);
-          if (vAfter > 1) f.vel = vAfter;
+          if (vAfter > 1) { f.vel = vAfter; if (f.real) f.speed = vAfter; }
           onImpact(im.event, f.ammo);
         }
       }

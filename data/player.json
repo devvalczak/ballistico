@@ -1,0 +1,12 @@
+{
+  "comment": "Ruch gracza, wspólny dla wszystkich scen (core/walker.ts, render/playermove.ts): m, m/s, m/s². fly* = lot bez kolizji (klawisz F, edytor, poziomy testowe).",
+  "radiusM": 0.3,
+  "eyeM": 1.62,
+  "stepM": 0.42,
+  "walkMs": 3.2,
+  "sprintMs": 5.5,
+  "jumpMs": 4.2,
+  "gravity": 9.81,
+  "flyMs": 3,
+  "flyFastMs": 8
+}

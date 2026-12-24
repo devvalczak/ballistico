@@ -1,5 +1,6 @@
 /**
- * Dźwięk gry: synteza w Web Audio bez plików (wystrzały, trafienia wg materiału, rykoszety, wybuchy, przeładowanie, łuski).
+ * Dźwięk gry w Web Audio. Z nagrań (`data/samples.json`, `public/sounds`, CC0): wystrzały, przeładowanie, głosy zombie, mlaśnięcia.
+ * Z syntezy: trafienia wg materiału, rykoszety, wybuchy, łuski, kroki; synteza zastępuje też nagranie, które się nie wczytało.
  * Każde zdarzenie w świecie ma pozycję: dźwięk dochodzi z opóźnieniem d/c, ciszej (1/r) i ciemniej (pochłanianie w powietrzu),
  * z kierunku (HRTF). Kontekst audio powstaje dopiero po geście gracza (wymóg przeglądarek); do tego czasu wszystko jest no-op,
  * więc e2e i wczytywanie bez kliknięcia działają bez dźwięku.
@@ -9,7 +10,19 @@ import {
   BAR_MODES, airCutoffHz, arrivalDelayS, blastAtListener, distanceGain, explosionGain, gunshotGain, impactGain, impactVoice,
   isSupersonic, muzzleEnergyJ, type Voice,
 } from "./acoustics";
-import { reloadEvents } from "../render/viewanim";
+import { reloadEvents, type ReloadEventKind } from "../render/viewanim";
+import samplesJson from "../../data/samples.json";
+
+/** Zestaw nagrań jednego zdarzenia (wersje losowane bez powtórzeń). */
+interface SampleSet { files: string[]; gain: number }
+type Kinds<K extends string> = Partial<Record<K, SampleSet>>;
+export type ZombieVoiceKind = "groan" | "snarl" | "pain" | "death";
+export const SAMPLES = samplesJson as unknown as {
+  shots: Record<string, SampleSet | undefined>; reload: Kinds<ReloadEventKind>; pistolReload: Kinds<ReloadEventKind>; dry: SampleSet;
+  zombie: Kinds<ZombieVoiceKind>; gore: SampleSet; hurt: SampleSet;
+};
+/** Otoczenie słuchacza: otwarty teren z budynkami albo murowane korytarze. */
+export type AcousticSpace = "open" | "dungeon";
 
 export interface V3 { x: number; y: number; z: number }
 
@@ -24,6 +37,10 @@ export class AudioEngine {
   private sfx!: GainNode;
   private reverbIn!: GainNode;
   private noise!: AudioBuffer;
+  private buffers = new Map<string, AudioBuffer>();
+  private lastPick = new Map<SampleSet, string>();
+  private space: AcousticSpace = "open";
+  private rooms!: Record<AcousticSpace, GainNode>;
   private voices = 0;
   private volume = 0.8;
   private listener: V3 = { x: 0, y: 0, z: 0 };
@@ -74,28 +91,86 @@ export class AudioEngine {
     this.master.connect(comp).connect(ctx.destination);
     this.sfx = ctx.createGain();
     this.sfx.connect(this.master);
-    // Pogłos otwartej przestrzeni z budynkami: szum z zanikiem 1,6 s i kilka wczesnych odbić.
-    const conv = ctx.createConvolver();
-    conv.buffer = this.impulse(1.6);
     this.reverbIn = ctx.createGain();
     this.reverbIn.gain.value = 0.35;
-    this.reverbIn.connect(conv).connect(this.master);
+    // Dwa pogłosy, przełączane głośnością (`setSpace`): bez przebudowy splotu w trakcie gry.
+    const room = (kind: AcousticSpace): GainNode => {
+      const conv = ctx.createConvolver(), g = ctx.createGain();
+      conv.buffer = this.impulse(kind);
+      g.gain.value = kind === this.space ? 1 : 0;
+      this.reverbIn.connect(g).connect(conv).connect(this.master);
+      return g;
+    };
+    this.rooms = { open: room("open"), dungeon: room("dungeon") };
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    void this.loadSamples();
   }
 
-  private impulse(seconds: number): AudioBuffer {
-    const ctx = this.ctx!;
-    const n = Math.floor(ctx.sampleRate * seconds);
-    const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  /** Wczytanie nagrań w tle; do tego czasu gra synteza. */
+  private async loadSamples(): Promise<void> {
+    const ctx = this.ctx!, names = new Set<string>();
+    const walk = (o: unknown): void => { if (o && typeof o === "object") { const f = (o as SampleSet).files; if (Array.isArray(f)) f.forEach((n) => names.add(n)); else Object.values(o).forEach(walk); } };
+    walk(SAMPLES);
+    await Promise.all([...names].map(async (n) => {
+      try {
+        const r = await fetch(`/sounds/${n}.ogg`);
+        if (r.ok) this.buffers.set(n, await ctx.decodeAudioData(await r.arrayBuffer()));
+      } catch { /* brak pliku albo kodeka: zostaje synteza */ }
+    }));
+  }
+
+  /** Losowe nagranie z zestawu (nie to samo co poprzednio); null = brak wczytanych. */
+  private pick(set: SampleSet | undefined): AudioBuffer | null {
+    if (!set) return null;
+    const last = this.lastPick.get(set), ok = set.files.filter((f) => this.buffers.has(f));
+    const list = ok.length > 1 ? ok.filter((f) => f !== last) : ok, f = list[Math.floor(Math.random() * list.length)];
+    if (f === undefined) return null;
+    this.lastPick.set(set, f);
+    return this.buffers.get(f)!;
+  }
+
+  /** Gra nagranie; `rate` zmienia wysokość i długość. Zwraca długość (s). */
+  private play(dst: AudioNode, t: number, buf: AudioBuffer, gain: number, rate = 1): number {
+    const src = this.ctx!.createBufferSource(), g = this.ctx!.createGain();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    g.gain.value = gain;
+    src.connect(g).connect(dst);
+    src.start(t);
+    return buf.duration / rate;
+  }
+
+  /** Zmiana otoczenia (wejście do lochów i wyjście): pogłos. */
+  setSpace(s: AcousticSpace): void {
+    this.space = s;
+    if (!this.ctx) return;
+    for (const k of ["open", "dungeon"] as const) this.rooms[k].gain.setTargetAtTime(k === s ? 1 : 0, this.ctx.currentTime, 0.1);
+  }
+
+  /**
+   * Odpowiedź impulsowa: szum o zaniku wykładniczym, który z czasem ciemnieje (mur i powietrze pochłaniają górę szybciej).
+   * Lochy: gęste odbicia od pierwszych milisekund, zanik −60 dB w 2,1 s. Otwarty teren: ciche, krótkie tło i kilka osobnych odbić od
+   * budynków i drzew (0,09–0,42 s).
+   */
+  private impulse(kind: AcousticSpace): AudioBuffer {
+    const ctx = this.ctx!, sr = ctx.sampleRate, dungeon = kind === "dungeon";
+    const rt = dungeon ? 2.1 : 1.5, n = Math.floor(sr * rt * 1.1), b = ctx.createBuffer(2, n, sr);
     for (let ch = 0; ch < 2; ch++) {
       const d = b.getChannelData(ch);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2);
-      for (const [t, g] of [[0.011, 0.5], [0.023, 0.35], [0.041, 0.3], [0.067, 0.2]] as const) {
-        const k = Math.floor((t + ch * 0.003) * ctx.sampleRate);
-        if (k < n) d[k]! += g;
+      let y = 0;
+      for (let i = 0; i < n; i++) {
+        const t = i / sr, fc = dungeon ? 700 + 6000 * Math.exp(-t * 4) : 400 + 3500 * Math.exp(-t * 5), k = 1 - Math.exp((-2 * Math.PI * fc) / sr);
+        y += k * (Math.random() * 2 - 1 - y);
+        d[i] = y * Math.exp((-6.9 * t) / rt) * (dungeon ? 1 : 0.55) * Math.min(1, t / (dungeon ? 0.004 : 0.03));
+      }
+      const echoes = dungeon ? [[0.007, 0.5], [0.013, 0.45], [0.019, 0.4], [0.031, 0.35], [0.047, 0.3], [0.071, 0.2]] : [[0.012, 0.3], [0.09, 0.22], [0.17, 0.2], [0.26, 0.13], [0.42, 0.09]];
+      for (const [t, g] of echoes as [number, number][]) {
+        // Odbicie rozmyte na 1–4 ms (powierzchnia chropowata), inne w każdym uchu.
+        const at = Math.floor(t * (1 + ch * 0.07) * sr), w = Math.floor(sr * (dungeon ? 0.001 : 0.004));
+        for (let i = 0; i < w && at + i < n; i++) d[at + i] = d[at + i]! + ((Math.random() * 2 - 1) * g * 3 * (1 - i / w)) / Math.sqrt(w / 48);
       }
     }
     return b;
@@ -191,9 +266,16 @@ export class AudioEngine {
   gunshot(ammo: Ammo, velocityFactor = 1, at: V3 | null = null): void {
     const E = muzzleEnergyJ(ammo, velocityFactor);
     const launcher = !!ammo.warhead;
-    const v = this.open(at, (launcher ? 0.9 : gunshotGain(E)) * 0.9, launcher ? 1.6 : 0.9, launcher ? 0.25 : 0.45);
+    const set = SAMPLES.shots[ammo.caliber], rec = launcher ? null : this.pick(set);
+    const v = this.open(at, (launcher ? 0.9 : gunshotGain(E)) * 0.9, launcher ? 1.6 : rec ? rec.duration + 0.1 : 0.9, launcher ? 0.25 : 0.55);
     if (!v) return;
     const { input, t } = v;
+    if (rec) {
+      this.play(input, t, rec, set!.gain, 0.97 + Math.random() * 0.06);
+      // Uderzenie basu, którego mikrofon przy lufie nie oddaje.
+      this.tone(input, t, 105, 0.45 * set!.gain, 0.16, "sine", 42);
+      return;
+    }
     if (launcher) {
       // Granatnik: głuchy wyrzut ładunkiem startowym, potem syk silnika odlatującej rakiety.
       this.tone(input, t, 110, 0.9, 0.25, "sine", 45);
@@ -216,12 +298,14 @@ export class AudioEngine {
   dryFire(): void {
     const v = this.open(null, 0.35, 0.1, 0.05);
     if (!v) return;
+    const rec = this.pick(SAMPLES.dry);
+    if (rec) { this.play(v.input, v.t, rec, SAMPLES.dry.gain * 1.6); return; }
     this.tone(v.input, v.t, 1800, 0.25, 0.025, "square");
     this.noiseHit(v.input, v.t, "bandpass", 3500, 2, 0.3, 0.02);
   }
 
   /** Przeładowanie: zwolnienie magazynka, wyjęcie, włożenie, zamek (rozłożone na czas przeładowania broni). */
-  reload(durationS: number, shotgun = false): void {
+  reload(durationS: number, shotgun = false, pistol = false): void {
     this.cancelReload();
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running") return;
@@ -236,6 +320,8 @@ export class AudioEngine {
     };
     // Te same chwile co animacja broni (`reloadEvents` w `render/viewanim.ts`).
     for (const e of reloadEvents(durationS, shotgun)) {
+      const set = (pistol ? SAMPLES.pistolReload[e.kind] : undefined) ?? SAMPLES.reload[e.kind], rec = this.pick(set);
+      if (rec) { this.play(bus, t0 + e.t, rec, set!.gain * 1.3, 0.97 + Math.random() * 0.06); continue; }
       switch (e.kind) {
         case "release": click(e.t, 2600, 0.5); break;
         case "magOut": this.noiseHit(bus, t0 + e.t, "bandpass", 900, 1.2, 0.35, 0.08); break;
@@ -248,6 +334,15 @@ export class AudioEngine {
       }
     }
     setTimeout(() => { if (this.reloadBus === bus) this.reloadBus = null; bus.disconnect(); }, (durationS + 0.5) * 1000);
+  }
+
+  /** Czółenko strzelby po strzale (ręczne przeładowanie między strzałami; ruch: `ViewAnim.onPump`). */
+  pump(kind: "pumpBack" | "pumpFwd"): void {
+    const v = this.open(null, 0.5, 0.3, 0.05);
+    if (!v) return;
+    const set = SAMPLES.reload[kind], rec = this.pick(set);
+    if (rec) { this.play(v.input, v.t, rec, set!.gain * 1.3, 0.97 + Math.random() * 0.06); return; }
+    this.noiseHit(v.input, v.t, "bandpass", kind === "pumpBack" ? 900 : 1300, 3, 0.8, 0.05);
   }
 
   /** Przerwane przeładowanie (zmiana broni): wycisza zaplanowane kliknięcia. */
@@ -372,7 +467,14 @@ export class AudioEngine {
    * Głos zombie: `groan` (jęk „uuoo”), `snarl` (warknięcie przy ataku, „aa” z charczeniem), `pain` (krótki skrzek po trafieniu),
    * `death` (charczenie z bulgotem opadające do 50 Hz). `pitch` i `tract` to cechy postaci (wysokość głosu, długość krtani).
    */
-  zombieVoice(at: V3, kind: "groan" | "snarl" | "pain" | "death", pitch = 1, tract = 1): number {
+  zombieVoice(at: V3, kind: ZombieVoiceKind, pitch = 1, tract = 1): number {
+    const set = SAMPLES.zombie[kind], rec = this.pick(set);
+    if (rec) {
+      // Wysokość głosu postaci: 0,8–1,25 zwężone do ±12% (dalej nagranie brzmi sztucznie); śmierć niżej.
+      const rate = (1 + (pitch - 1) * 0.5) * (0.97 + Math.random() * 0.06) * (kind === "death" ? 0.86 : 1), len = rec.duration / rate;
+      const v = this.open(at, 0.95, len + 0.1, 0.4);
+      return v ? this.play(v.input, v.t, rec, set!.gain, rate) : 0;
+    }
     const r = () => 0.9 + Math.random() * 0.2;
     const k = tract;
     const U: [number, number, number] = [450 * k, 950 * k, 2400 * k], O: [number, number, number] = [520 * k, 850 * k, 2500 * k];
@@ -407,6 +509,8 @@ export class AudioEngine {
       this.tone(input, t, 950, 0.25 * k, 0.035, "triangle", 500);
     }
     if (through) this.grit(input, t + 0.03, 6, 1700, 0.28 * k, 0.14);
+    const rec = this.pick(SAMPLES.gore);
+    if (rec) this.play(input, t + 0.02, rec, SAMPLES.gore.gain * k * (head || through ? 1 : 0.6), 1.1 + Math.random() * 0.3);
   }
 
   /** Krok zombie: szuranie podeszwy (szum pasmowy z wolnym atakiem) i stuknięcie; pełzanie: dłuższe szuranie ciała po posadzce. */
@@ -443,12 +547,16 @@ export class AudioEngine {
     this.noiseHit(input, t, "bandpass", 1600, 2, 0.8, 0.22, 0.01, 550);
     this.noiseHit(input, t + 0.02, "highpass", 3200, 0.7, 0.7, 0.025);
     this.grit(input, t + 0.03, 8, 1500, 0.3, 0.25);
+    const rec = this.pick(SAMPLES.gore);
+    if (rec) this.play(input, t + 0.03, rec, SAMPLES.gore.gain * 1.6, 0.8 + Math.random() * 0.15);
   }
 
   /** Gracz trafiony: krótkie stęknięcie (bez kierunku, przy słuchaczu). */
   playerHurt(): void {
     const v = this.open(null, 0.55, 0.5, 0.1);
     if (!v) return;
+    const rec = this.pick(SAMPLES.hurt);
+    if (rec) { this.play(v.input, v.t, rec, SAMPLES.hurt.gain, 0.95 + Math.random() * 0.08); return; }
     this.voice(v.input, v.t, { len: 0.26, f0: [125, 150, 100], from: [600, 1000, 2400], to: [500, 900, 2300], rough: 0.25, breath: 0.35, peak: 0.6 });
   }
 

@@ -21,9 +21,10 @@ export interface MenuHooks {
 type Tab = "start" | "level" | "settings" | "controls" | "credits";
 
 const CONTROLS: Array<[string, string]> = [
-  ["W A S D", "ruch (noclip)"],
-  ["Shift", "szybciej"],
-  ["Spacja / C", "w górę / w dół"],
+  ["W A S D", "ruch"],
+  ["Shift", "bieg"],
+  ["Spacja", "skok (w locie: w górę, C: w dół)"],
+  ["F", "chodzenie / lot bez kolizji"],
   ["LPM", "strzał (przytrzymaj: ogień ciągły)"],
   ["PPM", "celowanie przez przyrządy (przytrzymaj)"],
   ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
@@ -110,7 +111,7 @@ export class PauseMenu {
     p.style.cssText = "font-size:13px;line-height:1.6;color:var(--ui-dim)";
     p.textContent = `Scena: ${scene?.name ?? cur.sceneId}.` + (cur.levelId ? ` Poziom testowy: ${this.hooks.levels.find((l) => l.id === cur.levelId)?.title ?? cur.levelId}.` : "");
     h("h3", "", "Sterowanie w skrócie", c);
-    this.keys(c, CONTROLS.slice(0, 9));
+    this.keys(c, CONTROLS.slice(0, 10));
   }
 
   private renderLevel(c: HTMLElement): void {
@@ -159,7 +160,7 @@ export class PauseMenu {
       const val = h("span", "val", fmt(s[key]), row);
       inp.addEventListener("input", () => { const v = Number(inp.value); val.textContent = fmt(v); set({ [key]: v }); });
     };
-    const check = (label: string, key: "invertY" | "showPerf") => {
+    const check = (label: string, key: "invertY" | "showPerf" | "effects") => {
       const row = h("label", "setting", "", c);
       h("span", "", label, row);
       const inp = h("input", "", "", row);
@@ -172,6 +173,7 @@ export class PauseMenu {
     check("Odwróć oś Y", "invertY");
     slider("Pole widzenia (pion)", "fov", (v) => `${v.toFixed(0)}°`);
     slider("Rozdzielczość renderu", "resolutionScale", (v) => `${Math.round(v * 100)}%`);
+    check("Efekty obrazu (AO, bloom, poświata)", "effects");
     check("Licznik wydajności", "showPerf");
     slider("Głośność", "volume", (v) => `${Math.round(v * 100)}%`);
     const reset = h("button", "btn", "Przywróć domyślne", c);
@@ -186,7 +188,7 @@ export class PauseMenu {
 
   private renderCredits(c: HTMLElement): void {
     h("h2", "", "Autorzy", c);
-    h("p", "", "Modele broni (Sketchfab, licencja CC BY 4.0). Dźwięk syntezowany w grze.", c);
+    h("p", "", "Modele, tekstury, ruch postaci i nagrania z licencjami. Pozostałe dźwięki są syntezowane w grze.", c);
     for (const a of CREDITS.assets) {
       const row = h("p", "", "", c);
       const link = h("a", "", a.title, row);

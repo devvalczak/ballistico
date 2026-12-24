@@ -24,11 +24,12 @@ interface FixtureState { f: LightFixture; lit: boolean; seed: number; flame: THR
 
 export class DungeonAmbience {
   private group = new THREE.Group();
-  private pool: THREE.PointLight[] = [];
+  readonly pool: THREE.PointLight[] = [];
   private fixtures: FixtureState[] = [];
   private flashlight: THREE.SpotLight;
   private saved: { bg: THREE.Color | THREE.Texture | null; fog: THREE.Fog | THREE.FogExp2 | null; hemi: number; sun: boolean; sunShadow: boolean } | null = null;
   private hemi: THREE.HemisphereLight | null = null;
+  private hemiColors: [THREE.Color, THREE.Color] | null = null;
   private assignT = 0;
   private checkT = 0;
   private t = 0;
@@ -48,7 +49,7 @@ export class DungeonAmbience {
       this.pool.push(l);
       this.group.add(l);
     }
-    this.flashlight = new THREE.SpotLight(0xfff1d8, 0, 28, 0.42, 0.55, 1.6);
+    this.flashlight = new THREE.SpotLight(0xf3f0e6, 0, 30, 0.6, 1, 1.5);
     this.flashlight.castShadow = true;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.bias = -0.0006;
@@ -62,9 +63,10 @@ export class DungeonAmbience {
       pos[i * 3] = (Math.random() - 0.5) * 10; pos[i * 3 + 1] = Math.random() * 3.5; pos[i * 3 + 2] = (Math.random() - 0.5) * 10;
       this.dustVel[i * 3] = (Math.random() - 0.5) * 0.04; this.dustVel[i * 3 + 1] = -0.01 - Math.random() * 0.02; this.dustVel[i * 3 + 2] = (Math.random() - 0.5) * 0.04;
     }
+    const dot = glowTexture();
     const dg = new THREE.BufferGeometry();
     dg.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0x8a7a60, size: 0.012, transparent: true, opacity: 0.55, depthWrite: false }));
+    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0x8a7a60, size: 0.01, map: dot, transparent: true, opacity: 0.4, depthWrite: false }));
     this.dust.frustumCulled = false;
     this.group.add(this.dust);
     // Iskry z pochodni: pula 200 punktów unoszących się i gasnących.
@@ -74,7 +76,7 @@ export class DungeonAmbience {
     const ep = new Float32Array(E * 3).fill(-100);
     const eg = new THREE.BufferGeometry();
     eg.setAttribute("position", new THREE.BufferAttribute(ep, 3));
-    this.embers = new THREE.Points(eg, new THREE.PointsMaterial({ color: 0xffa040, size: 0.02, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    this.embers = new THREE.Points(eg, new THREE.PointsMaterial({ color: new THREE.Color(5, 1.9, 0.5), size: 0.016, map: dot, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
     this.embers.frustumCulled = false;
     this.group.add(this.embers);
   }
@@ -84,9 +86,17 @@ export class DungeonAmbience {
     const { scene, sun } = this.d;
     this.hemi = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight) ?? null;
     this.saved = { bg: scene.background as THREE.Color, fog: scene.fog as THREE.Fog, hemi: this.hemi?.intensity ?? 0, sun: sun.visible, sunShadow: sun.castShadow };
+    const sky = scene.getObjectByName("niebo");
+    if (sky) sky.visible = false;
     scene.background = new THREE.Color(0x030202);
     scene.fog = new THREE.FogExp2(0x070504, 0.075);
-    if (this.hemi) this.hemi.intensity = 0.06;
+    if (this.hemi) {
+      // Światło odbite od murów: słabe i chłodne, żeby cienie nie były czarną plamą (kontrast z ciepłymi pochodniami).
+      this.hemiColors = [this.hemi.color.clone(), this.hemi.groundColor.clone()];
+      this.hemi.intensity = 0.3;
+      this.hemi.color.setHex(0x6f86a8);
+      this.hemi.groundColor.setHex(0x5a4636);
+    }
     sun.visible = false;
     sun.castShadow = false;
     const flameTex = flameTexture(), glowTex = glowTexture();
@@ -94,7 +104,7 @@ export class DungeonAmbience {
       const torch = f.kind === "torch";
       const flame: THREE.Sprite[] = [];
       if (torch) for (let k = 0; k < 3; k++) {
-        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color: k === 0 ? 0xfff0c0 : 0xff9a40, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color: k === 0 ? new THREE.Color(5, 3.4, 1.6) : new THREE.Color(3.4, 1.15, 0.28), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
         s.position.set(f.x, f.y, f.z);
         this.group.add(s);
         flame.push(s);
@@ -116,10 +126,12 @@ export class DungeonAmbience {
     for (const s of this.fixtures) { for (const fl of s.flame) { this.group.remove(fl); fl.material.dispose(); } this.group.remove(s.glow); s.glow.material.dispose(); }
     this.fixtures = [];
     scene.remove(this.group);
+    const sky = scene.getObjectByName("niebo");
+    if (sky) sky.visible = true;
     if (this.saved) {
       scene.background = this.saved.bg as THREE.Color;
       scene.fog = this.saved.fog;
-      if (this.hemi) this.hemi.intensity = this.saved.hemi;
+      if (this.hemi) { this.hemi.intensity = this.saved.hemi; if (this.hemiColors) { this.hemi.color.copy(this.hemiColors[0]); this.hemi.groundColor.copy(this.hemiColors[1]); } }
       sun.visible = this.saved.sun;
       sun.castShadow = this.saved.sunShadow;
     }
@@ -161,8 +173,8 @@ export class DungeonAmbience {
       const torch = s.f.kind === "torch";
       const fl = flicker(this.t * (torch ? 9 : 3), s.seed);
       l.color.setHex(torch ? TORCH_COLOR : LAMP_COLOR);
-      l.intensity = torch ? 2.6 * (0.78 + 0.22 * fl) : 3.4 * (0.94 + 0.06 * fl);
-      l.distance = torch ? 8 : 10;
+      l.intensity = torch ? 3.2 * (0.78 + 0.22 * fl) : 2.8 * (0.94 + 0.06 * fl);
+      l.distance = torch ? 9.5 : 11;
       l.position.set(s.f.x + (torch ? (fl - 0.5) * 0.03 : 0), s.f.y + (torch ? 0.05 : -0.05), s.f.z);
     }
     // Płomienie: trzy nakładające się, drgające sprite'y; iskry.
@@ -184,7 +196,7 @@ export class DungeonAmbience {
     this.flashlight.position.copy(cp).addScaledVector(right, 0.18).add(new THREE.Vector3(0, -0.12, 0));
     this.flashlight.target.position.copy(cp).addScaledVector(fwd, 6);
     this.flashlight.target.updateMatrixWorld();
-    this.flashlight.intensity = this.flashlightOn ? 14 : 0;
+    this.flashlight.intensity = this.flashlightOn ? 20 : 0;
     // Mapa cieni: w lochach tylko latarka, ale porusza się z graczem.
     if (this.flashlightOn) this.d.renderer.shadowMap.needsUpdate = true;
   }

@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import viewJson from "../../data/viewmodels.json";
-import { ViewAnim, type ViewInput, type V3t } from "./viewanim";
+import { ViewAnim, type ActionKind, type ViewInput, type V3t } from "./viewanim";
 
 /**
- * Broń w kadrze: osobna scena w układzie kamery rysowana po świecie na wyczyszczonej głębi (nie wchodzi w ściany), ze stałym polem
- * widzenia (nie rozciąga się przy szerokim FOV gracza), z oświetleniem kopiującym słońce. Modele GLB z `public/models/weapons/`
+ * Broń w kadrze: osobna scena w układzie kamery ze stałym polem widzenia (nie rozciąga się przy szerokim FOV gracza). Rysuje się do bufora HDR
+ * świata przed obróbką obrazu (`render/postfx.ts`), więc ma to samo AO, bloom, krzywą filmową i korekcję barw. Głębia świata jest kasowana
+ * tylko pod sylwetką broni (nie wchodzi w ściany). Światło z otoczenia: słońce z cieniem własnym (gaśnie, gdy gracz stoi w cieniu),
+ * trzy najsilniejsze pochodnie, odbicia nieba albo lochów. Faktura metalu i tworzywa: szum w shaderze (modele nie mają tekstur). Modele GLB z `public/models/weapons/`
  * (konfiguracja `data/viewmodels.json`); zanim się wczytają albo gdy pliku brak, rysujemy prosty model zastępczy z brył o tej samej długości.
  * Punkty wylotu lufy i okna wyrzutowego przeliczamy do świata tak, żeby na ekranie leżały tam, gdzie widać je na modelu (błysk, łuski).
  */
@@ -24,9 +25,25 @@ export interface WeaponView {
   /** Część długości od wylotu, w której szukamy najwyższego punktu linii celowania (gdy `sightY` = 0). */
   sightFront?: number;
   flip: boolean;
+  /** Mechanika: domyślnie `auto` (zamek napędzany strzałem). */
+  action?: ActionKind;
+  /** Ruchome części modeli bez szkieletu: nazwy węzłów GLB i ruch przy pełnym wychyleniu. */
+  parts?: PartDef[];
   rotationDeg: [number, number, number];
 }
 export const VIEWS = (viewJson as unknown as { weapons: Record<string, WeaponView> }).weapons;
+
+export type PartRole = "slide" | "hammer" | "trigger" | "mag" | "pump" | "warhead";
+export interface PartDef {
+  nodes: string[];
+  role: PartRole;
+  /** Przesunięcie (m) w układzie broni: x w prawo, y w górę, z w tył. */
+  move?: [number, number, number];
+  /** Obrót wokół osi x (stopnie; dodatni unosi przód) i jego środek: ułamek długości od wylotu, ułamek wysokości od dołu. */
+  turnDeg?: number;
+  pivot?: [number, number];
+}
+interface Rigid { node: THREE.Object3D; def: PartDef; base: THREE.Matrix4; toParent: THREE.Matrix4; fromParent: THREE.Matrix4; pivot: THREE.Vector3 }
 
 interface Loaded {
   group: THREE.Group;
@@ -38,10 +55,11 @@ interface Loaded {
   slide: THREE.Object3D | null;
   /** Kości ruchomych części modelu (magazynek, zamek, rączka): położenie bazowe i przesunięcie na metr w układzie rodzica kości. */
   parts: Part[];
+  rigid: Rigid[];
   fromFile: boolean;
 }
 
-interface Part { bone: THREE.Object3D; base: THREE.Vector3; perM: THREE.Vector3; role: "mag" | "bolt" }
+interface Part { bone: THREE.Object3D; base: THREE.Vector3; perM: THREE.Vector3; role: "mag" | "bolt" | "handle" }
 
 const VM_FOV = 54;
 const DEG = Math.PI / 180;
@@ -57,6 +75,15 @@ export class ViewModel {
   private hemi = new THREE.HemisphereLight(0xdfeaff, 0x6b5a45, 0.9);
   private sun = new THREE.DirectionalLight(0xfff2dc, 2.2);
   private tmp = new THREE.Vector3();
+  private lamps = [0, 1, 2].map(() => new THREE.PointLight(0xffffff, 0, 9, 2));
+  private envDay: THREE.Texture;
+  private envDark: THREE.Texture;
+  /** Udział słońca (0 = gracz w cieniu), wygładzany; `sunlit` sprawdza promień do słońca. */
+  private lit = 1;
+  private litT = 0;
+  sunlit: (() => boolean) | null = null;
+  /** Kasowanie głębi pod sylwetką broni: głębokość 1 niezależnie od tego, co jest w buforze. */
+  private punch = new THREE.MeshBasicMaterial({ colorWrite: false, depthFunc: THREE.AlwaysDepth });
   visible = true;
   /** Strojenie i e2e: celowanie bez PPM. */
   debugAim = false;
@@ -64,11 +91,19 @@ export class ViewModel {
   onNote: ((msg: string) => void) | null = null;
 
   constructor(renderer: THREE.WebGLRenderer) {
-    this.scene.add(this.root, this.hemi, this.sun, this.sun.target);
+    this.scene.add(this.root, this.hemi, this.sun, this.sun.target, ...this.lamps);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    Object.assign(this.sun.shadow.camera, { left: -0.7, right: 0.7, top: 0.7, bottom: -0.7, near: 0.5, far: 5 });
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.004;
+    this.sun.shadow.radius = 3;
+    this.sun.target.position.set(0.12, -0.12, -0.45);
     // Odbicia dla metalu: bez mapy otoczenia materiały PBR z GLB wychodzą prawie czarne.
     const pmrem = new THREE.PMREMGenerator(renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.45;
+    this.envDay = pmrem.fromScene(dayEnvironment(), 0.02, 0.05, 20).texture;
+    this.envDark = pmrem.fromScene(darkEnvironment(), 0.02, 0.05, 20).texture;
+    this.scene.environment = this.envDay;
     pmrem.dispose();
     for (const [id, v] of Object.entries(VIEWS)) {
       this.models.set(id, placeholder(id, v));
@@ -83,6 +118,7 @@ export class ViewModel {
       (gltf) => {
         fixSpecGloss(gltf);
         const m = normalize(gltf.scene, v);
+        gunSurface(m.group);
         const was = this.models.get(id);
         this.models.set(id, m);
         if (this.current === id && was) { this.root.remove(was.group); this.root.add(m.group); }
@@ -118,6 +154,7 @@ export class ViewModel {
     return { x: 0, y: -m.sightY, z: v.adsZ };
   }
 
+  get action(): ActionKind { return VIEWS[this.current]?.action ?? "auto"; }
   get adsTimeS(): number { return VIEWS[this.current]?.adsTimeS ?? 0.2; }
   get zoom(): number { return VIEWS[this.current]?.zoom ?? 1; }
 
@@ -133,29 +170,83 @@ export class ViewModel {
     if (m?.slide) m.slide.position.z = (m.slide.userData.z0 as number) + this.anim.slide * v.lengthM * 0.12;
     if (m) for (const part of m.parts) {
       // Magazynek wychodzi w dół o 25 cm (poza kadr), zamek cofa się o 8% długości broni (ok. skok zamka karabinu).
-      const d = part.role === "mag" ? this.anim.magOut * 0.25 : this.anim.boltBack * v.lengthM * 0.08;
+      const d = part.role === "mag" ? this.anim.magOut * 0.25 : (part.role === "handle" ? this.anim.handleBack : this.anim.boltBack) * v.lengthM * 0.08;
       part.bone.position.copy(part.base).addScaledVector(part.perM, d);
     }
+    if (m) for (const r of m.rigid) this.moveRigid(r, v.action ?? "auto");
     this.root.updateMatrixWorld(true);
   }
 
-  /** Rysuje broń na obrazie świata (po `renderer.render(scene, camera)`). Oświetlenie: słońce przeliczone do układu kamery. */
-  render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, sunLight: THREE.DirectionalLight): void {
+  private moveRigid(r: Rigid, action: ActionKind): void {
+    const a = this.anim, d = r.def;
+    let k = 0;
+    switch (d.role) {
+      case "slide": k = a.boltBack; break;
+      case "hammer": k = a.hammer(action); break;
+      case "trigger": k = a.trigger; break;
+      case "mag": k = a.magOut; break;
+      case "pump": k = a.pumpBack; break;
+      case "warhead": { const w = a.warheadOut; r.node.visible = w !== null; k = w ?? 0; break; }
+    }
+    const mv = d.move ?? [0, 0, 0];
+    // Ruch w układzie broni przeniesiony do układu rodzica węzła: T·R(wokół środka obrotu).
+    M1.makeTranslation(r.pivot.x + mv[0] * k, r.pivot.y + mv[1] * k, r.pivot.z + mv[2] * k);
+    M1.multiply(M2.makeRotationX((d.turnDeg ?? 0) * DEG * k)).multiply(M2.makeTranslation(-r.pivot.x, -r.pivot.y, -r.pivot.z));
+    r.node.matrix.copy(r.toParent).multiply(M1).multiply(r.fromParent).multiply(r.base);
+  }
+
+  /**
+   * Rysuje broń na obrazie świata. `hdr` = bieżący cel to bufor HDR świata z głębią (dalej idzie obróbka obrazu); inaczej na płótno z własną
+   * krzywą filmową. `lights`: światła punktowe w pobliżu (pula lochów).
+   */
+  render(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, sunLight: THREE.DirectionalLight, lights: readonly THREE.PointLight[], hdr: boolean): void {
     if (!this.visible || !this.current) return;
-    this.cam.aspect = camera.aspect;
-    this.cam.updateProjectionMatrix();
-    const inv = camera.quaternion.clone().invert();
-    this.tmp.copy(sunLight.position).sub(sunLight.target.position).normalize().applyQuaternion(inv);
-    this.sun.position.copy(this.tmp).multiplyScalar(5);
-    this.sun.intensity = sunLight.intensity;
-    const auto = renderer.autoClear;
-    const shadow = renderer.shadowMap.enabled;
+    const cam = this.cam, day = sunLight.visible;
+    // Ta sama bliska i daleka płaszczyzna co w świecie: AO czyta głębię broni i świata z jednego bufora.
+    cam.aspect = camera.aspect; cam.near = camera.near; cam.far = camera.far;
+    cam.updateProjectionMatrix();
+    const inv = QI.copy(camera.quaternion).invert();
+    if (--this.litT <= 0) { this.litT = 6; this.lit += ((day && (this.sunlit?.() ?? true) ? 1 : 0) - this.lit) * 0.5; }
+    if (day) this.tmp.copy(sunLight.position).sub(sunLight.target.position).normalize().applyQuaternion(inv);
+    else this.tmp.set(-0.5, 0.8, 0.3).normalize(); // lochy: słabe światło odbite od latarki i murów
+    this.sun.position.copy(this.sun.target.position).addScaledVector(this.tmp, 2.5);
+    this.sun.intensity = day ? sunLight.intensity * (0.06 + 0.94 * this.lit) : 0.35;
+    this.sun.color.setHex(day ? 0xfff2dc : 0xffd2a0);
+    this.hemi.intensity = day ? 0.55 : 0.12;
+    this.hemi.position.set(0, 1, 0).applyQuaternion(inv);
+    this.scene.environment = day ? this.envDay : this.envDark;
+    this.scene.environmentIntensity = day ? 0.55 + 0.35 * this.lit : 0.5;
+    // Odbicia obracają się ze światem: niebo zostaje nad głową, gdy gracz patrzy w dół.
+    this.scene.environmentRotation.setFromQuaternion(inv);
+    // Trzy pochodnie, które najmocniej świecą na gracza, w układzie kamery.
+    const near = lights.filter((l) => l.intensity > 0).map((l) => ({ l, e: l.intensity / Math.max(0.3, l.position.distanceToSquared(camera.position)) })).sort((p, q) => q.e - p.e);
+    this.lamps.forEach((o, i) => {
+      const l = near[i]?.l;
+      o.intensity = l?.intensity ?? 0;
+      if (!l) return;
+      o.color.copy(l.color); o.distance = l.distance; o.decay = l.decay;
+      o.position.copy(l.position).sub(camera.position).applyQuaternion(inv);
+    });
+    const auto = renderer.autoClear, map = renderer.shadowMap.needsUpdate, tone = renderer.toneMapping, expo = renderer.toneMappingExposure;
     renderer.autoClear = false;
-    renderer.shadowMap.enabled = false;
-    renderer.clearDepth();
-    renderer.render(this.scene, this.cam);
+    renderer.shadowMap.needsUpdate = false; // kasowanie głębi bez cieni: mapa cieni przy zakresie 1..1 byłaby pusta
+    if (hdr) {
+      const gl = renderer.getContext();
+      gl.depthRange(1, 1);
+      this.scene.overrideMaterial = this.punch;
+      renderer.render(this.scene, cam);
+      this.scene.overrideMaterial = null;
+      gl.depthRange(0, 1);
+    } else {
+      renderer.clearDepth();
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.25;
+    }
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(this.scene, cam);
+    renderer.toneMapping = tone; renderer.toneMappingExposure = expo;
     renderer.autoClear = auto;
-    renderer.shadowMap.enabled = shadow;
+    renderer.shadowMap.needsUpdate = map;
   }
 
   /** Punkt świata, który na ekranie pokrywa się z gniazdem modelu (wylot lufy albo okno wyrzutowe). */
@@ -179,6 +270,93 @@ export class ViewModel {
     const cur = this.models.get(this.current);
     if (cur) this.root.add(cur.group);
   }
+}
+
+const QI = new THREE.Quaternion(), M1 = new THREE.Matrix4(), M2 = new THREE.Matrix4();
+
+/** Odbicia na otwartym terenie: jasny pas horyzontu, niebo z chmurami (barwa uśredniona, bez głębokiego błękitu zenitu) i nasłoneczniona ziemia. */
+function dayEnvironment(): THREE.Scene {
+  const s = new THREE.Scene();
+  s.add(new THREE.Mesh(new THREE.SphereGeometry(8, 48, 32), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, toneMapped: false,
+    vertexShader: "varying vec3 vD; void main() { vD = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: `varying vec3 vD; void main() {
+  vec3 d = normalize(vD);
+  float cloud = smoothstep(0.1, 0.9, 0.5 + 0.5 * sin(d.x * 5.0 + 1.3) * cos(d.z * 4.0 + d.x * 2.0));
+  vec3 sky = mix(vec3(1.0, 0.95, 0.87), mix(vec3(0.30, 0.36, 0.46), vec3(0.95, 0.93, 0.9), cloud * 0.6), smoothstep(0.0, 0.55, d.y));
+  vec3 ground = mix(vec3(0.30, 0.23, 0.15), vec3(0.13, 0.10, 0.07), smoothstep(0.0, -0.8, d.y));
+  gl_FragColor = vec4(mix(ground, sky, smoothstep(-0.02, 0.03, d.y)), 1.0);
+}`,
+  })));
+  return s;
+}
+/** Odbicia w lochach: ciemny mur, kilka ciepłych płomieni i jaśniejsza posadzka w świetle latarki. */
+function darkEnvironment(): THREE.Scene {
+  const s = new THREE.Scene();
+  s.background = new THREE.Color(0.012, 0.009, 0.007);
+  const patch = (x: number, y: number, z: number, w: number, h: number, c: THREE.Color) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+    m.position.set(x, y, z);
+    m.lookAt(0, 0, 0);
+    s.add(m);
+  };
+  patch(-4, 1.2, -2, 0.7, 1.1, new THREE.Color(9, 4, 1.3)); patch(3.5, 1.4, -4, 0.6, 0.9, new THREE.Color(7, 3, 1)); patch(1, 1.6, 5, 0.7, 1, new THREE.Color(7, 3.2, 1.1));
+  patch(0, -1.6, -3, 4, 3, new THREE.Color(0.1, 0.085, 0.07)); patch(0, 2.6, 0, 3, 5, new THREE.Color(0.05, 0.03, 0.02));
+  return s;
+}
+
+/**
+ * Powierzchnia broni: modele mają jednolite kolory bez tekstur, więc wyglądały jak z papieru. Szare i czarne części to oksydowany metal
+ * i tworzywo (częściowe odbicia), a shader dodaje w układzie modelu drobną fakturę: zmienną chropowatość, zabrudzenia, rysy i mikrorelief.
+ */
+function gunSurface(group: THREE.Object3D): void {
+  const done = new Set<THREE.Material>(), p = new THREE.Vector3(), q = new THREE.Vector3();
+  group.updateMatrixWorld(true);
+  group.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    // Skala: ile metrów broni przypada na jednostkę wierzchołka (także przez kości modelu ze szkieletem).
+    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute, sk = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh) : null;
+    const at = (i: number, out: THREE.Vector3) => { if (sk) sk.getVertexPosition(i, out); else out.fromBufferAttribute(pos, i); return out.applyMatrix4(mesh.matrixWorld); };
+    const raw = new THREE.Box3().setFromBufferAttribute(pos), real = new THREE.Box3();
+    for (let i = 0; i < pos.count; i += Math.max(1, pos.count >> 9)) real.expandByPoint(at(i, p));
+    const scale = real.getSize(p).length() / Math.max(1e-6, raw.getSize(q).length());
+    for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const m = mat as THREE.MeshStandardMaterial;
+      if (!m.isMeshStandardMaterial || done.has(m)) continue;
+      done.add(m);
+      const c = m.color, hi = Math.max(c.r, c.g, c.b), lo = Math.min(c.r, c.g, c.b);
+      // Czernie autorów (albedo 0,4–3%) są ciemniejsze niż sadza; oksydowana stal i polimer odbijają ok. 5–12% [P].
+      if (!m.map && hi < 0.12) c.setRGB(0.066 + c.r * 1.6, 0.064 + c.g * 1.6, 0.062 + c.b * 1.6);
+      if (!m.map && hi - lo < 0.06) { m.metalness = Math.max(m.metalness, 0.4); m.roughness = Math.min(0.52, Math.max(0.34, m.roughness)); }
+      m.onBeforeCompile = (sh) => {
+        sh.uniforms.uGunScale = { value: scale };
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vGun; uniform float uGunScale;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvGun = position * uGunScale;");
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <common>", `#include <common>
+varying vec3 vGun; float gGrime, gFine;
+float gh(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float gn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y), mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
+          .replace("#include <color_fragment>", `#include <color_fragment>
+gGrime = gn(vGun * 38.0) * 0.6 + gn(vGun * 95.0) * 0.4; gFine = gn(vGun * 900.0);
+diffuseColor.rgb *= 0.72 + 0.5 * gGrime;
+// Starcia do gołego metalu: drobne kropki i krótkie rysy wzdłuż broni.
+float gWear = smoothstep(0.80, 0.9, gn(vGun * 420.0)) * 0.5 + smoothstep(0.83, 0.92, gn(vGun * vec3(700.0, 700.0, 90.0))) * 0.5;
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.33, 0.31), gWear * smoothstep(0.45, 0.7, gGrime) * 0.6);`)
+          .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + (gGrime - 0.5) * 0.38 + (gFine - 0.5) * 0.12, 0.2, 1.0);")
+          .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+{ // Mikrorelief z pochodnych szumu (ziarno parkeryzacji i tworzywa), zanika, gdy ziarno jest mniejsze od piksela.
+  vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+  float k = 0.00005 * smoothstep(1.2, 0.3, length(fwidth(vGun)) * 900.0), hx = dFdx(gFine) * k, hy = dFdy(gFine) * k;
+  vec3 r1 = cross(dy, normal), r2 = cross(normal, dx); float det = dot(dx, r1);
+  normal = normalize(abs(det) * normal - sign(det) * (hx * r1 + hy * r2));
+}`);
+      };
+      m.customProgramCacheKey = () => "gun-surface";
+      m.needsUpdate = true;
+    }
+  });
 }
 
 /**
@@ -233,7 +411,7 @@ function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
   box.translate(c.clone().negate());
   src.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (mesh.isMesh) { mesh.castShadow = false; mesh.receiveShadow = false; mesh.frustumCulled = false; }
+    if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; }
   });
   const h = box.max.y - box.min.y;
   const boreY = box.min.y + v.boreY * h;
@@ -242,7 +420,7 @@ function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
   const toGroup = new THREE.Matrix4().copy(group.matrixWorld).invert();
   group.traverse((o) => {
     const name = o.name.toLowerCase();
-    const role = /^mag_\d/.test(name) ? "mag" : /^(bolt|charginghandle)_\d/.test(name) ? "bolt" : null;
+    const role = /^mag_\d/.test(name) ? "mag" : /^bolt_\d/.test(name) ? "bolt" : /^charginghandle_\d/.test(name) ? "handle" : null;
     if (!role || !o.parent) return;
     // Kierunek ruchu w układzie broni (magazynek w dół, zamek w tył = +Z) przeliczony na 1 m w układzie rodzica kości.
     const dir = role === "mag" ? new THREE.Vector3(0, -1, 0) : new THREE.Vector3(0, 0, 1);
@@ -252,6 +430,16 @@ function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
     const perM = a.clone().add(dir).applyMatrix4(inv).sub(new THREE.Vector3(0, 0, 0).applyMatrix4(parentToGroup).applyMatrix4(inv));
     parts.push({ bone: o, base: o.position.clone(), perM, role });
   });
+  const rigid: Rigid[] = [];
+  for (const def of v.parts ?? []) for (const name of def.nodes) {
+    const node = group.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name));
+    if (!node?.parent) continue;
+    node.updateMatrix();
+    const fromParent = new THREE.Matrix4().multiplyMatrices(toGroup, node.parent.matrixWorld);
+    const [pz, py] = def.pivot ?? [0, 0];
+    node.matrixAutoUpdate = false;
+    rigid.push({ node, def, base: node.matrix.clone(), fromParent, toParent: fromParent.clone().invert(), pivot: new THREE.Vector3(0, box.min.y + py * h, box.min.z + pz * (box.max.z - box.min.z)) });
+  }
   return {
     group,
     muzzle: new THREE.Vector3(0, boreY, box.min.z),
@@ -259,6 +447,7 @@ function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
     sightY: v.sightY > 0 ? box.min.y + v.sightY * h : frontSightY(group, box, v.sightFront ?? 0.35),
     slide: null,
     parts,
+    rigid,
     fromFile: true,
   };
 }
@@ -337,7 +526,7 @@ function placeholder(id: string, v: WeaponView): Loaded {
     bore = 0.01; sight = 0.065;
   }
   if (slide) slide.userData.z0 = slide.position.z;
-  g.traverse((o) => { o.frustumCulled = false; });
+  g.traverse((o) => { o.frustumCulled = false; o.castShadow = true; o.receiveShadow = true; });
   const port = id === "pistol" ? new THREE.Vector3(0.016, 0.02, -L * 0.1) : new THREE.Vector3(0.03, 0.012, L * 0.02);
-  return { parts: [], group: g, muzzle: new THREE.Vector3(0, bore, -L / 2 - (id === "rpg" ? 0.27 : 0)), port, sightY: sight, slide, fromFile: false };
+  return { parts: [], rigid: [], group: g, muzzle: new THREE.Vector3(0, bore, -L / 2 - (id === "rpg" ? 0.27 : 0)), port, sightY: sight, slide, fromFile: false };
 }

@@ -16,6 +16,8 @@ const Z = new THREE.Vector3(0, 0, 1);
 
 export interface TracerHead { pos: THREE.Vector3; dir: THREE.Vector3; travelled: number; speed: number; diameterM: number }
 
+/** Ślad: otwór po pocisku albo krew (osobna siatka i tekstura). */
+type DecalKind = "hole" | "blood";
 interface Decal { pos: THREE.Vector3; probe: THREE.Vector3 }
 interface Casing { pos: THREE.Vector3; vel: THREE.Vector3; rot: THREE.Euler; spin: THREE.Vector3; life: number; bounced: boolean; plastic: boolean; rest: boolean }
 interface Spark { pos: THREE.Vector3; vel: THREE.Vector3; life: number; max: number }
@@ -25,9 +27,9 @@ export class FxSystem {
   private flashSprite: THREE.Sprite;
   private flashLeft = 0;
   private tracers: THREE.InstancedMesh;
-  private decalMesh: THREE.InstancedMesh;
-  private decals: (Decal | undefined)[] = [];
-  private decalNext = 0;
+  private decalMesh: Record<DecalKind, THREE.InstancedMesh>;
+  private decals: Record<DecalKind, (Decal | undefined)[]> = { hole: [], blood: [] };
+  private decalNext: Record<DecalKind, number> = { hole: 0, blood: 0 };
   private decalCheck = 0;
   private casingMesh: THREE.InstancedMesh;
   private shellMesh: THREE.InstancedMesh;
@@ -61,12 +63,20 @@ export class FxSystem {
     this.tracers.frustumCulled = false;
     scene.add(this.tracers);
 
-    const decalMat = new THREE.MeshLambertMaterial({ map: holeTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-    this.decalMesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), decalMat, MAX_DECALS);
-    this.decalMesh.count = 0;
-    this.decalMesh.frustumCulled = false;
-    this.decalMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DECALS * 3).fill(1), 3);
-    scene.add(this.decalMesh);
+    const decals = (mat: THREE.Material): THREE.InstancedMesh => {
+      const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, MAX_DECALS);
+      m.count = 0;
+      m.frustumCulled = false;
+      m.receiveShadow = true;
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DECALS * 3).fill(1), 3);
+      scene.add(m);
+      return m;
+    };
+    const flat = { transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 };
+    this.decalMesh = {
+      hole: decals(new THREE.MeshLambertMaterial({ map: holeTexture(), ...flat })),
+      blood: decals(new THREE.MeshStandardMaterial({ map: bloodTexture(), roughness: 0.22, metalness: 0, ...flat })),
+    };
 
     const brass = new THREE.MeshStandardMaterial({ color: 0xc9a043, metalness: 0.85, roughness: 0.35 });
     this.casingMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0048, 0.0048, 0.045, 8), brass, MAX_CASINGS);
@@ -124,8 +134,8 @@ export class FxSystem {
    * Ślad po trafieniu na powierzchni (ciemny otwór z obwódką w kolorze materiału). `probe`: punkt, który musi zostać w materiale,
    * żeby ślad trwał (zniszczenie ściany go usuwa). `radius` w metrach.
    */
-  decal(at: THREE.Vector3, normal: THREE.Vector3, radius: number, color: [number, number, number]): void {
-    const n = normal.clone().normalize();
+  decal(at: THREE.Vector3, normal: THREE.Vector3, radius: number, color: [number, number, number], kind: DecalKind = "hole"): void {
+    const mesh = this.decalMesh[kind], n = normal.clone().normalize();
     const pos = at.clone().addScaledVector(n, 0.004);
     // Punkt kontrolny: pierwszy materiał pod śladem (trafienie mogło już wybić płytki krater), 2 cm w głąb. Brak materiału = brak śladu.
     const probe = at.clone();
@@ -136,18 +146,18 @@ export class FxSystem {
     }
     if (!found) return;
     probe.addScaledVector(n, -0.02);
-    const i = this.decalNext;
-    this.decalNext = (this.decalNext + 1) % MAX_DECALS;
-    this.decals[i] = { pos, probe };
+    const i = this.decalNext[kind];
+    this.decalNext[kind] = (i + 1) % MAX_DECALS;
+    this.decals[kind][i] = { pos, probe };
     this.q.setFromUnitVectors(Z, n);
     this.q.multiply(new THREE.Quaternion().setFromAxisAngle(Z, Math.random() * Math.PI * 2));
     this.s.setScalar(radius * 2);
     this.m.compose(pos, this.q, this.s);
-    this.decalMesh.setMatrixAt(i, this.m);
-    this.decalMesh.setColorAt(i, new THREE.Color(color[0], color[1], color[2]));
-    this.decalMesh.count = Math.max(this.decalMesh.count, i + 1);
-    this.decalMesh.instanceMatrix.needsUpdate = true;
-    if (this.decalMesh.instanceColor) this.decalMesh.instanceColor.needsUpdate = true;
+    mesh.setMatrixAt(i, this.m);
+    mesh.setColorAt(i, new THREE.Color(color[0], color[1], color[2]));
+    mesh.count = Math.max(mesh.count, i + 1);
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor!.needsUpdate = true;
   }
 
   /** Wstrząs kamery od fali (0–1), po czasie dojścia `delayS`. */
@@ -165,7 +175,7 @@ export class FxSystem {
     camera.rotation.z += a * Math.sin(t * 31 + 2.1) * 0.6;
   }
 
-  get decalCount(): number { return this.decals.filter(Boolean).length; }
+  get decalCount(): number { return this.decals.hole.filter(Boolean).length + this.decals.blood.filter(Boolean).length; }
   get casingCount(): number { return this.casings.length; }
 
   /** `heads`: pociski w locie (smugi rysujemy za nimi). `dt` = czas symulacji (pauza zatrzymuje łuski i iskry). */
@@ -205,16 +215,19 @@ export class FxSystem {
     this.decalCheck -= realDt;
     if (this.decalCheck <= 0) {
       this.decalCheck = 0.25;
-      let changed = false;
-      for (let i = 0; i < this.decals.length; i++) {
-        const d = this.decals[i];
-        if (!d || this.solidAt(d.probe)) continue;
-        this.decals[i] = undefined;
-        this.m.makeScale(0, 0, 0);
-        this.decalMesh.setMatrixAt(i, this.m);
-        changed = true;
+      for (const kind of ["hole", "blood"] as const) {
+        const list = this.decals[kind], mesh = this.decalMesh[kind];
+        let changed = false;
+        for (let i = 0; i < list.length; i++) {
+          const d = list[i];
+          if (!d || this.solidAt(d.probe)) continue;
+          list[i] = undefined;
+          this.m.makeScale(0, 0, 0);
+          mesh.setMatrixAt(i, this.m);
+          changed = true;
+        }
+        if (changed) mesh.instanceMatrix.needsUpdate = true;
       }
-      if (changed) this.decalMesh.instanceMatrix.needsUpdate = true;
     }
     if (dt > 0) { this.stepCasings(dt); this.stepSparks(dt); }
     this.drawCasings();
@@ -303,9 +316,9 @@ export class FxSystem {
   }
 
   clear(): void {
-    this.decals = [];
-    this.decalNext = 0;
-    this.decalMesh.count = 0;
+    this.decals = { hole: [], blood: [] };
+    this.decalNext = { hole: 0, blood: 0 };
+    this.decalMesh.hole.count = this.decalMesh.blood.count = 0;
     this.casings = [];
     this.sparkList = [];
     this.tracers.count = 0;
@@ -364,5 +377,30 @@ function holeTexture(): THREE.Texture {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Plama krwi: nieregularna kałuża z języczkami i kroplami wokół; biała (kolor z instancji), krawędź ostra, środek ciemniejszy. */
+function bloodTexture(): THREE.Texture {
+  const N = 128, c = document.createElement("canvas");
+  c.width = c.height = N;
+  const g = c.getContext("2d")!;
+  const lobes = Array.from({ length: 6 }, () => [Math.random() * Math.PI * 2, 0.15 + Math.random() ** 2 * 0.6]);
+  g.fillStyle = "#fff";
+  g.beginPath();
+  for (let i = 0; i <= 96; i++) {
+    const a = (i / 96) * Math.PI * 2;
+    let r = 30 + 4 * Math.sin(a * 2 + 0.7) + 2.5 * Math.sin(a * 5 + 1) + 1 * Math.sin(a * 11 + 2);
+    for (const [b, k] of lobes) r += 22 * k! * Math.exp(-(((Math.atan2(Math.sin(a - b!), Math.cos(a - b!))) / 0.24) ** 2));
+    g.lineTo(64 + Math.cos(a) * r, 64 + Math.sin(a) * r);
+  }
+  g.fill();
+  for (let i = 0; i < 22; i++) { const a = Math.random() * Math.PI * 2, r = 38 + Math.random() * 23; g.beginPath(); g.arc(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 0.7 + Math.random() ** 2 * 3, 0, 7); g.fill(); }
+  const img = g.getImageData(0, 0, N, N);
+  for (let i = 0; i < N * N; i++) { const r = Math.hypot((i % N) - 64, Math.floor(i / N) - 64), v = 255 * (0.55 + 0.45 * Math.min(1, r / 40)); img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = img.data[i * 4 + 3]! * 0.93; }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   return t;
 }

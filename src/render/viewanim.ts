@@ -66,6 +66,11 @@ export interface ViewInput {
   lookPitch: number;
 }
 
+/** Mechanika broni widoczna w kadrze: suwadło lub zamek napędzany strzałem, czółenko przeładowywane ręką po strzale, granatnik z głowicą. */
+export type ActionKind = "auto" | "pump" | "launcher";
+/** Strzelba: chwile po strzale (s), w których czółenko dochodzi do tyłu i do przodu [P]; całość mieści się w odstępie strzałów (60/70 s). */
+export const PUMP_START_S = 0.16, PUMP_BACK_S = 0.34, PUMP_HOLD_S = 0.4, PUMP_HOME_S = 0.58;
+
 /** Część drogi pocisku w odrzucie, którą widać jako cofnięcie broni (bark i ręce hamują broń w ok. 12 ms) [P]. */
 export const KICK_TIME_S = 0.012;
 const SWITCH_DOWN_S = 0.2;
@@ -88,20 +93,38 @@ export class ViewAnim {
   /** Suwadło / zamek w tylnym położeniu (0–1): cofa się przy strzale, wraca sprężyną. */
   slide = 0;
   private slideHold = false;
+  /** Pierwsza klatka po strzale pokazuje pełne cofnięcie (cykl zamka trwa 2–4 klatki). */
+  private fresh = false;
+  /** Kurek napięty (po strzale z broni samopowtarzalnej zostaje w tyle), spust ściągnięty 0–1. */
+  private cocked = false;
+  trigger = 0;
+  /** Czas od strzału, po którym następuje ręczne przeładowanie czółenkiem; null = nie trwa. */
+  private pumpT: number | null = null;
+  /** Łuska po strzale jeszcze w komorze (wypada przy ruchu czółenka w tył). */
+  private spent = false;
+  /** Czółenko doszło do tyłu / do przodu: łuska (`eject`) i dźwięk (`sound`; w przeładowaniu dźwięki planuje silnik audio). */
+  onPump: ((kind: "back" | "fwd", eject: boolean, sound: boolean) => void) | null = null;
+  /** Granatnik: czas od strzału i czy w rurze jest głowica (gra podaje stan magazynka przez `loaded`). */
+  private sinceFire = 9;
+  loaded = true;
 
   /** Strzał: `recoilMs` = prędkość odrzutu swobodnej broni (m/s), `riseRad` = uniesienie lufy (rad). */
-  fire(recoilMs: number, riseRad: number, lastRound = false): void {
+  fire(recoilMs: number, riseRad: number, lastRound = false, action: ActionKind = "auto"): void {
     const steady = 1 - 0.45 * this.ads; // złożona broń (w ramieniu) cofa się mniej
     this.back.v += (recoilMs * KICK_TIME_S * steady) / 0.03; // droga cofnięcia ≈ v·12 ms, sprężyna o okresie ok. 0,14 s
     this.rise.v += riseRad * 150 * steady; // wizualnie: broń obraca się w dłoni ok. 2–5°, kamera podnosi się osobno o `riseRad`
     this.side.v += (Math.random() - 0.5) * riseRad * 40;
-    this.slide = 1;
-    this.slideHold = lastRound;
+    this.sinceFire = 0;
+    this.trigger = 1;
+    if (action === "auto") { this.slide = 1; this.fresh = true; this.slideHold = lastRound; this.cocked = true; }
+    else this.cocked = false;
+    // Ostatni nabój: czółenko rusza dopiero na końcu przeładowania.
+    if (action === "pump") { this.spent = true; this.pumpT = lastRound ? null : 0; }
   }
 
   startReload(durationS: number, shotgun: boolean): void {
     this.reload = { t: 0, dur: durationS, shotgun };
-    this.slideHold = false;
+    this.pumpT = null;
   }
   cancelReload(): void { this.reload = null; }
   get reloading(): boolean { return !!this.reload; }
@@ -113,6 +136,43 @@ export class ViewAnim {
     const ev = reloadEvents(r.dur, false);
     const out = ev.find((e) => e.kind === "magOut")!.t, inn = ev.find((e) => e.kind === "magIn")!.t;
     return smooth(out - 0.06, out + 0.2, r.t) * (1 - smooth(inn - 0.22, inn, r.t));
+  }
+
+  /** Rączka przeładowania 0–1: tylko ruch ręki przy przeładowaniu (w M4 nie chodzi z zamkiem). */
+  get handleBack(): number {
+    const r = this.reload;
+    if (!r || r.shotgun) return 0;
+    const ev = reloadEvents(r.dur, false);
+    const pull = ev.find((e) => e.kind === "bolt")!.t, home = ev.find((e) => e.kind === "boltHome")!.t;
+    return smooth(pull - 0.08, pull, r.t) * (1 - smooth(home - 0.03, home, r.t));
+  }
+
+  /** Czółenko strzelby w tyle 0–1: po strzale i na końcu przeładowania. */
+  get pumpBack(): number {
+    const t = this.pumpT;
+    if (t !== null) return smooth(PUMP_START_S, PUMP_BACK_S, t) * (1 - smooth(PUMP_HOLD_S, PUMP_HOME_S, t));
+    const r = this.reload;
+    if (!r?.shotgun) return 0;
+    const ev = reloadEvents(r.dur, true), back = ev.find((e) => e.kind === "pumpBack")!.t, fwd = ev.find((e) => e.kind === "pumpFwd")!.t;
+    return smooth(back - 0.14, back, r.t) * (1 - smooth(fwd - 0.09, fwd, r.t));
+  }
+
+  /** Kurek odciągnięty 0–1: napięty po strzale (samopowtarzalna), w granatniku napinany ręką przy przeładowaniu, opada przy strzale. */
+  hammer(action: ActionKind): number {
+    if (action === "auto") return this.cocked ? 1 : this.slide;
+    const r = this.reload;
+    if (r) { const at = reloadEvents(r.dur, false).find((e) => e.kind === "bolt")!.t; return smooth(at - 0.15, at, r.t); }
+    return this.loaded && this.sinceFire > 0.35 ? 1 : 0;
+  }
+
+  /** Głowica granatnika: null = nie ma jej w rurze, 0 = osadzona, 1 = przed wylotem (wsuwanie kończy się na zdarzeniu `magIn`). */
+  get warheadOut(): number | null {
+    const r = this.reload;
+    if (r) {
+      const inn = reloadEvents(r.dur, false).find((e) => e.kind === "magIn")!.t;
+      return r.t < inn - 0.9 ? null : 1 - smooth(inn - 0.9, inn, r.t);
+    }
+    return this.loaded && this.sinceFire > 0.35 ? 0 : null;
   }
 
   /** Zamek / rączka przeładowania w tyle 0–1: po strzale (`slide`) i przy przeładowaniu (od `bolt` do `boltHome`). */
@@ -130,6 +190,8 @@ export class ViewAnim {
   /** Zmiana broni: chowanie, podmiana (`onSwap`), wyjmowanie. W tym czasie nie można strzelać. */
   switchWeapon(): void {
     this.reload = null;
+    this.pumpT = null;
+    this.slideHold = false;
     this.sw = { t: 0, swapped: false };
   }
   get switching(): boolean { return !!this.sw; }
@@ -137,15 +199,29 @@ export class ViewAnim {
   update(dt: number, inp: ViewInput): void {
     this.time += dt;
     this.back.step(dt); this.rise.step(dt); this.side.step(dt);
-    if (!this.slideHold) this.slide = Math.max(0, this.slide - dt / 0.05);
+    this.sinceFire += dt;
+    this.trigger = Math.max(0, this.trigger - dt / 0.14);
+    if (this.fresh) this.fresh = false;
+    else if (!this.slideHold) this.slide = Math.max(0, this.slide - dt / 0.06);
+    if (this.pumpT !== null) {
+      const a = this.pumpT, b = (this.pumpT += dt);
+      if (a < PUMP_BACK_S && b >= PUMP_BACK_S) { this.onPump?.("back", this.spent, true); this.spent = false; }
+      if (a < PUMP_HOME_S && b >= PUMP_HOME_S) { this.onPump?.("fwd", false, true); this.pumpT = null; }
+    }
     const target = inp.aiming && !this.reload && !this.sw ? 1 : 0;
     const rate = dt / Math.max(0.05, inp.adsTimeS);
     // Do celu i stop (przy ads = cel nic się nie zmienia: wcześniej równość szła w gałąź cofania i broń drgała co klatkę).
     if (target > this.ads) this.ads = Math.min(1, this.ads + rate);
     else if (target < this.ads) this.ads = Math.max(0, this.ads - rate * 1.3);
     if (this.reload) {
-      this.reload.t += dt;
-      if (this.reload.t >= this.reload.dur) this.reload = null;
+      const r = this.reload, a = r.t, b = (r.t += dt);
+      const ev = reloadEvents(r.dur, r.shotgun);
+      // Zamek zatrzymany po ostatnim naboju wraca z nowym nabojem z magazynka.
+      const home = ev.find((e) => e.kind === "boltHome");
+      if (home && b >= home.t) this.slideHold = false;
+      const back = ev.find((e) => e.kind === "pumpBack");
+      if (back && a < back.t && b >= back.t) { this.onPump?.("back", this.spent, false); this.spent = false; }
+      if (b >= r.dur) { this.reload = null; this.loaded = true; }
     }
     if (this.sw) {
       this.sw.t += dt;
@@ -184,6 +260,8 @@ export class ViewAnim {
     p.yaw += this.swayYaw * free;
     p.pitch += this.swayPitch * free;
     p.x += -this.swayYaw * 0.05 * free;
+    // Czółenko: ręka ciągnie broń do siebie i oddaje ją w przód.
+    if (this.pumpT !== null) { const b = this.pumpBack; p.z += 0.018 * b * free; p.pitch += 0.035 * b * free; p.roll -= 0.05 * b * free; }
     if (this.reload) this.reloadPose(p);
     if (this.sw) {
       const t = this.sw.t;

@@ -1,8 +1,10 @@
+import { rayCapsule } from "../src/render/zombies";
+import { AMMO } from "../src/core/data";
 import { describe, expect, it } from "vitest";
 import { createRng } from "../src/core";
 import { DensityField } from "../src/world/field";
 import { NavGrid, WalkColumns } from "../src/world/navgrid";
-import { PlayerHealth, WaveDirector, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, stepZombie, type ZombieNav } from "../src/core/zombie";
+import { PlayerHealth, WaveDirector, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, separateZombies, stepZombie, type ZombieNav } from "../src/core/zombie";
 
 const C = 0.025;
 const n = (m: number) => Math.round(m / C);
@@ -76,6 +78,69 @@ describe("zombie: ruch, atak, obrażenia", () => {
     blastZombie(c, 80e3, { x: 1, z: 0 });
     expect(c.mode).toBe("down");
     expect(blastZombie(c, 200e3, { x: 1, z: 0 })?.kind).toBe("died");
+  });
+
+  it("tłok 12 zombie w lochach: nikt nie przenika i nikt nie idzie bokiem", async () => {
+    const { buildDungeon, DUNGEON_SPAWNS, DUNGEON_START } = await import("../src/world/dungeon");
+    const { nav, cols } = navOf(buildDungeon());
+    const api: ZombieNav = { direction: (x, z) => nav.direction(x, z), lineWalkable: (a, b, c, d) => nav.lineWalkable(a, b, c, d), floorAt: (x, z) => (nav.walkable(nav.cellOf(x, z)) ? cols.at(x, z) : NaN) };
+    const rng = createRng(5), dt = 1 / 60, player = { x: DUNGEON_START.x, y: 0.4, z: DUNGEON_START.z };
+    nav.flow(player.x, player.z);
+    const zs = Array.from({ length: 12 }, (_, i) => { const s = DUNGEON_SPAWNS[i % DUNGEON_SPAWNS.length]!, z = createZombie(i, s.x + (i % 3) * 0.1, cols.at(s.x, s.z), s.z, rng); z.mode = "walk"; return z; });
+    let side = 0, moving = 0, min = Infinity;
+    for (let t = 0; t < 45; t += dt) {
+      const p = zs.map((z) => [z.x, z.z] as const);
+      for (const z of zs) stepZombie(z, { nav: api, player, others: zs, rng, dt, playerAlive: true });
+      separateZombies(zs, api, player, dt);
+      zs.forEach((z, i) => {
+        const dx = z.x - p[i]![0], dz = z.z - p[i]![1], l = Math.hypot(dx, dz);
+        if (l / dt < 0.15) return;
+        moving++;
+        if ((-dx * Math.sin(z.heading) - dz * Math.cos(z.heading)) / l < Math.cos(0.44)) side++;
+      });
+      if (t > 3) for (let i = 0; i < zs.length; i++) for (let j = 0; j < i; j++) min = Math.min(min, Math.hypot(zs[i]!.x - zs[j]!.x, zs[i]!.z - zs[j]!.z));
+    }
+    expect(min).toBeGreaterThan(ZOMBIE_CFG.spacingM * 0.8);
+    expect(side / moving).toBeLessThan(0.02);
+    expect(zs.filter((z) => Math.hypot(z.x - player.x, z.z - player.z) < 2.2).length).toBeGreaterThanOrEqual(6);
+  });
+
+  it("trafienie w rękę lub nogę bez odcięcia: ręka zwisa na chwilę, ciężko ranna na stałe, noga utyka i spowalnia", () => {
+    const rng = createRng(2), z = createZombie(1, 0, 0, 0, rng); z.mode = "walk";
+    hitZombie(z, "arm", 1, 60, { x: 1, z: 0 });
+    expect(z.armLimp[1]).toBeGreaterThan(0.9);
+    expect(z.armLimp[1]).toBeLessThan(3);
+    expect(z.armLimp[0]).toBe(0);
+    expect(z.lostArms).toBe(0);
+    hitZombie(z, "arm", 1, ZOMBIE_CFG.regionJ.arm * 0.5, { x: 1, z: 0 });
+    expect(z.armLimp[1]).toBe(Infinity);
+    expect(z.lostArms).toBe(0);
+    const api: ZombieNav = { direction: () => ({ x: 1, z: 0, dist: 50 }), lineWalkable: () => false, floorAt: () => 0 };
+    const way = (leg: number): number => {
+      const q = createZombie(2, 0, 0, 0, createRng(4)); q.mode = "walk"; q.heading = -Math.PI / 2;
+      if (leg > 0) hitZombie(q, "leg", 0, leg, { x: 1, z: 0 });
+      q.mode = "walk";
+      for (let t = 0; t < 4; t += 1 / 60) stepZombie(q, { nav: api, player: { x: 50, y: 0, z: 0 }, others: [q], rng, dt: 1 / 60, playerAlive: true });
+      return q.x;
+    };
+    expect(way(ZOMBIE_CFG.regionJ.leg * 0.6)).toBeLessThan(way(0) * 0.7);
+  });
+
+  it("kapsuła kończyny: w poprzek grubość 2r, wzdłuż L + 2r, obok nic", () => {
+    const hit = (o: [number, number, number], d: [number, number, number]) => rayCapsule({ x: o[0], y: o[1], z: o[2] }, { x: d[0], y: d[1], z: d[2] }, 0, 0, 0, 0, 0.4, 0, 0.05);
+    const side = hit([1, 0.2, 0], [-1, 0, 0])!;
+    expect(side.t1 - side.t0).toBeCloseTo(0.1, 6);
+    expect(side.n.x).toBeCloseTo(1, 6);
+    const along = hit([0, 2, 0], [0, -1, 0])!;
+    expect(along.t1 - along.t0).toBeCloseTo(0.5, 6);
+    expect(along.n.y).toBeCloseTo(1, 6);
+    expect(hit([1, 0.2, 0.06], [-1, 0, 0])).toBeNull();
+    expect(hit([1, 0.2, 0], [1, 0, 0])).toBeNull();
+  });
+
+  it("jeden pocisk karabinowy nie urywa kończyny, nawet gdy odda w niej całą energię", () => {
+    const a = AMMO.find((x) => x.id === "556_fmj")!;
+    expect(ZOMBIE_CFG.regionJ.arm).toBeGreaterThan(0.5 * a.massKg * a.muzzleVelocityMs ** 2);
   });
 
   it("fale: 3, potem 5 zombie; następna fala dopiero, gdy wszystkie nie żyją", () => {

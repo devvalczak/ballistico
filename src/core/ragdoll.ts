@@ -198,39 +198,3 @@ export class Ragdoll {
 export function floorCollide(floor: number): Collide {
   return (_x, y, _z, r) => (y - r < floor ? { nx: 0, ny: 1, nz: 0, depth: floor - (y - r) } : null);
 }
-
-/** Punkty ragdolla postaci: barki, biodra (tułów jako sztywny czworobok), głowa, łokcie, dłonie, kolana, stopy. */
-export const HUM = { shL: 0, shR: 1, hipL: 2, hipR: 3, head: 4, elL: 5, handL: 6, elR: 7, handR: 8, knL: 9, footL: 10, knR: 11, footR: 12 } as const;
-export type HumPoint = keyof typeof HUM;
-/** Masy punktów (kg; razem ok. 70 kg, rozkład wg segmentów ciała). */
-const HUM_MASS: Record<HumPoint, number> = { shL: 11, shR: 11, hipL: 10, hipR: 10, head: 5, elL: 2.2, handL: 1.2, elR: 2.2, handR: 1.2, knL: 5.5, footL: 2.3, knR: 5.5, footR: 2.3 };
-const HUM_R: Record<HumPoint, number> = { shL: 0.09, shR: 0.09, hipL: 0.1, hipR: 0.1, head: 0.11, elL: 0.05, handL: 0.05, elR: 0.05, handR: 0.05, knL: 0.06, footL: 0.06, knR: 0.06, footR: 0.06 };
-
-/**
- * Ragdoll postaci z pozycji punktów (m). Pominięte punkty (odcięte kończyny) nie dostają więzów, a ich punkty zostają
- * w miejscu barku / biodra bez masy własnej. Kolano i łokieć: więz jednostronny bark–dłoń i biodro–stopa, żeby kończyna nie
- * składała się na płasko; szyja: głowa sztywno do barków i miękko do bioder.
- */
-export function humanoidRagdoll(p: Record<HumPoint, RagdollPoint>, missing: ReadonlySet<HumPoint> = new Set(), opts: RagdollOpts = {}): Ragdoll {
-  const names = Object.keys(HUM) as HumPoint[];
-  const rd = new Ragdoll(names.map((k) => p[k]), names.map((k) => HUM_R[k]), opts);
-  names.forEach((k, i) => { rd.mass[i] = HUM_MASS[k]; });
-  const H = HUM;
-  // Tułów: czworobok z obiema przekątnymi (sztywny).
-  rd.link(H.shL, H.shR); rd.link(H.hipL, H.hipR); rd.link(H.shL, H.hipL); rd.link(H.shR, H.hipR); rd.link(H.shL, H.hipR); rd.link(H.shR, H.hipL);
-  if (!missing.has("head")) { rd.link(H.head, H.shL); rd.link(H.head, H.shR); rd.link(H.head, H.hipL, 0.25); rd.link(H.head, H.hipR, 0.25); }
-  const limb = (root: number, mid: HumPoint, end: HumPoint, fold: number): void => {
-    if (missing.has(mid)) return;
-    rd.link(root, H[mid]);
-    if (missing.has(end)) return;
-    rd.link(H[mid], H[end]);
-    const a = rd.links[rd.links.length - 2]!.len, b = rd.links[rd.links.length - 1]!.len;
-    rd.link(root, H[end], 1, (a + b) * fold, true);
-  };
-  limb(H.shL, "elL", "handL", 0.45); limb(H.shR, "elR", "handR", 0.45);
-  limb(H.hipL, "knL", "footL", 0.6); limb(H.hipR, "knR", "footR", 0.6);
-  // Nogi nie przechodzą przez siebie (odstęp kolan i stóp ≥ 12 cm).
-  if (!missing.has("knL") && !missing.has("knR")) rd.link(H.knL, H.knR, 1, 0.12, true);
-  if (!missing.has("footL") && !missing.has("footR")) rd.link(H.footL, H.footR, 1, 0.12, true);
-  return rd;
-}

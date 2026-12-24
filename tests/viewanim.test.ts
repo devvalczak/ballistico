@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { AMMO, WEAPONS, muzzleRise, recoilVelocity } from "../src/core";
-import { ViewAnim, reloadEvents, KICK_TIME_S } from "../src/render/viewanim";
+import { ViewAnim, reloadEvents, KICK_TIME_S, PUMP_HOME_S } from "../src/render/viewanim";
 import views from "../data/viewmodels.json";
 import credits from "../data/credits.json";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 const hip = { x: 0.13, y: -0.15, z: -0.36 }, ads = { x: 0, y: -0.06, z: -0.26 };
 const still = { aiming: false, adsTimeS: 0.2, speed: 0, lookYaw: 0, lookPitch: 0 };
@@ -81,6 +81,69 @@ describe("animacja broni w kadrze", () => {
     run(a, 1.3);
     expect(a.reloading).toBe(false);
     expect(Math.abs(a.pose(hip, ads).y - hip.y)).toBeLessThan(0.003);
+  });
+
+  it("pistolet: suwadło cofa się w pierwszej klatce i wraca, po ostatnim naboju zostaje w tyle do końca przeładowania", () => {
+    const a = new ViewAnim();
+    a.fire(1, 0.02);
+    a.update(1 / 30, still);
+    expect(a.boltBack).toBe(1); // widać także przy 30 kl./s
+    run(a, 0.1);
+    expect(a.boltBack).toBe(0);
+    expect(a.hammer("auto")).toBe(1); // kurek zostaje napięty
+    a.fire(1, 0.02, true);
+    a.startReload(1.6, false);
+    run(a, 1.2);
+    expect(a.boltBack).toBe(1);
+    run(a, 0.5);
+    expect(a.boltBack).toBe(0);
+  });
+
+  it("strzelba: czółenko w tył i w przód mieści się między strzałami, łuska wypada raz, po ostatnim naboju dopiero przy przeładowaniu", () => {
+    expect(PUMP_HOME_S).toBeLessThan(60 / weapon("shotgun").rpm);
+    const a = new ViewAnim(), log: string[] = [];
+    a.onPump = (k, eject, sound) => log.push(`${k}${eject ? "+łuska" : ""}${sound ? "+dźwięk" : ""}`);
+    a.fire(3, 0.05, false, "pump");
+    expect(a.boltBack).toBe(0);
+    let max = 0;
+    for (let t = 0; t < 0.8; t += 1 / 60) { a.update(1 / 60, still); max = Math.max(max, a.pumpBack); }
+    expect(max).toBeGreaterThan(0.95);
+    expect(a.pumpBack).toBe(0);
+    expect(log).toEqual(["back+łuska+dźwięk", "fwd+dźwięk"]);
+    a.fire(3, 0.05, true, "pump");
+    a.startReload(3.5, true);
+    run(a, 3);
+    expect(log.length).toBe(2);
+    run(a, 0.6);
+    expect(log.slice(2)).toEqual(["back+łuska"]);
+  });
+
+  it("RPG: po strzale rura jest pusta, głowica wsuwa się przy przeładowaniu, kurek napinany na końcu", () => {
+    const a = new ViewAnim();
+    a.update(1 / 60, still);
+    expect(a.warheadOut).toBe(0);
+    a.fire(0.1, 0.01, true, "launcher");
+    expect(a.warheadOut).toBeNull();
+    expect(a.hammer("launcher")).toBe(0);
+    a.loaded = false;
+    a.startReload(4, false);
+    run(a, 1);
+    expect(a.warheadOut).toBeNull();
+    run(a, 1);
+    expect(a.warheadOut).toBeGreaterThan(0.1);
+    run(a, 0.6);
+    expect(a.warheadOut).toBe(0);
+    run(a, 1.5);
+    expect(a.warheadOut).toBe(0);
+    expect(a.hammer("launcher")).toBe(1);
+  });
+
+  it("ruchome części z viewmodels.json istnieją w plikach GLB", () => {
+    for (const [id, v] of Object.entries(views.weapons) as [string, { file: string; parts?: { nodes: string[] }[] }][]) {
+      const b = readFileSync(`public/${v.file}`);
+      const names = new Set((JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString()) as { nodes: { name?: string }[] }).nodes.map((n) => n.name));
+      for (const p of v.parts ?? []) for (const n of p.nodes) expect(names.has(n), `${id}: ${n}`).toBe(true);
+    }
   });
 
   it("każda broń z weapons.json ma wpis w data/viewmodels.json", () => {

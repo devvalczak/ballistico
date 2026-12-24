@@ -8,24 +8,29 @@ import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
 import type { ChunkPart } from "./chunks";
 import { OcclusionCuller } from "./occlusioncull";
+import { DUNGEON_LOOK, OUTDOOR_LOOK, type PostFx } from "./postfx";
 import { ZombieSystem, type ZombieAudio } from "./zombies";
 
 /**
- * Tryb gry w lochach (scena „Lochy”): chodzenie z grawitacją po podłodze z pola gęstości (`WalkColumns`), fale zombie, zdrowie gracza,
- * HUD (fala, zombie, zabite, pasek zdrowia), śmierć i restart (Enter), latarka (T). Wszystko poza tym modułem działa jak na poligonie:
- * strzały, zniszczenia, wybuchy. `main.ts` woła tylko: `setScene`, `move`, `update`, `raycast`, `onImpact`, `blast`, `fieldChanged`.
+ * Tryb gry w lochach (scena „Lochy”): fale zombie z nawigacją po polu gęstości (`WalkColumns`, `NavGrid`), zdrowie gracza,
+ * HUD (fala, zombie, zabite, pasek zdrowia), śmierć i restart (Enter), latarka (T). Ruch gracza jest wspólny dla wszystkich scen (`playermove.ts`). Wszystko poza tym modułem działa jak na poligonie:
+ * strzały, zniszczenia, wybuchy. `main.ts` woła tylko: `setScene`, `update`, `raycast`, `onImpact`, `blast`, `fieldChanged`.
  */
 export interface DungeonDeps {
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  /** Wysokość stóp gracza (m). */
+  playerFeet: () => number;
   renderer: THREE.WebGLRenderer;
   sun: THREE.DirectionalLight;
   /** Promień tylko w teren (pole gęstości) z bieżącej sceny. */
   raycastField: (o: Vec3, d: Vec3, maxDist: number) => SurfaceHit | null;
   decal: (at: THREE.Vector3, normal: THREE.Vector3, radius: number, color: [number, number, number]) => void;
+  /** Obróbka obrazu: w lochach własny wygląd i poświata pochodni w powietrzu. */
+  post: PostFx;
   shake: (amount: number) => void;
   /** Dźwięki (AudioEngine): głos i ciało zombie, cios w gracza, stęknięcie gracza. */
-  audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void };
+  audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void; setSpace(s: "open" | "dungeon"): void };
   note: (msg: string) => void;
   /** Części chunków bieżącej sceny (`ChunkManager.parts`; ukrywanie zasłoniętych, `OcclusionCuller`). */
   chunkParts: () => readonly ChunkPart[];
@@ -46,10 +51,6 @@ export class DungeonMode {
   private rng = createRng((Math.random() * 2 ** 32) >>> 0);
   private waves = new WaveDirector(this.rng);
   readonly health = new PlayerHealth();
-  private vy = 0;
-  /** Wysokość stóp gracza (m); kamera = stopy + wysokość oczu (po śmierci niżej). */
-  private feet = DUNGEON_START.y - PLAYER_CFG.eyeM;
-  private grounded = false;
   /** Obszary pola zmienione od ostatniej przebudowy przejezdności (osobno: jeden wspólny prostokąt rósł po kilku wybuchach do całego lochu). */
   private dirty: Bounds[] = [];
   private dirtyT = 0;
@@ -77,6 +78,10 @@ export class DungeonMode {
       listener: () => d.camera.position,
       audio: d.audio,
       rng: this.rng,
+      warm: (o) => {
+        d.renderer.compile(o, d.camera, d.scene);
+        o.traverse((q) => { const m = (q as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; for (const t of [m?.map, m?.normalMap]) if (t) d.renderer.initTexture(t); });
+      },
     });
     this.zombies.group.visible = false;
     this.culler = new OcclusionCuller(d.chunkParts);
@@ -115,14 +120,17 @@ export class DungeonMode {
     this.collide = fieldCollide(field);
     if (!isDungeon) { this.leave(); return; }
     const t0 = performance.now();
-    this.zombies.prepare();
-    this.d.note(`lochy: modele zombie ${(performance.now() - t0).toFixed(0)} ms`);
+    // Modele zombie wczytują się w tle; fale czekają na nie (`zombies.ready`).
+    void this.zombies.prepare().then(() => this.d.note(`lochy: modele zombie ${(performance.now() - t0).toFixed(0)} ms`), (e: unknown) => { this.d.note(`lochy: modele zombie: błąd wczytania ${String(e)}`); console.error(e); });
     this.cols = new WalkColumns(field, PLAYER_CFG.eyeM - 0.02);
     this.nav = new NavGrid(this.cols, 0.25, PLAYER_CFG.stepM);
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
     this.culler.enter(field);
     this.d.note(`lochy: siatka zasłaniania ${(performance.now() - t0).toFixed(0)} ms`);
     this.ambience.enter(DUNGEON_LIGHTS);
+    this.d.audio.setSpace("dungeon");
+    this.d.post.look = DUNGEON_LOOK;
+    this.d.post.lights = this.ambience.pool;
     this.zombies.group.visible = true;
     this.active = true;
     this.restart(false);
@@ -132,6 +140,9 @@ export class DungeonMode {
     if (!this.active) return;
     this.active = false;
     this.ambience.exit();
+    this.d.audio.setSpace("open");
+    this.d.post.look = OUTDOOR_LOOK;
+    this.d.post.lights = [];
     this.culler.release();
     this.dirty = [];
     this.zombies.clear();
@@ -149,8 +160,6 @@ export class DungeonMode {
     this.waves = new WaveDirector(this.rng);
     this.health.reset();
     this.lastWave = 0;
-    this.vy = 0;
-    this.feet = DUNGEON_START.y - PLAYER_CFG.eyeM;
     this.flowStale = true;
     this.flowAt = { x: Infinity, z: Infinity };
     const s = DUNGEON_START;
@@ -171,46 +180,6 @@ export class DungeonMode {
       }
     }
     this.dirty.push({ i0: b.i0, j0: 0, k0: b.k0, i1: b.i1, j1: 0, k1: b.k1 });
-  }
-
-  /** Ruch gracza: chodzenie z grawitacją zamiast lotu kamery. `f`, `r` = kierunki przód i prawo w poziomie. */
-  move(keys: ReadonlySet<string>, f: THREE.Vector3, r: THREE.Vector3, dt: number, paused: boolean): void {
-    const cam = this.d.camera, cols = this.cols;
-    if (!cols || paused) return;
-    const P = PLAYER_CFG;
-    let feet = this.feet;
-    if (this.health.alive) {
-      const sp = keys.has("ShiftLeft") ? P.sprintMs : P.walkMs;
-      let mx = 0, mz = 0;
-      if (keys.has("KeyW")) { mx += f.x; mz += f.z; }
-      if (keys.has("KeyS")) { mx -= f.x; mz -= f.z; }
-      if (keys.has("KeyD")) { mx += r.x; mz += r.z; }
-      if (keys.has("KeyA")) { mx -= r.x; mz -= r.z; }
-      const l = Math.hypot(mx, mz);
-      if (l > 0) {
-        mx = mx / l * sp * dt; mz = mz / l * sp * dt;
-        const x = cam.position.x, z = cam.position.z;
-        if (!cols.footprint(x + mx, z + mz, P.radiusM, feet, P.stepM).blocked) { cam.position.x += mx; cam.position.z += mz; }
-        else if (!cols.footprint(x + mx, z, P.radiusM, feet, P.stepM).blocked) cam.position.x += mx;
-        else if (!cols.footprint(x, z + mz, P.radiusM, feet, P.stepM).blocked) cam.position.z += mz;
-      }
-      if (keys.has("Space") && this.grounded) { this.vy = P.jumpMs; this.grounded = false; }
-    }
-    const fp = cols.footprint(cam.position.x, cam.position.z, P.radiusM * 0.6, feet, P.stepM);
-    const floor = fp.floor === -Infinity ? feet - 10 : fp.floor;
-    if (feet > floor + 0.005 || this.vy > 0) {
-      this.vy -= P.gravity * dt;
-      feet = Math.max(floor, feet + this.vy * dt);
-      this.grounded = feet <= floor + 0.005 && this.vy <= 0;
-      if (this.grounded) this.vy = 0;
-    } else {
-      feet = floor; // stoi albo wchodzi na stopień (≤ stepM)
-      this.vy = 0;
-      this.grounded = true;
-    }
-    if (feet < -5) { feet = DUNGEON_START.y - P.eyeM; cam.position.set(DUNGEON_START.x, DUNGEON_START.y, DUNGEON_START.z); }
-    this.feet = feet;
-    cam.position.y = feet + P.eyeM - (this.health.alive ? 0 : 1.3);
   }
 
   update(realDt: number, sdt: number): void {
@@ -244,9 +213,9 @@ export class DungeonMode {
         this.nav.flow(cam.position.x, cam.position.z);
       }
       // Fale.
-      const n = this.waves.step(sdt, this.zombies.aliveCount);
+      const n = this.zombies.ready ? this.waves.step(sdt, this.zombies.aliveCount) : 0;
       for (let i = 0; i < n; i++) this.spawnOne();
-      const player = { x: cam.position.x, y: this.feet, z: cam.position.z };
+      const player = { x: cam.position.x, y: this.d.playerFeet(), z: cam.position.z };
       for (const e of this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive })) {
         const at = { x: e.zombie.x, y: e.zombie.y + 1.5, z: e.zombie.z };
         if (e.kind === "attack") {

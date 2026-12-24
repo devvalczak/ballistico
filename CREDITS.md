@@ -31,4 +31,21 @@ Faktury materiałów (ambientCG, licencja [CC0 1.0](https://creativecommons.org/
 
 Algorytm powiększania obrazu **AMD FidelityFX Super Resolution 1.0** (EASU i RCAS, licencja MIT, https://github.com/GPUOpen-Effects/FidelityFX-FSR), przepisany na GLSL w `src/render/upscale.ts`.
 
-Dźwięk jest syntezowany w grze (bez plików audio).
+Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie/` i `tools/build_sounds.py`):
+
+| Zasób | Autor | Licencja | Użycie w grze | Źródło |
+|---|---|---|---|---|
+| MakeHuman: siatka bazowa, szkielet, skóry i ubrania | MakeHuman Community | CC0 1.0 | postaci zombie (modele złożone i przerobione w tools/zombie) | https://github.com/makehumancommunity/makehuman |
+| 100STYLE | Ian Mason, Sebastian Starke, Taku Komura | CC BY 4.0 | chód zombie (ruch przeniesiony na szkielet gry, zapętlony, zmieniony) | https://zenodo.org/records/8127870 |
+| CMU Graphics Lab Motion Capture Database | Carnegie Mellon University (NSF EIA-0196217) | użycie dowolne | bieg, pełzanie i wstawanie zombie | http://mocap.cs.cmu.edu |
+| The Free Firearm Sound Library | Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney | CC0 1.0 | wystrzały 9 mm, 5.56, 7.62 i 12ga | https://opengameart.org/content/the-free-firearm-sound-library |
+| Gun Reload Sounds | SpringySpringo | CC0 1.0 | przeładowanie | https://opengameart.org/content/gun-reload-sounds |
+| Gun Reload Sound Effects | BMacZero | CC0 1.0 | przeładowanie | https://opengameart.org/content/gun-reload-sound-effects |
+| Handgun Reload Sound Effect | zer0_sol | CC0 1.0 | przeładowanie pistoletu | https://opengameart.org/content/handgun-reload-sound-effect |
+| Shotgun Reload Sound Effects | zer0_sol | CC0 1.0 | przeładowanie strzelby | https://opengameart.org/content/shotgun-reload-sound-effects |
+| Zombies Sound Pack | artisticdude | CC0 1.0 | głosy zombie | https://opengameart.org/content/zombies-sound-pack |
+| 80 CC0 Creature SFX | rubberduck | CC0 1.0 | głosy zombie, trafienia w ciało | https://opengameart.org/content/80-cc0-creature-sfx |
+
+CMU: „The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.” Konwersja do BVH: B. Hahne.
+
+Pozostałe dźwięki (trafienia wg materiału, rykoszety, wybuchy, łuski, kroki) są syntezowane w grze.
