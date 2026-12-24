@@ -183,6 +183,54 @@ const SPLIT_DJ = [0, 0, 1, -1, 0, 0];
 const SPLIT_DK = [0, 0, 0, 0, 1, -1];
 const IDENTITY_Q = new THREE.Quaternion();
 /** Macierz obrotu kwaternionu (wierszami, do `out`): w = M·v daje ten sam wynik co `v.applyQuaternion(q)`; Mᵀ obraca odwrotnie. */
+/**
+ * Próbki ciała w kubełkach siatki w jego układzie lokalnym: pudełko każdego kubełka i indeksy jego próbek. Styk z drugim ciałem sprawdza najpierw
+ * pudełka (kubełek dalej od środka drugiego ciała niż jego zasięg odpada w całości), a potem dokładnie ten sam test co dawniej dla każdej próbki.
+ */
+interface PairBuckets {
+  n: number;
+  box: Float64Array;
+  start: Int32Array;
+  members: Int32Array;
+}
+/** Zapas testu pudełka kubełka (m): odległość liczona w układzie lokalnym zamiast w świecie różni się o błąd zaokrągleń obrotu. */
+const BUCKET_MARGIN_M = 1e-4;
+function pairBuckets(S: THREE.Vector3[], nS: number): PairBuckets {
+  let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+  for (let i = 0; i < nS; i++) {
+    const p = S[i]!;
+    lx = Math.min(lx, p.x); ly = Math.min(ly, p.y); lz = Math.min(lz, p.z);
+    hx = Math.max(hx, p.x); hy = Math.max(hy, p.y); hz = Math.max(hz, p.z);
+  }
+  // Ok. 16 próbek na kubełek; próbki leżą na powierzchni, więc liczba kubełków rośnie jak pole, a nie objętość: krok z pola powierzchni pudełka.
+  const ex = hx - lx, ey = hy - ly, ez = hz - lz;
+  const area = 2 * (ex * ey + ey * ez + ez * ex);
+  const h = Math.max(Math.sqrt((area * 16) / Math.max(nS, 1)), Math.max(ex, ey, ez) / 12, 1e-6);
+  const gx = Math.max(1, Math.ceil(ex / h + 1e-9)), gy = Math.max(1, Math.ceil(ey / h + 1e-9)), gz = Math.max(1, Math.ceil(ez / h + 1e-9));
+  const cellOf = new Int32Array(nS), counts = new Int32Array(gx * gy * gz);
+  for (let i = 0; i < nS; i++) {
+    const p = S[i]!;
+    const c = Math.min(gx - 1, Math.floor((p.x - lx) / h)) + gx * (Math.min(gy - 1, Math.floor((p.y - ly) / h)) + gy * Math.min(gz - 1, Math.floor((p.z - lz) / h)));
+    cellOf[i] = c; counts[c]!++;
+  }
+  const map = new Int32Array(counts.length).fill(-1);
+  let n = 0;
+  for (let c = 0; c < counts.length; c++) if (counts[c]! > 0) map[c] = n++;
+  const start = new Int32Array(n + 1);
+  for (let c = 0; c < counts.length; c++) if (map[c]! >= 0) start[map[c]! + 1] = counts[c]!;
+  for (let k = 0; k < n; k++) start[k + 1]! += start[k]!;
+  const fill = start.slice(0, n), members = new Int32Array(nS);
+  const box = new Float64Array(n * 6);
+  for (let k = 0; k < n; k++) { box[6 * k] = box[6 * k + 1] = box[6 * k + 2] = Infinity; box[6 * k + 3] = box[6 * k + 4] = box[6 * k + 5] = -Infinity; }
+  for (let i = 0; i < nS; i++) {
+    const k = map[cellOf[i]!]!, p = S[i]!;
+    members[fill[k]!++] = i;
+    box[6 * k] = Math.min(box[6 * k]!, p.x); box[6 * k + 1] = Math.min(box[6 * k + 1]!, p.y); box[6 * k + 2] = Math.min(box[6 * k + 2]!, p.z);
+    box[6 * k + 3] = Math.max(box[6 * k + 3]!, p.x); box[6 * k + 4] = Math.max(box[6 * k + 4]!, p.y); box[6 * k + 5] = Math.max(box[6 * k + 5]!, p.z);
+  }
+  return { n, box, start, members };
+}
+
 function rotMat(q: THREE.Quaternion, out: Float64Array): Float64Array {
   const x = q.x, y = q.y, z = q.z, w = q.w;
   const x2 = x + x, y2 = y + y, z2 = z + z;
@@ -505,6 +553,9 @@ interface Body {
   /** Czas (s), przez który sąsiad ma ≥ PENETRATION_SAMPLES próbek głęboko w tej (dużej) bryle (`checkBigOverlap`). */
   overlapS?: number;
   sampleNFor?: THREE.Vector3[];
+  /** Kubełki przestrzenne pierwszych `COARSE_SAMPLES` próbek (lokalnie) do styku z innymi ciałami (`pairBuckets`), liczone dla zestawu `pairIdxFor`. */
+  pairIdx?: PairBuckets;
+  pairIdxFor?: THREE.Vector3[];
   deepMaxT?: number;
   deepMaxB?: number;
   deepOther?: number;
@@ -542,6 +593,8 @@ export class FragmentSystem {
   private rotA = new Float64Array(9);
   private overlapTick = 0;
   private rotB = new Float64Array(9);
+  private rotC = new Float64Array(9);
+  private pairCand = new Int32Array(COARSE_SAMPLES);
   private tmpOwn = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
@@ -3062,7 +3115,30 @@ export class FragmentSystem {
       // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
       // względem swojego rozmiaru), a gęste próbki dużego ciała przy każdym pobliskim gruzie kosztowały 4× więcej (płyta 4096 próbek na 30 cegłach).
       const nS = Math.min(b.samples.length, COARSE_SAMPLES);
-      for (let i = 0; i < nS; i++) {
+      // Kandydaci: próbki z kubełków, których pudełko (układ lokalny `b`) leży w zasięgu środka drugiego ciała; rosnąco, więc styki powstają
+      // w tej samej kolejności co przy przeglądzie wszystkich próbek (wynik solvera od niej zależy). Dalej ten sam test zasięgu co dawniej.
+      const cand = this.pairCand;
+      let nCand = 0;
+      if (nS <= 32) for (let i = 0; i < nS; i++) cand[nCand++] = i;
+      else {
+        if (b.pairIdxFor !== b.samples) { b.pairIdx = pairBuckets(b.samples, nS); b.pairIdxFor = b.samples; }
+        const PB = b.pairIdx!;
+        const mb = rotMat(b.q, this.rotC);
+        const cx = -(mb[0]! * dx + mb[3]! * dy + mb[6]! * dz), cy = -(mb[1]! * dx + mb[4]! * dy + mb[7]! * dz), cz = -(mb[2]! * dx + mb[5]! * dy + mb[8]! * dz);
+        const rm = reach + BUCKET_MARGIN_M, rm2 = rm * rm;
+        let sorted = true, last = -1;
+        for (let k = 0; k < PB.n; k++) {
+          const q = 6 * k;
+          const qx = cx < PB.box[q]! ? PB.box[q]! - cx : cx > PB.box[q + 3]! ? cx - PB.box[q + 3]! : 0;
+          const qy = cy < PB.box[q + 1]! ? PB.box[q + 1]! - cy : cy > PB.box[q + 4]! ? cy - PB.box[q + 4]! : 0;
+          const qz = cz < PB.box[q + 2]! ? PB.box[q + 2]! - cz : cz > PB.box[q + 5]! ? cz - PB.box[q + 5]! : 0;
+          if (qx * qx + qy * qy + qz * qz > rm2) continue;
+          for (let j = PB.start[k]!; j < PB.start[k + 1]!; j++) { const i = PB.members[j]!; if (i < last) sorted = false; last = i; cand[nCand++] = i; }
+        }
+        if (!sorted) cand.subarray(0, nCand).sort();
+      }
+      for (let ci = 0; ci < nCand; ci++) {
+        const i = cand[ci]!;
         const r = b.world[i]!;
         const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
         if (ex * ex + ey * ey + ez * ez > reach2) continue;

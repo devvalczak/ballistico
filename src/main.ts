@@ -1927,7 +1927,7 @@ function frame(now: number): void {
     if (e.hit.chainSeg !== undefined) {
       fragments.hitChain(e, ammo.massKg); // przebity drut zrywa ogniwo; reszta tylko szarpie łańcuch
     } else if (e.hit.body !== undefined) {
-      hitFragment(e, ammo);
+      guard("trafienie: ciało", () => hitFragment(e, ammo));
     } else {
       // Podetapy osobno, żeby log zacięć (`slow`) wskazywał, który z nich jest drogi.
       let bounds: ReturnType<typeof applyImpact> = null;

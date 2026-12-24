@@ -1,7 +1,7 @@
 // Łańcuch następstw jak w grze (bez grafiki) na scenie „Ulica z domami”: detonacje głowicy w podanych punktach (z okruszków logu), krater,
 // kruszenie, odrywanie, panele pod falą (płyta w częściach albo cały panel przy zerwanym połączeniu), przeciążenia z zawiasami, pęd od fali
 // dla istniejących ciał, potem fizyka ciał. Ekstrema ciał zapisują zrzuty do odtworzenia (tools/replay.ts) w katalogu wyjściowym.
-//   npx tsx tools/streetsim.ts [katalog-zrzutów] [x,y,z;x,y,z ...] [sekundy-między] [sekundy-po]
+//   npx tsx tools/streetsim.ts [katalog-zrzutów] [x,y,z;x,y,z ...] [sekundy-między] [sekundy-po]   (SCENE=dungeon: lochy)
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as THREE from "three";
 import { airOverpressurePa, getWarhead, materialMap } from "../src/core";
@@ -15,6 +15,7 @@ import { detachReport } from "../src/render/replay";
 import { ISO, materialIdFromIndex, type Bounds } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 import { buildStreet } from "../src/world/street";
+import { buildDungeon } from "../src/world/dungeon";
 
 const outDir = process.argv[2] ?? "streetsim-out";
 const points = (process.argv[3] ?? "16.87,1.97,4.31;18.49,0.62,0.59").split(";").map((s) => s.split(",").map(Number) as [number, number, number]);
@@ -22,7 +23,7 @@ const gapS = Number(process.argv[4] ?? 5.1), afterS = Number(process.argv[5] ?? 
 mkdirSync(outDir, { recursive: true });
 const mats = materialMap();
 const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowica
-const f = buildStreet();
+const f = process.env.SCENE === "dungeon" ? buildDungeon() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts)
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
 sys.materials = mats;
 let simT = 0;

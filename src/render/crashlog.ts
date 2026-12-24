@@ -234,7 +234,7 @@ export function guard(stage: string, fn: () => void): boolean {
     const prev = worstStage.get(stage) ?? 0;
     const grew = prev > 0 && ms >= 2 * prev;
     if (ms > prev) worstStage.set(stage, ms);
-    report("slow", stage, new Error(`etap trwał ${ms.toFixed(0)} ms (próg ${SLOW_STAGE_MS} ms${ms > VERY_SLOW_STAGE_MS ? ", bardzo wolny" : ""})`), ms, { worstSoFarMs: Math.round(Math.max(prev, ms)), lastFrameStages: topStages(prevStages) }, `slow|${stage}`, grew || ms > VERY_SLOW_STAGE_MS * 2);
+    report("slow", stage, new Error(`etap trwał ${ms.toFixed(0)} ms (próg ${SLOW_STAGE_MS} ms${ms > VERY_SLOW_STAGE_MS ? ", bardzo wolny" : ""})`), ms, { worstSoFarMs: Math.round(Math.max(prev, ms)), lastFrameStages: topStages(prevStages), thisFrameStages: topStages(stageMs, 14) }, `slow|${stage}`, grew || ms > VERY_SLOW_STAGE_MS * 2);
   }
   return ok;
 }
