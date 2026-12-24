@@ -37,4 +37,16 @@ describe("bilans czasu fizyki (raport perf, „wolna grawitacja”)", () => {
     expect(s.lostBudget).toBe(0);
     expect(sys.takePhysStats()).toBeNull();
   });
+  it("częstotliwość kroku regulowana: przy 120 Hz połowa kroków, spadek swobodny dalej z g", () => {
+    const sys = make();
+    sys.stepHz = 120;
+    const b = (sys as unknown as { bodies: Array<{ pos: THREE.Vector3; v: THREE.Vector3 }> }).bodies[0]!;
+    const y0 = b.pos.y;
+    for (let i = 0; i < 12; i++) sys.update(1 / 60); // 0,2 s w powietrzu (ciało 3 m nad pustym polem)
+    const s = sys.takePhysStats()!;
+    expect(s.stepsPerFrame).toBe(2);
+    expect(s.stepHz).toBe(120);
+    expect(b.v.y).toBeCloseTo(-9.81 * 0.2, 2);
+    expect(y0 - b.pos.y).toBeCloseTo(0.5 * 9.81 * 0.2 * 0.2, 1);
+  });
 });

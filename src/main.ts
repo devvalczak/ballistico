@@ -1244,6 +1244,11 @@ syncUi(); // ekran startowy
   gpuPart("Teren: bez plam szumu (test GPU)", "w");
   debug.check("Efekty: ukryj pył, odłamki i smugi (test GPU)", drawTest.fxHidden, (v) => { drawTest.fxHidden = v; note(`test GPU: efekty ${v ? "ukryte" : "widoczne"}`); });
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
+  debug.fold("Fizyka brył", false, true);
+  // Koszt fizyki rośnie proporcjonalnie do liczby kroków; niższa częstotliwość = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy.
+  debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 240)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; note(`fizyka: ${v} kroków/s`); });
+  // Budżet czasu kroków na klatkę: większy = fizyka rzadziej zwalnia przy wielu ciałach, ale klatka trwa dłużej.
+  debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
   debug.button("OGIEŃ: wygaś (ostygnięcie)", () => guard("ogień: gaszenie", () => { fire.extinguish(); note("OGIEŃ: wygaszono; temperatury nie spadają skokowo (stygną przez wymianę z otoczeniem)"); }));

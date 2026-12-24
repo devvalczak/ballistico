@@ -32,10 +32,13 @@ import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, pla
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
 import { addChunkMeshes } from "./chunks";
 
-const STEP = 1 / 240;
+/** Domyślna częstotliwość kroku fizyki (Hz); w grze regulowana w devtools (`FragmentSystem.stepHz`). */
+const DEFAULT_STEP_HZ = 240;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const scaleDir = (d: { x: number; y: number; z: number }, k: number) => ({ x: d.x * k, y: d.y * k, z: d.z * k });
 const MAX_STEPS_PER_FRAME = 8;
+/** Najwięcej czasu symulacji nadrabianego w jednej klatce (s): 8 kroków po 1/240 s, niezależnie od częstotliwości kroku. */
+const MAX_CATCHUP_S = MAX_STEPS_PER_FRAME / DEFAULT_STEP_HZ;
 const GRAVITY = 9.81;
 const RESTITUTION = 0.12;
 const FRICTION = 0.7;
@@ -525,6 +528,14 @@ export class FragmentSystem {
     for (const j of this.meshJobs) if (j.t !== undefined) oldest = Math.max(oldest, (now - j.t) / 1000);
     return { jobs: this.meshJobs.length, oldestS: +oldest.toFixed(2) };
   }
+  /** Długość kroku fizyki (s) = 1 / `stepHz`. */
+  private fixedStep = 1 / DEFAULT_STEP_HZ;
+  /**
+   * Częstotliwość kroku fizyki (Hz; domyślnie 240). Koszt fizyki rośnie z nią proporcjonalnie (każdy krok zbiera styki od nowa).
+   * Niższa = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy (do sprawdzenia na stoiskach); devtools „Fizyka: kroki na sekundę”.
+   */
+  get stepHz(): number { return 1 / this.fixedStep; }
+  set stepHz(hz: number) { this.fixedStep = 1 / Math.min(480, Math.max(30, hz)); }
   private tmpP = new THREE.Vector3();
   private tmpP2 = new THREE.Vector3();
   /** Macierze obrotu (wierszami) do pętli po próbkach (`rotMat`). */
@@ -971,13 +982,13 @@ export class FragmentSystem {
     this.captureFrameStart();
     const st = this.physStats;
     st.realS += dt;
-    st.lostClampS += Math.max(0, this.acc + dt - STEP * MAX_STEPS_PER_FRAME);
-    this.acc = Math.min(this.acc + dt, STEP * MAX_STEPS_PER_FRAME);
+    st.lostClampS += Math.max(0, this.acc + dt - MAX_CATCHUP_S);
+    this.acc = Math.min(this.acc + dt, MAX_CATCHUP_S);
     const t0 = this.stepBudgetMs < Infinity ? performance.now() : 0;
     const tLoop = performance.now();
     const steps0 = this.frameSteps;
     let dropped = 0;
-    while (this.acc >= STEP && this.frameSteps < this.stepLimit) {
+    while (this.acc >= this.fixedStep && this.frameSteps < this.stepLimit) {
       // Budżet czasu solvera na klatkę: po jego przekroczeniu pozostały czas symulacji przepada (ciała zwalniają, gra nie staje).
       // Każdy wykonany krok jest pełny i taki sam jak bez budżetu, więc wynik fizyczny się nie zmienia, tylko tempo.
       if (t0 && performance.now() - t0 > this.stepBudgetMs) {
@@ -985,7 +996,7 @@ export class FragmentSystem {
         this.acc = 0;
         break;
       }
-      this.acc -= STEP;
+      this.acc -= this.fixedStep;
       // Przy wielu ciałach w ruchu dalekie liczą solver z połową iteracji (patrz ACTIVE_BUDGET).
       const cheapFar = (this.forceCheapFar ?? this.activeCount > ACTIVE_BUDGET) && this.viewer !== null;
       if (cheapFar) this.frameCheapFar = true;
@@ -1007,7 +1018,7 @@ export class FragmentSystem {
           const j = b.joint;
           if (!j) {
             // Swobodny kawałek: co WAKE_EVERY_STEPS sprawdza podporę (punkty styku w polu, ciała-podpory); bez niej budzi się i spada.
-            if (++b.sleepTick >= WAKE_EVERY_STEPS) {
+            if (++b.sleepTick >= Math.max(1, Math.round((WAKE_EVERY_STEPS / DEFAULT_STEP_HZ) / this.fixedStep))) {
               b.sleepTick = 0;
               if (this.supportLost(b)) { this.wake(b); this.physStats.wakeSupport++; }
             }
@@ -1015,10 +1026,10 @@ export class FragmentSystem {
             // Kawałek leżący na innych ciałach oddaje ciężar im (łańcuch przez stos nie jest jeszcze liczony: TASKS D6).
             const ro = b.restOn;
             if (!b.asleep) { /* obudzony wyżej */ } else if (this.contactSink && ro && ro.pts.length > 0 && ro.bodies.length === 0) {
-              const np = ro.pts.length / 3, imp = (b.frag.mass * GRAVITY * STEP) / np;
+              const np = ro.pts.length / 3, imp = (b.frag.mass * GRAVITY * this.fixedStep) / np;
               for (let q = 0; q < np; q++) this.contactSink(ro.pts[q * 3]!, ro.pts[q * 3 + 1]!, ro.pts[q * 3 + 2]!, imp);
             }
-          } else if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) {
+          } else if (++j.tick % Math.max(1, Math.round((JOINT_HELD_EVERY / DEFAULT_STEP_HZ) / this.fixedStep)) === 0 && !j.held()) {
             b.asleep = false;
             this.releaseJoint(b);
           }
@@ -1034,7 +1045,7 @@ export class FragmentSystem {
           const v = this.viewer!;
           if ((b.pos.x - v.x) ** 2 + (b.pos.y - v.y) ** 2 + (b.pos.z - v.z) ** 2 > FAR_SOLVER_M * FAR_SOLVER_M) iters = ITERATIONS >> 1;
         }
-        this.prepare(b, STEP, iters);
+        this.prepare(b, this.fixedStep, iters);
         active.push(b);
       }
       this.physStats.contacts += this.nContacts;
@@ -1042,7 +1053,7 @@ export class FragmentSystem {
       this.updatePairLower();
       if (this.contactSink) this.carryLoads(active);
       for (const b of active) {
-        this.finish(b, STEP);
+        this.finish(b, this.fixedStep);
         if ((b.cCount ?? 0) > 0) b.touched = true;
         b.steps = (b.steps ?? 0) + 1;
         this.pushHistory(b);
@@ -1053,12 +1064,12 @@ export class FragmentSystem {
           continue;
         }
         if (b.tether || b.joint || b.persistent) b.rest = 0;
-        else b.age += STEP;
+        else b.age += this.fixedStep;
       }
       for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) { this.wake(o); this.physStats.wakeTouch++; }
       this.toWake.length = 0;
-      this.stepChains(STEP);
-      this.clock += STEP;
+      this.stepChains(this.fixedStep);
+      this.clock += this.fixedStep;
       // Udar rozpatrujemy w kroku, w którym mija jego okno (`due`), a nie po całej klatce: punkty styku są w układzie świata i przeliczane na układ ciała
       // pozą z chwili rozpatrzenia. Po klatce (do 8 kroków później) ciało już się odbiło: przy 30 Hz punkty wypadały poza bryłę i słup L6 z 2 m nie pękał
       // (przy 60 Hz pękał). Wynik zależał od tempa klatek; teraz jest ten sam przy każdym dt (tests/impact.test.ts).
@@ -1133,7 +1144,7 @@ export class FragmentSystem {
   private pushHistory(b: Body): void {
     const h = (b.hist ??= new Float64Array(HIST_STEPS * HIST_COLS));
     const n = b.histN ?? 0, o = (n % HIST_STEPS) * HIST_COLS;
-    h[o] = this.clock + STEP; h[o + 1] = b.v.x; h[o + 2] = b.v.y; h[o + 3] = b.v.z; h[o + 4] = b.w.x; h[o + 5] = b.w.y; h[o + 6] = b.w.z;
+    h[o] = this.clock + this.fixedStep; h[o + 1] = b.v.x; h[o + 2] = b.v.y; h[o + 3] = b.v.z; h[o + 4] = b.w.x; h[o + 5] = b.w.y; h[o + 6] = b.w.z;
     h[o + 7] = b.cCount ?? 0; h[o + 8] = b.stepDepth ?? 0; h[o + 9] = b.stepAccN ?? 0; h[o + 10] = this.kineticOf(b);
     b.histN = n + 1;
   }
@@ -1232,7 +1243,7 @@ export class FragmentSystem {
       if (h) for (let i = Math.max(0, n - HIST_STEPS); i < n; i++) { const o = (i % HIST_STEPS) * HIST_COLS; rows.push(Array.from(h.subarray(o, o + HIST_COLS))); }
       history[b.id] = rows;
       // Styki z ostatniego kroku (lista kroku jest ważna dla ciał liczonych w tym kroku).
-      if (rows.length > 0 && Math.abs(rows[rows.length - 1]![0]! - lastStep) < STEP / 2 && b.cCount) {
+      if (rows.length > 0 && Math.abs(rows[rows.length - 1]![0]! - lastStep) < this.fixedStep / 2 && b.cCount) {
         const cr: number[][] = [];
         for (let c = 0; c < Math.min(b.cCount, 600); c++) {
           const ct = this.contacts[(b.cStart ?? 0) + c]!;
@@ -1258,7 +1269,7 @@ export class FragmentSystem {
     const impacts = this.fsImpacts.filter((e) => ids.has(e.id)).map((e) => ({ id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: e.points.flatMap((p) => [p.x, p.y, p.z]), normal: [e.normal.x, e.normal.y, e.normal.z] }));
     const head = {
       extreme: { name: want.name, value: want.value, bodyId: want.id },
-      frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
+      frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, stepHz: this.stepHz, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
       events: this.events.slice(), history, contactColumns: cols, contacts, warm, impacts, impactJobs: this.impactJobs.length,
       pairLower: this.fsPairs.filter(([k]) => ids.has(Math.floor(k / 2 ** 26)) || ids.has(k % 2 ** 26)),
     };
@@ -1330,6 +1341,7 @@ export class FragmentSystem {
     this.clock = d.frame.clockStart;
     this.acc = d.frame.accStart;
     this.stepLimit = d.frame.steps;
+    if (typeof d.frame.stepHz === "number") this.stepHz = d.frame.stepHz; // zrzuty sprzed regulacji: 240 Hz
     this.forceCheapFar = d.frame.cheapFar;
     this.viewer = d.frame.viewer ? { x: d.frame.viewer[0]! - ox, y: d.frame.viewer[1]! - oy, z: d.frame.viewer[2]! - oz } : null;
     return warn;
@@ -1386,10 +1398,10 @@ export class FragmentSystem {
       if (b.asleep || b.joint || b.tether || b.meshPending || b.vy0 === undefined) continue; // czekające na siatkę stoją celowo (D5)
       // Spadek swobodny: bez żadnego kontaktu w całej klatce (własnymi próbkami ani cudzymi), bez pędu z zewnątrz i nie tuż po powstaniu.
       const pressed = b.pressedAt !== undefined && b.pressedAt >= this.simStart;
-      const tb = (b.steps ?? 0) * STEP; // czas, przez który ciało było liczone (budzi się lub zasypia w środku klatki)
+      const tb = (b.steps ?? 0) * this.fixedStep; // czas, przez który ciało było liczone (budzi się lub zasypia w środku klatki)
       const airborne = !b.touched && !pressed && b.nc === 0;
       if (airborne) falling++;
-      if (airborne && b.injJ === 0 && b.age > 0.05 && tb >= 2 * STEP && b.v.lengthSq() < MAX_SPEED * MAX_SPEED * 0.8) {
+      if (airborne && b.injJ === 0 && b.age > 0.05 && tb >= 2 * this.fixedStep && b.v.lengthSq() < MAX_SPEED * MAX_SPEED * 0.8) {
         const ratio = -(b.v.y - b.vy0) / (GRAVITY * tb);
         this.bodyExtreme(b, "ciało swobodne: przyspieszenie spadku / g", ratio, 0.9, 1.1, () => ({ id: b.id, mass: +b.frag.mass.toFixed(1), vy0: +b.vy0!.toFixed(3), vy: +b.v.y.toFixed(3), simS: +tb.toFixed(4), y: +b.pos.y.toFixed(2), kind: b.persistent ? "trwałe" : "swobodne" }));
       }
@@ -2175,7 +2187,7 @@ export class FragmentSystem {
     return {
       tempo: r(1 - (s.lostClampS + s.lostBudgetS) / s.realS, 3), lostClamp: r(s.lostClampS / s.realS, 3), lostBudget: r(s.lostBudgetS / s.realS, 3),
       stepsPerFrame: r(s.steps / s.frames), msPerStep: s.steps > 0 ? r(s.stepLoopMs / s.steps, 3) : 0, stepLoopMsPerFrame: r(s.stepLoopMs / s.frames),
-      activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs,
+      activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs, stepHz: this.stepHz,
       slept: s.slept, wakeSupport: s.wakeSupport, wakeTouch: s.wakeTouch,
       // Na krok: pary ciał w zasięgu kul, próbki sprawdzone w drugim ciele, testy budzenia uśpionych sąsiadów, styki (teren + ciała).
       pairsNearPerStep: s.steps > 0 ? r(s.pairsNear / s.steps, 1) : 0, pairSamplesPerStep: s.steps > 0 ? Math.round(s.pairSamples / s.steps) : 0,
@@ -2902,7 +2914,7 @@ export class FragmentSystem {
   }
   private muCache: number[] = [];
   /** Długość bieżącego kroku fizyki (s), dla prędkości docelowych kontaktów (`bias`). */
-  private stepDt = STEP;
+  private stepDt = 1 / DEFAULT_STEP_HZ;
 
   /** Nowy kontakt z puli (bez alokacji w kroku). */
   private newContact(): Contact {
@@ -3285,7 +3297,7 @@ export class FragmentSystem {
     }
     j.over = j.ratio > 1 ? j.over + 1 : 0;
     if (j.over >= 2) return this.releaseJoint(b);
-    if (++j.tick % JOINT_HELD_EVERY === 0 && !j.held()) this.releaseJoint(b);
+    if (++j.tick % Math.max(1, Math.round((JOINT_HELD_EVERY / DEFAULT_STEP_HZ) / this.fixedStep)) === 0 && !j.held()) this.releaseJoint(b);
   }
 
   /** Więz liny: gdy punkt zawieszenia oddala się od zaczepu ponad długość łańcucha, przyciąga ciało i zeruje prędkość „na zewnątrz”. */

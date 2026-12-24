@@ -38,7 +38,7 @@ export interface ReplayBody {
 export interface ReplayDump {
   version: 1;
   extreme: { name: string; value: number; bodyId: number };
-  frame: { dt: number; clockStart: number; accStart: number; steps: number; simS: number; stepBudgetMs: number; slowdown: number; bodiesTotal: number; cheapFar: boolean; viewer: number[] | null };
+  frame: { dt: number; clockStart: number; accStart: number; steps: number; /** Częstotliwość kroku fizyki (Hz); brak w zrzutach sprzed regulacji = 240. */ stepHz?: number; simS: number; stepBudgetMs: number; slowdown: number; bodiesTotal: number; cheapFar: boolean; viewer: number[] | null };
   /** Ostatnie zmiany prędkości spoza solvera (fala, pocisk, podział, masa) w całym układzie ciał. */
   events: Array<{ clock: number; id: number; what: string }>;
   /** Historia ostatnich kroków ciał z grupy: [zegar, vx, vy, vz, wx, wy, wz, styki, największa głębokość, największy impuls normalny, energia kinetyczna]. */
