@@ -999,7 +999,16 @@ export class AirPanelJob {
     const gx = Math.ceil(f.nx / g), gy = Math.ceil(f.ny / g), gz = Math.ceil(f.nz / g);
     const key = (i: number, j: number, k: number): number => i + gx * (j + gy * k);
     // Komórka jest ścianą, jeśli którykolwiek z jej 4³ węzłów jest pełny: warstwa cieńsza niż komórka (poszycie 5 cm, płyta g-k) nie może prześlizgnąć się przez próbkowanie.
+    // Wynik na komórkę zapamiętany na czas przebiegu (0 = nieznany, 1 = pusta, 2 = ściana): zalewanie pyta o każdą komórkę od każdego z 6 sąsiadów.
+    const solidMemo = new Uint8Array(gx * gy * gz);
     const solidAt = (i: number, j: number, k: number): boolean => {
+      const q = key(i, j, k), m = solidMemo[q]!;
+      if (m !== 0) return m === 2;
+      const r = solidScan(i, j, k);
+      solidMemo[q] = r ? 2 : 1;
+      return r;
+    };
+    const solidScan = (i: number, j: number, k: number): boolean => {
       const nxf = f.nx, nyf = f.ny, d = f.density;
       for (let dk = 0; dk < g; dk++) {
         const kk = k * g + dk;
@@ -1015,7 +1024,7 @@ export class AirPanelJob {
     };
     interface Room { cells: Set<number> | null; volume: number }
     const roomOf = new Map<number, Room>();
-    // Zalewanie przerywane co 20 tys. komórek (generator): otwarta przestrzeń wokół domku to do 300 tys. komórek, ok. 130 ms w jednej klatce.
+    // Zalewanie przerywane co 4 tys. komórek (generator; co 20 tys. dawało kroki do 200 ms w lochach): otwarta przestrzeń wokół domku to do 300 tys. komórek, ok. 130 ms w jednej klatce.
     const flood = function* (i0: number, j0: number, k0: number): Generator<void, Room, void> {
       const cells = new Set<number>();
       const stack = [key(i0, j0, k0)];
@@ -1023,14 +1032,18 @@ export class AirPanelJob {
       let open = false;
       let visited = 0;
       while (stack.length > 0) {
-        if (++visited % 20_000 === 0) yield;
+        if (++visited % 4_000 === 0) yield;
         const kk = stack.pop()!;
         const i = kk % gx, j = Math.floor(kk / gx) % gy, k = Math.floor(kk / (gx * gy));
         for (const [di, dj, dk] of NEIGH) {
           const a = i + di, b = j + dj, c = k + dk;
           if (a < 0 || b < 0 || c < 0 || a >= gx || b >= gy || c >= gz) { open = true; continue; }
           const q = key(a, b, c);
-          if (cells.has(q) || solidAt(a, b, c)) continue;
+          if (cells.has(q)) continue;
+          // Dojście do przestrzeni już uznanej za otwartą (poprzednie zalewanie przerwane na MAX_ROOM_CELLS albo na brzegu pola): ta też jest otwarta.
+          // Bez tego każdy panel z sondą poza zapamiętanym kawałkiem zalewał od nowa te same 300 tys. komórek (lochy > 300 m³: 6–13 s na wybuch).
+          if (roomOf.get(q)?.cells === null) { open = true; break; }
+          if (solidAt(a, b, c)) continue;
           cells.add(q);
           if (cells.size > MAX_ROOM_CELLS) { open = true; break; }
           stack.push(q);

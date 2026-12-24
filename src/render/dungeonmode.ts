@@ -49,7 +49,8 @@ export class DungeonMode {
   /** Wysokość stóp gracza (m); kamera = stopy + wysokość oczu (po śmierci niżej). */
   private feet = DUNGEON_START.y - PLAYER_CFG.eyeM;
   private grounded = false;
-  private dirty: Bounds | null = null;
+  /** Obszary pola zmienione od ostatniej przebudowy przejezdności (osobno: jeden wspólny prostokąt rósł po kilku wybuchach do całego lochu). */
+  private dirty: Bounds[] = [];
   private dirtyT = 0;
   private flowT = 0;
   private hud: HTMLDivElement;
@@ -128,6 +129,7 @@ export class DungeonMode {
     this.active = false;
     this.ambience.exit();
     this.culler.release();
+    this.dirty = [];
     this.zombies.clear();
     this.zombies.group.visible = false;
     this.hud.style.display = "none";
@@ -154,7 +156,15 @@ export class DungeonMode {
   fieldChanged(b: Bounds): void {
     if (!this.active) return;
     this.culler.fieldChanged(b);
-    this.dirty = this.dirty ? { i0: Math.min(this.dirty.i0, b.i0), j0: 0, k0: Math.min(this.dirty.k0, b.k0), i1: Math.max(this.dirty.i1, b.i1), j1: 0, k1: Math.max(this.dirty.k1, b.k1) } : { ...b };
+    // Łączymy tylko z obszarem, który nachodzi (z zapasem 20 cm), żeby odległe zmiany nie dawały jednego prostokąta na cały loch.
+    const pad = 8;
+    for (const d of this.dirty) {
+      if (b.i0 <= d.i1 + pad && b.i1 >= d.i0 - pad && b.k0 <= d.k1 + pad && b.k1 >= d.k0 - pad) {
+        d.i0 = Math.min(d.i0, b.i0); d.k0 = Math.min(d.k0, b.k0); d.i1 = Math.max(d.i1, b.i1); d.k1 = Math.max(d.k1, b.k1);
+        return;
+      }
+    }
+    this.dirty.push({ i0: b.i0, j0: 0, k0: b.k0, i1: b.i1, j1: 0, k1: b.k1 });
   }
 
   /** Ruch gracza: chodzenie z grawitacją zamiast lotu kamery. `f`, `r` = kierunki przód i prawo w poziomie. */
@@ -204,11 +214,15 @@ export class DungeonMode {
     this.culler.update(cam, performance.now() / 1000);
     // Przejezdność po zniszczeniach.
     this.dirtyT -= realDt;
-    if (this.dirty && this.dirtyT <= 0 && this.cols && this.nav) {
-      this.cols.updateBounds(this.dirty);
-      this.nav.rebuildBounds(this.dirty);
-      this.dirty = null;
-      this.dirtyT = 0.4;
+    if (this.dirty.length > 0 && this.dirtyT <= 0 && this.cols && this.nav) {
+      // Po kolei w budżecie ok. 3 ms na klatkę (przebudowa obszaru po wybuchu to 4–7 ms, całego lochu ok. 120 ms).
+      const t0 = performance.now();
+      while (this.dirty.length > 0 && performance.now() - t0 < 3) {
+        const b = this.dirty.shift()!;
+        this.cols.updateBounds(b);
+        this.nav.rebuildBounds(b);
+      }
+      if (this.dirty.length === 0) this.dirtyT = 0.4;
       this.flowT = 0;
     }
     if (sdt > 0 && this.nav) {
