@@ -6,7 +6,8 @@ import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, fragmentFromField, surf
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
-import { scanSections, scanSectionsGen, type Section } from "../world/structure";
+import { scanSections, scanSectionsGen, type ScanOptions, type Section } from "../world/structure";
+import { snapshotField, type ScanRequest } from "../world/scanjob";
 import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
@@ -643,7 +644,13 @@ export class FragmentSystem {
    * Duże ciało (płyta 2 t, 40 tys. węzłów) to 30–100 ms analizy: przy budżecie (`stepBudgetMs` < ∞) dzieli się ją na klatki po `IMPACT_SLICE_MS`;
    * wynik stosuje się do ciała, jeśli w międzyczasie nie zmieniło pola (rozcięcie, kruszenie) ani nie zniknęło.
    */
-  private impactJobs: Array<{ X: Body; frag: Body["frag"]; gen: Generator<void, Section[], void>; finish: (secs: Section[]) => void }> = [];
+  private impactJobs: Array<{ X: Body; frag: Body["frag"]; gen: Generator<void, Section[], void> | null; remote: { done: boolean; result: Section[] | null } | null; makeGen: () => Generator<void, Section[], void>; finish: (secs: Section[]) => void }> = [];
+  /**
+   * Analiza przekrojów po udarze w workerze (gra: `render/scanworker.ts` przez `main.ts`); null = w plastrach w tym wątku (testy, narzędzia).
+   * Dostaje migawkę pola ciała z chwili zlecenia (`world/scanjob.ts`), wynik jest identyczny z analizą w wątku (tests/scanjob.test.ts).
+   */
+  scanRemote: ((req: ScanRequest) => Promise<Section[]>) | null = null;
+  private scanKey = 1;
   /** Dziennik ostatnich udarów (diagnostyka, tryb debugowania i testy): prędkość, energia i wyniki analizy przekrojów. */
   impactLog: ImpactReport[] = [];
   private nContacts = 0;
@@ -2403,12 +2410,20 @@ export class FragmentSystem {
     while (this.impactJobs.length > 0) {
       const job = this.impactJobs[0]!;
       if (!this.bodies.includes(job.X) || job.X.frag !== job.frag) {
-        job.gen.return([]);
+        job.gen?.return([]);
         this.impactJobs.shift();
         continue;
       }
-      let r = job.gen.next();
-      while (!r.done && (!sliced || performance.now() - t0 < IMPACT_SLICE_MS)) r = job.gen.next();
+      if (job.remote) {
+        // Worker: czekamy na wynik w kolejności zleceń (wyniki stosują się po kolei, jak w plastrach).
+        if (!job.remote.done) return;
+        this.impactJobs.shift();
+        if (job.remote.result) job.finish(job.remote.result);
+        continue;
+      }
+      const gen = (job.gen ??= job.makeGen());
+      let r = gen.next();
+      while (!r.done && (!sliced || performance.now() - t0 < IMPACT_SLICE_MS)) r = gen.next();
       if (!r.done) return;
       this.impactJobs.shift();
       if (this.bodies.includes(job.X) && job.X.frag === job.frag) job.finish(r.value);
@@ -2614,12 +2629,23 @@ export class FragmentSystem {
     const toLocal = (p: THREE.Vector3) => new THREE.Vector3().copy(p).sub(X.pos).applyQuaternion(inv).add(cl);
     const n = flip ? ev.normal.clone().negate() : ev.normal; // od przeszkody ku X
     const dir = n.clone().negate().applyQuaternion(inv); // kierunek ruchu X względem przeszkody (układ pola)
-    const gen = scanSectionsGen(f, { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, mats, 0.05, MIN_FRAGMENT_POINTS, 0, {
-      anchors: { points: ev.points.map(toLocal), radius: IMPACT_ANCHOR_RADIUS },
+    const bounds = { i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 };
+    const opts: ScanOptions = {
+      anchors: { points: ev.points.map((p) => { const l = toLocal(p); return { x: l.x, y: l.y, z: l.z }; }), radius: IMPACT_ANCHOR_RADIUS },
       impact: { dir: { x: dir.x, y: dir.y, z: dir.z }, speed: ev.closing, targetYoungPa: this.youngOf(targetMat), partnerMass: other && !otherBacked ? other.frag.mass : Infinity, maxForceN: other ? this.bodyContactCap(X, other, targetMat, n) : this.terrainContactCap(targetMat, f, dir) },
-    });
+    };
+    const makeGen = () => scanSectionsGen(f, bounds, mats, 0.05, MIN_FRAGMENT_POINTS, 0, opts);
     // Wynik w lokalnym układzie pola ciała, więc stosuje się poprawnie także kilka klatek później (ciało w tym czasie się przesuwa).
-    this.impactJobs.push({ X, frag: X.frag, gen, finish: (secs) => this.applyImpactSections(X, other, ev, n, energy, mid, secs) });
+    const job: (typeof this.impactJobs)[number] = { X, frag: X.frag, gen: null, remote: null, makeGen, finish: (secs) => this.applyImpactSections(X, other, ev, n, energy, mid, secs) };
+    if (this.scanRemote) {
+      // Worker: migawka pola teraz (po odprysku z `crush`, jak w analizie w wątku); błąd workera = analiza w plastrach w tym wątku.
+      const state: { done: boolean; result: Section[] | null } = { done: false, result: null };
+      job.remote = state;
+      this.scanRemote({ key: this.scanKey++, field: snapshotField(f), bounds, minRatio: 0.05, minPoints: MIN_FRAGMENT_POINTS, impulse: 0, opts })
+        .then((r) => { state.result = r; state.done = true; })
+        .catch(() => { job.remote = null; });
+    }
+    this.impactJobs.push(job);
     if (this.stepBudgetMs === Infinity) this.stepImpactJobs(); // bez budżetu (testy): od razu, jak dawniej
   }
 

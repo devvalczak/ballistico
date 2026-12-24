@@ -11,6 +11,7 @@ import { BeamSystem, beamCube } from "./render/beams";
 import { DebugOverlay } from "./render/debug";
 import { DustSystem } from "./render/dust";
 import { ExplosionSystem } from "./render/explosion";
+import { ScanWorker } from "./render/scanpool";
 import { FragmentSystem, type BodyBlastDone } from "./render/fragments";
 import { addLabels } from "./render/labels";
 import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/projectile";
@@ -234,6 +235,9 @@ const fragments = new FragmentSystem(scene, terrainMaterial, () => field, (b) =>
 // Siatki ciał w workerach chunków (B7): dodanie kawałka nie liczy siatki na wątku głównym, ciało rusza od razu, siatka dochodzi w 1–3 klatki.
 const remoteMesh: NonNullable<typeof fragments.meshRemote> = (f, cx, cy, cz) => chunks.meshRemote(f, cx, cy, cz) ?? Promise.resolve(meshChunk(f, cx, cy, cz));
 fragments.meshRemote = remoteMesh;
+// Analiza przekrojów po udarze w osobnym workerze (`render/scanworker.ts`): migawka pola ciała, wynik identyczny z analizą w plastrach (tests/scanjob.test.ts).
+const scanWorker = ScanWorker.create();
+if (scanWorker) fragments.scanRemote = (req) => scanWorker.scan(req);
 fragments.viewer = camera.position; // limit ciał: najpierw znikają drobne uśpione kawałki daleko od gracza
 fragments.onReplay = postReplay; // ekstremum ciała: zrzut klatki do logs/ (tools/replay.ts)
 // Raport oderwania dużej bryły (logs/*-detach.json, `npx tsx tools/detach-report.ts <plik>`): przed wycięciem bryły ≥ 1 t ze świata zapisujemy
@@ -2433,4 +2437,4 @@ async function settleScene(minMs: number): Promise<void> {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler };
