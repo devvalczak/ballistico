@@ -44,6 +44,7 @@ import { active as activeLevel, setActive as setActiveLevel } from "./world/leve
 import { FieldWorld } from "./world/raycast";
 import { DungeonMode } from "./render/dungeonmode";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
+import { FsrUpscaler } from "./render/upscale";
 
 installCrashLog(); // jak najwcześniej: błędy przy starcie modułu też trafiają do logs/
 const MOA = 0.000290888;
@@ -53,6 +54,8 @@ const materials = materialMap();
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
+/** Świat w skali z suwaka „Rozdzielczość renderu”, powiększany FSR 1 (płótno zostaje w pełnej rozdzielczości: HUD i broń ostre). */
+const upscaler = new FsrUpscaler();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // Scena jest statyczna poza zniszczeniami, więc mapę cieni (4096², cały teren) odświeżamy tylko po zmianie geometrii.
@@ -345,7 +348,8 @@ const ui = new GameUi({
     baseFov = s.fov;
     camera.fov = s.fov;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * s.resolutionScale);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    upscaler.scale = s.resolutionScale;
     audio.setVolume(s.volume);
   },
 });
@@ -2066,8 +2070,8 @@ function frame(now: number): void {
     const fxHid = drawTest.fxHidden ? fxObjects() : [];
     for (const o of fxHid) o.visible = false;
     gpuTimer.begin();
-    renderer.render(scene, camera);
-    lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadow: shadowWas };
+    const drawn = upscaler.render(renderer, scene, camera);
+    lastRender = { calls: drawn.calls, triangles: drawn.triangles, shadow: shadowWas };
     viewmodel.render(renderer, camera, sun);
     const gpuSeen = gpuTimer.samples;
     gpuTimer.end();
@@ -2423,4 +2427,4 @@ async function settleScene(minMs: number): Promise<void> {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, ui };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, ui, upscaler };

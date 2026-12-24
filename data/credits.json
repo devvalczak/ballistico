@@ -152,6 +152,14 @@
       "url": "https://ambientcg.com/view?id=Ground099",
       "use": "faktura: węgiel drzewny (kolor z mapy wysokości: ciemne szczeliny między komórkami)",
       "file": "public/textures/Ground099_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "FidelityFX Super Resolution 1.0 (EASU, RCAS)",
+      "author": "Advanced Micro Devices",
+      "license": "MIT",
+      "url": "https://github.com/GPUOpen-Effects/FidelityFX-FSR",
+      "use": "powiększanie obrazu świata z niższej rozdzielczości (algorytm przepisany na GLSL)",
+      "file": "src/render/upscale.ts"
     }
   ]
 }

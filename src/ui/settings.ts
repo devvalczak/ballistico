@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov:
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
   fov: { min: 50, max: 110, step: 1 },
-  resolutionScale: { min: 0.5, max: 1, step: 0.05 },
+  resolutionScale: { min: 0.35, max: 1, step: 0.05 },
   volume: { min: 0, max: 1, step: 0.05 },
 } as const;
 

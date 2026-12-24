@@ -29,4 +29,6 @@ Faktury materiałów (ambientCG, licencja [CC0 1.0](https://creativecommons.org/
 | RoofingTiles014A | dachówka | https://ambientcg.com/view?id=RoofingTiles014A |
 | Ground099 | węgiel drzewny (kolor złożony z mapy wysokości) | https://ambientcg.com/view?id=Ground099 |
 
+Algorytm powiększania obrazu **AMD FidelityFX Super Resolution 1.0** (EASU i RCAS, licencja MIT, https://github.com/GPUOpen-Effects/FidelityFX-FSR), przepisany na GLSL w `src/render/upscale.ts`.
+
 Dźwięk jest syntezowany w grze (bez plików audio).
