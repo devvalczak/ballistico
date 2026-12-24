@@ -423,6 +423,8 @@ interface Contact {
   /** Prędkość zbliżania (m/s) w chwili wykrycia kontaktu (przed solverem). */
   closing: number;
   accN: number;
+  /** Suma impulsów normalnych styku ze wszystkich podkroków kroku (N·s): nacisk, opór toczenia, podparcie. Bez podkroków = `accN`. */
+  accSum: number;
   accT1: number;
   accT2: number;
   /** Współczynnik tarcia pary (AF21): √(μ₁·μ₂) z `friction` materiałów obu stron (ciało, drugie ciało albo teren w punkcie styku). */
@@ -600,6 +602,12 @@ export class FragmentSystem {
    * Częstotliwość kroku fizyki (Hz; domyślnie 240). Koszt fizyki rośnie z nią proporcjonalnie (każdy krok zbiera styki od nowa).
    * Niższa = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy (do sprawdzenia na stoiskach); devtools „Fizyka: kroki na sekundę”.
    */
+  /**
+   * Podkroki solvera na krok: styki (najdroższa część: próbkowanie pól) zbierane raz na krok, a grawitacja, iteracje impulsów i całkowanie
+   * w `substeps` podkrokach po 1/(stepHz·substeps) s (jak „soft step” w Box2D v3). Głębokość styku w podkroku = głębokość z początku kroku
+   * minus droga względna punktów wzdłuż normalnej; impulsy podkroku startują od impulsów poprzedniego (warm start).
+   */
+  substeps = 1;
   get stepHz(): number { return 1 / this.fixedStep; }
   set stepHz(hz: number) { this.fixedStep = 1 / Math.min(480, Math.max(30, hz)); }
   private tmpP = new THREE.Vector3();
@@ -1069,6 +1077,8 @@ export class FragmentSystem {
       const cheapFar = (this.forceCheapFar ?? this.activeCount > ACTIVE_BUDGET) && this.viewer !== null;
       if (cheapFar) this.frameCheapFar = true;
       // Wspólny solver: najpierw kontakty wszystkich aktywnych ciał (pozy z początku kroku), potem jedna pętla iteracji, na końcu całkowanie.
+      const S = Math.max(1, Math.round(this.substeps)), h = this.fixedStep / S;
+      this.sweepDt = this.fixedStep;
       this.nContacts = 0;
       const active = this.activeList;
       active.length = 0;
@@ -1076,6 +1086,7 @@ export class FragmentSystem {
       // W jednym przebiegu ciało obudzone po tym, jak sąsiad przygotował z nim styki, liczyło się w masie efektywnej sąsiada jak nieruchome,
       // a w iteracjach dostawało impulsy jak ruchome: belka 172 kg pod domem 10,3 t dawała impuls ×300 na iterację (logs/ 2026-12-23 19:48,
       // wynik zależny od kolejności ciał na liście).
+      const tPrep = performance.now();
       const woke = this.wokeNow;
       woke.clear();
       for (let n = this.bodies.length - 1; n >= 0; n--) {
@@ -1113,15 +1124,23 @@ export class FragmentSystem {
           const v = this.viewer!;
           if ((b.pos.x - v.x) ** 2 + (b.pos.y - v.y) ** 2 + (b.pos.z - v.z) ** 2 > FAR_SOLVER_M * FAR_SOLVER_M) iters = ITERATIONS >> 1;
         }
-        this.prepare(b, this.fixedStep, iters);
+        this.prepare(b, h, iters);
         active.push(b);
       }
       this.physStats.contacts += this.nContacts;
+      const tSolve = performance.now();
+      this.physStats.prepMs += tSolve - tPrep;
       this.solveAll(active);
+      for (let sub = 1; sub < S; sub++) {
+        this.substep(active, h);
+        this.solveAll(active);
+      }
+      const tFin = performance.now();
+      this.physStats.solveMs += tFin - tSolve;
       this.updatePairLower();
       if (this.contactSink) this.carryLoads(active);
       for (const b of active) {
-        this.finish(b, this.fixedStep);
+        this.finish(b, this.fixedStep, h);
         if ((b.cCount ?? 0) > 0) b.touched = true;
         b.steps = (b.steps ?? 0) + 1;
         this.pushHistory(b);
@@ -1134,6 +1153,7 @@ export class FragmentSystem {
         if (b.tether || b.joint || b.persistent) b.rest = 0;
         else b.age += this.fixedStep;
       }
+      this.physStats.finMs += performance.now() - tFin;
       for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) { this.wake(o); this.physStats.wakeTouch++; }
       this.toWake.length = 0;
       this.stepChains(this.fixedStep);
@@ -1337,7 +1357,7 @@ export class FragmentSystem {
     const impacts = this.fsImpacts.filter((e) => ids.has(e.id)).map((e) => ({ id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: e.points.flatMap((p) => [p.x, p.y, p.z]), normal: [e.normal.x, e.normal.y, e.normal.z] }));
     const head = {
       extreme: { name: want.name, value: want.value, bodyId: want.id },
-      frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, stepHz: this.stepHz, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
+      frame: { dt, clockStart: this.fsClock, accStart: this.fsAcc, steps: this.frameSteps, stepHz: this.stepHz, substeps: this.substeps, simS: this.clock - this.fsClock, stepBudgetMs: this.stepBudgetMs, slowdown: this.slowdown, bodiesTotal: this.bodies.length, cheapFar: this.frameCheapFar, viewer: this.viewer ? [this.viewer.x, this.viewer.y, this.viewer.z] : null },
       events: this.events.slice(), history, contactColumns: cols, contacts, warm, impacts, impactJobs: this.impactJobs.length,
       pairLower: this.fsPairs.filter(([k]) => ids.has(Math.floor(k / 2 ** 26)) || ids.has(k % 2 ** 26)),
     };
@@ -1411,6 +1431,7 @@ export class FragmentSystem {
     this.acc = d.frame.accStart;
     this.stepLimit = d.frame.steps;
     if (typeof d.frame.stepHz === "number") this.stepHz = d.frame.stepHz; // zrzuty sprzed regulacji: 240 Hz
+    this.substeps = typeof d.frame.substeps === "number" ? d.frame.substeps : 1; // zrzuty sprzed podkroków: 1
     this.forceCheapFar = d.frame.cheapFar;
     this.viewer = d.frame.viewer ? { x: d.frame.viewer[0]! - ox, y: d.frame.viewer[1]! - oy, z: d.frame.viewer[2]! - oz } : null;
     return warn;
@@ -2243,26 +2264,28 @@ export class FragmentSystem {
   }
 
   /** Bilans czasu symulacji od ostatniego `takePhysStats` (raport `perf`): utrata przez limit kroków na klatkę i przez budżet czasu. */
-  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0 };
+  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0 };
   /**
    * Podsumowanie fizyki od poprzedniego wywołania: tempo (czas symulacji / czas gry), część czasu utracona przez limit `MAX_STEPS_PER_FRAME`
    * (klatka dłuższa niż 33 ms) i przez budżet `stepBudgetMs`, kroki na klatkę, koszt kroku, średnio ciał aktywnych (w ruchu) i wszystkich.
    */
   takePhysStats(): Record<string, number> | null {
     const s = this.physStats;
-    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0 };
+    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0 };
     if (s.frames === 0 || s.realS <= 0) return null;
     const r = (v: number, d = 2) => +v.toFixed(d);
     return {
       tempo: r(1 - (s.lostClampS + s.lostBudgetS) / s.realS, 3), lostClamp: r(s.lostClampS / s.realS, 3), lostBudget: r(s.lostBudgetS / s.realS, 3),
       stepsPerFrame: r(s.steps / s.frames), msPerStep: s.steps > 0 ? r(s.stepLoopMs / s.steps, 3) : 0, stepLoopMsPerFrame: r(s.stepLoopMs / s.frames),
-      activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs, stepHz: this.stepHz,
+      activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs, stepHz: this.stepHz, substeps: this.substeps,
       slept: s.slept, wakeSupport: s.wakeSupport, wakeTouch: s.wakeTouch,
       // Na krok: pary ciał w zasięgu kul, próbki sprawdzone w drugim ciele, testy budzenia uśpionych sąsiadów, styki (teren + ciała).
       pairsNearPerStep: s.steps > 0 ? r(s.pairsNear / s.steps, 1) : 0, pairSamplesPerStep: s.steps > 0 ? Math.round(s.pairSamples / s.steps) : 0,
       wakeTestsPerStep: s.steps > 0 ? r(s.wakeTests / s.steps, 1) : 0, contactsPerStep: s.steps > 0 ? Math.round(s.contacts / s.steps) : 0,
       // Udar (`processImpacts`): liczba rozstrzygniętych, czas (kruszenie + analiza przekrojów), ile dało odprysk, ile przekrój ponad nośność.
       impacts: s.impacts, impactMs: r(s.impactMs, 1), impactChip: s.impactChip, impactFail: s.impactFail,
+      // Fazy kroku (ms na krok): zbieranie styków (`prepare`: grawitacja, zawias, próbki, teren, pary), solver ze wszystkimi podkrokami, zakończenie (`finish`).
+      prepMsPerStep: s.steps > 0 ? r(s.prepMs / s.steps, 3) : 0, solveMsPerStep: s.steps > 0 ? r(s.solveMs / s.steps, 3) : 0, finMsPerStep: s.steps > 0 ? r(s.finMs / s.steps, 3) : 0,
       ...this.activeCensus(),
     };
   }
@@ -2723,6 +2746,50 @@ export class FragmentSystem {
     b.restOn = null;
   }
 
+  /** Sprężyna obrotowa zawiasu w kroku (albo podkroku) `dt`; zwraca kąt sprężysty z początku (rad). */
+  private jointSpring(b: Body, jt: Joint, dt: number): number {
+    // Sprężyna obrotowa zawiasu: przyspieszenie kątowe −ω²·θ − 2ζω·w (θ – obrót względem pozycji spoczynkowej).
+    const rel = this.tmpQ.copy(jt.q0).invert().premultiply(b.q);
+    if (rel.w < 0) rel.set(-rel.x, -rel.y, -rel.z, -rel.w);
+    const vl = Math.hypot(rel.x, rel.y, rel.z);
+    const springAngle = 2 * Math.atan2(vl, rel.w);
+    if (vl > 1e-9) {
+      // Moment sprężyny τ = −k·θ (k = I_zawiasu·ω² = 3EI/L dla belki), przeliczony na przyspieszenie kątowe wokół środka masy przez prawdziwy tensor
+      // bezwładności ciała (I⁻¹·τ), a nie przez jedną liczbę ω² dla wszystkich osi: ciężki kawałek na końcu długiego wspornika ugina się wtedy o M/k.
+      // Całkowanie niejawne (Euler wstecz) w osiach głównych ciała: w' = (w + dt·(−k·I⁻¹·θ + c·w_P)) / (1 + dt·c + dt²·k·I⁻¹).
+      // Jawne było stabilne tylko przy √(k·I⁻¹)·dt < 2, a k jest jedno dla wszystkich osi, więc oś o małej bezwładności (ściana skręcana wokół
+      // własnej długości, pręt) drgała szybciej niż krok: w testach √(k/I)·dt do 1,5, a w grze ponad 2 i ciężka ściana 468 kg rozkołysała się
+      // „z niczego” do 65 rad/s, zerwała zawias i odleciała z 60 m/s (logs/ 2026-12-23 17:22). Przy √(k/I)·dt ≪ 1 wynik jest ten sam co dawniej.
+      const inv = this.tmpQ2.copy(b.q).invert();
+      const th = this.tmpA.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(springAngle).applyQuaternion(inv);
+      const wp = this.tmpC.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(jt.wP).applyQuaternion(inv);
+      const wl = this.tmpB.copy(b.w).applyQuaternion(inv);
+      const c = 2 * jt.damping * jt.omega, k = jt.stiffness;
+      // Przegub plastyczny (odwzorowanie powrotne): gdy moment sprężyny na końcu kroku (θ + dt·w') przekroczyłby nośność M_cap, przekrój płynie.
+      // Sztywność styczna w płynięciu jest zerowa, więc przegub działa stałym momentem M_cap przeciw obrotowi, a nie sprężyną k·(θ + dt·w')
+      // (sztywność niejawna k·dt² rosła z krokiem: przy 120 Hz przegub L5 zginał się o 0,27 zamiast 0,16 rad przy małym kroku).
+      // Pozycja spoczynkowa idzie za ciałem po kroku (`updateJoint`).
+      const mCap = jt.mode === "ductile" ? jt.mCap ?? Infinity : Infinity;
+      if (mCap < Infinity && k > 0) {
+        if (jt.wP > 0 && wl.x * th.x + wl.y * th.y + wl.z * th.z > 0) {
+          const s = (dt * mCap) / Math.max(springAngle, 1e-12);
+          wl.x -= s * b.invI.x * th.x; wl.y -= s * b.invI.y * th.y; wl.z -= s * b.invI.z * th.z;
+          b.w.copy(wl.applyQuaternion(b.q));
+          jt.plastic = true;
+        } else jt.plastic = false;
+      } else jt.plastic = false;
+      if (!jt.plastic) {
+      wl.x = (wl.x + dt * (-k * b.invI.x * th.x + c * wp.x)) / (1 + dt * c + dt * dt * k * b.invI.x);
+      wl.y = (wl.y + dt * (-k * b.invI.y * th.y + c * wp.y)) / (1 + dt * c + dt * dt * k * b.invI.y);
+      wl.z = (wl.z + dt * (-k * b.invI.z * th.z + c * wp.z)) / (1 + dt * c + dt * dt * k * b.invI.z);
+      b.w.copy(wl.applyQuaternion(b.q));
+      }
+    } else {
+      b.w.divideScalar(1 + 2 * jt.damping * jt.omega * dt);
+    }
+    return springAngle;
+  }
+
   /** Faza 1 kroku: grawitacja, sprężyna zawiasu, próbki w świecie i kontakty ciała (dopisane do wspólnej listy). */
   private prepare(b: Body, dt: number, iterations: number): void {
     const field = this.getField();
@@ -2734,45 +2801,7 @@ export class FragmentSystem {
     const jt = b.joint;
     let springAngle = 0;
     if (jt) {
-      // Sprężyna obrotowa zawiasu: przyspieszenie kątowe −ω²·θ − 2ζω·w (θ – obrót względem pozycji spoczynkowej).
-      const rel = this.tmpQ.copy(jt.q0).invert().premultiply(b.q);
-      if (rel.w < 0) rel.set(-rel.x, -rel.y, -rel.z, -rel.w);
-      const vl = Math.hypot(rel.x, rel.y, rel.z);
-      springAngle = 2 * Math.atan2(vl, rel.w);
-      if (vl > 1e-9) {
-        // Moment sprężyny τ = −k·θ (k = I_zawiasu·ω² = 3EI/L dla belki), przeliczony na przyspieszenie kątowe wokół środka masy przez prawdziwy tensor
-        // bezwładności ciała (I⁻¹·τ), a nie przez jedną liczbę ω² dla wszystkich osi: ciężki kawałek na końcu długiego wspornika ugina się wtedy o M/k.
-        // Całkowanie niejawne (Euler wstecz) w osiach głównych ciała: w' = (w + dt·(−k·I⁻¹·θ + c·w_P)) / (1 + dt·c + dt²·k·I⁻¹).
-        // Jawne było stabilne tylko przy √(k·I⁻¹)·dt < 2, a k jest jedno dla wszystkich osi, więc oś o małej bezwładności (ściana skręcana wokół
-        // własnej długości, pręt) drgała szybciej niż krok: w testach √(k/I)·dt do 1,5, a w grze ponad 2 i ciężka ściana 468 kg rozkołysała się
-        // „z niczego” do 65 rad/s, zerwała zawias i odleciała z 60 m/s (logs/ 2026-12-23 17:22). Przy √(k/I)·dt ≪ 1 wynik jest ten sam co dawniej.
-        const inv = this.tmpQ2.copy(b.q).invert();
-        const th = this.tmpA.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(springAngle).applyQuaternion(inv);
-        const wp = this.tmpC.set(rel.x / vl, rel.y / vl, rel.z / vl).multiplyScalar(jt.wP).applyQuaternion(inv);
-        const wl = this.tmpB.copy(b.w).applyQuaternion(inv);
-        const c = 2 * jt.damping * jt.omega, k = jt.stiffness;
-        // Przegub plastyczny (odwzorowanie powrotne): gdy moment sprężyny na końcu kroku (θ + dt·w') przekroczyłby nośność M_cap, przekrój płynie.
-        // Sztywność styczna w płynięciu jest zerowa, więc przegub działa stałym momentem M_cap przeciw obrotowi, a nie sprężyną k·(θ + dt·w')
-        // (sztywność niejawna k·dt² rosła z krokiem: przy 120 Hz przegub L5 zginał się o 0,27 zamiast 0,16 rad przy małym kroku).
-        // Pozycja spoczynkowa idzie za ciałem po kroku (`updateJoint`).
-        const mCap = jt.mode === "ductile" ? jt.mCap ?? Infinity : Infinity;
-        if (mCap < Infinity && k > 0) {
-          if (jt.wP > 0 && wl.x * th.x + wl.y * th.y + wl.z * th.z > 0) {
-            const s = (dt * mCap) / Math.max(springAngle, 1e-12);
-            wl.x -= s * b.invI.x * th.x; wl.y -= s * b.invI.y * th.y; wl.z -= s * b.invI.z * th.z;
-            b.w.copy(wl.applyQuaternion(b.q));
-            jt.plastic = true;
-          } else jt.plastic = false;
-        } else jt.plastic = false;
-        if (!jt.plastic) {
-        wl.x = (wl.x + dt * (-k * b.invI.x * th.x + c * wp.x)) / (1 + dt * c + dt * dt * k * b.invI.x);
-        wl.y = (wl.y + dt * (-k * b.invI.y * th.y + c * wp.y)) / (1 + dt * c + dt * dt * k * b.invI.y);
-        wl.z = (wl.z + dt * (-k * b.invI.z * th.z + c * wp.z)) / (1 + dt * c + dt * dt * k * b.invI.z);
-        b.w.copy(wl.applyQuaternion(b.q));
-        }
-      } else {
-        b.w.divideScalar(1 + 2 * jt.damping * jt.omega * dt);
-      }
+      springAngle = this.jointSpring(b, jt, dt);
       jt.acc.set(0, 0, 0);
     }
     // Kolejność kroku (Euler półjawny): grawitacja → kontakty i więzy na prędkościach w bieżącej pozie → położenie z prędkości po solverze.
@@ -2833,6 +2862,7 @@ export class FragmentSystem {
     next.clear();
     for (let c = 0; c < nc; c++) {
       const ct = this.contacts[c]!;
+      ct.accSum += ct.accN;
       if (ct.accN <= 0) continue;
       if (ct.other) ct.other.pressedAt = this.clock;
       // Tarcie jako wektor w świecie (warm start rzutuje go na osie styczne następnego kroku).
@@ -2858,7 +2888,7 @@ export class FragmentSystem {
     for (let c = 0; c < nc; c++) {
       const ct = this.contacts[c]!;
       const up = upperOf(ct);
-      if (up) up.supN = (up.supN ?? 0) + ct.accN * Math.abs(ct.n.y);
+      if (up) up.supN = (up.supN ?? 0) + ct.accSum * Math.abs(ct.n.y);
     }
     const sorted = active.slice().sort((a, b) => b.pos.y - a.pos.y);
     const rank = new Map<Body, number>();
@@ -2872,7 +2902,7 @@ export class FragmentSystem {
     for (const c of order) {
       const ct = this.contacts[c]!;
       const up = upperOf(ct)!, low = up === ct.body ? ct.other! : ct.body!;
-      const ny = ct.accN * Math.abs(ct.n.y);
+      const ny = ct.accSum * Math.abs(ct.n.y);
       const share = (up.supN ?? 0) > 0 ? (up.carryIn ?? 0) / up.supN! : 0;
       // Styk jednostronny: dolne ciało nie dostało impulsu, więc nacisk jest w całości przenoszony; dwustronny: tylko nacisk z góry górnego ciała.
       low.carryIn = (low.carryIn ?? 0) + (ct.fixA || ct.fixB ? ny : 0) + ny * share;
@@ -2881,7 +2911,7 @@ export class FragmentSystem {
   }
 
   /** Faza 3 kroku: bezpieczniki prędkości, korekta położenia, całkowanie, udar, zawias, opór toczenia, uśpienie. */
-  private finish(b: Body, dt: number): void {
+  private finish(b: Body, dt: number, h = dt): void {
     const field = this.getField();
     const jt = b.joint;
     const springAngle = b.springAngle ?? 0;
@@ -2904,7 +2934,7 @@ export class FragmentSystem {
     for (let c = 0; c < nc; c++) {
       const ct = contacts[base + c]!;
       if (ct.depth > dMax) dMax = ct.depth;
-      if (ct.accN > aMax) aMax = ct.accN;
+      if (ct.accSum > aMax) aMax = ct.accSum;
       if (ct.depth > PENETRATION_SLOP && !ct.fixA && !(ct.other && !ct.other.asleep && !ct.other.meshPending)) {
         // Wnikanie w teren albo w uśpione ciało: korekta położenia. Para ruchomych ciał koryguje się w solverze (`bias`), bo tylko tam
         // podparcie przechodzi przez cały stos (cegła oparta o grunt wypycha ciężką ścianę, zamiast sama wchodzić w grunt).
@@ -2925,7 +2955,7 @@ export class FragmentSystem {
           ct.other.asleep = false;
           ct.other.calm = 0;
         }
-      } else if (this.contactSink && ct.accN > 0) this.contactSink(ct.p.x, ct.p.y, ct.p.z, ct.accN * (b.carryScale ?? 1));
+      } else if (this.contactSink && ct.accSum > 0) this.contactSink(ct.p.x, ct.p.y, ct.p.z, ct.accSum * (b.carryScale ?? 1));
     }
     b.stepDepth = dMax; b.stepAccN = aMax;
     if (cnt > 0) {
@@ -2934,19 +2964,7 @@ export class FragmentSystem {
       b.pos.add(this.tmpC);
       if (this.tmpC.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * this.tmpC.y; // podniesienie z korekty: energia potencjalna spoza dynamiki
     }
-    b.pos.addScaledVector(b.v, dt);
-    // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
-    // Prędkość korekty całego ciała ograniczona jak pojedynczego styku (MAX_PAIR_BIAS, także na obwodzie przy obrocie): ciało zakleszczone między
-    // stykami o przeciwnych normalnych (szczelina węższa niż ono) zbierało pseudo-impulsy bez końca (znoszące się w pędzie, ale nie w momencie),
-    // obracało się skokowo w głąb terenu, a następny krok solvera rozpędzał je do 80–100 m/s (seria PG-7 w gruz ściany EU, logs/ 2026-12-22;
-    // `tests/rubble-shots.test.ts`).
-    if (b.pv && b.pv.lengthSq() > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pv.setLength(MAX_PAIR_BIAS);
-    if (b.pw && b.pw.lengthSq() * b.radius * b.radius > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pw.setLength(MAX_PAIR_BIAS / Math.max(b.radius, 1e-3));
-    const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
-    if (b.pv && b.pv.lengthSq() > 0) { if (b.pv.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * b.pv.y * dt; b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
-    this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
-    if (b.pw) b.pw.set(0, 0, 0);
-    b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
+    this.integrate(b, h);
     const touching = nc > 0;
     if (this.materials && nc > 0) this.detectImpact(b, nc);
     if (jt) {
@@ -2985,10 +3003,62 @@ export class FragmentSystem {
     b.nc = nc;
   }
 
+  /**
+   * Podkrok solvera (patrz `substeps`): całkowanie poprzedniego podkroku, głębokość styków z drogi względnej punktów wzdłuż normalnej,
+   * grawitacja i sprężyna zawiasu na podkrok, potem start impulsów od wyniku poprzedniego podkroku (ułamek WARM_START, ten sam limit co między krokami).
+   * Odbicie i korekta wnikania par (`pbias`) tylko w pierwszym podkroku (odbicie liczy się z prędkości zbliżania sprzed kroku).
+   */
+  private substep(active: Body[], h: number): void {
+    for (const b of active) this.integrate(b, h);
+    const nc = this.nContacts;
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      ct.depth -= this.relVel(ct.body!, ct.oLive, ct).dot(ct.n) * h;
+    }
+    for (const b of active) {
+      b.v.y -= GRAVITY * h;
+      if (b.joint) b.springAngle = this.jointSpring(b, b.joint, h);
+    }
+    this.stepDt = h;
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      const b = ct.body!;
+      ct.bounce = 0;
+      ct.pbias = 0;
+      ct.accP = 0;
+      ct.bias = ct.depth < 0 ? ct.depth / h : 0;
+      const n = ct.n;
+      const vn = this.relVel(b, ct.oLive, ct).dot(n);
+      const an = ct.kN === Infinity ? 0 : Math.min(ct.accN * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * h) / ct.kN), lim = ct.mu * an;
+      const a1 = Math.max(-lim, Math.min(lim, ct.accT1 * WARM_START)), a2 = Math.max(-lim, Math.min(lim, ct.accT2 * WARM_START));
+      ct.accN = an; ct.accT1 = a1; ct.accT2 = a2;
+      if (an > 0 || a1 !== 0 || a2 !== 0) this.applyContact(b, ct, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(ct.t1, a1).addScaledVector(ct.t2, a2));
+    }
+  }
+
+  /** Całkowanie położenia i obrotu z prędkości po solverze (krok albo podkrok `dt`), z pseudo-prędkościami korekty wnikania. */
+  private integrate(b: Body, dt: number): void {
+    if (b.w.lengthSq() > MAX_OMEGA * MAX_OMEGA) b.w.setLength(MAX_OMEGA);
+    if (b.v.lengthSq() > MAX_SPEED * MAX_SPEED) b.v.setLength(MAX_SPEED);
+    b.pos.addScaledVector(b.v, dt);
+    // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
+    // Prędkość korekty całego ciała ograniczona jak pojedynczego styku (MAX_PAIR_BIAS, także na obwodzie przy obrocie): ciało zakleszczone między
+    // stykami o przeciwnych normalnych (szczelina węższa niż ono) zbierało pseudo-impulsy bez końca (znoszące się w pędzie, ale nie w momencie),
+    // obracało się skokowo w głąb terenu, a następny krok solvera rozpędzał je do 80–100 m/s (seria PG-7 w gruz ściany EU, logs/ 2026-12-22;
+    // `tests/rubble-shots.test.ts`).
+    if (b.pv && b.pv.lengthSq() > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pv.setLength(MAX_PAIR_BIAS);
+    if (b.pw && b.pw.lengthSq() * b.radius * b.radius > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pw.setLength(MAX_PAIR_BIAS / Math.max(b.radius, 1e-3));
+    const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
+    if (b.pv && b.pv.lengthSq() > 0) { if (b.pv.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * b.pv.y * dt; b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
+    this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
+    if (b.pw) b.pw.set(0, 0, 0);
+    b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
+  }
+
   /** Opór toczenia: impuls kątowy do N·e·dt przeciw prędkości kątowej (nie odwraca obrotu, najwyżej go zatrzymuje). */
   private rollingResistance(b: Body, nc: number): void {
     let n = 0;
-    for (let c = 0; c < nc; c++) n += this.contacts[this.cBase + c]!.accN; // impulsy normalne w tym kroku (N·s)
+    for (let c = 0; c < nc; c++) n += this.contacts[this.cBase + c]!.accSum; // impulsy normalne w tym kroku (N·s, suma podkroków)
     const wl = b.w.length();
     if (n <= 0 || wl < 1e-9) return;
     const axis = this.tmpA.copy(b.w).divideScalar(wl);
@@ -3013,14 +3083,16 @@ export class FragmentSystem {
     return Math.sqrt(this.frictionOf(b.frag.materialIdx) * this.frictionOf(otherIdx));
   }
   private muCache: number[] = [];
-  /** Długość bieżącego kroku fizyki (s), dla prędkości docelowych kontaktów (`bias`). */
+  /** Długość bieżącego (pod)kroku solvera (s), dla prędkości docelowych kontaktów (`bias`). */
   private stepDt = 1 / DEFAULT_STEP_HZ;
+  /** Długość całego kroku (s): droga próbki w przemiataniu (styki zbierane raz na krok muszą objąć wszystkie podkroki). */
+  private sweepDt = 1 / DEFAULT_STEP_HZ;
 
   /** Nowy kontakt z puli (bez alokacji w kroku). */
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accSum: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -3063,7 +3135,13 @@ export class FragmentSystem {
       c.bias = c.depth / dt;
       // Udar liczy się w kroku, w którym szczelina się zamyka (kontakt wyprzedzający zatrzyma ciało na powierzchni, więc w następnym kroku
       // prędkość zbliżania byłaby już zerowa i udar by przepadł).
-      c.closing = -vn * dt >= -c.depth ? -vn : 0;
+      // Szczelina zamyka się w tym kroku (w którymkolwiek podkroku). Prędkość zbliżania w chwili styku t_c = szczelina / prędkość: vn zawiera już
+      // grawitację z pierwszego (pod)kroku h, więc dokładamy (albo odejmujemy) g_n·(t_c − h). Bez tego udar zależał od kroku: przy 120 Hz × 2
+      // podkroki energia spadku bloku była o 1,8% mniejsza niż przy 240 Hz (styk w drugim podkroku liczony z prędkością o g·h mniejszą).
+      if (-vn * this.sweepDt >= -c.depth && vn < 0) {
+        const tc = c.depth / vn, gN = o && !c.fixB ? 0 : GRAVITY * n.y;
+        c.closing = Math.max(0, -vn + gN * (tc - dt));
+      } else c.closing = 0;
     } else {
       c.bounce = vn < -BOUNCE_SPEED ? -RESTITUTION * vn : 0;
       c.bias = 0;
@@ -3071,6 +3149,7 @@ export class FragmentSystem {
       c.closing = Math.max(0, -vn);
     }
     c.accN = 0;
+    c.accSum = 0;
     c.accP = 0;
     c.accT1 = 0;
     c.accT2 = 0;
@@ -3125,7 +3204,7 @@ export class FragmentSystem {
   private gatherTerrain(b: Body, jt: Joint | null, field: DensityField): void {
     const n = b.samples.length;
     // Przemiatanie drogi próbek w kroku (SWEEP_STEP_CELLS) tylko dla ciała, którego najszybszy punkt przejdzie w kroku dalej niż szczelina wyprzedzająca.
-    const dt = this.stepDt, gapM = SPECULATIVE_D * field.cell * 1.5;
+    const dt = this.sweepDt, gapM = SPECULATIVE_D * field.cell * 1.5;
     const sweep = (b.v.length() + b.w.length() * b.radius) * dt > gapM;
     for (let i = 0; i < n; i++) {
       const r = b.world[i]!;
@@ -3205,7 +3284,7 @@ export class FragmentSystem {
       const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
       // Przemiatanie (SWEEP_STEP_CELLS): gdy względny ruch punktów pary w kroku przekracza szczelinę wyprzedzającą, próbki sprawdzamy wzdłuż drogi
       // względem drugiego ciała, a zasięg kandydatów rośnie o tę drogę. Uśpione albo czekające na siatkę drugie ciało jest nieruchome.
-      const dt = this.stepDt, gapM = SPECULATIVE_D * o.frag.field.cell * 1.5;
+      const dt = this.sweepDt, gapM = SPECULATIVE_D * o.frag.field.cell * 1.5;
       const oMov = !o.asleep && !o.meshPending;
       const swL = (Math.hypot(b.v.x - (oMov ? o.v.x : 0), b.v.y - (oMov ? o.v.y : 0), b.v.z - (oMov ? o.v.z : 0)) + b.w.length() * b.radius + (oMov ? o.w.length() * (o.radius + b.radius) : 0)) * dt;
       const sweep = swL > gapM;

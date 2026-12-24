@@ -43,13 +43,14 @@ function hingeBend(hz: number): number {
  * Bez ciągłego wykrywania styku (CCD) wnikanie przed pierwszym kontaktem rosło z v·dt (1,8 cm przy 240 Hz, 3,7 cm przy 120 Hz), a normalne
  * z gradientu we wnętrzu i wypychanie dawały przy 120 Hz ruch w bok 0,14 m/s, a energia udaru zależała od kroku.
  */
-function blockDrop(hz: number): { energy: number; side: number } {
+function blockDrop(hz: number, substeps = 1): { energy: number; side: number } {
   const mats = materialMap();
   const f = new DensityField(160, 80, 160, CELL);
   f.fillBox(1, 1, 1, 159, 10, 159, "soil");
   const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
   sys.materials = mats;
   sys.stepHz = hz;
+  sys.substeps = substeps;
   const nx = Math.round(1 / CELL), ny = Math.round(0.3 / CELL), nz = Math.round(1 / CELL);
   const mini = new DensityField(nx + 2, ny + 2, nz + 2, CELL);
   mini.fillBox(1, 1, 1, nx + 1, ny + 1, nz + 1, "concrete");
@@ -77,5 +78,10 @@ describe("częstotliwość kroku fizyki (Z8): ten sam wynik przy 120, 240 i 480 
     const b120 = hingeBend(120), b240 = hingeBend(240), b480 = hingeBend(480);
     expect(Math.abs(b120 - b480) / b480).toBeLessThan(0.05);
     expect(Math.abs(b240 - b480) / b480).toBeLessThan(0.05);
+  });
+  it("podkroki solvera (120 Hz × 2): spadek bloku jak przy 240 Hz, energia udaru w ±1%, bez ruchu w bok", () => {
+    const a = blockDrop(120, 2), b = blockDrop(240);
+    expect(Math.abs(a.energy - b.energy) / b.energy).toBeLessThan(0.01);
+    expect(a.side).toBeLessThan(0.15);
   });
 });

@@ -1276,6 +1276,7 @@ syncUi(); // ekran startowy
   debug.fold("Fizyka brył", false, true);
   // Koszt fizyki rośnie proporcjonalnie do liczby kroków; niższa częstotliwość = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy.
   debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 240)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; note(`fizyka: ${v} kroków/s`); });
+  debug.slider("Fizyka: podkroki solvera na krok (domyślnie 1; styki raz na krok)", 1, 4, 1, fragments.substeps, (v) => { fragments.substeps = v; note(`fizyka: ${v} podkroki`); });
   // Budżet czasu kroków na klatkę: większy = fizyka rzadziej zwalnia przy wielu ciałach, ale klatka trwa dłużej.
   debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);

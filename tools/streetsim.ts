@@ -26,6 +26,26 @@ const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowic
 const f = process.env.SCENE === "dungeon" ? buildDungeon() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts)
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
 if (process.env.STEP_HZ) sys.stepHz = Number(process.env.STEP_HZ); // STEP_HZ=240: porównanie z dawną częstotliwością kroku
+if (process.env.SUBSTEPS) sys.substeps = Number(process.env.SUBSTEPS); // SUBSTEPS=2: podkroki solvera (styki raz na krok)
+// TRACE=id,t0,t1: co krok fizyki stan ciała id w oknie czasu [t0, t1] s: v, ω, przesunięcie, styki (teren/ciała, głębokość, impuls, normalne).
+if (process.env.TRACE) {
+  const [tid, ta, tb] = process.env.TRACE.split(",").map(Number);
+  let last: any = null;
+  sys.onStepEnd = () => {
+    const S = sys as any;
+    if (S.clock < ta! || S.clock > tb!) return;
+    const b = S.bodies.find((x: any) => x.id === tid);
+    if (!b) return;
+    const cs: string[] = [];
+    for (let c = b.cStart ?? 0; c < (b.cStart ?? 0) + (b.cCount ?? 0); c++) {
+      const ct = S.contacts[c];
+      cs.push(`${ct.other ? "#" + ct.other.id : "T"} d${(ct.depth * 1000).toFixed(1)} n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) j${ct.accSum.toFixed(3)}${ct.fixA ? " fA" : ""}${ct.fixB ? " fB" : ""}${ct.pbias > 0 ? " pb" + ct.pbias.toFixed(3) : ""}`);
+    }
+    const dp = last ? Math.hypot(b.pos.x - last.x, b.pos.y - last.y, b.pos.z - last.z) * 1000 : 0;
+    last = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
+    console.log(`  [ślad t=${S.clock.toFixed(4)}] #${tid} ${b.frag.mass.toFixed(1)} kg v ${(b.v.length() * 100).toFixed(2)} cm/s ω ${b.w.length().toFixed(3)} Δ ${dp.toFixed(3)} mm calm ${b.calm.toFixed(3)} śpi ${b.asleep} | ${cs.length} styków: ${cs.slice(0, 8).join("; ")}`);
+  };
+}
 // IMPACTS=1: każdy udar (resolveImpact + analiza przekrojów): masa ciała i partnera, prędkość zbliżania, energia, czas, wynik (ratio, skutek).
 if (process.env.IMPACTS) {
   const P = FragmentSystem.prototype as any;
