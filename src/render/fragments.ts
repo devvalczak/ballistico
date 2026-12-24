@@ -93,6 +93,15 @@ const DENSE_SAMPLE_D = 0.1;
  * i znikał co krok: ściana 2,25 t na czterech cegłach miała 2–5 punktów styku naraz, podskakiwała z prędkością 0,16 m/s i wyciskała cegły.
  */
 const SPECULATIVE_D = 0.15;
+/**
+ * Szczelina z ruchu w kroku (ciągłe wykrywanie styku, CCD): próbka, która w tym kroku przejdzie dalej niż szczelina kontaktu wyprzedzającego
+ * (`SPECULATIVE_D`, ok. 1,1 cm), jest sprawdzana wzdłuż swojej drogi w kroku (v_punktu·dt) co SWEEP_STEP_CELLS komórki, a miejsce wejścia w materiał
+ * (gęstość = ISO) doprecyzowuje SWEEP_BISECT podziałów. Trafienie daje kontakt wyprzedzający z normalną z powierzchni i szczeliną wzdłuż normalnej.
+ * Bez tego głębokość wnikania przed pierwszym kontaktem rosła z długością kroku (blok spadający z 1 m: 1,8 cm przy 240 Hz, 3,7 cm przy 120 Hz),
+ * a z nią normalne z gradientu wewnątrz materiału (krawędzie, naroża) i wypychanie: wynik udaru i odbicia zależał od częstotliwości kroku.
+ */
+const SWEEP_STEP_CELLS = 0.5;
+const SWEEP_BISECT = 5;
 /** Prędkość (m/s), poniżej której podparte ciało jest podporą nieruchomą (sprzężenie jednostronne, `backs`): spoczynek z drganiami solvera. */
 const BACK_SPEED = 0.1;
 /** Korekta wnikania ciało–ciało w solverze (Baumgarte): ułamek głębokości ponad PENETRATION_SLOP usuwany w jednym kroku, i jej górna granica (m/s). */
@@ -284,7 +293,6 @@ interface Joint {
   mCap?: number;
   /** Przegub w płynięciu w bieżącym kroku (moment = M_cap). */
   plastic?: boolean;
-
   /** Wytrzymałość doraźna na rozciąganie (Pa), tylko ductile. */
   ultimatePa: number;
   maxBend: number;
@@ -2255,7 +2263,6 @@ export class FragmentSystem {
       wakeTestsPerStep: s.steps > 0 ? r(s.wakeTests / s.steps, 1) : 0, contactsPerStep: s.steps > 0 ? Math.round(s.contacts / s.steps) : 0,
       // Udar (`processImpacts`): liczba rozstrzygniętych, czas (kruszenie + analiza przekrojów), ile dało odprysk, ile przekrój ponad nośność.
       impacts: s.impacts, impactMs: r(s.impactMs, 1), impactChip: s.impactChip, impactFail: s.impactFail,
-
       ...this.activeCensus(),
     };
   }
@@ -3086,9 +3093,40 @@ export class FragmentSystem {
     }
   }
 
+  /** Punkt trafienia ostatniego `sweepHit` (układ pola). */
+  private sweepHitP = new THREE.Vector3();
+  /**
+   * Pierwsze wejście odcinka (x, y, z) → (x + dx, y + dy, z + dz) w materiał pola (gęstość ≥ ISO): ułamek drogi 0..1 albo −1 (bez trafienia).
+   * Krok marszu SWEEP_STEP_CELLS komórki, potem SWEEP_BISECT podziałów; punkt w `sweepHitP` (środek ostatniego przedziału).
+   */
+  private sweepHit(field: DensityField, x: number, y: number, z: number, dx: number, dy: number, dz: number): number {
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const n = Math.max(1, Math.ceil(len / (SWEEP_STEP_CELLS * field.cell)));
+    let t0 = 0;
+    for (let k = 1; k <= n; k++) {
+      const t1 = k / n;
+      if (field.sample(x + dx * t1, y + dy * t1, z + dz * t1) >= ISO) {
+        let lo = t0, hi = t1;
+        for (let it = 0; it < SWEEP_BISECT; it++) {
+          const tm = 0.5 * (lo + hi);
+          if (field.sample(x + dx * tm, y + dy * tm, z + dz * tm) >= ISO) hi = tm;
+          else lo = tm;
+        }
+        const tm = 0.5 * (lo + hi);
+        this.sweepHitP.set(x + dx * tm, y + dy * tm, z + dz * tm);
+        return tm;
+      }
+      t0 = t1;
+    }
+    return -1;
+  }
+
   /** Kontakty punktów powierzchni ciała z polem gęstości świata. */
   private gatherTerrain(b: Body, jt: Joint | null, field: DensityField): void {
     const n = b.samples.length;
+    // Przemiatanie drogi próbek w kroku (SWEEP_STEP_CELLS) tylko dla ciała, którego najszybszy punkt przejdzie w kroku dalej niż szczelina wyprzedzająca.
+    const dt = this.stepDt, gapM = SPECULATIVE_D * field.cell * 1.5;
+    const sweep = (b.v.length() + b.w.length() * b.radius) * dt > gapM;
     for (let i = 0; i < n; i++) {
       const r = b.world[i]!;
       const p = this.tmpP.copy(r).add(b.pos);
@@ -3098,10 +3136,30 @@ export class FragmentSystem {
         jt.ignore[i] = 0;
       }
       const d = field.sample(p.x, p.y, p.z);
-      if (d < (i < COARSE_SAMPLES ? ISO - SPECULATIVE_D : ISO + DENSE_SAMPLE_D)) continue;
-      const g = field.gradient(p.x, p.y, p.z);
-      const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
       let depth: number;
+      let swept = -1, sdx = 0, sdy = 0, sdz = 0;
+      const nrm = this.tmpN;
+      if (d < (i < COARSE_SAMPLES ? ISO - SPECULATIVE_D : ISO + DENSE_SAMPLE_D)) {
+        if (!sweep || i >= COARSE_SAMPLES) continue;
+        // Droga próbki w kroku (v + ω × r)·dt; trafienie w materiał = kontakt wyprzedzający ze szczeliną wzdłuż normalnej powierzchni.
+        const w = b.w;
+        const ddx = (b.v.x + w.y * r.z - w.z * r.y) * dt, ddy = (b.v.y + w.z * r.x - w.x * r.z) * dt, ddz = (b.v.z + w.x * r.y - w.y * r.x) * dt;
+        if (ddx * ddx + ddy * ddy + ddz * ddz <= gapM * gapM) continue;
+        const t = this.sweepHit(field, p.x, p.y, p.z, ddx, ddy, ddz);
+        if (t < 0) continue;
+        const h = this.sweepHitP;
+        const g = field.gradient(h.x, h.y, h.z);
+        nrm.set(-g[0], -g[1], -g[2]);
+        if (nrm.lengthSq() < 1e-8) continue;
+        // Normalna w punkcie wejścia na powierzchnię wskazuje stronę, z której próbka przyszła: bez odwracania (reguła z `r` dotyczy próbek w materiale).
+        nrm.normalize();
+        const into = -(nrm.x * ddx + nrm.y * ddy + nrm.z * ddz);
+        if (into <= 0) continue;
+        depth = -t * into;
+        swept = t; sdx = ddx; sdy = ddy; sdz = ddz;
+      } else {
+      const g = field.gradient(p.x, p.y, p.z);
+      nrm.set(-g[0], -g[1], -g[2]);
       if (nrm.lengthSq() < 1e-8) {
         // Głęboko we wnętrzu (bez gradientu): wypychamy w górę, chyba że próbka leży w górnej części ciała (ta sama reguła co odwracanie normalnej
         // niżej): wtedy w dół, ku środkowi masy. Stałe „w górę” przepychało kawałek ściany, którego wierzch tkwił w stropie, przez cały strop
@@ -3118,8 +3176,11 @@ export class FragmentSystem {
         // Dotyczy tylko normalnej z gradientu: głęboko we wnętrzu (bez gradientu) wypychamy w górę, także górną powierzchnią ciała.
         if (nrm.dot(r) > 0.3 * r.length()) nrm.negate();
       }
+      }
       const c = this.newContact();
       c.p.copy(p);
+      // Styk z przemiatania: punkt styku tam, gdzie próbka dojdzie do powierzchni (podpora, udar, nacisk); ramię momentu `rA` zostaje próbką.
+      if (swept >= 0) c.p.set(p.x + sdx * swept, p.y + sdy * swept, p.z + sdz * swept);
       c.rA.copy(r);
       c.n.copy(nrm);
       c.other = null;
@@ -3142,7 +3203,13 @@ export class FragmentSystem {
     for (const o of this.bodies) {
       if (o === b) continue;
       const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
-      const rr = b.radius + o.radius + 0.05;
+      // Przemiatanie (SWEEP_STEP_CELLS): gdy względny ruch punktów pary w kroku przekracza szczelinę wyprzedzającą, próbki sprawdzamy wzdłuż drogi
+      // względem drugiego ciała, a zasięg kandydatów rośnie o tę drogę. Uśpione albo czekające na siatkę drugie ciało jest nieruchome.
+      const dt = this.stepDt, gapM = SPECULATIVE_D * o.frag.field.cell * 1.5;
+      const oMov = !o.asleep && !o.meshPending;
+      const swL = (Math.hypot(b.v.x - (oMov ? o.v.x : 0), b.v.y - (oMov ? o.v.y : 0), b.v.z - (oMov ? o.v.z : 0)) + b.w.length() * b.radius + (oMov ? o.w.length() * (o.radius + b.radius) : 0)) * dt;
+      const sweep = swL > gapM;
+      const rr = b.radius + o.radius + 0.05 + (sweep ? swL : 0);
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
       this.physStats.pairsNear++;
       // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
@@ -3156,7 +3223,7 @@ export class FragmentSystem {
       const m = rotMat(o.q, this.rotB);
       const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
       // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
-      const reach = o.radius + 2 * field.cell, reach2 = reach * reach;
+      const reach = o.radius + 2 * field.cell + (sweep ? swL : 0), reach2 = reach * reach;
       // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
       // względem swojego rozmiaru), a gęste próbki dużego ciała przy każdym pobliskim gruzie kosztowały 4× więcej (płyta 4096 próbek na 30 cegłach).
       const nS = Math.min(b.samples.length, COARSE_SAMPLES);
@@ -3189,17 +3256,30 @@ export class FragmentSystem {
         if (ex * ex + ey * ey + ez * ez > reach2) continue;
         this.physStats.pairSamples++;
         const lx = m[0]! * ex + m[3]! * ey + m[6]! * ez, ly = m[1]! * ex + m[4]! * ey + m[7]! * ez, lz = m[2]! * ex + m[5]! * ey + m[8]! * ez;
-        if (lx < b0 || ly < b1 || lz < b2 || lx > b3 || ly > b4 || lz > b5) continue; // poza bryłą: gęstość < ISO
+        const outside = lx < b0 || ly < b1 || lz < b2 || lx > b3 || ly > b4 || lz > b5; // poza bryłą: gęstość < ISO
+        if (outside && !sweep) continue;
         const p = this.tmpP.copy(r).add(b.pos);
         const lp = this.tmpR.set(lx, ly, lz);
         const fx = lx + cl.x, fy = ly + cl.y, fz = lz + cl.z;
-        const d = field.sample(fx, fy, fz);
-        if (d < ISO - SPECULATIVE_D) continue;
-        const g = field.gradient(fx, fy, fz);
-        const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
-        // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
+        const d = outside ? 0 : field.sample(fx, fy, fz);
+        const nrm = this.tmpN;
         const own = this.ownNormal(b, i);
         let depth: number;
+        let pSwept = false;
+        if (d < ISO - SPECULATIVE_D) {
+          if (!sweep || !this.sweepPair(b, o, oMov, r, ex, ey, ez, m, dt, gapM, box, cl, field, lx, ly, lz)) continue;
+          // Kontakt wyprzedzający z przemiatania: normalna z powierzchni drugiego ciała (świat), szczelina wzdłuż niej.
+          // Normalna w punkcie wejścia na powierzchnię `o` wskazuje stronę, z której próbka przyszła: bez reguły odwracania z normalnej własnej
+          // (ta dotyczy próbek już w materiale; tu odwrócona normalna wpychała ciało w sąsiada: ulica, duża bryła w sąsiedzie do 12 s).
+          nrm.copy(this.sweepN);
+          const into = -nrm.dot(this.sweepD);
+          if (into <= 0) continue;
+          depth = -this.sweepT * into;
+          pSwept = true;
+        } else {
+        const g = field.gradient(fx, fy, fz);
+        nrm.set(-g[0], -g[1], -g[2]);
+        // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
         if (nrm.lengthSq() < 1e-8) {
           // Bez gradientu (punkt w pełni we wnętrzu drugiego ciała, gęstość nasycona): próbka wraca tam, skąd weszła, czyli przeciw
           // normalnej własnej powierzchni. Dawniej: od środka masy drugiego ciała, co w bryle wklęsłej (otwór, wnęka) albo przy belce
@@ -3222,11 +3302,13 @@ export class FragmentSystem {
           if (own) { if (nrm.dot(own) > 0.3) nrm.negate(); }
           else if (nrm.dot(this.tmpP2.copy(lp).applyQuaternion(o.q)) < -0.3 * lp.length()) nrm.negate();
         }
+        }
         if (depth > MAX_PAIR_DEPTH) continue;
         const c = this.newContact();
         c.p.copy(p);
         c.rA.copy(r);
         c.rB.copy(p).sub(o.pos);
+        if (pSwept) c.p.addScaledVector(this.sweepD, this.sweepT); // punkt styku na powierzchni `o` (jak przy terenie)
         c.n.copy(nrm);
         c.other = o;
         // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
@@ -3247,6 +3329,38 @@ export class FragmentSystem {
         this.finishContact(b, c);
       }
     }
+  }
+
+  private sweepN = new THREE.Vector3();
+  private sweepD = new THREE.Vector3();
+  private sweepT = 0;
+  /**
+   * Przemiatanie próbki `r` ciała `b` względem ciała `o` w kroku (ciągłe wykrywanie styku, SWEEP_STEP_CELLS): droga względna punktu
+   * (v_b + ω_b × r − v_o − ω_o × (p − o)) · dt w układzie `o`. Trafienie zapisuje normalną powierzchni `o` (świat, na zewnątrz `o`) w `sweepN`,
+   * drogę (świat) w `sweepD` i ułamek drogi do styku w `sweepT`. `e*` = próbka względem środka `o` (świat), `m` = macierz obrotu `o`, `l*` = układ `o`.
+   */
+  private sweepPair(b: Body, o: Body, oMov: boolean, r: THREE.Vector3, ex: number, ey: number, ez: number, m: Float64Array, dt: number, gapM: number, box: ArrayLike<number>, cl: { x: number; y: number; z: number }, field: DensityField, lx: number, ly: number, lz: number): boolean {
+    const w = b.w;
+    let vx = b.v.x + w.y * r.z - w.z * r.y, vy = b.v.y + w.z * r.x - w.x * r.z, vz = b.v.z + w.x * r.y - w.y * r.x;
+    if (oMov) {
+      const u = o.w;
+      vx -= o.v.x + u.y * ez - u.z * ey; vy -= o.v.y + u.z * ex - u.x * ez; vz -= o.v.z + u.x * ey - u.y * ex;
+    }
+    const ddx = vx * dt, ddy = vy * dt, ddz = vz * dt;
+    if (ddx * ddx + ddy * ddy + ddz * ddz <= gapM * gapM) return false;
+    const qx = m[0]! * ddx + m[3]! * ddy + m[6]! * ddz, qy = m[1]! * ddx + m[4]! * ddy + m[7]! * ddz, qz = m[2]! * ddx + m[5]! * ddy + m[8]! * ddz;
+    // Odcinek w całości po jednej stronie obwiedni bryły `o`: bez trafienia.
+    const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
+    if ((lx < b0 && lx + qx < b0) || (ly < b1 && ly + qy < b1) || (lz < b2 && lz + qz < b2) || (lx > b3 && lx + qx > b3) || (ly > b4 && ly + qy > b4) || (lz > b5 && lz + qz > b5)) return false;
+    const t = this.sweepHit(field, lx + cl.x, ly + cl.y, lz + cl.z, qx, qy, qz);
+    if (t < 0) return false;
+    const h = this.sweepHitP;
+    const g = field.gradient(h.x, h.y, h.z);
+    if (g[0] * g[0] + g[1] * g[1] + g[2] * g[2] < 1e-8) return false;
+    this.sweepN.set(-g[0], -g[1], -g[2]).normalize().applyQuaternion(o.q);
+    this.sweepD.set(ddx, ddy, ddz);
+    this.sweepT = t;
+    return true;
   }
 
   /** Ciało jest nieruchomą podporą dla leżącego na nim (W5): podparte od dołu, swobodne i w spoczynku (prędkość punktów < BACK_SPEED). */

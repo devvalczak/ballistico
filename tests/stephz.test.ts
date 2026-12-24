@@ -4,7 +4,9 @@ import { materialMap } from "../src/core";
 import { fieldCompStrengthPa, fieldStrengthPa } from "../src/core/section";
 import { FragmentSystem } from "../src/render/fragments";
 import { detachOverloaded } from "../src/world/detach";
-import { materialIdFromIndex } from "../src/world/field";
+import { DensityField, materialIdFromIndex } from "../src/world/field";
+import { fragmentFromField } from "../src/world/detach";
+import { CELL } from "../src/world/scene";
 import { levelById, sceneParams } from "../src/world/levels";
 import { buildGeometry, parse } from "../src/world/levels/l1";
 
@@ -36,7 +38,41 @@ function hingeBend(hz: number): number {
   return bend;
 }
 
+/**
+ * Blok betonu 1 × 0,3 × 1 m (ok. 600 kg) spada z 1 m na grunt: energia udaru (z prędkości zbliżania w chwili styku) i ruch w bok po upadku.
+ * Bez ciągłego wykrywania styku (CCD) wnikanie przed pierwszym kontaktem rosło z v·dt (1,8 cm przy 240 Hz, 3,7 cm przy 120 Hz), a normalne
+ * z gradientu we wnętrzu i wypychanie dawały przy 120 Hz ruch w bok 0,14 m/s, a energia udaru zależała od kroku.
+ */
+function blockDrop(hz: number): { energy: number; side: number } {
+  const mats = materialMap();
+  const f = new DensityField(160, 80, 160, CELL);
+  f.fillBox(1, 1, 1, 159, 10, 159, "soil");
+  const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+  sys.materials = mats;
+  sys.stepHz = hz;
+  const nx = Math.round(1 / CELL), ny = Math.round(0.3 / CELL), nz = Math.round(1 / CELL);
+  const mini = new DensityField(nx + 2, ny + 2, nz + 2, CELL);
+  mini.fillBox(1, 1, 1, nx + 1, ny + 1, nz + 1, "concrete");
+  const fr = fragmentFromField(mini, mats);
+  fr.origin = { x: 3, y: 9.5 * CELL + 1 - CELL * 0.5, z: 3 };
+  sys.addPersistent(fr);
+  const b = (sys as unknown as { bodies: Array<{ v: THREE.Vector3 }> }).bodies[0]!;
+  let side = 0;
+  for (let t = 0; t < 1.5; t += 1 / 240) {
+    sys.update(1 / 240);
+    side = Math.max(side, Math.hypot(b.v.x, b.v.z));
+  }
+  return { energy: sys.impactLog[0]?.energy ?? 0, side };
+}
+
 describe("częstotliwość kroku fizyki (Z8): ten sam wynik przy 120, 240 i 480 Hz", () => {
+  it("spadek bloku 600 kg z 1 m (CCD): energia udaru ta sama w ±1%, bez ruchu w bok", () => {
+    const a = blockDrop(120), b = blockDrop(240);
+    expect(b.energy).toBeGreaterThan(0);
+    expect(Math.abs(a.energy - b.energy) / b.energy).toBeLessThan(0.01); // bez CCD 1,8% (7173 wobec 7043 J), z CCD 0%
+    expect(a.side).toBeLessThan(0.15);
+    expect(b.side).toBeLessThan(0.15);
+  });
   it("przegub plastyczny L5: trwałe zgięcie w ±5% niezależnie od kroku", () => {
     const b120 = hingeBend(120), b240 = hingeBend(240), b480 = hingeBend(480);
     expect(Math.abs(b120 - b480) / b480).toBeLessThan(0.05);
