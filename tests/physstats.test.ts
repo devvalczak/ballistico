@@ -26,7 +26,7 @@ describe("bilans czasu fizyki (raport perf, „wolna grawitacja”)", () => {
     const s = sys.takePhysStats()!;
     expect(s.lostClamp).toBeGreaterThan(0.6);
     expect(s.lostClamp).toBeLessThan(0.7);
-    expect(s.tempo).toBeCloseTo(1 - s.lostClamp - s.lostBudget, 3);
+    expect(s.tempo).toBeCloseTo(1 - s.lostClamp! - s.lostBudget!, 3);
     expect(s.stepsPerFrame).toBe(8);
   });
   it("bez strat tempo = 1; statystyki zerują się po odczycie", () => {

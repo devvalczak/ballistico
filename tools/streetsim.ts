@@ -21,7 +21,7 @@ const points = (process.argv[3] ?? "16.87,1.97,4.31;18.49,0.62,0.59").split(";")
 const gapS = Number(process.argv[4] ?? 5.1), afterS = Number(process.argv[5] ?? 15);
 mkdirSync(outDir, { recursive: true });
 const mats = materialMap();
-const wh = getWarhead("pg7");
+const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowica
 const f = buildStreet();
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
 sys.materials = mats;
@@ -73,7 +73,13 @@ const big = (label: string): void => {
   const info = sys.debugInfo().filter((b) => b.mass > 300);
   console.log(`${label}: ciał ${sys.count}; ponad 300 kg: ${info.map((b) => `#${b.id} ${b.mass.toFixed(0)} kg ${b.kind}${b.asleep ? " (śpi)" : ""} dół ${b.min.y.toFixed(2)} m`).join("; ") || "brak"}`);
 };
-const run = (s: number): void => { for (let k = 0; k < Math.round(s * 60); k++) { sys.update(1 / 60); simT += 1 / 60; } };
+// Co sekundę: ile ciał w ruchu i dlaczego nie śpią (`activeCensus`, ten sam bilans co raport `perf` w grze).
+const run = (s: number): void => {
+  for (let k = 0; k < Math.round(s * 60); k++) {
+    sys.update(1 / 60); simT += 1 / 60;
+    if (process.env.CENSUS && k % 60 === 59) { const st = sys.takePhysStats(); console.log(`  t=${simT.toFixed(0)} s: ${JSON.stringify(st)}`); }
+  }
+};
 
 points.forEach(([x, y, z], idx) => {
   const E = wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1), at = new THREE.Vector3(x, y, z);

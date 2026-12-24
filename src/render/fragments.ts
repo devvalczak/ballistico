@@ -934,6 +934,7 @@ export class FragmentSystem {
     }
     b.restOn = { pts: Float32Array.from(pts), bodies };
     b.asleep = true;
+    this.physStats.slept++;
     b.sleepTick = 0;
   }
 
@@ -982,7 +983,7 @@ export class FragmentSystem {
             // Swobodny kawałek: co WAKE_EVERY_STEPS sprawdza podporę (punkty styku w polu, ciała-podpory); bez niej budzi się i spada.
             if (++b.sleepTick >= WAKE_EVERY_STEPS) {
               b.sleepTick = 0;
-              if (this.supportLost(b)) this.wake(b);
+              if (this.supportLost(b)) { this.wake(b); this.physStats.wakeSupport++; }
             }
             // D6: uśpiony kawałek nadal waży: ciężar m·g przechodzi przez zapamiętane punkty podparcia w polu (belki mierzą go jak przy kontakcie).
             // Kawałek leżący na innych ciałach oddaje ciężar im (łańcuch przez stos nie jest jeszcze liczony: TASKS D6).
@@ -1010,6 +1011,7 @@ export class FragmentSystem {
         this.prepare(b, STEP, iters);
         active.push(b);
       }
+      this.physStats.contacts += this.nContacts;
       this.solveAll(active);
       this.updatePairLower();
       if (this.contactSink) this.carryLoads(active);
@@ -1027,7 +1029,7 @@ export class FragmentSystem {
         if (b.tether || b.joint || b.persistent) b.rest = 0;
         else b.age += STEP;
       }
-      for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) this.wake(o);
+      for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) { this.wake(o); this.physStats.wakeTouch++; }
       this.toWake.length = 0;
       this.stepChains(STEP);
       this.clock += STEP;
@@ -2043,21 +2045,50 @@ export class FragmentSystem {
   }
 
   /** Bilans czasu symulacji od ostatniego `takePhysStats` (raport `perf`): utrata przez limit kroków na klatkę i przez budżet czasu. */
-  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0 };
+  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0 };
   /**
    * Podsumowanie fizyki od poprzedniego wywołania: tempo (czas symulacji / czas gry), część czasu utracona przez limit `MAX_STEPS_PER_FRAME`
    * (klatka dłuższa niż 33 ms) i przez budżet `stepBudgetMs`, kroki na klatkę, koszt kroku, średnio ciał aktywnych (w ruchu) i wszystkich.
    */
   takePhysStats(): Record<string, number> | null {
     const s = this.physStats;
-    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0 };
+    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0 };
     if (s.frames === 0 || s.realS <= 0) return null;
     const r = (v: number, d = 2) => +v.toFixed(d);
     return {
       tempo: r(1 - (s.lostClampS + s.lostBudgetS) / s.realS, 3), lostClamp: r(s.lostClampS / s.realS, 3), lostBudget: r(s.lostBudgetS / s.realS, 3),
       stepsPerFrame: r(s.steps / s.frames), msPerStep: s.steps > 0 ? r(s.stepLoopMs / s.steps, 3) : 0, stepLoopMsPerFrame: r(s.stepLoopMs / s.frames),
       activeAvg: r(s.activeSum / s.frames, 1), bodiesAvg: r(s.bodiesSum / s.frames, 1), stepBudgetMs: this.stepBudgetMs,
+      slept: s.slept, wakeSupport: s.wakeSupport, wakeTouch: s.wakeTouch,
+      // Na krok: pary ciał w zasięgu kul, próbki sprawdzone w drugim ciele, testy budzenia uśpionych sąsiadów, styki (teren + ciała).
+      pairsNearPerStep: s.steps > 0 ? r(s.pairsNear / s.steps, 1) : 0, pairSamplesPerStep: s.steps > 0 ? Math.round(s.pairSamples / s.steps) : 0,
+      wakeTestsPerStep: s.steps > 0 ? r(s.wakeTests / s.steps, 1) : 0, contactsPerStep: s.steps > 0 ? Math.round(s.contacts / s.steps) : 0,
+      ...this.activeCensus(),
     };
+  }
+
+  /**
+   * Stan ciał w ruchu teraz (dlaczego nie śpią): w powietrzu (bez styku), szybkie (ponad próg bezruchu), wolne, ale pełzające
+   * (okno bezruchu krótsze niż połowa SLEEP_AFTER_S), prawie uśpione, oraz zawiasy, liny i trwałe (nie zasypiają jak swobodne).
+   * Do tego największe ciało w ruchu i średnia prędkość wolnych.
+   */
+  activeCensus(): Record<string, number> {
+    const c = { aktywneTeraz: 0, wPowietrzu: 0, szybkie: 0, pełzające: 0, prawieŚpią: 0, zawiasLinaTrwałe: 0, czekaNaSiatkę: 0, maxMasaAktywnychKg: 0, wolneŚrPrędkośćCm: 0 };
+    let slowN = 0, slowV = 0;
+    for (const b of this.bodies) {
+      if (b.asleep) continue;
+      if (b.meshPending) { c.czekaNaSiatkę++; continue; }
+      c.aktywneTeraz++;
+      c.maxMasaAktywnychKg = Math.max(c.maxMasaAktywnychKg, Math.round(b.frag.mass));
+      if (b.joint || b.tether || b.persistent) { c.zawiasLinaTrwałe++; continue; }
+      if ((b.nc ?? 0) === 0) { c.wPowietrzu++; continue; }
+      const still = b.v.lengthSq() < CALM_SPEED * CALM_SPEED && b.w.lengthSq() < CALM_OMEGA * CALM_OMEGA;
+      if (!still) { c.szybkie++; continue; }
+      slowN++; slowV += b.v.length();
+      if (b.calm > 0.5 * SLEEP_AFTER_S) c.prawieŚpią++; else c.pełzające++;
+    }
+    c.wolneŚrPrędkośćCm = slowN > 0 ? +((100 * slowV) / slowN).toFixed(1) : 0;
+    return c;
   }
 
   /** Rozbicie czasu ostatniego `blast` w klatce detonacji (do okruszka w grze, gdy detonacja trwa długo). */
@@ -2875,6 +2906,7 @@ export class FragmentSystem {
       const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
       const rr = b.radius + o.radius + 0.05;
       if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
+      this.physStats.pairsNear++;
       // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
       // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
       if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b)) this.toWake.push(o);
@@ -2891,6 +2923,7 @@ export class FragmentSystem {
         const r = b.world[i]!;
         const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
         if (ex * ex + ey * ey + ez * ez > reach2) continue;
+        this.physStats.pairSamples++;
         const p = this.tmpP.copy(r).add(b.pos);
         const lp = this.tmpR.copy(p).sub(o.pos).applyQuaternion(inv);
         const fx = lp.x + cl.x, fy = lp.y + cl.y, fz = lp.z + cl.z;
@@ -2948,6 +2981,7 @@ export class FragmentSystem {
 
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
   private samplesTouch(o: Body, b: Body): boolean {
+    this.physStats.wakeTests++;
     const inv = this.tmpQ2.copy(b.q).invert(), cl = b.frag.comLocal, field = b.frag.field, box = this.solidBox(b);
     for (const sm of o.samples) {
       const lp = this.tmpR.copy(sm).applyQuaternion(o.q).add(o.pos).sub(b.pos).applyQuaternion(inv);
