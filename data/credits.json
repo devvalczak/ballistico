@@ -112,6 +112,46 @@
       "url": "https://ambientcg.com/view?id=Cardboard001",
       "use": "faktura: karton",
       "file": "public/textures/Cardboard001_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Fabric 034",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Fabric034",
+      "use": "faktura: wełna / izolacja",
+      "file": "public/textures/Fabric034_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Plastic 010",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Plastic010",
+      "use": "faktura: PVC",
+      "file": "public/textures/Plastic010_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Scattered Leaves 008",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=ScatteredLeaves008",
+      "use": "faktura: korona drzewa (liście)",
+      "file": "public/textures/ScatteredLeaves008_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Roofing Tiles 014 A",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=RoofingTiles014A",
+      "use": "faktura: dachówka",
+      "file": "public/textures/RoofingTiles014A_{color,normal,rough,height}.jpg"
+    },
+    {
+      "title": "Ground 099",
+      "author": "ambientCG",
+      "license": "CC0 1.0",
+      "url": "https://ambientcg.com/view?id=Ground099",
+      "use": "faktura: węgiel drzewny (kolor z mapy wysokości: ciemne szczeliny między komórkami)",
+      "file": "public/textures/Ground099_{color,normal,rough,height}.jpg"
     }
   ]
 }

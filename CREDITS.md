@@ -23,5 +23,10 @@ Faktury materiałów (ambientCG, licencja [CC0 1.0](https://creativecommons.org/
 | Asphalt031 | asfalt | https://ambientcg.com/view?id=Asphalt031 |
 | Fabric086 | tkanina (worki) | https://ambientcg.com/view?id=Fabric086 |
 | Cardboard001 | karton | https://ambientcg.com/view?id=Cardboard001 |
+| Fabric034 | wełna / izolacja | https://ambientcg.com/view?id=Fabric034 |
+| Plastic010 | PVC | https://ambientcg.com/view?id=Plastic010 |
+| ScatteredLeaves008 | korona drzewa (liście) | https://ambientcg.com/view?id=ScatteredLeaves008 |
+| RoofingTiles014A | dachówka | https://ambientcg.com/view?id=RoofingTiles014A |
+| Ground099 | węgiel drzewny (kolor złożony z mapy wysokości) | https://ambientcg.com/view?id=Ground099 |
 
 Dźwięk jest syntezowany w grze (bez plików audio).

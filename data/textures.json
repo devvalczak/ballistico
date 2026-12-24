@@ -72,6 +72,46 @@
       ],
       "source": "https://ambientcg.com/view?id=Cardboard001",
       "rotate": false
+    },
+    "Fabric034": {
+      "sizeM": [
+        0.5,
+        0.5
+      ],
+      "source": "https://ambientcg.com/view?id=Fabric034",
+      "rotate": true
+    },
+    "Plastic010": {
+      "sizeM": [
+        0.6,
+        0.6
+      ],
+      "source": "https://ambientcg.com/view?id=Plastic010",
+      "rotate": true
+    },
+    "ScatteredLeaves008": {
+      "sizeM": [
+        1.2,
+        1.2
+      ],
+      "source": "https://ambientcg.com/view?id=ScatteredLeaves008",
+      "rotate": true
+    },
+    "RoofingTiles014A": {
+      "sizeM": [
+        2.0,
+        2.0
+      ],
+      "source": "https://ambientcg.com/view?id=RoofingTiles014A",
+      "rotate": false
+    },
+    "Ground099": {
+      "sizeM": [
+        0.35,
+        0.35
+      ],
+      "source": "https://ambientcg.com/view?id=Ground099",
+      "rotate": true
     }
   },
   "materials": {
@@ -173,6 +213,36 @@
       "detail": 0.56,
       "normalStrength": 0.42,
       "cavity": 0.5
+    },
+    "insulation": {
+      "tex": "Fabric034",
+      "detail": 0.5,
+      "normalStrength": 0.45,
+      "cavity": 0.6
+    },
+    "pvc": {
+      "tex": "Plastic010",
+      "detail": 0.3,
+      "normalStrength": 0.2,
+      "cavity": 0.1
+    },
+    "foliage": {
+      "tex": "ScatteredLeaves008",
+      "detail": 0.6,
+      "normalStrength": 0.55,
+      "cavity": 0.9
+    },
+    "roof_tile": {
+      "tex": "RoofingTiles014A",
+      "detail": 0.5,
+      "normalStrength": 0.6,
+      "cavity": 0.7
+    },
+    "char": {
+      "tex": "Ground099",
+      "detail": 0.7,
+      "normalStrength": 0.6,
+      "cavity": 1.0
     }
   }
 }
