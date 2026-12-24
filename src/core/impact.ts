@@ -1,5 +1,5 @@
 import { frontalArea, kineticEnergy, speedFromEnergy } from "./ballistics";
-import type { Ammo, BulletState, ImpactResult, Material, SurfaceHit } from "./types";
+import type { Ammo, BulletState, ImpactResult, Material, SurfaceHit, Vec3 } from "./types";
 import { dot, length, normalize, perturb, scale, sub, v3 } from "./vec";
 
 const RAD = Math.PI / 180;
@@ -87,6 +87,7 @@ export function resolveImpact(
   // --- Penetracja (Poncelet: opór statyczny + bezwładnościowy) ---
   const areaM2 = frontalArea(ammo.diameterM) * ammo.expansion;
   const sPa = resistPa(material, ammo);
+  if (material.tumbles && ammo.yawDepthM !== undefined) return tumblingPenetration(bullet, ammo, hit, material, sPa, areaM2, speed, dir, cosInc, baseResult, rnd);
   const stopDepth = penetrationStopDepth(bullet.massKg, areaM2, speed, sPa, material.densityKgM3);
   const entryCrater = radius * (1 + 2 * material.brittleness);
 
@@ -121,6 +122,83 @@ export function resolveImpact(
     entryCraterRadius: entryCrater,
     // Odprysk po stronie wyjścia rośnie z kruchością i ilością energii oddanej materiałowi.
     exitCraterRadius: radius * (1 + 4 * material.brittleness * (0.3 + lossFraction)),
+  };
+}
+
+/**
+ * Średni przekrój walca (długość L, średnica d) obracającego się wokół osi poprzecznej, uśredniony po kącie:
+ * A(θ) = L·d·|sin θ| + (π d²/4)·|cos θ|, średnia |sin| = średnia |cos| = 2/π.
+ */
+export function tumblingArea(lengthM: number, diameterM: number): number {
+  return (2 / Math.PI) * (lengthM * diameterM + frontalArea(diameterM));
+}
+
+/**
+ * Penetracja ośrodka miękkiego (`Material.tumbles`) z koziołkowaniem: pocisk leci ostrzem do przodu, aż przebyta droga w ośrodku
+ * (także w poprzednich warstwach, `BulletState.mediumPathM`) osiągnie `Ammo.yawDepthM`; potem obraca się i hamuje średnim przekrojem
+ * koziołkującego walca (`tumblingArea`). Gdy w chwili obrotu prędkość ≥ `fragmentMs`, pocisk łamie się na kanelurze: dalej leci
+ * część `fragmentKeep` masy, a energia kinetyczna oderwanych odłamków zostaje w ośrodku (krótki zasięg odłamków). Ten sam model
+ * Ponceleta na każdym odcinku. Źródła i kalibracja: docs/BALLISTICS.md „Koziołkowanie w tkance”.
+ */
+function tumblingPenetration(
+  bullet: BulletState, ammo: Ammo, hit: SurfaceHit, material: Material, sPa: number, areaM2: number, speed: number,
+  dir: Vec3, cosInc: number, base: { energyBefore: number; grazingAngleDeg: number; tunnelRadius: number }, rnd: () => number,
+): ImpactResult {
+  const rho = material.densityKgM3;
+  const path0 = bullet.mediumPathM ?? 0;
+  const entry = bullet.mediumEntryMs ?? speed;
+  let m = bullet.massKg, v = speed, yawed = !!bullet.yawed, fragmented = !!bullet.fragmented;
+  const tumbleA = Math.max(areaM2, tumblingArea(ammo.lengthM ?? 3.5 * ammo.diameterM, ammo.diameterM));
+  const area = () => (yawed ? tumbleA : areaM2);
+  let left = hit.thickness;
+  let depth = 0;
+  // Odcinek 1: do obrotu (jeśli jeszcze nie obrócony).
+  if (!yawed) {
+    const toYaw = Math.max(0, ammo.yawDepthM! - path0);
+    const x1 = Math.min(left, toYaw);
+    const stop = penetrationStopDepth(m, areaM2, v, sPa, rho);
+    if (stop <= x1) return stopped(base, path0 + stop, entry, m, yawed, fragmented, stop, material);
+    v = penetrationExitSpeed(m, areaM2, v, sPa, rho, x1);
+    left -= x1; depth += x1;
+    if (x1 >= toYaw) {
+      yawed = true;
+      if (!fragmented && ammo.fragmentMs !== undefined && entry >= ammo.fragmentMs) { fragmented = true; m *= ammo.fragmentKeep ?? 0.5; }
+    }
+  }
+  // Odcinek 2: koziołkując (przekrój średni), aż do końca warstwy.
+  if (left > 0) {
+    const stop = penetrationStopDepth(m, area(), v, sPa, rho);
+    if (stop <= left) return stopped(base, path0 + depth + stop, entry, m, yawed, fragmented, depth + stop, material);
+    v = penetrationExitSpeed(m, area(), v, sPa, rho, left);
+    depth += left;
+  }
+  const eAfter = kineticEnergy(m, v);
+  const lossFraction = (base.energyBefore - eAfter) / base.energyBefore;
+  const maxDeflection = material.deflectionDeg * RAD * (0.5 + lossFraction) * (1 + 1.5 * (1 - cosInc)) * (yawed ? 4 : 1);
+  return {
+    ...base,
+    outcome: "penetrate",
+    velAfter: scale(perturb(dir, maxDeflection, rnd), v),
+    energyAfter: eAfter,
+    energyDeposited: base.energyBefore - eAfter,
+    tunnelDepth: depth,
+    entryCraterRadius: base.tunnelRadius * (1 + 2 * material.brittleness),
+    exitCraterRadius: base.tunnelRadius * (yawed ? 2.5 : 1) * (1 + 4 * material.brittleness * (0.3 + lossFraction)),
+    bulletAfter: { massKg: m, mediumPathM: path0 + depth, mediumEntryMs: entry, yawed, fragmented },
+  };
+}
+
+function stopped(base: { energyBefore: number; grazingAngleDeg: number; tunnelRadius: number }, path: number, entry: number, m: number, yawed: boolean, fragmented: boolean, depth: number, material: Material): ImpactResult {
+  return {
+    ...base,
+    outcome: "stop",
+    velAfter: v3(),
+    energyAfter: 0,
+    energyDeposited: base.energyBefore,
+    tunnelDepth: depth,
+    entryCraterRadius: base.tunnelRadius * (1 + 2 * material.brittleness),
+    exitCraterRadius: 0,
+    bulletAfter: { massKg: m, mediumPathM: path, mediumEntryMs: entry, yawed, fragmented },
   };
 }
 

@@ -88,7 +88,8 @@ export function simulateShot(world: World, ammo: Ammo, start: BulletState, opts:
     // Po przebiciu pocisk jest zdeformowany lub koziołkuje: nie leci już po krzywej G7, tylko ze stałym Cd z chwili trafienia, zwiększonym ze stratą.
     const cdNow = dragCoefficientAt(next, length(next.vel));
     const drag = result.outcome === "penetrate" ? Math.min(2.0, cdNow * (1 + 1.2 * lossFrac)) : cdNow;
-    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag, g7Form: undefined };
+    const ba = result.bulletAfter;
+    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag, g7Form: undefined, ...(ba ? { massKg: ba.massKg, mediumPathM: ba.mediumPathM, mediumEntryMs: ba.mediumEntryMs, yawed: ba.yawed, fragmented: ba.fragmented } : {}) };
     path.push(b.pos);
     void dirAfter;
     if (length(b.vel) < minSpeed) {

@@ -272,6 +272,7 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
     shake: (a) => fx.shake(a),
     audio,
     note,
+    chunkGroup: () => chunks.group,
     resetMap: () => { resetScene(); placeCamera(mapFile.base); },
   });
 }

@@ -1076,6 +1076,7 @@
     "crossFlexMPa": 0.3,
     "compMPa": 0.3,
     "crossCompMPa": 0.3,
-    "friction": 0.5
+    "friction": 0.5,
+    "tumbles": true
   }
 ]

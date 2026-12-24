@@ -6,6 +6,7 @@ import type { Bounds, DensityField } from "../world/field";
 import { DUNGEON_LIGHTS, DUNGEON_SPAWNS, DUNGEON_START } from "../world/dungeon";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
+import { OcclusionCuller } from "./occlusioncull";
 import { ZombieSystem, type ZombieAudio } from "./zombies";
 
 /**
@@ -25,6 +26,8 @@ export interface DungeonDeps {
   /** Dźwięki (AudioEngine): głos i ciało zombie, cios w gracza, stęknięcie gracza. */
   audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void };
   note: (msg: string) => void;
+  /** Grupa siatek chunków bieżącej sceny (ukrywanie zasłoniętych, `OcclusionCuller`). */
+  chunkGroup: () => THREE.Object3D;
   /** Odbudowa mapy (restart z nietkniętymi lochami). */
   resetMap: () => void;
 }
@@ -38,6 +41,7 @@ export class DungeonMode {
   private navApi: ZombieNav;
   readonly zombies: ZombieSystem;
   readonly ambience: DungeonAmbience;
+  readonly culler: OcclusionCuller;
   private rng = createRng((Math.random() * 2 ** 32) >>> 0);
   private waves = new WaveDirector(this.rng);
   readonly health = new PlayerHealth();
@@ -70,6 +74,7 @@ export class DungeonMode {
       rng: this.rng,
     });
     this.zombies.group.visible = false;
+    this.culler = new OcclusionCuller(d.chunkGroup);
     this.ambience = new DungeonAmbience({
       scene: d.scene, camera: d.camera, renderer: d.renderer, sun: d.sun,
       solidAt: (x, y, z) => !!this.field && this.field.sample(x, y, z) >= 0.5,
@@ -110,6 +115,8 @@ export class DungeonMode {
     this.cols = new WalkColumns(field, PLAYER_CFG.eyeM - 0.02);
     this.nav = new NavGrid(this.cols, 0.25, PLAYER_CFG.stepM);
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
+    this.culler.enter(field);
+    this.d.note(`lochy: siatka zasłaniania ${(performance.now() - t0).toFixed(0)} ms`);
     this.ambience.enter(DUNGEON_LIGHTS);
     this.zombies.group.visible = true;
     this.active = true;
@@ -120,6 +127,7 @@ export class DungeonMode {
     if (!this.active) return;
     this.active = false;
     this.ambience.exit();
+    this.culler.release();
     this.zombies.clear();
     this.zombies.group.visible = false;
     this.hud.style.display = "none";
@@ -145,6 +153,7 @@ export class DungeonMode {
   /** Zmiana pola (każde `markBounds`): przejezdność przeliczamy zbiorczo co 0,4 s. */
   fieldChanged(b: Bounds): void {
     if (!this.active) return;
+    this.culler.fieldChanged(b);
     this.dirty = this.dirty ? { i0: Math.min(this.dirty.i0, b.i0), j0: 0, k0: Math.min(this.dirty.k0, b.k0), i1: Math.max(this.dirty.i1, b.i1), j1: 0, k1: Math.max(this.dirty.k1, b.k1) } : { ...b };
   }
 
@@ -192,6 +201,7 @@ export class DungeonMode {
     if (!this.active) return;
     this.ambience.update(realDt);
     const cam = this.d.camera;
+    this.culler.update(cam.position, performance.now() / 1000);
     // Przejezdność po zniszczeniach.
     this.dirtyT -= realDt;
     if (this.dirty && this.dirtyT <= 0 && this.cols && this.nav) {

@@ -40,7 +40,11 @@
     "g7FormFactor": 1.16,
     "penetration": 1.0,
     "expansion": 1.0,
-    "ricochetFactor": 1.0
+    "ricochetFactor": 1.0,
+    "lengthM": 0.023,
+    "yawDepthM": 0.12,
+    "fragmentMs": 762,
+    "fragmentKeep": 0.8
   },
   {
     "id": "556_ap",
@@ -55,7 +59,9 @@
     "g7FormFactor": 1.08,
     "penetration": 2.2,
     "expansion": 1.0,
-    "ricochetFactor": 0.7
+    "ricochetFactor": 0.7,
+    "lengthM": 0.023,
+    "yawDepthM": 0.12
   },
   {
     "id": "762_fmj",
@@ -70,7 +76,9 @@
     "g7FormFactor": 1.0,
     "penetration": 1.0,
     "expansion": 1.0,
-    "ricochetFactor": 1.0
+    "ricochetFactor": 1.0,
+    "lengthM": 0.0288,
+    "yawDepthM": 0.16
   },
   {
     "id": "762_ap",
@@ -85,7 +93,9 @@
     "g7FormFactor": 0.98,
     "penetration": 2.2,
     "expansion": 1.0,
-    "ricochetFactor": 0.7
+    "ricochetFactor": 0.7,
+    "lengthM": 0.0288,
+    "yawDepthM": 0.16
   },
   {
     "id": "12ga_slug",

@@ -36,6 +36,8 @@ export interface Material {
    * shatter (szkło: dziura, pęknięcia promieniste i pierścieniowe, odłamki odpadają, gdy pęknięcia odetną je od ramy).
    */
   fracture?: "crumble" | "grain" | "ply" | "ductile" | "powder" | "shatter";
+  /** Ośrodek miękki, w którym pocisk stabilizowany obrotem traci stabilność i koziołkuje (tkanka, żelatyna); patrz `Ammo.yawDepthM`. */
+  tumbles?: boolean;
   /** Szkło (`shatter`): zasięg pęknięć promienistych od trafienia w metrach na pierwiastek z energii oddanej tafli (m/√J); pęknięcia dochodzące do ramy odcinają odłamki. */
   crackReachMPerSqrtJ?: number;
   /** Szkło hartowane: pęknięcia tworzą siatkę o tym oczku (m) w całym zasięgu, więc taflę rozsypuje na drobnicę (naprężenia własne uwalniają się w całej tafli). */
@@ -121,6 +123,15 @@ export interface Ammo {
   expansion: number;
   /** Mnożnik kąta rykoszetu (AP < 1, HP > 1). */
   ricochetFactor: number;
+  /**
+   * Utrata stabilności w ośrodku miękkim (materiał z `tumbles`, docs/BALLISTICS.md „Koziołkowanie w tkance”): długość pocisku (m),
+   * droga w ośrodku do obrotu bokiem (m, żelatyna 10%), prędkość, powyżej której obrócony pocisk łamie się na kanelurze (m/s),
+   * i część masy, która leci dalej po rozpadzie. Brak `yawDepthM` = pocisk nie koziołkuje przed zatrzymaniem.
+   */
+  lengthM?: number;
+  yawDepthM?: number;
+  fragmentMs?: number;
+  fragmentKeep?: number;
   /** Śrut: liczba kulek w naboju (każda z masą `massKg`, średnicą `diameterM`) i średnica wzoru na metr odległości (m/m); patrz `core/pellets.ts`. */
   pellets?: number;
   patternDiameterPerMeter?: number;
@@ -180,6 +191,12 @@ export interface BulletState {
   dragCoefficient: number;
   /** Współczynnik kształtu względem krzywej G7 (AF9): Cd(M) = i·Cd_G7(M); brak = stałe `dragCoefficient`. */
   g7Form?: number;
+  /** Droga przebyta w ośrodkach z `tumbles` (m), obrócony bokiem, rozpadnięty: stan niesiony między trafieniami. */
+  mediumPathM?: number;
+  /** Prędkość wejścia w pierwszy ośrodek z `tumbles` (m/s): próg rozpadu dotyczy prędkości uderzenia. */
+  mediumEntryMs?: number;
+  yawed?: boolean;
+  fragmented?: boolean;
 }
 
 /** Trafienie w powierzchnię zwrócone przez świat. */
@@ -231,6 +248,8 @@ export interface ImpactResult {
   tunnelRadius: number;
   /** Promień krateru/odprysku od strony wyjścia (m); 0 gdy brak przebicia. */
   exitCraterRadius: number;
+  /** Stan pocisku po zdarzeniu, gdy się zmienił (koziołkowanie, rozpad na kanelurze): masa i droga w ośrodku miękkim. */
+  bulletAfter?: { massKg: number; mediumPathM: number; mediumEntryMs: number; yawed: boolean; fragmented: boolean };
   /** Promień krateru od strony wejścia (m). */
   entryCraterRadius: number;
   grazingAngleDeg: number;
