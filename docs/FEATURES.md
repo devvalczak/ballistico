@@ -200,11 +200,16 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk syntezowany w Web Audio, bez pl
 ## 14. Lochy z zombie (gałąź `dev-2`, 2026-12-24; opis: docs/DUNGEON.md)
 | Funkcja | Kod | Testy | W grze / narzędzie | Status |
 |---|---|---|---|---|
-| Materiał tkanka (żelatyna 10%, Poncelet) | `data/materials.json` (`tissue`) | `tissue` | trafienie zombie | ✅ (bez koziołkowania i fragmentacji pocisku karabinowego) |
+| Materiał tkanka (żelatyna 10%, Poncelet) | `data/materials.json` (`tissue`) | `tissue` | trafienie zombie | ✅ |
+| Koziołkowanie pocisku karabinowego w tkance i rozpad na kanelurze (średni przekrój walca, stan niesiony między warstwami) | `core/impact.ts` (`tumblingPenetration`, `tumblingArea`), `Ammo.yawDepthM`/`lengthM`/`fragmentMs`/`fragmentKeep`, `Material.tumbles` | `tissue` | trafienie zombie z 5.56 / 7.62 | ✅ (głębokości obrotu [P]) |
 | Scena lochów 24 × 14 m: krypta ze sklepieniami i filarami, korytarz, 4 cele z kratami, magazyn z belkami i studnią, schody | `world/dungeon.ts`, baza `dungeon` w `world/maps.ts` | `zombie` (oprawy, punkty pojawienia) | devtools / menu: scena „Lochy (zombie)” | ✅ |
 | Siatka przejezdności z pola gęstości (prześwit, stopnie, erozja), pole przepływu Dijkstry, aktualizacja po zniszczeniach | `world/navgrid.ts` | `zombie` (krata, ściana, wybita dziura) | lochy | ✅ |
 | Zombie: strefy ciała z energii oddanej tkance, pełzanie, utrata ręki, zachwianie, fala w powietrzu (FM 8-9), fale ataku | `core/zombie.ts`, `data/zombies.json` | `zombie` | lochy | ✅ |
-| Postaci zombie: animacja, raycast OBB (`SurfaceHit.actor`), krew i ślady | `render/zombies.ts` | – (w grze) | lochy | ✅ |
+| Postaci zombie: model w kodzie (8 wariantów), animacja z charakterem, raycast OBB (`SurfaceHit.actor`), krew i ślady | `render/zombiemodel.ts`, `render/zombies.ts` | `ragdoll` (model) | lochy | ✅ |
+| Ragdoll (Verlet, więzy, tarcie, zasypianie) z kolizją z polem gęstości | `core/ragdoll.ts`, `world/navgrid.ts` (`fieldCollide`) | `ragdoll` | śmierć / powalenie zombie | ✅ |
+| Odcinanie kończyn i rozerwanie głowy | `render/zombies.ts` (`sever`, `burstHead`) | – (w grze) | lochy | ✅ |
+| Głos zombie (synteza formantowa), trafienie w ciało, kroki, upadek, oderwanie | `audio/engine.ts` (`zombieVoice`, `flesh`, `zombieStep`, `bodyFall`, `sever`, `playerHurt`) | – (w grze) | lochy | ✅ |
+| Ukrywanie chunków zasłoniętych ścianami | `world/occlusion.ts`, `render/occlusioncull.ts` | `occlusion` | lochy (`__game.dungeon.culler`) | ✅ (tylko lochy) |
 | Światło lochów: pochodnie, lampy, pula 6 świateł punktowych, mgła, pył, latarka T z cieniem; zgaszenie po zniszczeniu mocowania | `render/ambience.ts` | `zombie` (mocowania) | lochy | ✅ |
 | Tryb gracza w lochach: chodzenie z grawitacją i kolizją z polem, HP z regeneracją, śmierć, Enter = od nowa | `render/dungeonmode.ts` | `zombie` | lochy | ✅ |
 

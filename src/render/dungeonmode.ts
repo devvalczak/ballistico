@@ -201,7 +201,7 @@ export class DungeonMode {
     if (!this.active) return;
     this.ambience.update(realDt);
     const cam = this.d.camera;
-    this.culler.update(cam.position, performance.now() / 1000);
+    this.culler.update(cam, performance.now() / 1000);
     // Przejezdność po zniszczeniach.
     this.dirtyT -= realDt;
     if (this.dirty && this.dirtyT <= 0 && this.cols && this.nav) {

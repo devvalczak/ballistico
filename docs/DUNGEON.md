@@ -35,16 +35,21 @@ W grze 9 mm FMJ oddaje głowie 100–470 J, czyli jedno trafienie w głowę zabi
 Fale: pierwsza ma 3 zombie, każda następna o 2 więcej; naraz żyje najwyżej 12; przerwa między falami 8 s. Gracz ma 100 HP i regeneruje 4 HP/s po 5 s bez obrażeń; atak zombie zadaje 18 HP po zamachu 0,45 s.
 
 ## Rysowanie i odbiór
-- `render/zombies.ts`: postać z prostopadłościanów na stawach, animacja chodu, pełzania, ataku, upadku i wstawania. Raycast OBB oddaje `SurfaceHit` z `actor` = id·100 + część. Trafienie rozpryskuje krew (pula 700 cząstek) i zostawia ślad na podłodze i na ścianie za ranami wylotowymi.
+- `render/zombiemodel.ts`: postać modelowana w kodzie (8 wariantów z ziarna, budowane raz w `prepare()`): tułów superelipsoida z żebrami lub koszulą, czaszka z oczodołami, zębami i żuchwą, kończyny z profili (`LatheGeometry`), dłonie z palcami, rany, brud i strugi krwi w kolorach wierzchołków, kikuty i ochłapy.
+- `render/zombies.ts`: części na stawach z pudełkami trafień (raycast OBB oddaje `SurfaceHit` z `actor` = id·100 + część). Animacja z charakterem (`Persona`: utykanie, styl rąk, pochylenie, głos), sprężyny reakcji na trafienie, chwiejność, atak z zamachem i kłapaniem żuchwy, pełzanie. Po śmierci i powaleniu **ragdoll** (`core/ragdoll.ts`: Verlet, więzy odległości, tarcie Coulomba, zasypianie, kolizja z polem `fieldCollide` w `world/navgrid.ts`), pęd z `projectileImpulse` i fali (`blastBodyVelocity`). **Odcinanie kończyn**: utrata ręki lub nogi w `core/zombie.ts` odrywa część jako mały ragdoll i pokazuje kikut; trafienie w głowę z dużą energią rozrywa ją (ochłapy). Krew: pula 700 cząstek, ślady na ścianie za ranami wylotowymi, kałuża pod ciałem.
 - `render/ambience.ts`: tło i mgła wykładnicza, światło otoczenia 0,06, słońce ukryte.
   - Pula 6 świateł punktowych przypisywanych co 0,15 s do najbliższych świecących opraw, z migotaniem płomienia.
   - Płomienie i poświata jako sprite'y, żarzące się iskry, 1500 drobin pyłu.
   - Latarka (T) to światło stożkowe z cieniem.
   - Oprawa gaśnie, gdy w punkcie mocowania nie ma już materiału.
 - `render/dungeonmode.ts`: chodzenie z grawitacją, skokiem i kolizją z polem (ślizg po osiach), winieta obrażeń, ekran śmierci (Enter = loch odbudowany). Otwarte menu zatrzymuje zombie i gracza.
-- Dźwięk: `AudioEngine.groan` (jęk, słychać do 30 m) i `zombieHit` (uderzenie).
+- Dźwięk (interfejs `ZombieAudio`): głos z syntezy formantowej `zombieVoice` (jęk, warknięcie przed atakiem, ból, śmierć; wysokość i „długość gardła” z `Persona`), trafienie w ciało `flesh` (energia, głowa, przestrzał), kroki `zombieStep`, upadek ciała `bodyFall`, oderwanie `sever`, `zombieHit` i `playerHurt` przy ataku.
+- `render/occlusioncull.ts` + `world/occlusion.ts`: ukrywanie siatek chunków zasłoniętych ścianami. Siatka „pełnych” komórek 20 cm z pola gęstości (aktualizowana po zniszczeniach), promienie DDA od kamery do środka i rogów pudełka chunka; budżet 1,2 ms na klatkę (połowa: ukryte siatki w polu widzenia, połowa: obieg wszystkich), chunk widziany zostaje na ekranie ≥ 1 s (dłużej, gdy obieg trwa dłużej), bliżej niż 4 m zawsze, a sąsiedzi (26 chunków) widzianego też (`dilate`, zapas na ruch). Wyłączenie w konsoli: `__game.dungeon.culler.enabled = false`.
 
 ## Pomiary (2026-12-24, ten komputer, Chrome, Retina 3420 × 1902)
 - Pełna rozdzielczość: 15–22 kl./s; pixel ratio 1: ok. 28 kl./s. Bez cienia latarki +2,5 kl./s.
 - Siatka przejezdności ok. 120 ms przy wejściu, przebudowa obszaru 4–7 ms, pole przepływu 8–11 ms.
-- Otwarte punkty: TASKS.md Z1–Z4.
+- Po ukrywaniu zasłoniętych (2026-12-24, korytarz, pełna rozdzielczość): rysowanych ok. 820 z 1512 chunków, CPU renderu 29 → 5,7 ms, 26 kl./s z ukrywaniem kontra 20 bez. Ogranicza GPU (ok. 31 ms): wyłączenie cienia latarki +1,4 kl./s, świateł i mgły w granicach szumu. Koszt ukrywania 1,2–2 ms. Siatka zasłaniania przy wejściu ok. 40 ms. Pomiar bez sąsiadów; z sąsiadami (domyślnie) w ruchu rysowanych 1100–1400 z 1550, więc zysk w ruchu mniejszy.
+- Dziury (chunk widoczny promieniem, a schowany, w polu widzenia; przejście 4 tras 3,5 m/s z obrotem w kierunku ruchu): bez sąsiadów 6–96 klatek ze 116–144 na trasie, do 83 chunków naraz; z sąsiadami 0, 0, 12 i 27 klatek, najgorzej 96 chunków w pojedynczej klatce przy nagłym obrocie za rogiem. Pomiar przy obciążonym komputerze (12,9 kl./s bez ukrywania zamiast 20).
+- System zombie ok. 1,1–1,9 ms na klatkę; modele 8 wariantów ok. 120 ms przy wejściu.
+- Otwarte punkty: TASKS.md Z1–Z5.

@@ -40,9 +40,10 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 ## Otwarte
 
 ### Lochy z zombie (gałąź `dev-2`, 2026-12-24; docs/DUNGEON.md)
-- [ ] Z1. Pocisk karabinowy w tkance: koziołkowanie i fragmentacja (dziś 5,56 przebija ok. 1 m żelatyny, w rzeczywistości kanał rany 25–35 cm z koziołkowaniem). Wymaga źródła [A]/[B] (Fackler) i modelu wspólnego z AF7.
+- [~] Z1. Pocisk karabinowy w tkance: koziołkowanie i rozpad na kanelurze zrobione (`tumblingPenetration`, 5.56 zatrzymuje się na ok. 31 cm). Zostaje: potwierdzić głębokości obrotu 12 cm (5.56) i 16 cm (7.62×51) w źródle pierwotnym (Fackler; DTIC 403, JMVH bez odpowiedzi), odłamki jako osobne pociski, stan obrotu w `FlightHooks.retrace`.
 - [ ] Z2. Zombie nie są ciałami sztywnymi: nie odbijają gruzu, nie przewracają ich spadające bryły, kawałki nie zatrzymują ich ruchu (nawigacja widzi tylko pole). Gruz z `FragmentSystem` jako przeszkoda w `NavGrid`.
-- [ ] Z3. Wydajność lochów: 15–22 kl./s przy pełnej rozdzielczości Retina (3420×1902) na tym komputerze; pixel ratio 1 daje ok. 28 kl./s. Do sprawdzenia: koszt cieni latarki, mniej świateł punktowych przy suwaku jakości.
+- [~] Z3. Wydajność lochów: ukrywanie zasłoniętych chunków (CPU renderu 29 → 5,7 ms), 24–26 kl./s na korytarzu przy pełnej rozdzielczości Retina; ogranicza GPU (ok. 31 ms). Zostaje: koszt GPU (2,8 mln trójkątów: szum koloru wierzchołków blokuje łączenie ścian w `mergeFlatQuads`, cegła ma 2,5 mln), cel 120 Hz daleko.
+- [ ] Z5. Ukrywanie zasłoniętych chunków w lochach daje krótkie dziury przy obrocie za rogiem (pomiar w docs/DUNGEON.md), a zapas sąsiadów zjada część zysku w ruchu. Kierunek: zbiory widoczności (PVS) na komórkę 1 m liczone w workerze przy wejściu i po zniszczeniach zamiast promieni co klatkę.
 - [ ] Z4. Gęstość żelatyny 1030 kg/m³ oznaczona [P] (DTIC 403, artykuł SGSP za ochroną przed botami): potwierdzić w źródle.
 
 ### Audyt fizyki 2026-12-22 (docs/PHYSICS-AUDIT.md)

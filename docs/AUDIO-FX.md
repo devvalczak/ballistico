@@ -16,6 +16,12 @@ Warstwa odbioru: nic tu nie zmienia symulacji. Kod: `src/audio/acoustics.ts` (cz
 
 Wartości [P] dotyczą tylko odbioru i nie są źródłem do modelu.
 
+## Zombie (lochy, `AudioEngine`, interfejs `ZombieAudio`)
+- `zombieVoice(at, rodzaj, wysokość, gardło)`: synteza formantowa (piła z vibrato, modulacja podharmoniczną dla chrypy, szum oddechu, trzy filtry F1–F3 przechodzące między samogłoskami). Rodzaje: jęk co 3–10 s, warknięcie przy zamachu, ból (60% trafień), śmierć. Wysokość i długość gardła z cech postaci. Dobrane na ucho.
+- `flesh(at, E, głowa, przestrzał)`: trafienie w ciało, głośność i barwa z energii oddanej tkance.
+- `zombieStep`, `bodyFall` (z prędkości uderzenia ragdolla > 1,1 m/s), `sever` (oderwanie kończyny), `playerHurt`.
+- Opóźnienie i tłumienie z odległości jak dla innych źródeł (`audio/acoustics.ts`).
+
 ## Ograniczenia
 - Odłamki głowicy (`caliber: frag`) i strumień kumulacyjny (`jet`) nie grają dźwięków trafień ani rykoszetów (setki naraz dawały piszczenie); słychać je w huku wybuchu.
 - Brak przesłaniania dźwięku przez ściany i brak odbić od geometrii (pogłos jest jeden, syntetyczny).
