@@ -81,7 +81,12 @@ scene.add(sun, sun.target);
 const terrainMaterial = createTerrainMaterial();
 /** Test kosztu GPU brył (devtools): ten sam kolor wierzchołków, bez tekstur trójplanarnych. */
 const simpleBodyMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
-const drawTest = { simple: false, hidden: false };
+const drawTest = { simple: false, hidden: false, terrainSimple: false, fxHidden: false };
+/** Obiekty sceny poza terenem i bryłami (pył, odłamki, smugi, ślady): do testu GPU „Efekty: ukryj”. */
+function fxObjects(): THREE.Object3D[] {
+  const keep = new Set<THREE.Object3D>([chunks.group, ...fragments.groups]);
+  return scene.children.filter((o) => !keep.has(o) && !(o instanceof THREE.Light) && !(o instanceof THREE.Camera) && o.visible);
+}
 loadTerrainTextures(renderer, (m) => note(m)); // faktury materiałów (public/textures, data/textures.json); do wczytania: szum proceduralny
 const glassMaterial = createGlassMaterial();
 let field = buildRangeLab();
@@ -1222,6 +1227,9 @@ syncUi(); // ekran startowy
   // Koszt GPU brył (LOG-T4: przy patrzeniu na gruz GPU 36–52 ms na klatkę): prosty materiał rozstrzyga shader kontra trójkąty, ukrycie daje udział brył.
   debug.check("Bryły: prosty materiał (test GPU)", drawTest.simple, (v) => { drawTest.simple = v; fragments.useMaterial(v ? simpleBodyMaterial : terrainMaterial); note(`test GPU: bryły ${v ? "prosty materiał" : "materiał terenu"}`); });
   debug.check("Bryły: ukryj (test GPU)", drawTest.hidden, (v) => { drawTest.hidden = v; note(`test GPU: bryły ${v ? "ukryte" : "widoczne"}`); });
+  // Test 2026-12-24: ukrycie brył dało 16 → 19 kl./s, a w widoku było 0,67 mln trójkątów poza bryłami: koszt w terenie (kratery) lub efektach.
+  debug.check("Teren: prosty materiał (test GPU)", drawTest.terrainSimple, (v) => { drawTest.terrainSimple = v; chunks.useMaterial(v ? simpleBodyMaterial : terrainMaterial); note(`test GPU: teren ${v ? "prosty materiał" : "materiał terenu"}`); });
+  debug.check("Efekty: ukryj pył, odłamki i smugi (test GPU)", drawTest.fxHidden, (v) => { drawTest.fxHidden = v; note(`test GPU: efekty ${v ? "ukryte" : "widoczne"}`); });
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
@@ -2001,12 +2009,15 @@ function frame(now: number): void {
     const shadowWas = renderer.shadowMap.needsUpdate;
     const t0 = performance.now();
     if (drawTest.hidden) for (const g of fragments.groups) g.visible = false;
+    const fxHid = drawTest.fxHidden ? fxObjects() : [];
+    for (const o of fxHid) o.visible = false;
     gpuTimer.begin();
     renderer.render(scene, camera);
     lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadow: shadowWas };
     viewmodel.render(renderer, camera, sun);
     gpuTimer.end();
     if (drawTest.hidden) for (const g of fragments.groups) g.visible = true;
+    for (const o of fxHid) o.visible = true;
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
   });
@@ -2020,10 +2031,10 @@ const gpuTimer = new GpuTimer(renderer.getContext());
 // Raport `frame`: co rysowała poprzednia klatka (świat bez broni w kadrze), czas GPU i liczby obiektów (rozbicie „reszty” klatki).
 setFrameExtra(() => ({
   gpuMs: gpuTimer.ms === null ? (gpuTimer.available ? "w toku" : "brak rozszerzenia") : +gpuTimer.ms.toFixed(1), gpuAgeFrames: gpuTimer.age,
-  renderCpuMs: +renderMs.toFixed(1), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
+  renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
-  ...triangleSplit(), test: drawTest.simple || drawTest.hidden ? { ...drawTest } : undefined,
+  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) ? { ...drawTest } : undefined,
 }));
 /**
  * Trójkąty brył i reszty sceny: wszystkie i w polu widzenia (po kuli otaczającej siatki), plus liczba siatek brył w widoku i ile z nich
@@ -2032,11 +2043,14 @@ setFrameExtra(() => ({
 function triangleSplit(): Record<string, number> {
   const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   const bodyGroups = new Set(fragments.groups);
-  const out = { bodyTris: 0, bodyTrisInView: 0, bodyMeshesInView: 0, bodyMeshesTiny: 0, otherTris: 0, otherTrisInView: 0 };
+  const out = { bodyTris: 0, bodyTrisInView: 0, bodyMeshesInView: 0, bodyMeshesTiny: 0, otherTris: 0, otherTrisInView: 0, terrainTrisInView: 0, terrainMeshesInView: 0 } as Record<string, number> & { bodyTris: number; bodyTrisInView: number; bodyMeshesInView: number; bodyMeshesTiny: number; otherTris: number; otherTrisInView: number; terrainTrisInView: number; terrainMeshesInView: number };
+  const top = new Map<THREE.Object3D, string>();
+  scene.children.forEach((o, i) => top.set(o, o === chunks.group ? "terrain" : o.name || `${o.type}${i}`));
   const sphere = new THREE.Sphere();
-  const visit = (o: THREE.Object3D, inBody: boolean): void => {
+  const visit = (o: THREE.Object3D, inBody: boolean, cat: string): void => {
     if (!o.visible) return;
     const body = inBody || bodyGroups.has(o);
+    cat = top.get(o) ?? cat;
     if (o instanceof THREE.Mesh && o.geometry) {
       const g = o.geometry as THREE.BufferGeometry;
       const tris = (g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3;
@@ -2052,12 +2066,17 @@ function triangleSplit(): Record<string, number> {
         }
       } else {
         out.otherTris += tris;
-        if (inView) out.otherTrisInView += tris;
+        if (inView) {
+          out.otherTrisInView += tris;
+          // Rozbicie reszty: teren (chunki) osobno, pozostałe wg obiektu najwyższego poziomu (pył, odłamki, efekty, stoiska).
+          if (cat === "terrain") { out.terrainTrisInView += tris; out.terrainMeshesInView++; }
+          else { const k = `inView:${cat}:${(o.material as THREE.Material).type}`; out[k] = (out[k] ?? 0) + Math.max(tris, 1); }
+        }
       }
     }
-    for (const c of o.children) visit(c, body);
+    for (const c of o.children) visit(c, body, cat);
   };
-  visit(scene, false);
+  visit(scene, false, "scene");
   return out;
 }
 /** Liczba obiektów w scenie (przechodzi całe drzewo: tylko do raportów, nie w każdej klatce). */

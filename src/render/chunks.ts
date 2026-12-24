@@ -203,6 +203,13 @@ export class ChunkManager {
     this.ncz = Math.ceil(field.nz / CHUNK);
   }
 
+  /** Podmienia materiał siatek terenu (bez szkła), także dla przebudowanych później chunków: diagnostyka kosztu GPU (devtools). */
+  useMaterial(m: THREE.Material): void {
+    const old = this.material;
+    this.material = m;
+    this.group.traverse((o) => { if (o instanceof THREE.Mesh && o.material === old) o.material = m; });
+  }
+
   private key(cx: number, cy: number, cz: number): number {
     return cx + this.ncx * (cy + this.ncy * cz);
   }
