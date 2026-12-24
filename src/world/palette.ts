@@ -26,6 +26,7 @@ const COLORS: Record<string, [number, number, number]> = {
   foliage: [0.22, 0.45, 0.2],
   roof_tile: [0.55, 0.22, 0.16],
   char: [0.08, 0.07, 0.07],
+  tissue: [0.42, 0.36, 0.3],
 };
 
 /** Kolor bazowy dla id materiału z pola (indeks + 1). */

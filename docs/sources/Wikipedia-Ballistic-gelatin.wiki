@@ -1,0 +1,73 @@
+{{Short description|Testing medium used in ballistics}}
+{{more citations needed|date=January 2021}}
+{{Use mdy dates|date=June 2022}}
+[[File:Aimed Research Sub-Microsecond Photography of Federal Power-Shok 100grn .243.JPG|thumb|300 px|Photo of synthetic clear ballistic gel showing terminal fragmentation of a .243 projectile]]
+
+'''Ballistic gelatin''' is a  testing medium designed to simulate the effects of [[bullet]] wounds in animal muscle tissue. It was developed and improved by [[Martin Fackler]] and others in the field of [[wound ballistics]]. It is calibrated to match pig muscle, which is ballistically similar to human muscle tissue.<ref>Fackler, Martin L [http://ammo.ar15.com/project/Fackler_Articles/effects_of_small_arms.pdf Effects of small arms on the human body] {{webarchive|url=https://web.archive.org/web/20120218212956/http://ammo.ar15.com/project/Fackler_Articles/effects_of_small_arms.pdf |date=2012-02-18 }}. Letterman Army Institute of Research, California.</ref><ref>Massad Ayoob (May/June, 2005) Backwoods Home Magazine. [http://webarchive.loc.gov/all/20090212093253/http://www.firearmstactical.com/wound.htm Wound Ballistics, Ballistic Injury, Stopping Power, Gunshot Wounds]. Firearmstactical.com. Retrieved on 2012-08-14.</ref><ref>[http://www.backwoodshome.com/articles2/ayoob93.html Choose your ammo... police style]: "This resulted in the FBI Wound Ballistics Workshop of 1988 in Quantico, Virginia. Among those present were Dr. Martin Fackler, head of wound ballistics research for the US Army's medical training center, Letterman Institute. Fackler had developed an improved ballistic gelatin model that he had scientifically correlated to swine muscle tissue, which in turn is comparable to human muscle tissue. He hypothesized that wound depth was much more important than previously thought, and recommended ammunition that could send a bullet at least twelve inches into his ballistic gelatin."</ref>
+
+Ballistic gelatin is traditionally a [[Solution (chemistry)|solution]] of [[gelatin]] powder in water. Ballistic gelatin closely simulates the [[density]] and [[viscosity]] of human and animal [[muscle]] tissue, and is used as a standardized medium for testing the terminal performance of [[firearm]]s [[ammunition]]. While ballistic gelatin does not model the tensile strength of muscles or the structures of the body such as skin and bones, it works fairly well as an approximation of tissue and provides similar performance for most ballistics testing; however, its usefulness as a model for very low velocity projectiles can be limited. Ballistic gelatin is used rather than actual muscle tissue due to the ability to carefully control the properties of the gelatin, which allows consistent and reliable comparison of [[terminal ballistics]].
+
+==History==
+The FBI introduced its own testing protocol in December 1988 as a response to the [[1986 FBI Miami shootout|1986 Miami shootout]], and it quickly became popular among US law enforcement agencies.
+
+==Preparation==
+===Gelatin formula===
+The most commonly used formula is an FBI-style 10% ballistic gelatin, which is prepared by dissolving one part 250 [[Bloom (test)|bloom]] type A [[gelatin]] into nine parts of warm water (by mass), mixing the water while pouring in the powdered gelatin. It is chilled to {{cvt|4|C|F}}.{{Citation needed|date=September 2020}} The older [[NATO]] formula specifies a 20% solution, chilled to {{cvt|10|C|F}}, but that solution costs more to prepare, as it uses twice the amount of the gelatin.
+
+In either case, a 1988 research paper by Martin Fackler recommends that the water should not be heated above {{cvt|40|C|F}}, as this can cause a significant change in the ballistic performance.<ref>{{cite journal|title= Ordnance gelatin for ballistic studies. Detrimental effect of excess heat used in gelatin preparation|journal=Am J Forensic Med Pathol|vauthors=Fackler ML, Malinowski JA|year=1988 |volume=9|issue=3|pages=218–19|pmid= 3177350|doi=10.1097/00000433-198809000-00008|s2cid=12266221}}</ref> However, this result does not seem to be reproduced in a later study.<ref>{{cite journal| title= Preparing ballistic gelatine—review and proposal for a standard method|journal=Forensic Science International|author=Jussila J.|date=2004-05-10|volume=141|issue=2–3|pages=91–98|doi=10.1016/j.forsciint.2003.11.036| pmid= 15062946}}<!--|accessdate=2008-02-23--></ref>
+
+===Calibration===
+To ensure accurate results, immediately prior to use, the gelatin block is calibrated by firing a standard .177 caliber ({{cvt|0.177|in|mm|disp=out}}) [[steel]] BB from an [[air gun]] over a [[gun chronograph]] into the gelatin, and the depth of penetration measured. While the exact calibration methods vary slightly, the calibration method used by the United States [[Immigration and Naturalization Service]]'s National Firearms Unit is fairly typical. It requires a velocity of {{cvt|183|+/-|3|m/s|ft/s|0}}, and a BB penetration between {{cvt|8.3|and(-)|9.5|cm|in}}.<ref>{{cite web |url=http://www.firearmstactical.com/tacticalbriefs/volume4/number1/article412.htm |title=INS National Firearms Unit Ballistic Gelatin Test Protocol |date=September 1, 1998 |website=Firearms Tactical Institute |archive-url=https://archive.today/20130123162944/http://www.firearmstactical.com/tacticalbriefs/volume4/number1/article412.htm |archive-date=23 January 2013 |url-status=dead}}</ref>
+
+In his book ''Bullet Penetration'', ballistics expert Duncan MacPherson describes a method that can be used to compensate for ballistic gelatin that gives a BB penetration that is off by several centimeters (up to two inches) in either direction. MacPherson's Figure 5-2, Velocity Variation Correction to Measured BB Penetration Depth, can be used to make corrections to BB penetration depth when measured BB velocity is within ±10&nbsp;m/s of 180&nbsp;m/s. This method can also be used to compensate for error within the allowed tolerance, and  [[Normalization (statistics)|normalize]] results of different tests, as it is standard practice to record the exact depth of the calibration BB's penetration.<ref>{{Cite book|title=Bullet Penetration: Modeling the Dynamics and the Incapacitation Resulting from Wound Trauma|first=Duncan|last=MacPherson|year=1994|isbn=0-9643577-0-4|publisher=Ballistic Publications|location=El Segundo, California}}</ref>
+
+===Synthetic alternative===
+Ballistic gels made from natural gelatin are typically clear yellow-brown in color, and are generally not re-usable. The more expensive synthetic substitutes are engineered to simulate the ballistic properties of natural gelatin, whilst initially being colorless and clear. Some synthetic gels are also re-usable, since they can be melted and reformed without affecting the ballistic properties of the gels.{{Citation needed|date=September 2020}}
+
+====Synthetic formula====
+Synthetic ballistic gels are typically made of an oil and a polymer instead of gelatin and water, most commonly used is white mineral oil and a styrene polymer blend, polymers used include: 
+
+# styrene-butadiene-styrene polymers;
+# styrene isoprene-styrene polymers;
+# styrene-ethylene-butylene styrene polymers;
+# styrene-ethylenepropylene polymers;
+# styrene-ethylene butylene polymers;
+# styrene-butadiene polymers; and
+# styrene-isoprene polymers. 
+
+The gel usually includes about 12% to 22% by weight of the polymer, but it depends on what polymers is used.
+
+Heating temperatures vary depending on what polymer and oil is used, but should never go over {{cvt|275|F}}.
+
+The polymer and oil solution is extremely sensitive to moisture - when moisture comes in contact with the solution, bubbles form when heat is applied.
+
+Polymer should not be added to heated up oil like gelatin is to water; the polymer and oil should be mixed when no heat is present. 
+
+Dwell times are recommended after mixing the polymer and oil to prevent bubbles forming when heat is applied. These "dwell" times can go up to 12 hours if the air is above about 50 °F, or at the very least 24 hours if the air is at cooler temperatures.
+
+These discoveries were made by Darryl D. Amick.<ref>{{cite web | url=https://patents.google.com/patent/US20070116766A1/ | title=Gel compositions as muscle tissue simulant and related articles and methods }}</ref>
+
+==Uses==
+Since ballistic gelatin mimics the properties of muscle tissue reasonably well,<ref name="BreezeHunt2013">{{cite journal|last1=Breeze|first1=J.|last2=Hunt|first2=N.|last3=Gibb|first3=I.|last4=James|first4=G.|last5=Hepper|first5=A.|last6=Clasper|first6=J.|title=Experimental penetration of fragment simulating projectiles into porcine tissues compared with simulants|journal=Journal of Forensic and Legal Medicine|volume=20|issue=4|year=2013|pages=296–299|issn=1752-928X|doi=10.1016/j.jflm.2012.12.007|pmid=23622477}}</ref> it is the preferred medium (over real porcine cadavers) for comparing the terminal performance of different expanding ammunition, such as [[hollow-point bullet|hollow-point]] and [[soft-point bullet]]s. These bullets use the [[hydraulic]] pressure of the tissue or gelatin to expand in diameter, limiting penetration and increasing the tissue damage along their path. While the [[Hague Conventions (1899 and 1907)|Hague Convention]] restricts the use of such ammunition in warfare, it is commonly used by police and civilians in [[Self-defense#Armed|defensive weapon]]s, as well as police [[sniper]] and hostage-rescue teams, where rapid disabling of the target and minimal risk of overpenetration are required to reduce [[collateral damage]].
+
+Bullets intended for [[hunting]] are also commonly tested in ballistic gelatin. A bullet intended for use hunting small [[vermin]], such as [[prairie dog]]s, for example, needs to expand very quickly to have an effect before it exits the target, and must perform at higher velocities due to the use of lighter [[bullets]] in the [[Cartridge (firearms)|cartridges]]. The same fast-expanding bullet used for prairie dogs would be considered inhumane for use on medium game animals like [[whitetail deer]], where deeper penetration is needed to reach vital organs and assure a quick kill.
+
+In television the ''[[MythBusters]]'' team sometimes used ballistics gel to aid in busting myths, but not necessarily involving bullets, including the [[MythBusters (2003 season)#Episode 2 – "Cell Phone Destruction, Silicone Breasts, CD-ROM Shattering"|exploding implants]] myth, the [[MythBusters (2004 season)#Killer Deck|deadly card throw]], and the [[MythBusters (2004 season)#Ceiling Fan Decapitation|ceiling fan decapitation]]. They sometimes placed real bones (from humans or pigs) or synthetic bones in the gel to simulate bone breaks as well.
+
+The US [[television]] program ''[[Forged in Fire (TV series)|Forged in Fire]]'' is also known to use ballistics gelatin, often creating entire human torsos and heads complete with simulated bones, blood, organs and intestines that are cast inside the gel. Various bladed weapons are then tested on the gel torso in order to simulate and record the destructive effects the weapons would have on a real human body.
+
+==See also==
+* [[Terminal ballistics]]
+
+==References==
+{{reflist}}
+
+==Further reading==
+{{refbegin}}
+* {{cite journal|title= Ordnance gelatin for ballistic studies. Detrimental effect of excess heat used in gelatin preparation|journal=Am J Forensic Med Pathol|author=Fackler ML, Malinowski JA.|date=September 1988|volume=9|issue=3|pages=218–9|pmid= 3177350|doi=10.1097/00000433-198809000-00008|s2cid=12266221}}<!--|accessdate=2008-02-23-->
+* [https://web.archive.org/web/20060316003732/http://www.officer.com/publication/article.jsp?pubId=1&id=27983 Putting Bullets to the Test], Officer.com
+* {{cite web|url=http://www.firearmsid.com/Gelatin/Ballistic%20Gelatin%20Report.pdf|title=Institute for Non-Lethal Defense Technologies Report: Ballistic Gelatin|publisher=[[Penn State]] Applied Research Laboratory|date=February 2004|access-date=April 10, 2008|archive-date=July 29, 2021|archive-url=https://web.archive.org/web/20210729090245/http://www.firearmsid.com/Gelatin/Ballistic%20Gelatin%20Report.pdf|url-status=dead}}
+{{refend}}
+
+[[Category:Ballistics]]
+[[Category:Gelatin]]

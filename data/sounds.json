@@ -36,6 +36,7 @@
     "soil": "sand",
     "foliage": "leaves",
     "insulation": "soft",
-    "char": "soft"
+    "char": "soft",
+    "tissue": "soft"
   }
 }

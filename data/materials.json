@@ -1057,5 +1057,25 @@
       "conductivityWmK": 0.12,
       "specificHeatJkgK": 1000
     }
+  },
+  {
+    "id": "tissue",
+    "name": "Tkanka (żelatyna balistyczna 10% jako zamiennik)",
+    "densityKgM3": 1030,
+    "strengthJPerCm3": 0.5,
+    "penResistMPa": 0.2,
+    "hardness": 0.0,
+    "brittleness": 0.0,
+    "ricochetAngleDeg": 1,
+    "ricochetRetention": 0.05,
+    "deflectionDeg": 3,
+    "debris": "fibers",
+    "fracture": "ductile",
+    "holdMPa": 0.1,
+    "flexMPa": 0.3,
+    "crossFlexMPa": 0.3,
+    "compMPa": 0.3,
+    "crossCompMPa": 0.3,
+    "friction": 0.5
   }
 ]
