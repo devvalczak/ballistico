@@ -298,6 +298,25 @@ export class AudioEngine {
     }
   }
 
+  /** Jęk zombie (tryb lochów): niski piłokształtny ton opadający 95 → 65 Hz z chrapliwym szumem w paśmie formantu ok. 450 Hz. */
+  groan(at: V3): void {
+    const len = 0.9 + Math.random() * 0.8;
+    const v = this.open(at, 0.35, len + 0.3, 0.45);
+    if (!v) return;
+    const f = 80 + Math.random() * 30;
+    this.tone(v.input, v.t, f, 0.22, len, "sawtooth", f * 0.7, 0.15);
+    this.tone(v.input, v.t, f * 1.5, 0.08, len * 0.8, "triangle", f * 1.0, 0.2);
+    this.noiseHit(v.input, v.t, "bandpass", 450 + Math.random() * 200, 4, 0.35, len * 0.7, 0.12, 300);
+  }
+
+  /** Cios zombie w gracza: głuche uderzenie blisko słuchacza. */
+  zombieHit(at: V3): void {
+    const v = this.open(at, 0.8, 0.4, 0.15);
+    if (!v) return;
+    this.noiseHit(v.input, v.t, "lowpass", 380, 0.8, 1.0, 0.12);
+    this.tone(v.input, v.t, 75, 0.7, 0.18, "sine", 45);
+  }
+
   /** Rykoszet: świst pocisku odbitego (zjazd częstotliwości przez efekt Dopplera odlatującego pocisku) z miejsca odbicia. */
   ricochet(at: V3, speedAfterMs: number): void {
     const v = this.open(at, 0.45, 0.7, 0.3);

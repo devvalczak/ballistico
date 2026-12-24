@@ -39,6 +39,12 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 
 ## Otwarte
 
+### Lochy z zombie (gałąź `dev-2`, 2026-12-24; docs/DUNGEON.md)
+- [ ] Z1. Pocisk karabinowy w tkance: koziołkowanie i fragmentacja (dziś 5,56 przebija ok. 1 m żelatyny, w rzeczywistości kanał rany 25–35 cm z koziołkowaniem). Wymaga źródła [A]/[B] (Fackler) i modelu wspólnego z AF7.
+- [ ] Z2. Zombie nie są ciałami sztywnymi: nie odbijają gruzu, nie przewracają ich spadające bryły, kawałki nie zatrzymują ich ruchu (nawigacja widzi tylko pole). Gruz z `FragmentSystem` jako przeszkoda w `NavGrid`.
+- [ ] Z3. Wydajność lochów: 15–22 kl./s przy pełnej rozdzielczości Retina (3420×1902) na tym komputerze; pixel ratio 1 daje ok. 28 kl./s. Do sprawdzenia: koszt cieni latarki, mniej świateł punktowych przy suwaku jakości.
+- [ ] Z4. Gęstość żelatyny 1030 kg/m³ oznaczona [P] (DTIC 403, artykuł SGSP za ochroną przed botami): potwierdzić w źródle.
+
 ### Audyt fizyki 2026-12-22 (docs/PHYSICS-AUDIT.md)
 Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdziały w nawiasach).
 

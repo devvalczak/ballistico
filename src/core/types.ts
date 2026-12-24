@@ -203,6 +203,8 @@ export interface SurfaceHit {
   body?: number;
   /** Trafienie w ogniwo łańcucha: identyfikator łańcucha × 10000 + numer odcinka (brak = nie łańcuch). */
   chainSeg?: number;
+  /** Trafienie w postać spoza pola (zombie, `render/zombies.ts`): identyfikator postaci × 100 + numer części ciała. Bez śladu w terenie. */
+  actor?: number;
   /**
    * Trafienie w ruchomy kawałek: punkt, normalna i kierunek strzału w układzie kawałka z chwili strzału.
    * Pocisk dociera z opóźnieniem (lot wizualny), a kawałek zdąży się ruszyć, więc zniszczenia liczymy na tych danych.

@@ -4,7 +4,7 @@ import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
 import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
-import type { Material } from "./core";
+import type { Material, SurfaceHit, Vec3 } from "./core";
 import { ChunkManager, createGlassMaterial, createTerrainMaterial } from "./render/chunks";
 import { DebrisSystem, debrisSpec } from "./render/debris";
 import { BeamSystem, beamCube } from "./render/beams";
@@ -42,6 +42,7 @@ import { scanSections } from "./world/structure";
 import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
 import { FieldWorld } from "./world/raycast";
+import { DungeonMode } from "./render/dungeonmode";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
 
 installCrashLog(); // jak najwcześniej: błędy przy starcie modułu też trafiają do logs/
@@ -93,6 +94,14 @@ let field = buildRangeLab();
 // Świat dla balistyki: teren plus ruchome, oderwane kawałki (też można w nie strzelać).
 // Pocisk w locie a ruchome ciała: tor jest policzony przy strzale, a cegły i wahadło przesuwają się, zanim pocisk (zwłaszcza w slow-mo)
 // do nich dotrze. Co klatkę sprawdzamy odcinek lotu względem aktualnych położeń ciał; gdy ciało wejdzie w tor, reszta toru liczona od nowa.
+/** Tryb lochów (zombie, światła, chodzenie): `render/dungeonmode.ts`; tworzony niżej, gdy są już efekty i dźwięk. */
+let dungeon: DungeonMode | null = null;
+/** Cele analityczne poza polem: ogniwa łańcuchów i postacie (zombie); wygrywa bliższe trafienie. */
+function extraHits(o: Vec3, d: Vec3, m: number): SurfaceHit | null {
+  const a = fragments.chainRaycast(o, d, m);
+  const b = dungeon ? dungeon.raycast(o, d, a ? a.distance : m) : null;
+  return b ?? a;
+}
 const bodiesOnly = new CompositeWorld({ raycast: () => null }, () => fragments.bodyPoses());
 const flightHooks: FlightHooks = {
   sweep: (a, b) => {
@@ -109,11 +118,11 @@ const flightHooks: FlightHooks = {
     return ammo.warhead ? truncateAtFirstImpact(t) : t;
   },
 };
-let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
+let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), extraHits);
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
 /** Dziennik zmian pola (każde `markBounds`): raport oderwania pokazuje, czy pole zmieniło się w trakcie analizy rozłożonej na klatki (LOG-T2). */
 const editLog = new FieldEditLog();
-function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); }
+function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); dungeon?.fieldChanged(b); }
 /** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
 const onHoldExpired = (ageMs: number): void => {
   note(`blokada chunku wygasła po ${(ageMs / 1000).toFixed(1)} s: chunk przebudowany bez ciała z siatką (kolejka siatek ${fragments.meshQueue.jobs}, najstarsza ${fragments.meshQueue.oldestS} s, tworzenie ${spawnQueue.length})`);
@@ -253,6 +262,20 @@ const audio = new AudioEngine();
 const fx = new FxSystem(scene, solidAt);
 fx.onCasingBounce = (at, speed, plastic) => audio.casing(at, speed, plastic);
 addEventListener("pointerdown", () => audio.unlock(), { capture: true });
+// Lochy: zombie, światła, chodzenie z grawitacją (render/dungeonmode.ts); aktywne tylko w scenie „Lochy”.
+{
+  let fw: FieldWorld | null = null;
+  dungeon = new DungeonMode({
+    scene, camera, renderer, sun,
+    raycastField: (o, d, m) => { if (!fw || fw.field !== field) fw = new FieldWorld(field); return fw.raycast(o, d, m); },
+    decal: (at, n, r, c) => fx.decal(at, n, r, c),
+    shake: (a) => fx.shake(a),
+    groan: (at) => audio.groan(at),
+    hurt: (at) => audio.zombieHit(at),
+    note,
+    resetMap: () => { resetScene(); placeCamera(mapFile.base); },
+  });
+}
 // Broń w kadrze (modele GLB z public/models/weapons/, zastępcze z brył) i celowanie PPM.
 const viewmodel = new ViewModel(renderer);
 viewmodel.onNote = (m) => note(m);
@@ -795,6 +818,7 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
     const d = Math.max(field.cell, Math.min(wh.cloudOffsetM, (free ? free.distance : wh.cloudOffsetM + 0.2) - 0.2));
     c.set(hit.x + n.x * d, hit.y + n.y * d, hit.z + n.z * d);
   }
+  guard("detonacja: zombie", () => dungeon?.blast(c, wh.blastEnergyJ));
   const fragAmmo = fragmentAmmo(wh);
   if (fragAmmo) fragJobs.push({ c: c.clone(), n: new THREE.Vector3(n.x, n.y, n.z), ammo: fragAmmo, dirs: blastDirections(wh.fragments!.count), i: 0, seed: (Math.random() * 2 ** 32) >>> 0 });
   const jet = jetAmmo(wh);
@@ -1033,7 +1057,7 @@ function resetScene(): void {
   scene.remove(chunks.group);
   chunks.dispose();
   field = buildMapField(mapFile);
-  world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), (o, d, m) => fragments.chainRaycast(o, d, m));
+  world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), extraHits);
   chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
   chunks.onHoldExpired = onHoldExpired;
   chunks.onMark = onFieldMark;
@@ -1074,6 +1098,7 @@ function resetScene(): void {
   }
   fitSun();
   editor.bind(field, mapFile);
+  guard("lochy: scena", () => dungeon?.setScene(mapFile.base === "dungeon", field));
 }
 
 // --- edytor mapy (Tab) ---
@@ -1868,12 +1893,15 @@ function frame(now: number): void {
   const speed = ui.paused ? 0 : (keys.has("ShiftLeft") ? 8 : 3) * dt;
   const f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
   const r = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-  if (keys.has("KeyW")) camera.position.addScaledVector(f, speed);
-  if (keys.has("KeyS")) camera.position.addScaledVector(f, -speed);
-  if (keys.has("KeyD")) camera.position.addScaledVector(r, speed);
-  if (keys.has("KeyA")) camera.position.addScaledVector(r, -speed);
-  if (keys.has("Space")) camera.position.y += speed;
-  if (keys.has("KeyC")) camera.position.y -= speed;
+  if (dungeon?.active && !editor.active) guard("lochy: ruch gracza", () => dungeon!.move(keys, f, r, dt, ui.menu.open)); // chodzenie z grawitacją
+  else {
+    if (keys.has("KeyW")) camera.position.addScaledVector(f, speed);
+    if (keys.has("KeyS")) camera.position.addScaledVector(f, -speed);
+    if (keys.has("KeyD")) camera.position.addScaledVector(r, speed);
+    if (keys.has("KeyA")) camera.position.addScaledVector(r, -speed);
+    if (keys.has("Space")) camera.position.y += speed;
+    if (keys.has("KeyC")) camera.position.y -= speed;
+  }
   camera.rotation.set(pitch, yaw, 0, "YXZ");
   guard("dźwięk: słuchacz", () => audio.setListener(camera.position, forward(), new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
   fx.applyShake(camera);
@@ -1885,6 +1913,14 @@ function frame(now: number): void {
   guard("odłamki głowicy", processFragments);
   guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => {
     extreme("pocisk: energia oddana materiałowi [J]", e.result.energyDeposited, 0, 1e7, () => ({ ammo: ammo.name, outcome: e.result.outcome, material: e.hit.materialId, thicknessM: e.hit.thickness }));
+    if (e.hit.actor !== undefined) {
+      // Postać (zombie): energia do strefy ciała, krew; bez tunelu w terenie i odłamków materiału. Głowica i tak wybucha.
+      guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo));
+      addHitMarker(e.hit.point, e.result.outcome);
+      guard("trafienie: dźwięk zombie", () => audio.impact(e.hit.point, materials.get("tissue"), e.result.energyDeposited, e.result.outcome));
+      if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
+      return;
+    }
     if (e.hit.chainSeg !== undefined) {
       fragments.hitChain(e, ammo.massKg); // przebity drut zrywa ogniwo; reszta tylko szarpie łańcuch
     } else if (e.hit.body !== undefined) {
@@ -1908,6 +1944,7 @@ function frame(now: number): void {
     guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
     if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
   }), flightHooks));
+  guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
   for (let n = blasts.length - 1; n >= 0; n--) {
     const run = blasts[n]!;
@@ -2387,4 +2424,4 @@ async function settleScene(minMs: number): Promise<void> {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }) };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, ui };

@@ -1,0 +1,46 @@
+{
+  "comment": "Balans trybu lochów (zombie, fale, zdrowie gracza): wartości gry, nie fizyki. Strefy ciała zbierają energię oddaną tkance przez pocisk (model Ponceleta, materiał tissue); progi w dżulach. Fala w powietrzu: progi z FM 8-9 (docs/SOURCES.md): 69 kPa = próg uszkodzenia płuc (powala), 193 kPa = próg śmiertelności (niszczy).",
+  "zombie": {
+    "heightM": 1.75,
+    "radiusM": 0.28,
+    "massKg": 70,
+    "walkMs": [0.7, 1.25],
+    "runChance": 0.2,
+    "runMs": 2.6,
+    "crawlMs": 0.35,
+    "turnRadS": 3.0,
+    "reachM": 0.85,
+    "attackDamage": 18,
+    "attackCooldownS": 1.2,
+    "attackWindupS": 0.45,
+    "riseS": 1.6,
+    "staggerS": 0.35,
+    "staggerJ": 250,
+    "knockdownS": 2.2,
+    "corpseS": 25,
+    "regionJ": { "head": 100, "torso": 1500, "leg": 600, "arm": 400 },
+    "blastKnockPa": 69000,
+    "blastKillPa": 193000,
+    "hearM": 30
+  },
+  "player": {
+    "hp": 100,
+    "regenDelayS": 5,
+    "regenPerS": 4,
+    "radiusM": 0.3,
+    "eyeM": 1.62,
+    "stepM": 0.42,
+    "walkMs": 3.2,
+    "sprintMs": 5.5,
+    "jumpMs": 4.2,
+    "gravity": 9.81
+  },
+  "waves": {
+    "first": 3,
+    "perWave": 2,
+    "maxAlive": 12,
+    "spawnGapS": [1.2, 3.5],
+    "restS": 8,
+    "firstDelayS": 4
+  }
+}

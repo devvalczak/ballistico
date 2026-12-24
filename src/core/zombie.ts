@@ -1,0 +1,268 @@
+// Zombie w lochach: czysta logika (stan, ruch po polu kierunków, atak, obrażenia stref ciała, fale, zdrowie gracza). Bez DOM i Three.js,
+// losowość tylko przez wstrzykiwany rng. Balans w data/zombies.json. Model i animacja: render/zombies.ts; tryb gry: render/dungeonmode.ts.
+import cfgJson from "../../data/zombies.json";
+
+export interface ZombieCfg {
+  heightM: number; radiusM: number; massKg: number;
+  walkMs: [number, number]; runChance: number; runMs: number; crawlMs: number; turnRadS: number;
+  reachM: number; attackDamage: number; attackCooldownS: number; attackWindupS: number;
+  riseS: number; staggerS: number; staggerJ: number; knockdownS: number; corpseS: number;
+  regionJ: Record<ZombieRegion, number>;
+  blastKnockPa: number; blastKillPa: number; hearM: number;
+}
+export interface PlayerCfg {
+  hp: number; regenDelayS: number; regenPerS: number; radiusM: number; eyeM: number; stepM: number;
+  walkMs: number; sprintMs: number; jumpMs: number; gravity: number;
+}
+export interface WaveCfg { first: number; perWave: number; maxAlive: number; spawnGapS: [number, number]; restS: number; firstDelayS: number }
+
+export const ZOMBIE_CFG = cfgJson.zombie as unknown as ZombieCfg;
+export const PLAYER_CFG = cfgJson.player as unknown as PlayerCfg;
+export const WAVE_CFG = cfgJson.waves as unknown as WaveCfg;
+
+export type ZombieRegion = "head" | "torso" | "leg" | "arm";
+export type ZombieMode = "rise" | "walk" | "attack" | "stagger" | "down" | "dead";
+
+/** Nawigacja widziana przez zombie (implementacja: `world/navgrid.ts`). */
+export interface ZombieNav {
+  direction(x: number, z: number): { x: number; z: number; dist: number } | null;
+  lineWalkable(x0: number, z0: number, x1: number, z1: number): boolean;
+  /** Podłoga pod punktem dla postaci (m), NaN = nie da się tu stać. */
+  floorAt(x: number, z: number): number;
+}
+
+export interface Zombie {
+  id: number;
+  x: number; y: number; z: number;
+  heading: number;
+  speed: number;
+  mode: ZombieMode;
+  /** Czas w bieżącym trybie (s). */
+  t: number;
+  crawl: boolean;
+  /** Energia oddana strefom (J); lewa i prawa noga osobno ("leg0", "leg1"), ręce tak samo. */
+  energy: Map<string, number>;
+  attackCd: number;
+  /** Faza chodu (rad), do animacji. */
+  phase: number;
+  /** Ostatnie trafienie: kierunek (do animacji wzdrygnięcia) i czas od niego. */
+  hitDir: { x: number; z: number };
+  hitT: number;
+  cause: string;
+  lostArms: number;
+}
+
+export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG): Zombie {
+  const run = rng() < cfg.runChance;
+  return {
+    id, x, y, z, heading: rng() * Math.PI * 2,
+    speed: run ? cfg.runMs : cfg.walkMs[0] + rng() * (cfg.walkMs[1] - cfg.walkMs[0]),
+    mode: "rise", t: 0, crawl: false, energy: new Map(), attackCd: 0, phase: rng() * Math.PI * 2,
+    hitDir: { x: 0, z: 0 }, hitT: 99, cause: "", lostArms: 0,
+  };
+}
+
+export interface ZombieEvent { kind: "attack" | "swing" | "died" | "groan"; zombie: Zombie; damage?: number }
+
+export function alive(z: Zombie): boolean { return z.mode !== "dead"; }
+
+/**
+ * Trafienie pocisku w strefę: energia oddana tkance sumuje się w strefie. Głowa lub tułów ponad próg = śmierć; noga ponad próg = pełza;
+ * ręka ponad próg = odpada (bez niej słabszy atak). Pojedyncze trafienie ≥ `staggerJ` zatrzymuje na chwilę.
+ */
+export function hitZombie(z: Zombie, region: ZombieRegion, side: number, energyJ: number, dir: { x: number; z: number }, cfg: ZombieCfg = ZOMBIE_CFG): ZombieEvent | null {
+  if (z.mode === "dead") return null;
+  const key = region === "leg" || region === "arm" ? `${region}${side}` : region;
+  const e = (z.energy.get(key) ?? 0) + Math.max(0, energyJ);
+  z.energy.set(key, e);
+  const l = Math.hypot(dir.x, dir.z) || 1;
+  z.hitDir = { x: dir.x / l, z: dir.z / l };
+  z.hitT = 0;
+  if ((region === "head" || region === "torso") && e >= cfg.regionJ[region]) return kill(z, region === "head" ? "głowa" : "tułów");
+  if (region === "leg" && e >= cfg.regionJ.leg && !z.crawl) { z.crawl = true; z.speed = cfg.crawlMs; setMode(z, "down"); return null; }
+  if (region === "arm" && e >= cfg.regionJ.arm && e - energyJ < cfg.regionJ.arm) z.lostArms++;
+  if (energyJ >= cfg.staggerJ && (z.mode === "walk" || z.mode === "attack")) setMode(z, "stagger");
+  return null;
+}
+
+/** Fala w powietrzu (nadciśnienie w Pa u zombie): powyżej progu śmiertelności niszczy, powyżej progu płuc powala. */
+export function blastZombie(z: Zombie, pa: number, dir: { x: number; z: number }, cfg: ZombieCfg = ZOMBIE_CFG): ZombieEvent | null {
+  if (z.mode === "dead") return null;
+  const l = Math.hypot(dir.x, dir.z) || 1;
+  z.hitDir = { x: dir.x / l, z: dir.z / l };
+  z.hitT = 0;
+  if (pa >= cfg.blastKillPa) return kill(z, "fala");
+  if (pa >= cfg.blastKnockPa) setMode(z, "down");
+  return null;
+}
+
+function kill(z: Zombie, cause: string): ZombieEvent {
+  setMode(z, "dead");
+  z.cause = cause;
+  return { kind: "died", zombie: z };
+}
+
+function setMode(z: Zombie, m: ZombieMode): void {
+  z.mode = m;
+  z.t = 0;
+}
+
+export interface StepCtx {
+  nav: ZombieNav;
+  player: { x: number; y: number; z: number };
+  others: readonly Zombie[];
+  rng: () => number;
+  dt: number;
+  /** Gracz żywy (martwy: zombie przestają atakować i krążą). */
+  playerAlive: boolean;
+}
+
+/** Jeden krok zombie: tryb, ruch po polu kierunków z rozpychaniem, atak w zasięgu. */
+export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG, pr = PLAYER_CFG.radiusM): ZombieEvent[] {
+  const ev: ZombieEvent[] = [];
+  const { dt, player, nav } = ctx;
+  z.t += dt;
+  z.hitT += dt;
+  z.attackCd = Math.max(0, z.attackCd - dt);
+  const dx = player.x - z.x, dz = player.z - z.z, dist = Math.hypot(dx, dz);
+  const dy = Math.abs(player.y - z.y);
+  switch (z.mode) {
+    case "dead": return ev;
+    case "rise": if (z.t >= cfg.riseS) { setMode(z, "walk"); ev.push({ kind: "groan", zombie: z }); } return ev;
+    case "stagger": if (z.t >= cfg.staggerS) setMode(z, "walk"); return ev;
+    case "down": if (z.t >= (z.crawl ? cfg.staggerS * 2 : cfg.knockdownS)) setMode(z, "walk"); return ev;
+    case "attack": {
+      faceToward(z, dx, dz, cfg.turnRadS * 2, dt);
+      const windup = cfg.attackWindupS * (z.crawl ? 1.4 : 1);
+      if (z.t >= windup && z.attackCd <= 0) {
+        z.attackCd = cfg.attackCooldownS;
+        ev.push({ kind: "swing", zombie: z });
+        const reach = (z.crawl ? 0.6 : cfg.reachM) + pr;
+        if (ctx.playerAlive && dist <= reach * 1.25 && dy < 1.3) {
+          const dmg = cfg.attackDamage * (z.lostArms >= 2 ? 0.4 : z.lostArms === 1 ? 0.7 : 1) * (z.crawl ? 0.6 : 1);
+          ev.push({ kind: "attack", zombie: z, damage: dmg });
+        }
+      }
+      if (z.t >= windup + 0.35) setMode(z, "walk");
+      return ev;
+    }
+    case "walk": break;
+  }
+  // Ruch: wprost do gracza, gdy linia jest przejezdna i blisko; inaczej po polu kierunków; martwy gracz = błądzenie.
+  let wx = 0, wz = 0;
+  if (ctx.playerAlive && dist < 7 && nav.lineWalkable(z.x, z.z, player.x, player.z)) { wx = dx / (dist || 1); wz = dz / (dist || 1); }
+  else if (ctx.playerAlive) { const d = nav.direction(z.x, z.z); if (d) { wx = d.x; wz = d.z; } }
+  if (!ctx.playerAlive || (wx === 0 && wz === 0)) {
+    if (ctx.rng() < dt * 0.5) z.heading += (ctx.rng() - 0.5) * 2;
+    wx = -Math.sin(z.heading) * 0.4; wz = -Math.cos(z.heading) * 0.4;
+  }
+  // Rozpychanie z innymi zombie i z graczem (bez nachodzenia na siebie).
+  const r = cfg.radiusM;
+  for (const o of ctx.others) {
+    if (o === z || o.mode === "dead") continue;
+    const ox = z.x - o.x, oz = z.z - o.z, od = Math.hypot(ox, oz);
+    if (od < 2 * r && od > 1e-4) { const k = (2 * r - od) / (2 * r) * 1.5; wx += ox / od * k; wz += oz / od * k; }
+  }
+  const reach = (z.crawl ? 0.6 : cfg.reachM) + pr;
+  if (ctx.playerAlive && dist <= reach && dy < 1.3) {
+    if (z.attackCd <= 0) setMode(z, "attack");
+    wx = 0; wz = 0;
+    faceToward(z, dx, dz, cfg.turnRadS, dt);
+  }
+  const wl = Math.hypot(wx, wz);
+  if (wl > 1e-4) {
+    faceToward(z, wx, wz, cfg.turnRadS, dt);
+    // Idzie przodem (bez chodzenia bokiem): składowa ruchu wzdłuż kierunku głowy.
+    const fx = -Math.sin(z.heading), fz = -Math.cos(z.heading);
+    const along = Math.max(0.15, (wx * fx + wz * fz) / wl);
+    const step = z.speed * along * dt * Math.min(1, wl);
+    moveOnNav(z, fx * step, fz * step, nav, r);
+    z.phase += step / (z.crawl ? 0.35 : 0.55) * Math.PI;
+  }
+  return ev;
+}
+
+function faceToward(z: Zombie, x: number, zz: number, rate: number, dt: number): void {
+  if (Math.abs(x) + Math.abs(zz) < 1e-6) return;
+  const target = Math.atan2(-x, -zz);
+  let d = target - z.heading;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  z.heading += Math.max(-rate * dt, Math.min(rate * dt, d));
+}
+
+/** Przesuwa po podłodze: najpierw cały krok, potem osobno x i z (ślizg po ścianie); stopień do 0,42 m w górę, spadek dowolny. */
+export function moveOnNav(z: Zombie, mx: number, mz: number, nav: ZombieNav, r: number): void {
+  // Postać w komórce nieprzejezdnej (zepchnięta przy murze, stary punkt pojawienia się): idzie, dokąd prowadzi pole, aż wyjdzie.
+  const here = nav.floorAt(z.x, z.z);
+  if (!(here === here)) { z.x += mx; z.z += mz; return; }
+  const ok = (x: number, zz: number): number => {
+    const h = nav.floorAt(x, zz);
+    if (!(h === h) || h - z.y > PLAYER_CFG.stepM) return NaN;
+    // Ciało ma promień: sprawdzamy też punkty na obwodzie w kierunku ruchu.
+    const l = Math.hypot(x - z.x, zz - z.z) || 1;
+    const ex = x + (x - z.x) / l * r * 0.8, ez = zz + (zz - z.z) / l * r * 0.8;
+    const he = nav.floorAt(ex, ez);
+    if (!(he === he) || he - z.y > PLAYER_CFG.stepM) return NaN;
+    return h;
+  };
+  let h = ok(z.x + mx, z.z + mz);
+  if (h === h) { z.x += mx; z.z += mz; }
+  else if ((h = ok(z.x + mx, z.z)) === h) z.x += mx;
+  else if ((h = ok(z.x, z.z + mz)) === h) z.z += mz;
+  else return;
+  z.y = h > z.y ? Math.min(h, z.y + 2.5 * Math.hypot(mx, mz) + 0.02) : h;
+}
+
+/** Fale: ile zombie i kiedy wypuścić (czysta, z rng). */
+export class WaveDirector {
+  wave = 0;
+  toSpawn = 0;
+  spawned = 0;
+  private cd: number;
+  resting = true;
+  constructor(private rng: () => number, private cfg: WaveCfg = WAVE_CFG) {
+    this.cd = cfg.firstDelayS;
+  }
+  /** Zwraca liczbę zombie do wypuszczenia w tej klatce. */
+  step(dt: number, aliveCount: number): number {
+    this.cd -= dt;
+    if (this.resting) {
+      if (this.cd > 0) return 0;
+      this.wave++;
+      this.toSpawn = this.cfg.first + this.cfg.perWave * (this.wave - 1);
+      this.spawned = 0;
+      this.resting = false;
+      this.cd = 0;
+    }
+    if (this.toSpawn > 0) {
+      if (this.cd > 0 || aliveCount >= this.cfg.maxAlive) return 0;
+      this.toSpawn--;
+      this.spawned++;
+      const [a, b] = this.cfg.spawnGapS;
+      this.cd = a + this.rng() * (b - a);
+      return 1;
+    }
+    if (aliveCount === 0) { this.resting = true; this.cd = this.cfg.restS; }
+    return 0;
+  }
+  /** Zombie tej fali, które jeszcze nie wyszły albo żyją. */
+  remaining(aliveCount: number): number { return this.toSpawn + aliveCount; }
+}
+
+/** Zdrowie gracza z odnawianiem po przerwie. */
+export class PlayerHealth {
+  hp: number;
+  sinceHit = 99;
+  constructor(private cfg: PlayerCfg = PLAYER_CFG) { this.hp = cfg.hp; }
+  get alive(): boolean { return this.hp > 0; }
+  damage(d: number): void {
+    if (this.hp <= 0) return;
+    this.hp = Math.max(0, this.hp - d);
+    this.sinceHit = 0;
+  }
+  step(dt: number): void {
+    this.sinceHit += dt;
+    if (this.hp > 0 && this.sinceHit >= this.cfg.regenDelayS) this.hp = Math.min(this.cfg.hp, this.hp + this.cfg.regenPerS * dt);
+  }
+  reset(): void { this.hp = this.cfg.hp; this.sinceHit = 99; }
+}

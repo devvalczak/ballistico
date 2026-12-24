@@ -21,7 +21,7 @@
 | Siatkowanie w web workerach | `world/meshjob.ts`, `render/meshworker.ts` | `meshjob`, `chunkworker` | cała gra | ✅ |
 | Raycast, grubość bryły, warstwy | `world/raycast.ts` | `world` | strzał | ✅ |
 | Destrukcja wg materiału (kruszenie, słoje, wgniecenie, odprysk od tyłu) | `world/damage.ts` | `damage`, `damage-styles` | `range lab` | ✅ |
-| 25 materiałów (wood … char) | `data/materials.json` | `calibration` | edytor, stoiska | ✅ |
+| 26 materiałów (wood … tissue) | `data/materials.json` | `calibration` | edytor, stoiska | ✅ |
 | Szkło: pęknięcia promieniste i pierścieniowe, hartowane, klejone | `world/damage.ts`, `render/debris.ts` | `glass` | stoisko SZKŁO | ✅ |
 | Tynk jako osobny materiał | `world/damage.ts` | `plaster` | ściany EU | ✅ |
 | Gruz, pył, dym, sprzątanie | `render/debris.ts`, `render/dust.ts` | `cleanup` | po wybuchu | ✅ |
@@ -196,3 +196,15 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk syntezowany w Web Audio, bez pl
 | Bez widocznego powtarzania: kafelkowanie heksagonalne (Mikkelsen 2022) z losowym przesunięciem, obrotem (materiały bez kierunku) albo odbiciem (słoje, splot), plamy jasności 1–3 m, słabnięcie faktury i reliefu z odległością (6–30 m) | `render/textures.ts` (`hexTile`), `render/chunks.ts` | | grunt, ściany | ✅ (wygląd do oceny) |
 | Mapy wysokości: na styku komórek kafla wygrywa wyższe miejsce (kamień nad ziemią), zagłębienia ciemniejsze (`cavity`) | `render/textures.ts` (`hexWeights`), `render/chunks.ts` | | grunt, beton, otwory | ✅ (wygląd do oceny) |
 | Wygląd uszkodzeń z pola (`DensityField.damage`, pęknięcia po wybuchu): sieć rys Voronoi (płyty ~9 cm i drobne ~3 cm; gęstość i szerokość rosną z uszkodzeniem), jaśniejszy pył ze skruszonego materiału, okopcenie przy uszkodzeniu > 0,55, matowe rysy; zastąpiło przyciemnianie koloru wierzchołka o 45% | `world/surfaceNets.ts` (`MeshData.crack` = uszkodzenie dla wszystkich materiałów), `render/chunks.ts` (`voronoiEdge`) | `meshjob` | po wybuchu | ✅ (wygląd do oceny) |
+
+## 14. Lochy z zombie (gałąź `dev-2`, 2026-12-24; opis: docs/DUNGEON.md)
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Materiał tkanka (żelatyna 10%, Poncelet) | `data/materials.json` (`tissue`) | `tissue` | trafienie zombie | ✅ (bez koziołkowania i fragmentacji pocisku karabinowego) |
+| Scena lochów 24 × 14 m: krypta ze sklepieniami i filarami, korytarz, 4 cele z kratami, magazyn z belkami i studnią, schody | `world/dungeon.ts`, baza `dungeon` w `world/maps.ts` | `zombie` (oprawy, punkty pojawienia) | devtools / menu: scena „Lochy (zombie)” | ✅ |
+| Siatka przejezdności z pola gęstości (prześwit, stopnie, erozja), pole przepływu Dijkstry, aktualizacja po zniszczeniach | `world/navgrid.ts` | `zombie` (krata, ściana, wybita dziura) | lochy | ✅ |
+| Zombie: strefy ciała z energii oddanej tkance, pełzanie, utrata ręki, zachwianie, fala w powietrzu (FM 8-9), fale ataku | `core/zombie.ts`, `data/zombies.json` | `zombie` | lochy | ✅ |
+| Postaci zombie: animacja, raycast OBB (`SurfaceHit.actor`), krew i ślady | `render/zombies.ts` | – (w grze) | lochy | ✅ |
+| Światło lochów: pochodnie, lampy, pula 6 świateł punktowych, mgła, pył, latarka T z cieniem; zgaszenie po zniszczeniu mocowania | `render/ambience.ts` | `zombie` (mocowania) | lochy | ✅ |
+| Tryb gracza w lochach: chodzenie z grawitacją i kolizją z polem, HP z regeneracją, śmierć, Enter = od nowa | `render/dungeonmode.ts` | `zombie` | lochy | ✅ |
+

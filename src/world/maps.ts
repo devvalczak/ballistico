@@ -2,6 +2,7 @@ import type { DensityField } from "./field";
 import { BASE_IDS, replayOps, type BaseId, type MapFile } from "./mapedit";
 import { buildFlatLab, buildRangeLab, FLAT_SIZE } from "./scene";
 import { buildStreet, STREET_SIZE } from "./street";
+import { buildDungeon, DUNGEON_SIZE, DUNGEON_START } from "./dungeon";
 import { active, buildActiveLevel } from "./levels/active";
 
 /** Pozycja startowa kamery w bazie: metry, kąty (yaw = π patrzy w +z, 0 w −z). */
@@ -23,6 +24,7 @@ export const BASES: Record<BaseId, BaseInfo> = {
     id: "levels", name: "Poziomy testowe (L)", build: () => buildActiveLevel().field, size: { x: 0, y: 0, z: 0 }, stands: false,
     get start() { return (active.built ?? buildActiveLevel()).start; },
   },
+  dungeon: { id: "dungeon", name: "Lochy (zombie)", build: buildDungeon, size: DUNGEON_SIZE, start: DUNGEON_START, stands: false },
 };
 export const BASE_LIST = BASE_IDS.map((id) => BASES[id]);
 
