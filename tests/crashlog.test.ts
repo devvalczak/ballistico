@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extreme } from "../src/core/extremes";
-import { clearImpact, connectExtremeLog, frameStart, guard, impactStarted, reports, setFrameExtra, visibleChange } from "../src/render/crashlog";
+import { clearImpact, connectExtremeLog, frameStart, guard, impactStarted, perfGpu, reports, setFrameExtra, setPerfWindow, visibleChange } from "../src/render/crashlog";
 
 const busy = (ms: number): void => { const t = performance.now(); while (performance.now() - t < ms); };
 
@@ -75,6 +75,25 @@ describe("łapanie zacięć (crashlog)", () => {
     expect(d.draw.calls).toBe(900);
     expect(d.draw.bodies).toBe(200);
     expect(d.gcMB).toBeGreaterThanOrEqual(0);
+  });
+
+  it("podsumowanie `perf` zgłasza stałe wolne klatki (20–50 ms, poniżej progu `frame`) z rozbiciem na etapy gry i GPU", () => {
+    setPerfWindow(100);
+    frameStart();
+    for (let i = 0; i < 6; i++) {
+      guard("etap-perf-test", () => busy(25));
+      perfGpu(4);
+      frameStart();
+    }
+    setPerfWindow(10_000);
+    const r = reports.find((x) => x.kind === "perf" && x.stage === "etap-perf-test"); // wcześniejsze okno (inne testy) też może się zgłosić
+    expect(r).toBeTruthy();
+    expect(r!.message).toContain("kod gry");
+    const d = r!.detail as { avgFrameMs: number; gpuMs: number; stages: Array<{ etap: string; średnioMs: number }> };
+    expect(d.avgFrameMs).toBeGreaterThan(20);
+    expect(d.gpuMs).toBe(4);
+    expect(d.stages[0]!.etap).toBe("etap-perf-test");
+    expect(d.stages[0]!.średnioMs).toBeGreaterThan(20);
   });
 
   it("zmiana świata później niż 0,2 s po wybuchu jest zgłaszana z osią czasu; wcześniejsza nie", () => {

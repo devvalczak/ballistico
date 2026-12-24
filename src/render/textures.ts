@@ -76,6 +76,11 @@ export const TERRAIN_TEX_UNIFORMS = {
    * przez użytkownika (GPU ok. 20 ms zamiast 30 ms przy 8 m, wygląd z bliska bez zmian).
    */
   uCrackRange: { value: 2 },
+  /**
+   * Zasięg map normalnych terenu od kamery (m): dalej bez odczytu (relief i tak słabnie z odległością do 40%); przejście w ostatnich 30%.
+   * Mapy normalnych to ok. 3 ms GPU przy gruzie w widoku (pomiar 2026-12-24, render 75%). Devtools: „Mapy normalnych terenu: zasięg”.
+   */
+  uNormRange: { value: 10 },
   /** Test kosztu GPU, część 2: x = jedna próbka kafelka heksagonalnego zamiast trzech, y = bez tekstur i szumu (sam kolor wierzchołka). */
   uGpuTest2: { value: new THREE.Vector4(0, 0, 0, 0) },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
@@ -174,6 +179,7 @@ export function loadTerrainTextures(renderer: THREE.WebGLRenderer, onNote?: (m: 
 export const TERRAIN_TEX_GLSL = /* glsl */ `
 uniform vec4 uGpuTest;
 uniform float uCrackRange;
+uniform float uNormRange;
 uniform vec4 uGpuTest2;
 uniform sampler2DArray uColorArr;
 uniform sampler2DArray uNormArr;

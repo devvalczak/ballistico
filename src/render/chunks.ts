@@ -61,6 +61,9 @@ vec3 tN = normalize(vObjN);
 vec3 tW = triW(tN);
 if (uGpuTest.y > 0.5) { float tMx = max(tW.x, max(tW.y, tW.z)); tW = step(tMx - 1e-4, tW); tW /= max(tW.x + tW.y + tW.z, 1.0); }
 vec3 tPdx = dFdx(vWPos), tPdy = dFdy(vWPos); // pochodne poza gałęziami (wymóg GLSL)
+float tDist = length(vViewPosition);
+// Mapy normalnych tylko w zasięgu uNormRange (przejście w ostatnich 30%); dalej bez odczytu.
+float tNF = uGpuTest.z > 0.5 ? 0.0 : 1.0 - smoothstep(0.7 * uNormRange, uNormRange, tDist);
 float tRough = 0.0;
 vec3 tObjN = tN;
 if (tLayer >= 0.0) {
@@ -72,15 +75,15 @@ if (tLayer >= 0.0) {
   vec3 nx = vec3(0.0, 0.0, 1.0), ny = nx, nz = nx;
   if (tW.x > 0.02) {
     Hex h = hexTile(vWPos.zy * tS, tPdx.zy * tS, tPdy.zy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) nx = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) nx = hexNormal(uNormArr, h, tLayer);
   }
   if (tW.y > 0.02) {
     Hex h = hexTile(vWPos.xz * tS, tPdx.xz * tS, tPdy.xz * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) ny = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) ny = hexNormal(uNormArr, h, tLayer);
   }
   if (tW.z > 0.02) {
     Hex h = hexTile(vWPos.xy * tS, tPdx.xy * tS, tPdy.xy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) nz = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) nz = hexNormal(uNormArr, h, tLayer);
   }
   float tSum = (tW.x > 0.02 ? tW.x : 0.0) + (tW.y > 0.02 ? tW.y : 0.0) + (tW.z > 0.02 ? tW.z : 0.0);
   tc /= tSum; tRough /= tSum; tH /= tSum;
@@ -97,7 +100,7 @@ if (tLayer >= 0.0) {
   ny = vec3(ny.xy + tN.xz, abs(ny.z) * tN.y);
   nz = vec3(nz.xy + tN.xy, abs(nz.z) * tN.z);
   tObjN = normalize(nx.zyx * tW.x + ny.xzy * tW.y + nz.xyz * tW.z);
-  tObjN = normalize(mix(tN, tObjN, uNormStr[tMi] * tFar));
+  tObjN = normalize(mix(tN, tObjN, uNormStr[tMi] * tFar * tNF));
 } else if (!tPlain) {
   float n = 0.5*vnoise(vWPos*18.0) + 0.3*vnoise(vWPos*55.0) + 0.2*vnoise(vWPos*160.0);
   diffuseColor.rgb *= 0.65 + 0.7*n;
@@ -115,7 +118,6 @@ if (vDmg > 0.02 && uGpuTest.x < 0.5) {
   // wzoru średnie zaciemnienie (udział rys w powierzchni ≈ 2·w na pękniętą komórkę) i bez liczenia Voronoi.
   float tPx = max(length(tPdx), length(tPdy));
   // Do tego zasięg od kamery (uCrackRange): pełny wzór blisko, przejście w ostatnich 30% zasięgu (drobne rysy: połowa zasięgu).
-  float tDist = length(vViewPosition);
   float f1 = (1.0 - smoothstep(0.25, 0.5, tPx * 11.0)) * (1.0 - smoothstep(0.7 * uCrackRange, uCrackRange, tDist));
   float f2 = (1.0 - smoothstep(0.25, 0.5, tPx * 31.0)) * (1.0 - smoothstep(0.35 * uCrackRange, 0.5 * uCrackRange, tDist));
   float l1 = 2.0 * w1 * p1, l2 = 2.0 * w2 * p2;
@@ -148,7 +150,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v11";
+  mat.customProgramCacheKey = () => "terrain-tex-v12";
   return mat;
 }
 

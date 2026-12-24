@@ -1,5 +1,5 @@
 import { extreme } from "./core/extremes";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu } from "./render/crashlog";
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
@@ -1234,6 +1234,7 @@ syncUi(); // ekran startowy
     TERRAIN_TEX_UNIFORMS.uGpuTest.value[key] = v ? 1 : 0;
     note(`test GPU: ${label} ${v ? "wł." : "wył."}`);
   });
+  debug.slider("Mapy normalnych terenu: zasięg [m]", 2, 40, 1, TERRAIN_TEX_UNIFORMS.uNormRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uNormRange.value = v; });
   debug.slider("Rysy: zasięg szczegółu [m] (drobne do połowy)", 2, 30, 1, TERRAIN_TEX_UNIFORMS.uCrackRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uCrackRange.value = v; });
   debug.button("Pomiar GPU: wszystkie warianty po kolei (1–2 min)", () => { void gpuBench(); }, "stój przed gruzem bez ruchu; wynik w logs/ (bench) i w konsoli");
   gpuPart("Teren: bez rys uszkodzeń (test GPU)", "x");
@@ -2026,7 +2027,9 @@ function frame(now: number): void {
     renderer.render(scene, camera);
     lastRender = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, shadow: shadowWas };
     viewmodel.render(renderer, camera, sun);
+    const gpuSeen = gpuTimer.samples;
     gpuTimer.end();
+    if (gpuTimer.samples !== gpuSeen && gpuTimer.ms !== null) perfGpu(gpuTimer.ms);
     if (drawTest.hidden) for (const g of fragments.groups) g.visible = true;
     for (const o of fxHid) o.visible = true;
     renderMs = performance.now() - t0;
@@ -2045,7 +2048,7 @@ setFrameExtra(() => ({
   renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
-  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined, crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value,
+  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined, crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value, normRangeM: TERRAIN_TEX_UNIFORMS.uNormRange.value,
 }));
 /**
  * Trójkąty brył i reszty sceny: wszystkie i w polu widzenia (po kuli otaczającej siatki), plus liczba siatek brył w widoku i ile z nich
@@ -2155,7 +2158,7 @@ async function gpuBench(): Promise<void> {
   results.sort((a, b) => b.zyskMs - a.zyskMs);
   note(`pomiar GPU (zysk względem pomiaru tuż przed): ${results.map((r) => `${r.wariant} ${r.zyskMs} ms`).join("; ")}`);
   console.table(results);
-  postBench("pomiar GPU", { results, pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: renderer.getPixelRatio(), crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value, draw: draw0, camera: [camera.position.x, camera.position.y, camera.position.z] });
+  postBench("pomiar GPU", { results, pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: renderer.getPixelRatio(), crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value, normRangeM: TERRAIN_TEX_UNIFORMS.uNormRange.value, draw: draw0, camera: [camera.position.x, camera.position.y, camera.position.z] });
 }
 
 /** Liczba obiektów w scenie (przechodzi całe drzewo: tylko do raportów, nie w każdej klatce). */

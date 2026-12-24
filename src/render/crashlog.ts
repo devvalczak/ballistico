@@ -26,7 +26,7 @@ const MAX_PER_KIND = 90;
 const MAX_NOTES = 40;
 
 export interface CrashReport {
-  kind: "error" | "slow" | "hang" | "unhandled" | "extreme" | "frame" | "late";
+  kind: "error" | "slow" | "hang" | "unhandled" | "extreme" | "frame" | "late" | "perf";
   stage: string;
   message: string;
   stack?: string;
@@ -58,6 +58,49 @@ export function setSnapshot(fn: () => unknown): void {
 let frameExtraFn: (() => unknown) | null = null;
 export function setFrameExtra(fn: () => unknown): void {
   frameExtraFn = fn;
+}
+/**
+ * Podsumowanie wydajności co `PERF_WINDOW_MS` (raport `perf`): średni odstęp klatek, kl./s, średnie i najgorsze czasy etapów gry
+ * na klatkę, średni czas GPU (`perfGpu`). Raport `frame` łapie tylko klatki > 50 ms; tu widać też stałe 20–50 ms (np. 40 kl./s
+ * przy GPU 15 ms: hamuje kod gry). Zapis tylko, gdy średnia klatka > `PERF_SLOW_MS` (poniżej 50 kl./s), najwyżej `PERF_MAX` razy.
+ */
+let PERF_WINDOW_MS = 10_000;
+/** Testy: krótsze okno podsumowania `perf`. */
+export function setPerfWindow(ms: number): void {
+  PERF_WINDOW_MS = ms;
+}
+const PERF_SLOW_MS = 20;
+const PERF_MAX = 60;
+let perfStart = 0, perfFrames = 0, perfGapSum = 0, perfGapMax = 0, perfStagesSum = 0, perfSent = 0;
+let perfGpuSum = 0, perfGpuN = 0, perfGpuMax = 0;
+const perfStages = new Map<string, { sum: number; max: number }>();
+/** Pomiar GPU jednej klatki (ms) do podsumowania `perf`. */
+export function perfGpu(ms: number): void {
+  perfGpuSum += ms; perfGpuN++; perfGpuMax = Math.max(perfGpuMax, ms);
+}
+function perfFrame(nowMs: number, gap: number): void {
+  if (perfStart === 0) perfStart = nowMs;
+  perfFrames++; perfGapSum += gap; perfGapMax = Math.max(perfGapMax, gap); perfStagesSum += topStageMs;
+  for (const [k, v] of stageMs) {
+    const s = perfStages.get(k) ?? { sum: 0, max: 0 };
+    s.sum += v; s.max = Math.max(s.max, v);
+    perfStages.set(k, s);
+  }
+  if (nowMs - perfStart < PERF_WINDOW_MS) return;
+  const avg = perfGapSum / Math.max(perfFrames, 1);
+  if (avg > PERF_SLOW_MS && perfSent < PERF_MAX) {
+    perfSent++;
+    const stages = [...perfStages].map(([k, s]) => [k, +(s.sum / perfFrames).toFixed(2), +s.max.toFixed(1)] as [string, number, number]).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    const gpu = perfGpuN > 0 ? perfGpuSum / perfGpuN : null;
+    const game = perfStagesSum / perfFrames;
+    const why = gpu !== null && gpu > game && gpu > 0.6 * avg ? `GPU ${gpu.toFixed(1)} ms` : game > 0.6 * avg ? `kod gry ${game.toFixed(1)} ms` : "reszta (przeglądarka, GC, synchronizacja z ekranem)";
+    report("perf", stages[0]?.[0] ?? "—", new Error(`średnia klatka ${avg.toFixed(1)} ms (${(1000 / avg).toFixed(0)} kl./s) przez ${((nowMs - perfStart) / 1000).toFixed(0)} s; etapy gry ${game.toFixed(1)} ms, GPU ${gpu === null ? "?" : gpu.toFixed(1)} ms → ${why}`), avg, {
+      frames: perfFrames, avgFrameMs: +avg.toFixed(2), worstFrameMs: +perfGapMax.toFixed(1), gameMs: +game.toFixed(2), gpuMs: gpu === null ? null : +gpu.toFixed(2), gpuMaxMs: +perfGpuMax.toFixed(1),
+      stages: stages.map(([k, a, m]) => ({ etap: k, średnioMs: a, najgorzejMs: m })),
+    }, `perf|${perfSent}`, true);
+  }
+  perfStart = nowMs; perfFrames = 0; perfGapSum = 0; perfGapMax = 0; perfStagesSum = 0; perfGpuSum = 0; perfGpuN = 0; perfGpuMax = 0;
+  perfStages.clear();
 }
 /** Sterta JS na początku poprzedniej klatki (MB): jej spadek w przerwie między klatkami to sprzątanie pamięci (GC). */
 let heapFramePrev = 0;
@@ -252,6 +295,7 @@ export function frameStart(): void {
   }
   if (lastFrameAt > 0 && nowMs - lastFrameAt <= 2000) {
     const gap = nowMs - lastFrameAt;
+    perfFrame(nowMs, gap);
     // Rozbicie poprzedniej klatki: etapy gry (CPU) kontra reszta (GPU, vsync, GC, kod poza etapami).
     const sum = topStageMs;
     if (gap > SLOW_FRAME_MS) {
