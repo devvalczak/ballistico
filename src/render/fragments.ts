@@ -484,6 +484,9 @@ interface Body {
   /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
   deepStepT?: number;
   deepStepB?: number;
+  /** Normalne własnej powierzchni w próbkach (lokalnie, na zewnątrz; 0 = brak kierunku), liczone dla zestawu `sampleNFor` (`ownNormal`). */
+  sampleN?: Float32Array;
+  sampleNFor?: THREE.Vector3[];
   deepMaxT?: number;
   deepMaxB?: number;
   deepOther?: number;
@@ -508,6 +511,8 @@ export class FragmentSystem {
     return { jobs: this.meshJobs.length, oldestS: +oldest.toFixed(2) };
   }
   private tmpP = new THREE.Vector3();
+  private tmpP2 = new THREE.Vector3();
+  private tmpOwn = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
   private tmpV = new THREE.Vector3();
@@ -579,7 +584,9 @@ export class FragmentSystem {
 
   /** Dodaje oderwany kawałek; `v0` to prędkość początkowa (np. od pocisku). Zwraca false, gdy nie ma czego rysować. */
   add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): boolean {
-    return this.addBody(frag, v0) !== null;
+    let ok = false;
+    for (const part of this.connectedFragments(frag)) if (this.addBody(part, v0.clone()) !== null) ok = true;
+    return ok;
   }
 
   /**
@@ -1714,16 +1721,30 @@ export class FragmentSystem {
   split(id: number, materials: Map<string, Material>): boolean {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return false;
-    const f = b.frag.field;
+    const oldCom = { ...b.frag.comLocal };
+    const parts = this.looseParts(b, materials, oldCom);
+    if (parts === null) return false; // nic nie zostało: `remesh` usuwa ciało
+    // Gdy nic się nie oddzieliło, materiał i tak ubył: masa, środek masy i bezwładność od nowa (dawniej zostawały sprzed trafienia, więc resztka
+    // ściany po wybuchu ważyła tyle co cała i obracała się wokół punktu poza swoim materiałem).
+    this.finishSplit(b, oldCom, parts, materials);
+    return true;
+  }
+
+  /**
+   * Spójne części pola (6-sąsiedztwo, gęstość ≥ ISO), w kolejności skanowania. Sztywne ciało to jedna spójna bryła: części rozłączne
+   * spadają osobno, a okruchy poniżej MIN_FRAGMENT_POINTS są pyłem.
+   */
+  private components(f: DensityField): number[][] {
     const { nx, ny, nz } = f;
     const nxy = nx * ny;
-    const label = new Int32Array(nx * ny * nz).fill(-1);
+    const label = new Uint8Array(nx * ny * nz);
     const comps: number[][] = [];
     const stack: number[] = [];
+    const dens = f.density;
     for (let n0 = 0; n0 < label.length; n0++) {
-      if (label[n0] !== -1 || f.density[n0]! < ISO) continue;
+      if (label[n0] || dens[n0]! < ISO) continue;
       const members: number[] = [];
-      label[n0] = comps.length;
+      label[n0] = 1;
       stack.push(n0);
       while (stack.length > 0) {
         const n = stack.pop()!;
@@ -1733,22 +1754,29 @@ export class FragmentSystem {
           const ni = i + SPLIT_DI[d]!, nj = j + SPLIT_DJ[d]!, nk = k + SPLIT_DK[d]!;
           if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
           const m = ni + nx * (nj + ny * nk);
-          if (label[m] !== -1 || f.density[m]! < ISO) continue;
-          label[m] = comps.length;
+          if (label[m] || dens[m]! < ISO) continue;
+          label[m] = 1;
           stack.push(m);
         }
       }
       comps.push(members);
     }
-    if (comps.length === 0) return false; // nic nie zostało: `remesh` usuwa ciało
-    if (comps.length === 1) {
-      // Nic się nie oddzieliło, ale materiał ubył: masa, środek masy i bezwładność od nowa (dawniej zostawały sprzed trafienia, więc resztka ściany
-      // po wybuchu ważyła tyle co cała i obracała się wokół punktu poza swoim materiałem).
-      this.finishSplit(b, { ...b.frag.comLocal }, [], materials);
-      return true;
-    }
+    return comps;
+  }
+
+  /**
+   * Oddziela od ciała części rozłączne z główną (wycina je z jego pola): zwraca je jako przyszłe ciała (`finishSplit`), okruchy stają się pyłem.
+   * Główna jest ta, na której ciało się trzyma (łańcuch, zawias), a bez tego największa. null = pole puste.
+   */
+  private looseParts(b: Body, materials: Map<string, Material>, oldCom: { x: number; y: number; z: number }): Array<{ frag: Fragment; rel: THREE.Vector3 }> | null {
+    const f = b.frag.field;
+    const nx = f.nx, nxy = f.nx * f.ny;
+    const comps = this.components(f);
+    if (comps.length === 0) return null;
+    const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
+    if (comps.length === 1) return children;
     // Główna część: ta, w której leży punkt zawieszenia/zawiasu (współrzędne pola = względem środka masy + comLocal), inaczej największa.
-    const com = b.frag.comLocal;
+    const com = oldCom;
     const hold = b.tether ? b.tether.attach : b.joint ? b.joint.rl : null;
     let main = 0;
     if (hold) {
@@ -1763,8 +1791,6 @@ export class FragmentSystem {
           }
         }
     } else for (let q = 1; q < comps.length; q++) if (comps[q]!.length > comps[main]!.length) main = q;
-    const oldCom = { ...com };
-    const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
     for (let q = 0; q < comps.length; q++) {
       if (q === main) continue;
       const r = detachPoints(f, Int32Array.from(comps[q]!), materials);
@@ -1772,8 +1798,34 @@ export class FragmentSystem {
       const fr = r.fragment;
       children.push({ frag: fr, rel: new THREE.Vector3(fr.origin.x + fr.comLocal.x - oldCom.x, fr.origin.y + fr.comLocal.y - oldCom.y, fr.origin.z + fr.comLocal.z - oldCom.z) });
     }
-    this.finishSplit(b, oldCom, children, materials);
-    return true;
+    return children;
+  }
+
+  /**
+   * Nowy kawałek jako spójne bryły: pole z kilkoma rozłącznymi częściami (wycinek panelu z kraterem, okruchy przy krawędzi wyrwy) dzieli się
+   * na osobne kawałki, okruchy poniżej MIN_FRAGMENT_POINTS znikają jako pył. Dawniej jedno ciało sztywne obejmowało rozrzucone okruchy:
+   * 3 kg o promieniu 3 m stykało się ze wszystkim wokół i wisiało na pojedynczych węzłach (ulica, OG-7V, 2026-12-24).
+   */
+  private connectedFragments(frag: Fragment): Fragment[] {
+    const mats = this.materials;
+    if (!mats) return [frag];
+    const f = frag.field;
+    const comps = this.components(f);
+    if (comps.length <= 1) return [frag];
+    let main = 0;
+    for (let q = 1; q < comps.length; q++) if (comps[q]!.length > comps[main]!.length) main = q;
+    const out: Fragment[] = [];
+    for (let q = 0; q < comps.length; q++) {
+      if (q === main) continue;
+      const r = detachPoints(f, Int32Array.from(comps[q]!), mats, "część rozłączna nowego kawałka");
+      if (r.kind !== "fragment") continue; // okruch: pył (usunięty z pola kawałka)
+      const fr = r.fragment;
+      fr.origin = { x: frag.origin.x + fr.origin.x, y: frag.origin.y + fr.origin.y, z: frag.origin.z + fr.origin.z };
+      out.push(fr);
+    }
+    const fresh = fragmentFromField(f, mats);
+    if (fresh.points > 0) out.unshift({ ...fresh, origin: { ...frag.origin } });
+    return out;
   }
 
   /**
@@ -1796,6 +1848,9 @@ export class FragmentSystem {
       const fr = r.fragment;
       children.push({ frag: fr, rel: new THREE.Vector3(fr.origin.x + fr.comLocal.x - oldCom.x, fr.origin.y + fr.comLocal.y - oldCom.y, fr.origin.z + fr.comLocal.z - oldCom.z) });
     }
+    // Reszta po ułamaniu może się rozpaść na rozłączne części (okruchy przy linii złamania): też osobno albo jako pył.
+    const rest = this.looseParts(b, materials, oldCom);
+    if (rest) for (const p of rest) children.push(p);
     this.finishSplit(b, oldCom, children, materials, extraV);
     return children.length;
   }
@@ -1908,10 +1963,11 @@ export class FragmentSystem {
   /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
   addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
     const t0 = performance.now();
-    const body = this.addBody(frag, new THREE.Vector3());
+    const bodies: Body[] = [];
+    for (const part of this.connectedFragments(frag)) { const body = this.addBody(part, new THREE.Vector3()); if (body) bodies.push(body); }
     const t1 = performance.now();
-    if (!body) return false;
-    this.applyBlastImpulse(body, center, blastEnergyJ, shield);
+    if (bodies.length === 0) return false;
+    for (const body of bodies) this.applyBlastImpulse(body, center, blastEnergyJ, shield);
     const t2 = performance.now();
     if (t2 - t0 > 8) this.onSlowAdd?.(`addBody ${(t1 - t0).toFixed(0)} ms, osłanianie fali ${(t2 - t1).toFixed(0)} ms`);
     return true;
@@ -2932,21 +2988,31 @@ export class FragmentSystem {
         if (d < ISO - SPECULATIVE_D) continue;
         const g = field.gradient(fx, fy, fz);
         const nrm = this.tmpN.set(-g[0], -g[1], -g[2]);
+        // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
+        const own = this.ownNormal(b, i);
         let depth: number;
         if (nrm.lengthSq() < 1e-8) {
-          // Bez gradientu (punkt głęboko we wnętrzu): wypychamy od środka masy drugiego ciała.
-          nrm.copy(lp);
-          if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
+          // Bez gradientu (punkt w pełni we wnętrzu drugiego ciała, gęstość nasycona): próbka wraca tam, skąd weszła, czyli przeciw
+          // normalnej własnej powierzchni. Dawniej: od środka masy drugiego ciała, co w bryle wklęsłej (otwór, wnęka) albo przy belce
+          // wsuniętej w długą ścianę pchało próbkę wzdłuż ściany przez jej materiał (ulica, OG-7V: 42 cm w 2,5 s, sterta bez końca w ruchu).
+          if (own) nrm.copy(own).negate();
+          else {
+            nrm.copy(lp).applyQuaternion(o.q);
+            if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
+          }
           nrm.normalize();
           depth = field.cell;
           b.deepStepB = (b.deepStepB ?? 0) + 1; b.deepOther = o.id; // próbka w pełni wewnątrz drugiego ciała (diagnostyka przenikania)
         } else {
-          nrm.normalize();
+          nrm.normalize().applyQuaternion(o.q);
           depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
+          // Normalna ma wskazywać od drugiego ciała. Gradient pola gęstości wskazuje najbliższą powierzchnię drugiego ciała, a w cienkiej płycie
+          // za jej środkiem tę po przeciwnej stronie (przez płytę). Rozstrzyga strona wejścia próbki: normalna zgodna z własną normalną
+          // powierzchni (w stronę drugiego ciała) jest odwracana. Dawniej rozstrzygał kierunek do środka masy drugiego ciała, a to odwraca
+          // poprawną normalną przy krawędzi otworu i we wnęce (styk wskazuje wtedy do środka masy): próbkę wpychało głębiej.
+          if (own) { if (nrm.dot(own) > 0.3) nrm.negate(); }
+          else if (nrm.dot(this.tmpP2.copy(lp).applyQuaternion(o.q)) < -0.3 * lp.length()) nrm.negate();
         }
-        // Normalna ma wskazywać od drugiego ciała (jak wyżej: cienkie płyty mają odwrócony gradient w jednej połowie).
-        if (nrm.dot(lp) < -0.3 * lp.length()) nrm.negate();
-        nrm.applyQuaternion(o.q);
         if (depth > MAX_PAIR_DEPTH) continue;
         const c = this.newContact();
         c.p.copy(p);
@@ -2977,6 +3043,29 @@ export class FragmentSystem {
   /** Ciało jest nieruchomą podporą dla leżącego na nim (W5): podparte od dołu, swobodne i w spoczynku (prędkość punktów < BACK_SPEED). */
   private backs(b: Body, onTop: Body): boolean {
     return b.supported && !(b.restsOn && b.restsOn.includes(onTop)) && !b.joint && !b.tether && b.v.lengthSq() < BACK_SPEED * BACK_SPEED && b.w.lengthSq() * b.radius * b.radius < BACK_SPEED * BACK_SPEED;
+  }
+
+  /**
+   * Normalna własnej powierzchni ciała w próbce `i` (na zewnątrz, w świecie) z gradientu jego pola; null, gdy pole nie wyznacza kierunku
+   * (próbka bez gradientu). Lokalne normalne są liczone raz na zestaw próbek (`sampleN`, odświeżane z `samples`).
+   */
+  private ownNormal(b: Body, i: number): THREE.Vector3 | null {
+    if (b.sampleNFor !== b.samples) {
+      const f = b.frag.field, cl = b.frag.comLocal, n = b.samples.length;
+      const arr = new Float32Array(n * 3);
+      for (let s = 0; s < n; s++) {
+        const r = b.samples[s]!;
+        const g = f.gradient(r.x + cl.x, r.y + cl.y, r.z + cl.z);
+        const l = Math.hypot(g[0], g[1], g[2]);
+        if (l > 1e-6) { arr[3 * s] = -g[0] / l; arr[3 * s + 1] = -g[1] / l; arr[3 * s + 2] = -g[2] / l; }
+      }
+      b.sampleN = arr;
+      b.sampleNFor = b.samples;
+    }
+    const a = b.sampleN!;
+    const x = a[3 * i]!, y = a[3 * i + 1]!, z = a[3 * i + 2]!;
+    if (x === 0 && y === 0 && z === 0) return null;
+    return this.tmpOwn.set(x, y, z).applyQuaternion(b.q);
   }
 
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */

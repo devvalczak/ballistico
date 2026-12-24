@@ -32,6 +32,23 @@ let dumpN = 0;
 // Raport oderwania bryły ≥ 1 t (próg: zmienna DETACH_KG; ten sam co w grze: `detachReport`, plik czyta `tools/detach-report.ts`).
 let detachN = 0;
 setDetachProbe((pf, idxs, bb, why) => {
+  if (process.env.PAIR && pf === f) {
+    // Czy bryła wycinana właśnie z pola zawiera węzły, w których leżą próbki ciała a (PAIR=a,b): ten sam materiał w dwóch ciałach?
+    const a = Number(process.env.PAIR.split(",")[0]);
+    const A = (sys as unknown as { bodies: any[] }).bodies.find((x) => x.id === a);
+    if (A) {
+      const set = new Set<number>(idxs);
+      let hit = 0, solid = 0;
+      for (const w of A.world) {
+        const i = Math.round((w.x + A.pos.x) / f.cell), j = Math.round((w.y + A.pos.y) / f.cell), k = Math.round((w.z + A.pos.z) / f.cell);
+        if (!f.inRange(i, j, k)) continue;
+        const n = f.idx(i, j, k);
+        if (set.has(n)) hit++;
+        if (f.density[n]! >= ISO) solid++;
+      }
+      if (hit > 0 || solid > 0) console.log(`  [sonda t=${simT.toFixed(3)}] wycinane ${idxs.length} węzłów (${why}): próbki #${a} na węzłach bryły ${hit}, na materiale pola ${solid} z ${A.world.length}`);
+    }
+  }
   if (pf !== f || idxs.length < 2000) return;
   let kg = 0;
   for (const n of idxs) kg += (mats.get(materialIdFromIndex(pf.material[n]!) ?? "")?.densityKgM3 ?? 2000) * pf.cell ** 3;
@@ -73,11 +90,105 @@ const big = (label: string): void => {
   const info = sys.debugInfo().filter((b) => b.mass > 300);
   console.log(`${label}: ciał ${sys.count}; ponad 300 kg: ${info.map((b) => `#${b.id} ${b.mass.toFixed(0)} kg ${b.kind}${b.asleep ? " (śpi)" : ""} dół ${b.min.y.toFixed(2)} m`).join("; ") || "brak"}`);
 };
+// CREEP=1: co sekundę ciała swobodne, które nie śpią mimo wolnego ruchu (pełzanie): przesunięcie przez ostatnią sekundę, prędkość,
+// styki ostatniego kroku (teren / ciała, głębokość, nacisk), podparcie. Do szukania przyczyny pełzania sterty.
+const creepPrev = new Map<number, { x: number; y: number; z: number }>();
+const creepWatch = (k: number): void => {
+  if (k % 60 !== 59) return;
+  const S = sys as unknown as { bodies: any[]; contacts: any[]; nContacts: number };
+  const byBody = new Map<number, { nT: number; nB: number; maxD: number; jN: number; up: number; others: Set<number> }>();
+  for (let c = 0; c < S.nContacts; c++) {
+    const ct = S.contacts[c]; const id = ct.body.id;
+    const e = byBody.get(id) ?? { nT: 0, nB: 0, maxD: 0, jN: 0, up: 0, others: new Set<number>() };
+    if (ct.other) { e.nB++; e.others.add(ct.other.id); } else e.nT++;
+    e.maxD = Math.max(e.maxD, ct.depth); e.jN += ct.accN ?? 0; if (ct.n.y > 0.5) e.up++;
+    byBody.set(id, e);
+  }
+  const rows: string[] = [];
+  for (const b of S.bodies) {
+    const prev = creepPrev.get(b.id); creepPrev.set(b.id, { x: b.pos.x, y: b.pos.y, z: b.pos.z });
+    if (b.asleep || b.joint || b.tether || b.persistent || !prev) continue;
+    const v = b.v.length();
+    if (v > 0.1) continue;
+    const dx = b.pos.x - prev.x, dy = b.pos.y - prev.y, dz = b.pos.z - prev.z;
+    const e = byBody.get(b.id);
+    rows.push(`#${b.id} ${b.frag.mass.toFixed(1)} kg r ${b.radius.toFixed(2)}: 1 s Δ (${(dx * 100).toFixed(1)}, ${(dy * 100).toFixed(1)}, ${(dz * 100).toFixed(1)}) cm, v ${(v * 100).toFixed(1)} cm/s ω ${b.w.length().toFixed(2)}, styki teren ${e?.nT ?? 0} ciała ${e?.nB ?? 0} [${[...(e?.others ?? [])].join(",")}] w górę ${e?.up ?? 0}, głęb. ${((e?.maxD ?? 0) * 1000).toFixed(1)} mm, ` +
+      `podparte ${b.supported}, calm ${b.calm.toFixed(2)} s, restsOn ${(b.restsOn ?? []).map((o: any) => o.id).join(",")}`);
+  }
+  if (rows.length) console.log(`  [pełzanie t=${simT.toFixed(0)} s] ${rows.length} ciał:\n    ` + rows.slice(0, Number(process.env.CREEP)).join("\n    "));
+};
+// PAIR=a,b: co krok gry (1/60 s) styki między ciałami a i b (liczba, największa głębokość, normalne), ich prędkości i masy; do śledzenia wnikania.
+const pairWatch = (): void => {
+  const [a, b] = process.env.PAIR!.split(",").map(Number);
+  const S = sys as unknown as { bodies: any[]; contacts: any[]; nContacts: number };
+  const A = S.bodies.find((x) => x.id === a), B = b === -1 ? null : S.bodies.find((x) => x.id === b);
+  if (!A) return;
+  if (b === -1) {
+    // Styki ciała a z terenem (polem świata): liczba, największa głębokość, normalne.
+    let n = 0, maxD = 0; const ns: string[] = [];
+    for (let c = 0; c < S.nContacts; c++) { const ct = S.contacts[c]; if (ct.body.id !== a || ct.other) continue; n++; if (ct.depth > maxD) { maxD = ct.depth; ns[0] = `n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) p(${ct.p.x.toFixed(2)},${ct.p.y.toFixed(2)},${ct.p.z.toFixed(2)})`; } }
+    console.log(`  [teren t=${simT.toFixed(3)}] #${a} ${A.asleep ? "śpi" : ""} styki ${n} maks ${(maxD * 1000).toFixed(1)} mm ${ns[0] ?? ""} p(${A.pos.x.toFixed(3)},${A.pos.y.toFixed(3)},${A.pos.z.toFixed(3)})`);
+    return;
+  }
+  if (!B) {
+    // Drugiego ciała jeszcze nie ma: ile próbek ciała a leży w materiale świata (pole ≥ ISO) – czy jego bryła nadal jest w polu.
+    let inside = 0;
+    for (const w of A.world) if (f.sample(w.x + A.pos.x, w.y + A.pos.y, w.z + A.pos.z) >= ISO) inside++;
+    if (inside > 0) console.log(`  [w polu t=${simT.toFixed(3)}] #${a}: ${inside}/${A.world.length} próbek w materiale świata`);
+    return;
+  }
+  {
+    // Ile próbek ciała a leży w materiale ciała b (pole b w jego układzie, gęstość ≥ ISO / ≥ 0,9): wnikanie niezależne od styków solvera.
+    const inv = B.q.clone().invert(); let inIso = 0, inDeep = 0;
+    for (const w of A.world) {
+      const lp = w.clone().add(A.pos).sub(B.pos).applyQuaternion(inv);
+      const d = B.frag.field.sample(lp.x + B.frag.comLocal.x, lp.y + B.frag.comLocal.y, lp.z + B.frag.comLocal.z);
+      if (d >= ISO) inIso++; if (d >= 0.9) inDeep++;
+    }
+    if (process.env.PAIR_IN) console.log(`  [w ciele t=${simT.toFixed(3)}] próbki #${a} w materiale #${b}: ${inIso} (głęboko ${inDeep}) z ${A.world.length}; #${b} ${B.frag.mass.toFixed(0)} kg`);
+  }
+  let n = 0, maxD = 0, ny = 0, sat = 0; const ns: string[] = [];
+  for (let c = 0; c < S.nContacts; c++) {
+    const ct = S.contacts[c];
+    if (!ct.other || !((ct.body.id === a && ct.other.id === b) || (ct.body.id === b && ct.other.id === a))) continue;
+    n++; maxD = Math.max(maxD, ct.depth); ny += ct.n.y; if (ct.depth > 0.02) sat++;
+    if (ns.length < 3) ns.push(`${ct.body.id}:(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) d${(ct.depth * 1000).toFixed(0)} pb${(ct.pbias ?? 0).toFixed(2)} fA${ct.fixA ? 1 : 0}fB${ct.fixB ? 1 : 0}`);
+  }
+  const fmt = (x: any) => `#${x.id} ${x.frag.mass.toFixed(0)} kg ${x.asleep ? "śpi" : ""} p(${x.pos.x.toFixed(3)},${x.pos.y.toFixed(3)},${x.pos.z.toFixed(3)}) v(${x.v.x.toFixed(2)},${x.v.y.toFixed(2)},${x.v.z.toFixed(2)})`;
+  if (process.env.PAIR_DUMP && n > 0 && !(globalThis as any).__pairDumped) {
+    (globalThis as any).__pairDumped = true;
+    for (let c = 0; c < S.nContacts; c++) {
+      const ct = S.contacts[c];
+      if (!ct.other || !((ct.body.id === a && ct.other.id === b) || (ct.body.id === b && ct.other.id === a)) || ct.depth < 0.01) continue;
+      console.log(`    głęboki styk: próbka #${ct.body.id} p(${ct.p.x.toFixed(3)},${ct.p.y.toFixed(3)},${ct.p.z.toFixed(3)}) n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) ${(ct.depth * 1000).toFixed(1)} mm, pole świata ${f.sample(ct.p.x, ct.p.y, ct.p.z).toFixed(2)}`);
+    }
+    const box = (x: any) => { const lo: number[] = [1e9, 1e9, 1e9], hi: number[] = [-1e9, -1e9, -1e9]; for (const w of x.world) { lo[0] = Math.min(lo[0]!, w.x + x.pos.x); lo[1] = Math.min(lo[1]!, w.y + x.pos.y); lo[2] = Math.min(lo[2]!, w.z + x.pos.z); hi[0] = Math.max(hi[0]!, w.x + x.pos.x); hi[1] = Math.max(hi[1]!, w.y + x.pos.y); hi[2] = Math.max(hi[2]!, w.z + x.pos.z); } return lo.map((v, i) => `${v.toFixed(2)}..${hi[i]!.toFixed(2)}`).join(" "); };
+    console.log(`    obwiednie: #${a} ${box(A)} | #${b} ${box(B)}`);
+  }
+  console.log(`  [para t=${simT.toFixed(3)}] styki ${n} (głębokie ${sat}) maks ${(maxD * 1000).toFixed(1)} mm śr. ny ${(n ? ny / n : 0).toFixed(2)} | ${fmt(A)} | ${fmt(B)} | ${ns.join(" ")}`);
+};
+// BIRTHS=1: nowe ciała w tym kroku gry: id, masa, pozycja i ostatni wpis dziennika zmian (`mark`: np. „część z podziału ciała N”).
+const seen = new Set<number>();
+const births = (): void => {
+  const S = sys as unknown as { bodies: any[] };
+  for (const b of S.bodies) {
+    if (seen.has(b.id)) continue;
+    seen.add(b.id);
+    const par = /podziału ciała (\d+)/.exec(b.lastWrite ?? "");
+    const P = par ? S.bodies.find((x) => x.id === Number(par[1])) : null;
+    const parTxt = par ? (P ? ` | rodzic #${P.id} teraz ${P.frag.mass.toFixed(1)} kg, punktów pola ${P.frag.points}` : ` | rodzica #${par[1]} już nie ma`) : "";
+    console.log(`  [nowe t=${simT.toFixed(3)}] #${b.id} pkt ${b.frag.points}${parTxt}`);
+    console.log(`  [nowe t=${simT.toFixed(3)}] #${b.id} ${b.frag.mass.toFixed(1)} kg p(${b.pos.x.toFixed(2)},${b.pos.y.toFixed(2)},${b.pos.z.toFixed(2)}) r ${b.radius.toFixed(2)} ${b.lastWrite ?? ""}`);
+  }
+};
 // Co sekundę: ile ciał w ruchu i dlaczego nie śpią (`activeCensus`, ten sam bilans co raport `perf` w grze).
 const run = (s: number): void => {
   for (let k = 0; k < Math.round(s * 60); k++) {
     sys.update(1 / 60); simT += 1 / 60;
     if (process.env.CENSUS && k % 60 === 59) { const st = sys.takePhysStats(); console.log(`  t=${simT.toFixed(0)} s: ${JSON.stringify(st)}`); }
+    if (process.env.CREEP) creepWatch(k);
+    if (process.env.PAIR) pairWatch();
+    if (process.env.BIRTHS) births();
   }
 };
 
@@ -124,5 +235,21 @@ points.forEach(([x, y, z], idx) => {
   run(idx < points.length - 1 ? gapS : afterS);
   big(`  ${idx < points.length - 1 ? gapS : afterS} s później`);
 });
+if (process.env.SPARSE) {
+  // Ciała lekkie o dużym promieniu: ile spójnych części (6-sąsiedztwo, gęstość ≥ ISO) ma ich pole i ile węzłów w największej.
+  for (const b of (sys as unknown as { bodies: any[] }).bodies) {
+    if (b.radius < 1 || b.frag.mass > 50) continue;
+    const fl = b.frag.field, seen = new Uint8Array(fl.nx * fl.ny * fl.nz); const sizes: number[] = [];
+    for (let n = 0; n < seen.length; n++) {
+      if (seen[n] || fl.density[n]! < ISO) continue;
+      let cnt = 0; const st = [n]; seen[n] = 1;
+      while (st.length) { const q = st.pop()!; cnt++; const k = Math.floor(q / (fl.nx * fl.ny)), j = Math.floor((q % (fl.nx * fl.ny)) / fl.nx), i = q % fl.nx;
+        for (const [di, dj, dk] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]] as const) { const a = i + di, bb = j + dj, c = k + dk; if (a < 0 || bb < 0 || c < 0 || a >= fl.nx || bb >= fl.ny || c >= fl.nz) continue; const m = fl.idx(a, bb, c); if (!seen[m] && fl.density[m]! >= ISO) { seen[m] = 1; st.push(m); } } }
+      sizes.push(cnt);
+    }
+    sizes.sort((x, y) => y - x);
+    console.log(`  [rzadkie] #${b.id} ${b.frag.mass.toFixed(1)} kg r ${b.radius.toFixed(2)} pole ${fl.nx}×${fl.ny}×${fl.nz}: części ${sizes.length}, węzły ${sizes.slice(0, 8).join(", ")}${sizes.length > 8 ? " …" : ""}; ${b.lastWrite ?? ""}`);
+  }
+}
 await new Promise((r) => setTimeout(r, 200));
 console.log(ext.size === 0 ? "ekstrema: brak" : "ekstrema:\n" + [...ext].map(([k, v]) => `  ${k}: ${v.n}× (najgorsze ${typeof v.worst === "number" ? +v.worst.toPrecision(4) : v.worst} przy t=${v.at.toFixed(2)} s) ${JSON.stringify(v.detail).slice(0, 200)}`).join("\n"));
