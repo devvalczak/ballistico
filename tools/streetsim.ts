@@ -25,6 +25,31 @@ const mats = materialMap();
 const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowica
 const f = process.env.SCENE === "dungeon" ? buildDungeon() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts)
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+if (process.env.STEP_HZ) sys.stepHz = Number(process.env.STEP_HZ); // STEP_HZ=240: porównanie z dawną częstotliwością kroku
+// IMPACTS=1: każdy udar (resolveImpact + analiza przekrojów): masa ciała i partnera, prędkość zbliżania, energia, czas, wynik (ratio, skutek).
+if (process.env.IMPACTS) {
+  const P = FragmentSystem.prototype as any;
+  const res0 = P.resolveImpact, app0 = P.applyImpactSections;
+  const T: Record<string, number> = ((globalThis as any).__impT = {});
+  for (const name of ["crush", "crushTerrain", "impactBody", "split", "remesh", "stepImpactJobsInner", "applyImpactSections", "breakPieces", "bendPieces", "materialAtWorld", "bodyContactCap", "terrainContactCap"]) {
+    const f0 = P[name];
+    if (!f0) continue;
+    P[name] = function (...a: any[]) { const t0 = performance.now(); try { return f0.apply(this, a); } finally { T[name] = (T[name] ?? 0) + performance.now() - t0; } };
+  }
+  process.on("exit", () => console.log("  [udar-czasy ms] " + JSON.stringify(Object.fromEntries(Object.entries(T).map(([k, v]) => [k, Math.round(v)])))));
+  P.resolveImpact = function (ev: any) {
+    const t0 = performance.now();
+    const A = this.bodies.find((x: any) => x.id === ev.id), B = ev.otherId !== null ? this.bodies.find((x: any) => x.id === ev.otherId) : null;
+    res0.call(this, ev);
+    console.log(`  [udar] #${ev.id} ${A ? A.frag.mass.toFixed(1) : "?"} kg (${A ? A.frag.field.nx * A.frag.field.ny * A.frag.field.nz : 0} węzłów) o ${B ? `#${B.id} ${B.frag.mass.toFixed(1)} kg` : "teren"} v ${ev.closing.toFixed(2)} m/s pkt ${ev.points.length} ${(performance.now() - t0).toFixed(1)} ms`);
+  };
+  const app1 = P.applyImpactSections;
+  P.applyImpactSections = function (X: any, other: any, ev: any, n: any, energy: number, mid: any, secs: any[]) {
+    const mx = secs.reduce((m: number, q: any) => Math.max(m, q.neck.ratio), 0);
+    console.log(`  [udar-wynik] #${X.id} ${X.frag.mass.toFixed(1)} kg E ${energy.toFixed(0)} J przekroje ${secs.length} max ratio ${mx.toFixed(3)}`);
+    return app1.call(this, X, other, ev, n, energy, mid, secs);
+  };
+}
 sys.materials = mats;
 let simT = 0;
 const ext = new Map<string, { n: number; worst: number; at: number; detail?: unknown }>();

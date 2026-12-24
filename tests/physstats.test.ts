@@ -22,12 +22,12 @@ const make = () => {
 describe("bilans czasu fizyki (raport perf, „wolna grawitacja”)", () => {
   it("klatka dłuższa niż 8 kroków traci resztę czasu przez limit kroków", () => {
     const sys = make();
-    sys.update(0.1); // 100 ms: symulacja nadrabia najwyżej 8 × 1/240 s ≈ 33 ms
+    sys.update(0.1); // 100 ms: symulacja nadrabia najwyżej 8 × 1/240 s ≈ 33 ms (przy 120 Hz to 4 kroki)
     const s = sys.takePhysStats()!;
     expect(s.lostClamp).toBeGreaterThan(0.6);
     expect(s.lostClamp).toBeLessThan(0.7);
     expect(s.tempo).toBeCloseTo(1 - s.lostClamp! - s.lostBudget!, 3);
-    expect(s.stepsPerFrame).toBe(8);
+    expect(s.stepsPerFrame).toBe(Math.round((8 / 240) * sys.stepHz));
   });
   it("bez strat tempo = 1; statystyki zerują się po odczycie", () => {
     const sys = make();
