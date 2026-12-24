@@ -380,6 +380,8 @@ interface PendingImpact {
   /** Punkty styku (świat) i normalna od przeszkody ku ciału `id`. */
   points: THREE.Vector3[];
   normal: THREE.Vector3;
+  /** Udar odłożony na koniec klatki (gra z budżetem kroków): punkty i normalna w układzie ciała `id` z chwili rozstrzygnięcia. */
+  local?: { points: THREE.Vector3[]; normal: THREE.Vector3 };
 }
 
 /**
@@ -1176,6 +1178,7 @@ export class FragmentSystem {
     this.checkExtremes();
     this.flushReplay(dt);
     if (this.impacts.length > 0) this.processImpacts();
+    if (this.deferredImpacts.length > 0) this.flushDeferredImpacts();
     if (this.impactJobs.length > 0) this.stepImpactJobs();
     for (const b of this.bodies) {
       b.group.position.copy(b.pos);
@@ -2420,7 +2423,31 @@ export class FragmentSystem {
       ready.push(e);
       return false;
     });
-    for (const ev of ready.slice(0, MAX_IMPACTS_PER_FRAME)) this.resolveImpact(ev);
+    for (const ev of ready.slice(0, MAX_IMPACTS_PER_FRAME)) {
+      // W grze (budżet kroków) kruszenie i przygotowanie analizy idą po pętli kroków (`flushDeferredImpacts`), żeby nie zjadały budżetu fizyki
+      // (podział ciała i nowa siatka po odprysku to do kilkudziesięciu ms). Punkty styku zapamiętane w układzie ciała, więc po kilku krokach
+      // trafiają w to samo miejsce bryły. Bez budżetu (testy, narzędzia) od razu, jak dawniej.
+      if (this.stepBudgetMs === Infinity) { this.resolveImpact(ev); continue; }
+      const A = this.bodies.find((x) => x.id === ev.id);
+      if (!A) continue;
+      const inv = this.tmpQ2.copy(A.q).invert();
+      ev.local = { points: ev.points.map((p) => p.clone().sub(A.pos).applyQuaternion(inv)), normal: ev.normal.clone().applyQuaternion(inv) };
+      this.deferredImpacts.push(ev);
+    }
+  }
+  private deferredImpacts: PendingImpact[] = [];
+  /** Odłożone udary (patrz `processImpacts`): punkty z układu ciała z powrotem do świata bieżącą pozą, potem jak zawsze `resolveImpact`. */
+  private flushDeferredImpacts(): void {
+    const list = this.deferredImpacts;
+    this.deferredImpacts = [];
+    for (const ev of list) {
+      const A = this.bodies.find((x) => x.id === ev.id);
+      if (!A || !ev.local) continue;
+      ev.points = ev.local.points.map((p) => p.applyQuaternion(A.q).add(A.pos));
+      ev.normal = ev.local.normal.applyQuaternion(A.q);
+      ev.local = undefined;
+      this.resolveImpact(ev);
+    }
   }
 
   /** Moduł Younga (Pa) materiału o indeksie `idx` (pole `joint.youngGPa`; domyślnie 10 GPa). */
