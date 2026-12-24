@@ -68,6 +68,8 @@ const TABLE = textureTable();
 
 /** Uniformy wspólne dla wszystkich materiałów terenu (siatki chunków i ciał). Wartości podmieniane po wczytaniu obrazów. */
 export const TERRAIN_TEX_UNIFORMS = {
+  /** Test kosztu GPU (devtools, LOG-T4): x = bez rys uszkodzeń, y = jeden rzut zamiast trzech, z = bez map normalnych, w = bez plam szumu. */
+  uGpuTest: { value: new THREE.Vector4(0, 0, 0, 0) },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
   uNormArr: { value: placeholder() as THREE.DataArrayTexture },
   /** R = chropowatość, G = wysokość (displacement). */
@@ -162,6 +164,7 @@ export function loadTerrainTextures(renderer: THREE.WebGLRenderer, onNote?: (m: 
 
 /** Kod GLSL: deklaracje do fragment shadera terenu. */
 export const TERRAIN_TEX_GLSL = /* glsl */ `
+uniform vec4 uGpuTest;
 uniform sampler2DArray uColorArr;
 uniform sampler2DArray uNormArr;
 uniform sampler2DArray uRoughArr;

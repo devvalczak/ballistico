@@ -15,7 +15,7 @@ import { FragmentSystem, type BodyBlastDone } from "./render/fragments";
 import { addLabels } from "./render/labels";
 import { ProjectileSystem, createBulletModel, type FlightHooks } from "./render/projectile";
 import { FxSystem } from "./render/fx";
-import { loadTerrainTextures } from "./render/textures";
+import { TERRAIN_TEX_UNIFORMS, loadTerrainTextures } from "./render/textures";
 import { ViewModel } from "./render/viewmodel";
 import { recoilVelocity } from "./core/weapon";
 import { AudioEngine } from "./audio/engine";
@@ -1229,6 +1229,15 @@ syncUi(); // ekran startowy
   debug.check("Bryły: ukryj (test GPU)", drawTest.hidden, (v) => { drawTest.hidden = v; note(`test GPU: bryły ${v ? "ukryte" : "widoczne"}`); });
   // Test 2026-12-24: ukrycie brył dało 16 → 19 kl./s, a w widoku było 0,67 mln trójkątów poza bryłami: koszt w terenie (kratery) lub efektach.
   debug.check("Teren: prosty materiał (test GPU)", drawTest.terrainSimple, (v) => { drawTest.terrainSimple = v; chunks.useMaterial(v ? simpleBodyMaterial : terrainMaterial); note(`test GPU: teren ${v ? "prosty materiał" : "materiał terenu"}`); });
+  // Test 2026-12-24: prosty materiał terenu 22 → 54 kl./s, rozdzielczość 50% → 41: koszt w shaderze terenu na piksel. Który jego element?
+  const gpuPart = (label: string, key: "x" | "y" | "z" | "w") => debug.check(label, false, (v) => {
+    TERRAIN_TEX_UNIFORMS.uGpuTest.value[key] = v ? 1 : 0;
+    note(`test GPU: ${label} ${v ? "wł." : "wył."}`);
+  });
+  gpuPart("Teren: bez rys uszkodzeń (test GPU)", "x");
+  gpuPart("Teren: jeden rzut tekstury zamiast trzech (test GPU)", "y");
+  gpuPart("Teren: bez map normalnych (test GPU)", "z");
+  gpuPart("Teren: bez plam szumu (test GPU)", "w");
   debug.check("Efekty: ukryj pył, odłamki i smugi (test GPU)", drawTest.fxHidden, (v) => { drawTest.fxHidden = v; note(`test GPU: efekty ${v ? "ukryte" : "widoczne"}`); });
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
   debug.fold("Ogień i temperatura", false, true);
@@ -2034,7 +2043,7 @@ setFrameExtra(() => ({
   renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
-  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) ? { ...drawTest } : undefined,
+  ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined,
 }));
 /**
  * Trójkąty brył i reszty sceny: wszystkie i w polu widzenia (po kuli otaczającej siatki), plus liczba siatek brył w widoku i ile z nich

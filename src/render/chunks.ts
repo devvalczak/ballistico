@@ -53,6 +53,7 @@ int tMi = int(vMat + 0.5);
 float tLayer = tMi < ${MAX_MATERIALS} ? uLayer[tMi] : -1.0;
 vec3 tN = normalize(vObjN);
 vec3 tW = triW(tN);
+if (uGpuTest.y > 0.5) { float tMx = max(tW.x, max(tW.y, tW.z)); tW = step(tMx - 1e-4, tW); tW /= max(tW.x + tW.y + tW.z, 1.0); }
 vec3 tPdx = dFdx(vWPos), tPdy = dFdy(vWPos); // pochodne poza gałęziami (wymóg GLSL)
 float tRough = 0.0;
 vec3 tObjN = tN;
@@ -65,15 +66,15 @@ if (tLayer >= 0.0) {
   vec3 nx = vec3(0.0, 0.0, 1.0), ny = nx, nz = nx;
   if (tW.x > 0.02) {
     Hex h = hexTile(vWPos.zy * tS, tPdx.zy * tS, tPdy.zy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); nx = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) nx = hexNormal(uNormArr, h, tLayer);
   }
   if (tW.y > 0.02) {
     Hex h = hexTile(vWPos.xz * tS, tPdx.xz * tS, tPdy.xz * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); ny = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) ny = hexNormal(uNormArr, h, tLayer);
   }
   if (tW.z > 0.02) {
     Hex h = hexTile(vWPos.xy * tS, tPdx.xy * tS, tPdy.xy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); nz = hexNormal(uNormArr, h, tLayer);
+    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); if (uGpuTest.z < 0.5) nz = hexNormal(uNormArr, h, tLayer);
   }
   float tSum = (tW.x > 0.02 ? tW.x : 0.0) + (tW.y > 0.02 ? tW.y : 0.0) + (tW.z > 0.02 ? tW.z : 0.0);
   tc /= tSum; tRough /= tSum; tH /= tSum;
@@ -81,7 +82,7 @@ if (tLayer >= 0.0) {
   // faktura i relief słabną: drobny szczegół nie migocze i nie „żyje” przy ruchu kamery.
   float tFar = 1.0 - 0.6 * smoothstep(6.0, 30.0, length(vViewPosition));
   vec3 det = pow(clamp(tc / max(uAvg[int(tLayer)], vec3(0.02)), 0.05, 3.0), vec3(uDetail[tMi] * tFar));
-  float macro = 0.6 * vnoise(vWPos * 0.31) + 0.4 * vnoise(vWPos * 1.13 + 7.0); // plamy 1–3 m: łamią jednolitość na dużych płaszczyznach
+  float macro = uGpuTest.w > 0.5 ? 0.5 : 0.6 * vnoise(vWPos * 0.31) + 0.4 * vnoise(vWPos * 1.13 + 7.0); // plamy 1–3 m: łamią jednolitość na dużych płaszczyznach
   diffuseColor.rgb *= det * mix(1.0, 0.9 + 0.2 * macro, uDetail[tMi]);
   // Zacienienie zagłębień: miejsca niżej niż średnia mapy wysokości (spoiny, szczeliny, dołki między kamykami) ciemniejsze.
   diffuseColor.rgb *= mix(1.0, clamp(1.0 + 0.14 * tH, 0.62, 1.08), uCavity[tMi] * tFar);
@@ -98,7 +99,7 @@ if (tLayer >= 0.0) {
 // Strefa spękań (DensityField.damage): sieć rys rośnie z uszkodzeniem, skruszona powierzchnia jaśnieje od pyłu,
 // najmocniej uszkodzone miejsca (blisko ładunku) są okopcone. Rysy są wklęsłe: ciemne i matowe.
 float tCrackLine = 0.0;
-if (vDmg > 0.02) {
+if (vDmg > 0.02 && uGpuTest.x < 0.5) {
   float d = clamp(vDmg, 0.0, 1.0);
   float nWob = vnoise(vWPos * 9.0);
   vec2 c1 = voronoiEdge(vWPos * 11.0 + nWob * 0.6);   // duże płyty ~9 cm
@@ -128,7 +129,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v6";
+  mat.customProgramCacheKey = () => "terrain-tex-v7";
   return mat;
 }
 
