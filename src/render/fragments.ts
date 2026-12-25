@@ -17,6 +17,9 @@ import { BlastJob, blastDamageRange, type BlastResult } from "../world/blast";
 import { POSE_W, POSE_ASLEEP, POSE_HINGED, POSE_TETHERED, applyRegion, blastDoneFromMsg, fragFromMsg, fragToMsg, fragTransfer, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
 
 /** Wynik wybuchu w polu jednego ciała (`FragmentSystem.blast`, `onDone`): do gruzu, pyłu i logów po stronie gry. */
+/** Lalka z wygładzaniem: ile ostatnich póz z workera trzymamy (opóźnienie rysowania do najdłuższej przerwy między wynikami z tego okna). */
+const SMOOTH_HIST = 5;
+
 export interface BodyBlastDone {
   bodyId: number;
   massKg: number;
@@ -585,6 +588,8 @@ interface Body {
   persistent: boolean;
   /** Lalka (tryb workera): rodzaj ciała z bitów pozy (zawias, lina), bo sam zawias i lina żyją w workerze. */
   puppetKind?: "hinged" | "tethered";
+  /** Lalka z wygładzaniem: dwie ostatnie pozy z workera (poprzednia i najnowsza), między którymi rysujemy. */
+  sm?: { p: THREE.Vector3[]; q: THREE.Quaternion[] };
   /** Wspólny solver: zakres kontaktów ciała w liście kroku, liczba iteracji (dalekie: połowa) i kąt sprężyny zawiasu z fazy przygotowania. */
   cStart?: number;
   cCount?: number;
@@ -795,7 +800,7 @@ export class FragmentSystem {
   /** Lalka: zdarzenia z kroku workera (w kolejności) i pozy wszystkich ciał po kroku. */
   /** Rozbicie czasu ostatniego `applyStep` wg rodzaju zdarzenia (ms, liczba, największe ciało w węzłach): diagnostyka zacięć lalki. */
   lastApplyTiming: Record<string, { n: number; ms: number; maxPoints?: number }> = {};
-  applyStep(events: PhysEvt[], poses: Float64Array): void {
+  applyStep(events: PhysEvt[], poses: Float64Array, clock?: number): void {
     const tm: Record<string, { n: number; ms: number; maxPoints?: number }> = {};
     this.lastApplyTiming = tm;
     for (const e of events) {
@@ -807,8 +812,112 @@ export class FragmentSystem {
       }
     }
     const tp = performance.now();
-    this.applyPoses(poses);
+    this.applyPoses(poses, clock);
     tm.poses = { n: poses.length / POSE_W, ms: performance.now() - tp };
+  }
+
+  /**
+   * Lalka: wygładzanie ruchu (domyślnie wyłączone; gra włącza je w trybie workera). Wynik kroku przychodzi nierówno (krok workera bywa dłuższy
+   * niż klatka), więc bryłę rysujemy z krótkiej historii póz (`SMOOTH_HIST` ostatnich) według czasu symulacji, który płynie z tempem
+   * odczytanym z wyników, z opóźnieniem równym najdłuższej niedawnej przerwie między wynikami (inaczej bryła czeka na kolejny wynik).
+   * Raycast pocisku i ruch gracza widzą tę samą pozę co rysowanie. Czas liczony z `dt` gry, nie z zegara ściennego.
+   */
+  smoothing = false;
+  /** Czasy symulacji póz w historii (najstarsza pierwsza), jak `Body.sm`. */
+  private smHist: number[] = [];
+  private smRender = 0;
+  private smRate = 1;
+  private smGap = 0;
+  private smArrive = -1;
+  private smNow = 0;
+
+  private applyPoses(poses: Float64Array, clock?: number): void {
+    const smooth = this.smoothing && clock !== undefined;
+    if (smooth) {
+      const c = clock!, last = this.smHist.at(-1);
+      if (last === undefined || c < last) {
+        // Pierwszy wynik albo nowy świat (zegar od zera): historia od nowa.
+        this.smHist = [];
+        this.smRender = c;
+        for (const b of this.bodies) b.sm = undefined;
+      } else if (c > last) {
+        const gap = c - last, real = this.smNow - this.smArrive;
+        if (real > 1e-6) this.smRate += (Math.min(2, gap / real) - this.smRate) * 0.2;
+        // Opóźnienie: najdłuższa niedawna przerwa (szybko w górę, powoli w dół).
+        this.smGap = gap > this.smGap ? gap : this.smGap + (gap - this.smGap) * 0.05;
+      }
+      this.smArrive = this.smNow;
+      this.smHist.push(c);
+      if (this.smHist.length > SMOOTH_HIST) this.smHist.shift();
+    }
+    const byId = new Map<number, Body>();
+    for (const b of this.bodies) byId.set(b.id, b);
+    const seen = smooth ? new Set<Body>() : null;
+    const n = this.smHist.length;
+    for (let o = 0; o + POSE_W <= poses.length; o += POSE_W) {
+      const b = byId.get(poses[o]!);
+      if (!b) continue;
+      seen?.add(b);
+      const px = poses[o + 1]!, py = poses[o + 2]!, pz = poses[o + 3]!;
+      const qx = poses[o + 4]!, qy = poses[o + 5]!, qz = poses[o + 6]!, qw = poses[o + 7]!;
+      b.v.set(poses[o + 8]!, poses[o + 9]!, poses[o + 10]!);
+      b.w.set(poses[o + 11]!, poses[o + 12]!, poses[o + 13]!);
+      const bits = poses[o + 14]!;
+      b.asleep = (bits & POSE_ASLEEP) !== 0;
+      b.puppetKind = bits & POSE_HINGED ? "hinged" : bits & POSE_TETHERED ? "tethered" : undefined;
+      if (smooth) {
+        this.smPush(b, n, px, py, pz, qx, qy, qz, qw);
+        continue; // pozę ustawia `smoothStep`
+      }
+      b.sm = undefined;
+      b.pos.set(px, py, pz);
+      b.q.set(qx, qy, qz, qw);
+      b.group.position.copy(b.pos);
+      b.group.quaternion.copy(b.q);
+    }
+    // Ciało bez pozy w tym wyniku (dodane w tym wątku, worker jeszcze go nie liczył) stoi tam, gdzie jest.
+    if (seen) for (const b of this.bodies) if (!seen.has(b)) this.smPush(b, n, b.pos.x, b.pos.y, b.pos.z, b.q.x, b.q.y, b.q.z, b.q.w);
+  }
+
+  /** Dopisuje pozę do historii ciała (długość jak `smHist`); ciało bez historii dostaje tę pozę na wszystkich miejscach. */
+  private smPush(b: Body, n: number, px: number, py: number, pz: number, qx: number, qy: number, qz: number, qw: number): void {
+    let sm = b.sm;
+    if (!sm || sm.p.length === 0) {
+      sm = b.sm = { p: [], q: [] };
+      for (let i = 0; i < n; i++) { sm.p.push(new THREE.Vector3(px, py, pz)); sm.q.push(new THREE.Quaternion(qx, qy, qz, qw)); }
+      return;
+    }
+    // Najstarsza pozycja idzie na koniec jako nowa (bez tworzenia obiektów co klatkę).
+    const p = sm.p.length >= n ? sm.p.shift()! : new THREE.Vector3();
+    const q = sm.q.length >= n ? sm.q.shift()! : new THREE.Quaternion();
+    sm.p.push(p.set(px, py, pz));
+    sm.q.push(q.set(qx, qy, qz, qw));
+    while (sm.p.length < n) { sm.p.unshift(sm.p[0]!.clone()); sm.q.unshift(sm.q[0]!.clone()); }
+  }
+
+  /** Lalka z wygładzaniem: co klatkę przesuwa czas rysowania i ustawia pozy ciał z historii. */
+  smoothStep(dt: number): void {
+    this.smNow += dt;
+    const h = this.smHist;
+    if (!this.smoothing || h.length === 0) return;
+    // Czas rysowania płynie z tempem symulacji i dąży do „najnowszy wynik − opóźnienie” (stałe opóźnienie zamiast szarpania).
+    this.smRender += dt * this.smRate;
+    const target = h.at(-1)! - this.smGap;
+    this.smRender += (target - this.smRender) * Math.min(1, dt * 2);
+    this.smRender = Math.min(Math.max(this.smRender, h[0]!), h.at(-1)!);
+    let i = 0;
+    while (i < h.length - 2 && h[i + 1]! < this.smRender) i++;
+    const c0 = h[i]!, c1 = h[Math.min(i + 1, h.length - 1)]!;
+    const a = c1 - c0 > 1e-9 ? Math.min(1, Math.max(0, (this.smRender - c0) / (c1 - c0))) : 1;
+    const j = Math.min(i + 1, h.length - 1);
+    for (const b of this.bodies) {
+      const sm = b.sm;
+      if (!sm || sm.p.length !== h.length) continue;
+      b.pos.lerpVectors(sm.p[i]!, sm.p[j]!, a);
+      b.q.slerpQuaternions(sm.q[i]!, sm.q[j]!, a);
+      b.group.position.copy(b.pos);
+      b.group.quaternion.copy(b.q);
+    }
   }
 
   /** Lalka: reszta wyniku kroku (zegar, łańcuchy, belki, statystyki). */
@@ -875,6 +984,7 @@ export class FragmentSystem {
         b.invMass = 1 / f.mass;
         b.invI.set(1 / f.inertia.x, 1 / f.inertia.y, 1 / f.inertia.z);
         b.mats = undefined;
+        b.sm = undefined; // nowy środek masy: bez płynięcia ze starej pozy (siatka jest już względem nowego)
         this.remesh(b.id);
       } else if (e.t === "impact") {
         this.impactLog.push(e.report);
@@ -891,24 +1001,6 @@ export class FragmentSystem {
         this.applyingRemote = true;
         try { applyRegion(this.getField(), e.region); this.onBaked(e.region.b); } finally { this.applyingRemote = false; }
       }
-    }
-  }
-
-  private applyPoses(poses: Float64Array): void {
-    const byId = new Map<number, Body>();
-    for (const b of this.bodies) byId.set(b.id, b);
-    for (let o = 0; o + POSE_W <= poses.length; o += POSE_W) {
-      const b = byId.get(poses[o]!);
-      if (!b) continue;
-      b.pos.set(poses[o + 1]!, poses[o + 2]!, poses[o + 3]!);
-      b.q.set(poses[o + 4]!, poses[o + 5]!, poses[o + 6]!, poses[o + 7]!);
-      b.v.set(poses[o + 8]!, poses[o + 9]!, poses[o + 10]!);
-      b.w.set(poses[o + 11]!, poses[o + 12]!, poses[o + 13]!);
-      const bits = poses[o + 14]!;
-      b.asleep = (bits & POSE_ASLEEP) !== 0;
-      b.puppetKind = bits & POSE_HINGED ? "hinged" : bits & POSE_TETHERED ? "tethered" : undefined;
-      b.group.position.copy(b.pos);
-      b.group.quaternion.copy(b.q);
     }
   }
 

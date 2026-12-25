@@ -309,6 +309,7 @@ if (new URLSearchParams(location.search).get("physics") === "worker") {
     physClient.onError = (msg, stack) => guard("fizyka brył (worker)", () => { const e = new Error(msg); if (stack) e.stack = stack; throw e; });
     physClient.init(field, fragments, WORKER_STEP_BUDGET_MS);
     fragments.link = physClient;
+    fragments.smoothing = true; // rysowanie między dwiema ostatnimi pozami z workera (devtools „Fizyka brył”)
     fragments.onUnsupported = (what) => note(`fizyka w workerze: jeszcze bez obsługi: ${what}`);
     note("fizyka brył w workerze (ciała, trafienia, wybuchy w ciałach, zawiasy, liny, belki; diagnostyka z workera)");
     physClient.onSlowApply = (ms, tm) => note(`fizyka w workerze: przyjęcie wyniku kroku ${ms.toFixed(0)} ms: ${Object.entries(tm).map(([k, r]) => `${k} ${r.n}× ${r.ms.toFixed(1)} ms${r.maxPoints ? ` (do ${r.maxPoints} węzłów)` : ""}`).join(", ")}`);
@@ -1740,6 +1741,7 @@ syncUi(); // ekran startowy
   debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 120)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; physClient?.send({ t: "set", stepHz: v }); note(`fizyka: ${v} kroków/s`); });
   debug.slider("Fizyka: podkroki solvera na krok (domyślnie 1; styki raz na krok)", 1, 4, 1, fragments.substeps, (v) => { fragments.substeps = v; physClient?.send({ t: "set", substeps: v }); note(`fizyka: ${v} podkroki`); });
   // Budżet czasu kroków na klatkę: większy = fizyka rzadziej zwalnia przy wielu ciałach, ale klatka trwa dłużej.
+  if (physClient) debug.check("Fizyka w workerze: wygładzanie ruchu brył (między dwiema ostatnimi pozami)", fragments.smoothing, (v) => { fragments.smoothing = v; note(`fizyka w workerze: wygładzanie ${v ? "włączone" : "wyłączone"}`); });
   debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; physClient?.send({ t: "set", stepBudgetMs: v }); note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");

@@ -278,3 +278,48 @@ describe("fizyka brył w workerze: zawiasy, liny, belki", () => {
     expect(r.p).toBeCloseTo(r.a, 6);
   });
 });
+
+describe("fizyka brył w workerze: wygładzanie ruchu lalki", () => {
+  // Wynik kroku przychodzi nierówno (krok workera dłuższy niż klatka): co 1–3 klatki, z sumą czasu. Bez wygładzania rysowana bryła stoi
+  // i skacze; z wygładzaniem idzie między dwiema ostatnimi pozami według czasu symulacji.
+  const run = (smooth: boolean) => {
+    const dt = 1 / 60;
+    const f = ground();
+    const host = new PhysicsHost(mats);
+    host.handle(structuredClone({ t: "init", field: snapshotField(f), stepHz: 120, substeps: 1, stepBudgetMs: Infinity } as PhysCmd));
+    const P = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+    P.materials = mats;
+    P.smoothing = smooth;
+    P.link = { send: (cmd) => { host.handle(structuredClone(cmd)); } };
+    P.add(brick("brick", 0.2, 0.1, 0.1, 2, 2.6, 2));
+    const gaps = [1, 3, 1, 2, 1, 1, 3, 2];
+    const ys: number[] = [];
+    let pending = 0, wait = 0, gi = 0;
+    for (let k = 0; k < 240; k++) {
+      P.update(dt);
+      pending += dt;
+      if (--wait <= 0) {
+        const r = structuredClone(host.handle({ t: "step", dt: pending, viewer: null })!);
+        pending = 0;
+        wait = gaps[gi++ % gaps.length]!;
+        P.applyStep(r.events, r.poses, r.clock);
+        P.applyExtra(r);
+      }
+      P.smoothStep(dt);
+      ys.push(P.poses()[0]!.pos.y);
+    }
+    // Szarpanie w locie (pierwsze 0,9 s: swobodny spadek z 2,6 m trwa ok. 0,8 s do ziemi na 0,45 m): suma |Δ²y| na klatkę.
+    let rough = 0;
+    for (let k = 12; k < 50; k++) rough += Math.abs(ys[k + 1]! - 2 * ys[k]! + ys[k - 1]!);
+    const hostY = host.sys!.poses()[0]!.pos.y;
+    return { rough, endY: ys.at(-1)!, hostY };
+  };
+
+  it("w locie rysowana bryła szarpie kilka razy mniej niż bez wygładzania, a po osiadnięciu stoi dokładnie w pozie z workera", () => {
+    const raw = run(false), sm = run(true);
+    expect(raw.rough).toBeGreaterThan(0.05);
+    expect(sm.rough).toBeLessThan(raw.rough / 3);
+    expect(sm.endY).toBe(sm.hostY);
+    expect(raw.endY).toBe(raw.hostY);
+  });
+});

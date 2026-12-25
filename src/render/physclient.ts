@@ -68,11 +68,12 @@ export class PhysicsClient {
     this.ready = null;
     if (r) {
       const t0 = performance.now();
-      sys.applyStep(r.events, r.poses);
+      sys.applyStep(r.events, r.poses, r.clock);
       sys.applyExtra(r);
       const ms = performance.now() - t0;
       if (ms > SLOW_APPLY_MS) this.onSlowApply?.(ms, sys.lastApplyTiming);
     }
+    sys.smoothStep(dt);
     this.pendingDt += dt;
     if (this.inFlight || this.pendingDt <= 0) return;
     this.inFlight = true;
