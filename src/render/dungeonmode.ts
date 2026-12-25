@@ -4,6 +4,7 @@ import { createRng } from "../core";
 import { PLAYER_CFG, PlayerHealth, WaveDirector, type ZombieNav } from "../core/zombie";
 import type { Bounds, DensityField } from "../world/field";
 import { DUNGEON_LIGHTS, DUNGEON_SPAWNS, DUNGEON_START } from "../world/dungeon";
+import type { BodySolids } from "../world/bodysolids";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
 import type { ChunkPart } from "./chunks";
@@ -34,6 +35,9 @@ export interface DungeonDeps {
   note: (msg: string) => void;
   /** Części chunków bieżącej sceny (`ChunkManager.parts`; ukrywanie zasłoniętych, `OcclusionCuller`). */
   chunkParts: () => readonly ChunkPart[];
+  /** Oderwane bryły i oddanie im popędu (wspólne z ruchem gracza). */
+  bodies: BodySolids;
+  kick: (id: number, at: Vec3, dir: Vec3, impulse: number) => void;
   /** Odbudowa mapy (restart z nietkniętymi lochami). */
   resetMap: () => void;
 }
@@ -75,6 +79,8 @@ export class DungeonMode {
         return !!h && h.distance < L - 0.3;
       },
       collide: (x, y, z, r) => this.collide?.(x, y, z, r) ?? null,
+      bodies: d.bodies,
+      kick: d.kick,
       listener: () => d.camera.position,
       audio: d.audio,
       rng: this.rng,
@@ -123,6 +129,8 @@ export class DungeonMode {
     // Modele zombie wczytują się w tle; fale czekają na nie (`zombies.ready`).
     void this.zombies.prepare().then(() => this.d.note(`lochy: modele zombie ${(performance.now() - t0).toFixed(0)} ms`), (e: unknown) => { this.d.note(`lochy: modele zombie: błąd wczytania ${String(e)}`); console.error(e); });
     this.cols = new WalkColumns(field, PLAYER_CFG.eyeM - 0.02);
+    this.cols.extra = (x0, z0, x1, z1) => this.d.bodies.solidIn(x0, z0, x1, z1, (b) => this.resting.has(b.pose.id));
+    this.resting.clear();
     this.nav = new NavGrid(this.cols, 0.25, PLAYER_CFG.stepM);
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
     this.culler.enter(field);
@@ -171,6 +179,10 @@ export class DungeonMode {
   fieldChanged(b: Bounds): void {
     if (!this.active) return;
     this.culler.fieldChanged(b);
+    this.markDirty(b);
+  }
+
+  private markDirty(b: Bounds): void {
     // Łączymy tylko z obszarem, który nachodzi (z zapasem 20 cm), żeby odległe zmiany nie dawały jednego prostokąta na cały loch.
     const pad = 8;
     for (const d of this.dirty) {
@@ -182,11 +194,44 @@ export class DungeonMode {
     this.dirty.push({ i0: b.i0, j0: 0, k0: b.k0, i1: b.i1, j1: 0, k1: b.k1 });
   }
 
+  /** Leżące bryły uwzględnione w przejezdności: gdzie i jakim prostokątem (komórki pola). */
+  private resting = new Map<number, { x: number; y: number; z: number; b: Bounds }>();
+  private restT = 0;
+  /** Gruz, który się uspokoił, staje się przeszkodą albo stopniem dla zombie; ruszony albo zniszczony przestaje. */
+  private trackResting(dt: number): void {
+    if ((this.restT -= dt) > 0 || !this.field) return;
+    this.restT = 0.5;
+    const c = this.field.cell, seen = new Set<number>();
+    for (const b of this.d.bodies.list) {
+      const r = b.pose.radius ?? 0, p = b.pose.com, slow = b.asleep || (b.v.x ** 2 + b.v.y ** 2 + b.v.z ** 2 < 0.04 && b.massKg > 20);
+      if (!slow || b.massKg < 1 || r < 0.08) continue;
+      seen.add(b.pose.id);
+      const old = this.resting.get(b.pose.id);
+      if (old && Math.hypot(old.x - p.x, old.y - p.y, old.z - p.z) < 0.05) continue;
+      const box: Bounds = { i0: Math.floor((p.x - r) / c), j0: 0, k0: Math.floor((p.z - r) / c), i1: Math.ceil((p.x + r) / c), j1: 0, k1: Math.ceil((p.z + r) / c) };
+      this.resting.set(b.pose.id, { x: p.x, y: p.y, z: p.z, b: box });
+      if (old) this.markDirty(old.b);
+      this.markDirty(box);
+    }
+    for (const [id, o] of this.resting) if (!seen.has(id)) { this.resting.delete(id); this.markDirty(o.b); }
+  }
+
+  /** Uderzenie bryły w gracza: obrażenia = szansa śmierci uderzenia tępego w strefę (100 = na pewno). */
+  strikePlayer(lethality: number, at: Vec3): void {
+    if (!this.active || !this.health.alive || lethality < 0.005) return;
+    this.health.damage(100 * lethality);
+    this.hurtA = Math.min(1, this.hurtA + 0.2 + lethality);
+    this.d.audio.zombieHit(at);
+    this.d.audio.playerHurt();
+    if (!this.health.alive) this.d.note(`lochy: gracz przygnieciony gruzem (fala ${this.waves.wave})`);
+  }
+
   update(realDt: number, sdt: number): void {
     if (!this.active) return;
     this.ambience.update(realDt);
     const cam = this.d.camera;
     this.culler.update(cam, performance.now() / 1000);
+    this.trackResting(sdt);
     // Przejezdność po zniszczeniach.
     this.dirtyT -= realDt;
     if (this.dirty.length > 0 && this.dirtyT <= 0 && this.cols && this.nav) {

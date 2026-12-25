@@ -240,6 +240,54 @@
       "url": "https://opengameart.org/content/80-cc0-creature-sfx",
       "use": "głosy zombie, trafienia w ciało",
       "file": "public/sounds/z_*.ogg"
+    },
+    {
+      "title": "MakeHuman: dłoń i przedramię",
+      "author": "MakeHuman Community",
+      "license": "CC0 1.0",
+      "url": "https://github.com/makehumancommunity/makehuman",
+      "use": "ręce trzymające broń (rękaw i chwyty z tools/hands)",
+      "file": "public/models/hands/hand.glb"
+    },
+    {
+      "title": "100 CC0 SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/100-cc0-sfx",
+      "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
+      "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
+    },
+    {
+      "title": "100 CC0 SFX #2",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/100-cc0-sfx-2",
+      "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
+      "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
+    },
+    {
+      "title": "100 CC0 metal and wood SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/100-cc0-metal-and-wood-sfx",
+      "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
+      "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
+    },
+    {
+      "title": "25 CC0 bang / firework SFX",
+      "author": "rubberduck",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/25-cc0-bang-firework-sfx",
+      "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
+      "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
+    },
+    {
+      "title": "35 wooden cracks/hits/destructions",
+      "author": "Independent.nu",
+      "license": "CC0 1.0",
+      "url": "https://opengameart.org/content/35-wooden-crackshitsdestructions",
+      "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
+      "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
     }
   ]
 }

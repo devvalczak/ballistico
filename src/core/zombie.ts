@@ -2,6 +2,7 @@
 // losowość tylko przez wstrzykiwany rng. Balans w data/zombies.json. Model i animacja: render/zombies.ts; tryb gry: render/dungeonmode.ts.
 import cfgJson from "../../data/zombies.json";
 import { WALK_CFG, type WalkCfg } from "./walker";
+import { bluntLethality, type BluntRegion } from "./bodyimpact";
 
 export interface ZombieCfg {
   heightM: number; radiusM: number; massKg: number;
@@ -107,6 +108,27 @@ export function blastZombie(z: Zombie, pa: number, dir: { x: number; z: number }
   if (pa >= cfg.blastKillPa) return kill(z, "fala");
   if (pa >= cfg.blastKnockPa) setMode(z, "down");
   return null;
+}
+
+/**
+ * Uderzenie bryłą (gruz, belka): śmierć z prawdopodobieństwem uderzenia tępego w strefę (`core/bodyimpact.ts`, `roll` 0–1 z rng), w nogę: złamanie, więc
+ * pełza; `balance`: utrata równowagi z sumy popędów.
+ */
+export function strikeZombie(z: Zombie, region: BluntRegion, side: number, energyJ: number, roll: number, balance: "stand" | "stagger" | "fall", dir: { x: number; z: number }, cfg: ZombieCfg = ZOMBIE_CFG): ZombieEvent | null {
+  if (z.mode === "dead") return null;
+  const hurt = roll < bluntLethality(region, energyJ);
+  if (balance !== "stand" || hurt) { const l = Math.hypot(dir.x, dir.z) || 1; z.hitDir = { x: dir.x / l, z: dir.z / l }; z.hitT = 0; }
+  if (hurt && region !== "limbs") return kill(z, "gruz");
+  if (hurt && !z.crawl) { z.crawl = true; z.speed = cfg.crawlMs; z.limpLeg = side; setMode(z, "down"); }
+  else if (balance === "fall" && z.mode !== "down") setMode(z, "down");
+  else if (balance === "stagger" && (z.mode === "walk" || z.mode === "attack")) setMode(z, "stagger");
+  return null;
+}
+
+/** Bryła tej masy (kg) na leżącym nie pozwala mu wstać: ok. siły wyciskania z klatki piersiowej [P]. */
+export const PIN_KG = 50;
+export function pinZombie(z: Zombie, massKg: number, cfg: ZombieCfg = ZOMBIE_CFG): void {
+  if (z.mode === "down" && massKg >= PIN_KG) z.t = Math.min(z.t, (z.crawl ? cfg.crawlDownS : cfg.knockdownS) - 0.6);
 }
 
 function kill(z: Zombie, cause: string): ZombieEvent {

@@ -17,7 +17,10 @@ Warstwa odbioru: nic tu nie zmienia symulacji. Kod: `src/audio/acoustics.ts` (cz
 Wartości [P] dotyczą tylko odbioru i nie są źródłem do modelu.
 
 ## Nagrania (`data/samples.json`, `public/sounds/*.ogg`, 2026-12-24)
-- Strzały, przeładowanie, głosy zombie i część trafień w ciało grają z nagrań CC0 (66 plików Opus, ok. 0,7 MB; podpisy w `data/credits.json`). Trafienia wg materiału, rykoszety, wybuchy, łuski, kroki i RPG to dalej synteza. Brak pliku albo kodeka: gra dawna synteza.
+- Strzały, przeładowanie, głosy zombie, trafienia w materiały, upadki brył, wybuchy i start RPG grają z nagrań CC0 (133 pliki Opus, 1,4 MB; podpisy w `data/credits.json`). Rykoszety, łuski i kroki to synteza. Brak pliku albo kodeka: gra dawna synteza.
+- `tools/build_fx_sounds.py` (wspólne funkcje: `tools/soundlib.py`): trafienia `hit_*` wg materiału, upadki `fall_*` (kamień, drewno, metal, szkło), wybuch z bliska i z daleka (granica `FAR_BLAST_M` 70 m), start RPG. Nagrania źródłowe to petardy i uderzenia, nie prawdziwe wybuchy.
+- Upadki brył: `audio/landings.ts` (czysty) wykrywa nagłą utratę prędkości ciała, `AudioEngine.land` gra dźwięk z masy i energii.
+- Szczyt na wyjściu (2026-12-25): beton z 4 m 0,18; wybuch 4 MJ z 3 / 15 / 50 / 120 m 1,31 / 0,67 / 0,16 / 0,06; 5.56 0,50; RPG 0,35.
 - `tools/build_sounds.py`: strzał = nagranie z bliska + nagranie z kilkunastu metrów, wyrównane do chwili strzału, z podbitym dołem i miękkim nasyceniem; 3–4 wersje na kaliber, losowane bez powtórzeń, wysokość ±3%.
 - Przeładowanie: osobne nagranie na każde zdarzenie `reloadEvents` (rytm wspólny z animacją); pistolet ma własne (`pistolReload`).
 - `setSpace("open" | "dungeon")`: dwa pogłosy syntetyczne, przełączane przez `DungeonMode`; lochy −60 dB w 2,1 s, gęste odbicia; otwarty teren krótki, z kilkoma odbiciami. Czasy dobrane na ucho [P].
@@ -33,7 +36,7 @@ Wartości [P] dotyczą tylko odbioru i nie są źródłem do modelu.
 ## Ograniczenia
 - Odłamki głowicy (`caliber: frag`) i strumień kumulacyjny (`jet`) nie grają dźwięków trafień ani rykoszetów (setki naraz dawały piszczenie); słychać je w huku wybuchu.
 - Brak przesłaniania dźwięku przez ściany i brak odbić od geometrii (są dwa pogłosy syntetyczne: otwarty teren i lochy).
-- Brak dźwięku zderzeń ciał i pękania konstrukcji (wymaga haka w `render/fragments.ts`; do zrobienia, gdy prace nad solverem się ustabilizują).
+- Brak dźwięku pękania konstrukcji; zderzenia ciał słychać tylko jako upadek (utrata prędkości), bez osobnego dźwięku tarcia i toczenia.
 - Smugi rysujemy za każdym pociskiem w locie, także odłamkami głowicy (limit 192).
 - Ślad leży na powierzchni z chwili trafienia: w kraterze może wisieć nad dnem, dopóki pod nim (do 30 cm w głąb) jest materiał.
 - Łuski odbijają się zawsze jak od poziomego podłoża (bez normalnej powierzchni).
@@ -46,7 +49,9 @@ Wartości [P] dotyczą tylko odbioru i nie są źródłem do modelu.
 - Odrzut w kadrze: cofnięcie ≈ prędkość odrzutu swobodnej broni × 12 ms [P] (bark hamuje broń), obrót w dłoni 2–5° [P]; kamera dalej podnosi się o `muzzleRise` z `core/weapon.ts`.
 - Rysowanie: osobna scena o stałym FOV 54° w tym samym buforze HDR co świat (`FsrUpscaler.render(..., overlay)`), więc AO, bloom, krzywa filmowa, barwa i ziarno są wspólne. Najpierw przejście kasujące głębię pod sylwetką (`depthRange(1,1)`), potem broń z normalną głębią; mapa cieni liczy się dopiero w drugim przejściu. Broń ma przez to rozdzielczość świata (przy skali renderu < 100% krawędzie są mniej ostre niż dawniej). Przy wyłączonych efektach: na płótnie z ACES, jak wcześniej.
 - Światło broni: słońce z cieniem własnym, zgaszone, gdy promień z kamery do słońca trafia w materiał; 3 najsilniejsze światła z puli lochów; odbicia z dwóch map (dzień, lochy) obracanych ze światem. Kolory autorów (0,4–3% odbicia) rozjaśnione do 6–12% [P], faktura metalu, zabrudzenia i rysy z szumu (`gunSurface`). Strojenie w konsoli: `__viewmodel`.
-- Ograniczenia: brak rąk; strzelba nie pokazuje wkładanych naboi; przy celowaniu ze strzelby komora zasłania dół kadru; RPG celuje środkiem (prawdziwy celownik PGO-7 jest z lewej).
+- **Ręce** (2026-12-25, `render/hands.ts`): dłoń i przedramię MakeHuman z kośćmi palców (`public/models/hands/hand.glb`, budowa `tools/hands/build_hands.py`), lewa to odbicie prawej. Chwyty dla każdej broni liczy `tools/hands/grip.py` z geometrii modelu i `tools/hands/grips.json` do `data/handposes.json`. Lewa ręka w przeładowaniu (`ViewAnim.leftHand`) wymienia magazynek, przeciąga zamek, wkłada naboje do strzelby po jednym i niesie głowicę RPG. Broń jest przy tym uniesiona i przechylona do gracza.
+- Modele broni zostały low-poly: krótkie wyszukiwanie (2026-12-25) nie znalazło realistycznych na CC0 lub CC BY z osobnymi częściami ruchomymi.
+- Ograniczenia: przy celowaniu z pistoletu przedramiona zajmują dół kadru, a ze strzelby zasłania go komora; RPG celuje środkiem (prawdziwy celownik PGO-7 jest z lewej).
 
 ## Tekstury materiałów (`render/textures.ts`, `data/textures.json`)
 Tylko wygląd, bez wpływu na fizykę. Siatka niesie indeks materiału na wierzchołek (`MeshData.mats`), shader terenu wybiera z niego warstwę tablicy tekstur (`sampler2DArray`, 512 px, mipmapy, anizotropia do 8), skalę kafla w metrach i parametry.

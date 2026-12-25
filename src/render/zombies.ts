@@ -3,12 +3,14 @@ import type { Ammo, SurfaceHit, TraceEvent, Vec3 } from "../core";
 import { airOverpressurePa, blastBodyVelocity, projectileImpulse } from "../core";
 import { BodyDoll, PART_NAMES, humanoidDoll, withCapsules, type PartName } from "../core/bodydoll";
 import { Ragdoll, type Collide } from "../core/ragdoll";
+import { Balance, standingBody, type ActorBody, type BluntRegion } from "../core/bodyimpact";
+import { Recoil, strikeActor, type BodySolids, type HitSphere } from "../world/bodysolids";
 import {
   addWorldRotation, blendPose, clipLag, clipStepped, copyPose, createPose, createWorld, localFromWorld, mirrorMap, mirrorPose, reachIk, rotQ, sampleClip, solveFk,
   type Clip, type Pose, type World,
 } from "../core/skeletal";
 import {
-  PLAYER_CFG, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, separateZombies, stepZombie,
+  PLAYER_CFG, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, moveOnNav, pinZombie, separateZombies, stepZombie, strikeZombie,
   type StepCtx, type Zombie, type ZombieEvent, type ZombieRegion,
 } from "../core/zombie";
 import { ALL_SEGMENTS, MAX_WOUNDS, SEGMENTS, ZombieAssets, gibGeometry, stumpGeometry, zombieMaterial, type SegmentId, type ZombieBody, type ZombieMaterial } from "./zombiemodel";
@@ -82,6 +84,9 @@ export interface ZombieDeps {
   shielded: (a: Vec3, b: Vec3) => boolean;
   /** Zderzenie punktu ragdolla / odłamka z otoczeniem (pole gęstości). */
   collide: Collide;
+  /** Oderwane bryły (gruz, belki) i oddanie im popędu: uderzają w zombie, a zombie w nie (`world/bodysolids.ts`). */
+  bodies?: BodySolids;
+  kick?: (id: number, at: Vec3, dir: Vec3, impulse: number) => void;
   /** Pozycja słuchacza (kroki słychać tylko z bliska). */
   listener: () => Vec3;
   audio: ZombieAudio | null;
@@ -144,6 +149,8 @@ interface View {
   radius: number;
   center: THREE.Vector3;
   prevRoot: THREE.Vector3;
+  balance: Balance;
+  recoil: Recoil;
 }
 
 const MAX_BLOOD = 900;
@@ -151,6 +158,11 @@ const MAX_GIBS = 40;
 const BLOOD: [number, number, number] = [0.13, 0.008, 0.006];
 /** Odległość kamery, od której rysujemy uproszczoną siatkę (m). */
 const LOD_M = [5, 11];
+/** Kule uderzeń brył: kość, promień (m), strefa uderzenia tępego, strona, segment (odcięty nie zbiera uderzeń). */
+const STRIKE: readonly [string, number, BluntRegion, number, SegmentId][] = [
+  ["head", 0.11, "head", 0, "head"], ["chest", 0.17, "thorax", 0, "torso"], ["hips", 0.16, "abdomen", 0, "torso"], ["shinL", 0.08, "limbs", 0, "legLL"], ["shinR", 0.08, "limbs", 1, "legLR"],
+];
+const STAND = standingBody(ZOMBIE_CFG.massKg, ZOMBIE_CFG.heightM), LYING: ActorBody = { massKg: ZOMBIE_CFG.massKg, comM: 0, inertia: Infinity };
 const smooth01 = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
 const smoothstep = (a: number, b: number, x: number) => smooth01((x - a) / (b - a));
 const v3 = [0, 0, 0], v3b = [0, 0, 0], qc = [0, 0, 0, 1];
@@ -304,7 +316,7 @@ export class ZombieSystem {
       motion: "getup", clip: getup, clipT: 0, clipRate: getup.duration / ZOMBIE_CFG.riseS, walk: 0, idleT: rng() * 5,
       pose: createPose(n), from: createPose(n), fromW: 0, fromS: 0.3, doll: null, flinch, push: { x: 0, v: 0 }, look: 0, reachW: 0, limp: [0, 0], room: 1,
       fallSoundT: 0, pooled: false, sink: 0, voiceT: 1 + rng() * 4, mouthT: 0, mouthLen: 1, twitchT: 1 + rng() * 3, lastMode: zb.mode, bleed: [], wound: 0,
-      ready: false, radius: 1.25 * s, center: new THREE.Vector3(), prevRoot: new THREE.Vector3(zb.x, zb.y, zb.z),
+      ready: false, radius: 1.25 * s, center: new THREE.Vector3(), balance: new Balance(STAND), recoil: new Recoil(), prevRoot: new THREE.Vector3(zb.x, zb.y, zb.z),
     };
   }
 
@@ -312,6 +324,7 @@ export class ZombieSystem {
   update(dt: number, ctx: Omit<StepCtx, "dt" | "others">): ZombieEvent[] {
     const events: ZombieEvent[] = [];
     for (const z of this.zombies) events.push(...stepZombie(z, { ...ctx, dt, others: this.zombies }));
+    if (dt > 0) this.strikes(dt, events, ctx.nav);
     if (dt > 0) { separateZombies(this.zombies, ctx.nav, ctx.playerAlive ? ctx.player : null, dt); this.collectCapsules(); }
     for (const e of events) {
       const v = this.views.get(e.zombie.id);
@@ -329,6 +342,44 @@ export class ZombieSystem {
     }
     if (dt > 0) { this.stepBlood(dt); this.stepGibs(dt); }
     return events;
+  }
+
+  /** Bryły uderzające w zombie w tej klatce: popęd, utrata równowagi, śmierć albo złamana noga; leżący pod ciężarem nie wstaje. */
+  private strikes(dt: number, events: ZombieEvent[], nav: StepCtx["nav"]): void {
+    const B = this.deps.bodies, kick = this.deps.kick;
+    if (!B || !kick || B.list.length === 0) return;
+    for (const z of this.zombies) {
+      const v = this.views.get(z.id)!;
+      if (!v.ready || v.sink > 0) continue;
+      v.balance.step(dt);
+      const rc = v.recoil;
+      rc.step(dt);
+      if (!v.doll && Math.abs(rc.x) + Math.abs(rc.z) > 1e-3) moveOnNav(z, rc.x * dt, rc.z * dt, nav, ZOMBIE_CFG.radiusM);
+      if (!B.list.some((b) => v.center.distanceToSquared(this.tmp.set(b.pose.com.x, b.pose.com.y, b.pose.com.z)) < (2.5 + (b.pose.radius ?? 0)) ** 2)) continue;
+      const s = v.scale;
+      const spheres: HitSphere[] = STRIKE.filter(([, , , , seg]) => v.mask & bit(seg)).map(([bone, r, region, side]) => ({ p: this.bonePos(v, bone), r: r * s, region, side }));
+      spheres[0]!.p.y += v.doll ? 0 : 0.09 * s;
+      if (z.mode === "down") pinZombie(z, Math.max(...spheres.slice(0, 3).map((q) => B.pressing(q.p, q.r + 0.03))));
+      // Idący napiera na bryłę własną prędkością, leżącego prowadzi ragdoll.
+      const h = z.heading, sp = z.mode === "walk" && !v.doll ? z.speed : 0, u = { x: -Math.sin(h) * sp, y: 0, z: -Math.cos(h) * sp };
+      for (const q of strikeActor(B, spheres, z.y, v.doll ? LYING : STAND, u, rc, dt, kick)) {
+        const was = z.mode, bal = v.doll ? "stand" : v.balance.hit(q.impulse * Math.hypot(q.dir.x, q.dir.z), q.heightM);
+        const ev = strikeZombie(z, q.region, q.side, q.energyJ, this.deps.rng(), bal, q.dir);
+        if (ev) { this.kills++; events.push(ev); this.say(v, "death"); this.spray(q.at, { x: q.dir.x, y: 0.4, z: q.dir.z }, 14, 1.6); }
+        else if (q.energyJ > 15 && was !== "dead" && this.deps.rng() < 0.5) this.say(v, "pain");
+        if (q.energyJ > 15) this.deps.audio?.bodyFall(q.at, Math.min(6, Math.sqrt(q.energyJ) / 4));
+        const down = (z.mode as string) === "dead" || z.mode === "down";
+        if (down && !v.doll) this.startDoll(z, v, dt);
+        if (v.doll) {
+          v.doll.wake();
+          const i = v.doll.index(q.region === "head" ? "head" : q.region === "thorax" ? "chest" : q.region === "abdomen" ? "pelvis" : q.side ? "legLR" : "legLL");
+          v.doll.impulse(i < 0 ? v.doll.index("chest") : i, q.at, q.dir.x * q.impulse, q.dir.y * q.impulse, q.dir.z * q.impulse);
+        } else {
+          const l = 0.02 * q.impulse, f = v.flinch[q.region === "head" ? "neck" : "spineB"].v;
+          f[0] += q.dir.z * Math.min(8, l * 8); f[2] -= q.dir.x * Math.min(8, l * 8);
+        }
+      }
+    }
   }
 
   /** Kapsuły wszystkich ciał z początku klatki: leżące w całości, stojące biodra–szyja i nogi (o nie opiera się padający). */
@@ -364,7 +415,8 @@ export class ZombieSystem {
       this.near.set(this.caps.subarray(r[0] * 7, (r[0] + m) * 7), n * 7);
       n += m;
     }
-    return withCapsules(this.deps.collide, this.near, n);
+    const env = withCapsules(this.deps.collide, this.near, n);
+    return this.deps.bodies?.list.length ? this.deps.bodies.collide(env) : env;
   }
 
   private say(v: View, kind: "groan" | "snarl" | "pain" | "death"): void {

@@ -29,7 +29,7 @@ import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
 import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult, type StaleCheck } from "./world/detach";
-import { ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
+import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
 import { FieldEditLog } from "./world/editlog";
 import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
@@ -45,6 +45,9 @@ import { active as activeLevel, setActive as setActiveLevel } from "./world/leve
 import { FieldWorld } from "./world/raycast";
 import { PlayerMove } from "./render/playermove";
 import { DungeonMode } from "./render/dungeonmode";
+import { Balance, bluntLethality, standingBody } from "./core/bodyimpact";
+import { Landings } from "./audio/landings";
+import { BodySolids, Recoil, strikeActor } from "./world/bodysolids";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
 import { createSky } from "./render/sky";
 import { FsrUpscaler } from "./render/upscale";
@@ -277,6 +280,9 @@ const audio = new AudioEngine();
 const fx = new FxSystem(scene, solidAt);
 fx.onCasingBounce = (at, speed, plastic) => audio.casing(at, speed, plastic);
 addEventListener("pointerdown", () => audio.unlock(), { capture: true });
+/** Oderwane bryły widziane przez postaci (gracz, zombie) i popęd oddany bryle. */
+const bodySolids = new BodySolids(), landings = new Landings();
+const kickBody = (id: number, at: Vec3, d: Vec3, j: number): void => fragments.kick(id, new THREE.Vector3(at.x, at.y, at.z), new THREE.Vector3(d.x, d.y, d.z), j);
 // Lochy: zombie, światła, fale (render/dungeonmode.ts); aktywne tylko w scenie „Lochy”.
 {
   let fw: FieldWorld | null = null;
@@ -290,6 +296,8 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
     audio,
     note,
     chunkParts: () => chunks.parts,
+    bodies: bodySolids,
+    kick: kickBody,
     resetMap: () => { resetScene(); placeCamera(mapFile.base); },
   });
 }
@@ -344,6 +352,25 @@ let pitch = 0;
 const keys = new Set<string>();
 /** Ruch gracza wspólny dla wszystkich scen: chodzenie z grawitacją albo lot (F). */
 const player = new PlayerMove(camera);
+player.solids = bodySolids;
+const playerBody = standingBody(80, 1.8), playerBalance = new Balance(playerBody), playerRecoil = new Recoil();
+/** Kule ciała gracza: wysokość (m), promień, strefa. Węższe niż promień chodzenia, więc stojąca bryła blokuje, a nie jest popychana. */
+const PLAYER_SPHERES = [[1.64, 0.11, "head"], [1.3, 0.18, "thorax"], [0.98, 0.17, "abdomen"], [0.45, 0.12, "limbs"], [0.2, 0.12, "limbs"]] as const;
+/** Gruz i belki uderzają w gracza, a gracz kopie drobny gruz: ten sam styk co dla zombie. */
+function strikePlayer(dt: number): void {
+  if (player.mode === "fly" || editor.active) return;
+  playerBalance.step(dt);
+  playerRecoil.step(dt);
+  playerRecoil.x = playerRecoil.z = 0; // poziomy ruch po uderzeniu jest już w prędkości gracza (`player.push`)
+  const f = player.feet;
+  for (const q of strikeActor(bodySolids, PLAYER_SPHERES.map(([h, r, region]) => ({ p: { x: f.x, y: f.y + h, z: f.z }, r, region, side: 0 })), f.y, playerBody, player.vel, playerRecoil, dt, kickBody)) {
+    if (q.massKg < 0.2) continue;
+    const bal = playerBalance.hit(q.impulse * Math.hypot(q.dir.x, q.dir.z), q.heightM);
+    if (q.energyJ > 5) fx.shake(Math.min(0.6, 0.05 + q.energyJ / 400) + (bal === "fall" ? 0.3 : 0));
+    dungeon?.strikePlayer(bluntLethality(q.region, q.energyJ), q.at);
+  }
+  player.push(playerRecoil.x, playerRecoil.z);
+}
 let locked = false;
 // Chrome odrzuca ponowne przejęcie kursora tuż po jego opuszczeniu (wyjątek w obietnicy): to nie błąd gry.
 function lockPointer(): void {
@@ -368,8 +395,11 @@ const ui = new GameUi({
     baseFov = s.fov;
     camera.fov = s.fov;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    upscaler.scale = s.resolutionScale;
+    // FSR 1 powiększa najwyżej 2× na bok; przy niższej skali płótno jest mniejsze, a resztę dociąga kompozytor przeglądarki (3420×1970 przy
+    // skali 0,35: ok. 4 ms GPU mniej). Napisy i HUD to DOM, więc zostają ostre.
+    const out = Math.min(1, 2 * s.resolutionScale);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * out);
+    upscaler.scale = s.resolutionScale / out;
     upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
   },
@@ -1923,6 +1953,8 @@ function frame(now: number): void {
     fpsFrames = 0;
   }
 
+  guard("bryły dla postaci", () => bodySolids.set(fragments.solids()));
+  guard("dźwięk: upadki brył", () => { for (const l of landings.update(bodySolids.list, dt)) audio.land(l.at, matByIdx(l.materialIdx), l.massKg, l.energyJ); });
   if (!ui.paused && !ui.menu.open) guard("ruch gracza", () => {
     const dead = !!dungeon?.active && !dungeon.health.alive;
     player.crouch = dead ? 1.3 : 0;
@@ -1969,6 +2001,7 @@ function frame(now: number): void {
     guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
     if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
   }), flightHooks));
+  if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
   for (let n = blasts.length - 1; n >= 0; n--) {
@@ -2203,7 +2236,6 @@ async function gpuBench(): Promise<void> {
     ["teren: jeden rzut", () => { U.uGpuTest.value.y = 1; }, () => { U.uGpuTest.value.y = 0; }],
     ["teren: bez map normalnych", () => { U.uGpuTest.value.z = 1; }, () => { U.uGpuTest.value.z = 0; }],
     ["teren: bez plam szumu", () => { U.uGpuTest.value.w = 1; }, () => { U.uGpuTest.value.w = 0; }],
-    ["teren: jedna próbka heksagonu", () => { U.uGpuTest2.value.x = 1; }, () => { U.uGpuTest2.value.x = 0; }],
     ["teren: bez tekstur i szumu", () => { U.uGpuTest2.value.y = 1; }, () => { U.uGpuTest2.value.y = 0; }],
     ["teren: bez cieni", () => setShadows(false), () => setShadows(true)],
     [`teren: anizotropia 4 (jest ${aniso0})`, () => setAniso(4), () => setAniso(aniso0)],
@@ -2437,6 +2469,15 @@ async function settleScene(minMs: number): Promise<void> {
   }
   note("E2E: scena nie uspokoiła się w 20 s, test startuje mimo to");
 }
+/** Prostopadłościan z materiału `mat` (m) ze środkiem w `at` i prędkością `v` (m/s): próby zderzeń z postaciami w konsoli i e2e. */
+function dropBox(mat: string, size: [number, number, number], at: [number, number, number], v: [number, number, number] = [0, 0, 0]): number | null {
+  const n = size.map((q) => Math.max(1, Math.round(q / field.cell))) as [number, number, number];
+  const mini = new DensityField(n[0] + 4, n[1] + 4, n[2] + 4, field.cell);
+  mini.fillBox(2, 2, 2, n[0] + 2, n[1] + 2, n[2] + 2, mat);
+  const frag = fragmentFromField(mini, materials), c = frag.comLocal;
+  frag.origin = { x: at[0] - c.x, y: at[1] - c.y, z: at[2] - c.z };
+  return fragments.addPersistent(frag, new THREE.Vector3(...v));
+}
 /** Testy zgodności z literaturą w działającej grze (src/e2e/scenarios.ts): `await __e2e.run()`; wyniki w `__e2eResults`. */
 (window as unknown as Record<string, unknown>).__e2e = {
   api: e2eApi,
@@ -2457,4 +2498,4 @@ async function settleScene(minMs: number): Promise<void> {
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player };
+(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox };

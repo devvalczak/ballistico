@@ -15,6 +15,11 @@ export class WalkColumns {
   readonly nx: number;
   readonly nz: number;
   readonly cell: number;
+  /**
+   * Leżące bryły (gruz, belki: `BodySolids.solidIn`) nad prostokątem w metrach: materiał jak w polu, więc sterta jest stopniem albo przeszkodą.
+   * Zmianę położenia brył zgłasza się jak zmianę pola (`updateBounds`).
+   */
+  extra: ((x0: number, z0: number, x1: number, z1: number) => { y0: number; y1: number; at: (x: number, y: number, z: number) => boolean } | null) | null = null;
   constructor(readonly f: DensityField, readonly clearM = 1.6) {
     this.nx = f.nx;
     this.nz = f.nz;
@@ -28,11 +33,13 @@ export class WalkColumns {
     const f = this.f, nx = f.nx, ny = f.ny, d = f.density, c = f.cell;
     const need = Math.round(this.clearM / c);
     i0 = Math.max(0, i0); k0 = Math.max(0, k0); i1 = Math.min(nx, i1); k1 = Math.min(f.nz, k1);
+    const x = i1 > i0 && k1 > k0 ? this.extra?.(i0 * c, k0 * c, i1 * c, k1 * c) ?? null : null;
+    const j0 = x ? x.y0 / c : 0, j1 = x ? x.y1 / c : -1;
     for (let k = k0; k < k1; k++)
       for (let i = i0; i < i1; i++) {
         let floorJ = -1, run = 0, out = NaN;
         for (let j = 0; j < ny; j++) {
-          if (d[i + nx * (j + ny * k)]! >= 0.5) { floorJ = j; run = 0; }
+          if (d[i + nx * (j + ny * k)]! >= 0.5 || (j >= j0 && j <= j1 && x!.at(i * c, j * c, k * c))) { floorJ = j; run = 0; }
           else if (floorJ >= 0 && ++run >= need) { out = (floorJ + 0.5) * c; break; }
         }
         this.floor[i + nx * k] = out;

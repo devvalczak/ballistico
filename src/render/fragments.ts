@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
+import type { SolidBody } from "../world/bodysolids";
 import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRotationCapacity, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
 import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
@@ -1782,6 +1783,15 @@ export class FragmentSystem {
   /** Pozy kawałków dla promieni pocisków (CompositeWorld). */
   bodyPoses(): BodyPose[] {
     return this.bodies.map((b) => this.poseOf(b));
+  }
+
+  /** Bryły jako przeszkody dla postaci (`world/bodysolids.ts`): poza, ruch, masa efektywna. Łańcuchy i tarcze na linach też; czekające na siatkę nie. */
+  solids(): SolidBody[] {
+    const p = new THREE.Vector3(), d = new THREE.Vector3();
+    return this.bodies.filter((b) => !b.meshPending).map((b) => ({
+      pose: this.poseOf(b), field: b.frag.field, massKg: b.frag.mass, v: b.v, w: b.w, asleep: b.asleep, box: this.solidBox(b),
+      invMassAt: (q, n) => this.invEff(b, p.set(q.x - b.pos.x, q.y - b.pos.y, q.z - b.pos.z), d.set(n.x, n.y, n.z)),
+    }));
   }
 
   private poseOf(b: Body): BodyPose {

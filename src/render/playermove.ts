@@ -2,6 +2,7 @@ import type * as THREE from "three";
 import { WALK_CFG, Walker, type Feet, type WalkWorld } from "../core/walker";
 import type { DensityField } from "../world/field";
 import { fieldWalk } from "../world/walkworld";
+import { FOOT_MU, type BodySolids } from "../world/bodysolids";
 
 export type MoveMode = "walk" | "fly";
 
@@ -16,12 +17,21 @@ export class PlayerMove {
   crouch = 0;
   private walker = new Walker();
   private world: WalkWorld | null = null;
+  /** Bryły (gruz, belki) jako podłoże i przeszkody, te same co dla zombie (`world/bodysolids.ts`). */
+  solids: BodySolids | null = null;
+  /** Prędkość nadana uderzeniem bryły (m/s), gaśnie tarciem stóp. */
+  private shove = { x: 0, z: 0 };
+  /** Prędkość gracza w ostatnim kroku (m/s): do zderzeń z bryłami. */
+  readonly vel = { x: 0, y: 0, z: 0 };
   private field: DensityField | null = null;
   /** Wygładzenie skoku kamery na stopniu (m, gaśnie). */
   private bump = 0;
   private last = { x: NaN, y: NaN, z: NaN };
 
   constructor(private camera: THREE.PerspectiveCamera) {}
+
+  /** Popęd bryły rozłożony na masę gracza (m/s). */
+  push(x: number, z: number): void { this.shove.x += x; this.shove.z += z; }
 
   toggle(): MoveMode { this.mode = this.mode === "walk" ? "fly" : "walk"; this.walker.reset(); return this.mode; }
 
@@ -33,22 +43,27 @@ export class PlayerMove {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), r = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), l = Math.hypot(f, r) || 1;
       mx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) / l; mz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) / l;
     }
-    if (field !== this.field) { this.field = field; this.world = fieldWalk(field); }
+    if (field !== this.field) { this.field = field; this.world = this.solids ? this.solids.walk(fieldWalk(field)) : fieldWalk(field); }
     const feet = this.feet;
     if (p.x !== this.last.x || p.y !== this.last.y || p.z !== this.last.z) { // teleport albo koniec lotu
       feet.x = p.x; feet.y = p.y - C.eyeM + this.crouch; feet.z = p.z;
       this.walker.reset(); this.bump = 0;
+      this.shove.x = this.shove.z = 0;
     }
     if (fly) {
       const s = (fast ? C.flyFastMs : C.flyMs) * dt;
       p.x += mx * s; p.z += mz * s;
       p.y += ((keys.has("Space") ? 1 : 0) - (keys.has("KeyC") ? 1 : 0)) * s;
       feet.x = p.x; feet.y = p.y - C.eyeM; feet.z = p.z;
+      this.vel.x = this.vel.y = this.vel.z = 0;
       return;
     }
-    const s = fast ? C.sprintMs : C.walkMs;
-    this.bump += this.walker.step(feet, mx * s, mz * s, !o.frozen && keys.has("Space"), dt, this.world!);
+    const s = fast ? C.sprintMs : C.walkMs, sh = this.shove, x0 = feet.x, y0 = feet.y, z0 = feet.z;
+    const shl = Math.hypot(sh.x, sh.z), left = shl > 0 ? Math.max(0, shl - FOOT_MU * C.gravity * dt) / shl : 0;
+    this.bump += this.walker.step(feet, mx * s + sh.x, mz * s + sh.z, !o.frozen && keys.has("Space"), dt, this.world!);
     this.bump = Math.max(-C.stepM, Math.min(C.stepM, this.bump)) * Math.exp(-14 * dt);
+    sh.x *= left; sh.z *= left;
+    if (dt > 0) { this.vel.x = (feet.x - x0) / dt; this.vel.y = (feet.y - y0) / dt; this.vel.z = (feet.z - z0) / dt; }
     p.set(feet.x, feet.y + C.eyeM - this.bump - this.crouch, feet.z);
     this.last.x = p.x; this.last.y = p.y; this.last.z = p.z;
   }

@@ -31,7 +31,7 @@ Faktury materiałów (ambientCG, licencja [CC0 1.0](https://creativecommons.org/
 
 Algorytm powiększania obrazu **AMD FidelityFX Super Resolution 1.0** (EASU i RCAS, licencja MIT, https://github.com/GPUOpen-Effects/FidelityFX-FSR), przepisany na GLSL w `src/render/upscale.ts`.
 
-Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie/` i `tools/build_sounds.py`):
+Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie/`, `tools/hands/`, `tools/build_sounds.py` i `tools/build_fx_sounds.py`):
 
 | Zasób | Autor | Licencja | Użycie w grze | Źródło |
 |---|---|---|---|---|
@@ -45,7 +45,13 @@ Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie
 | Shotgun Reload Sound Effects | zer0_sol | CC0 1.0 | przeładowanie strzelby | https://opengameart.org/content/shotgun-reload-sound-effects |
 | Zombies Sound Pack | artisticdude | CC0 1.0 | głosy zombie | https://opengameart.org/content/zombies-sound-pack |
 | 80 CC0 Creature SFX | rubberduck | CC0 1.0 | głosy zombie, trafienia w ciało | https://opengameart.org/content/80-cc0-creature-sfx |
+| MakeHuman: dłoń i przedramię | MakeHuman Community | CC0 1.0 | ręce trzymające broń (rękaw i chwyty z tools/hands) | https://github.com/makehumancommunity/makehuman |
+| 100 CC0 SFX | rubberduck | CC0 1.0 | trafienia w materiały, upadki brył, wybuchy i RPG | https://opengameart.org/content/100-cc0-sfx |
+| 100 CC0 SFX #2 | rubberduck | CC0 1.0 | trafienia w materiały, upadki brył, wybuchy i RPG | https://opengameart.org/content/100-cc0-sfx-2 |
+| 100 CC0 metal and wood SFX | rubberduck | CC0 1.0 | trafienia w materiały, upadki brył, wybuchy i RPG | https://opengameart.org/content/100-cc0-metal-and-wood-sfx |
+| 25 CC0 bang / firework SFX | rubberduck | CC0 1.0 | trafienia w materiały, upadki brył, wybuchy i RPG | https://opengameart.org/content/25-cc0-bang-firework-sfx |
+| 35 wooden cracks/hits/destructions | Independent.nu | CC0 1.0 | trafienia w materiały, upadki brył, wybuchy i RPG | https://opengameart.org/content/35-wooden-crackshitsdestructions |
 
 CMU: „The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.” Konwersja do BVH: B. Hahne.
 
-Pozostałe dźwięki (trafienia wg materiału, rykoszety, wybuchy, łuski, kroki) są syntezowane w grze.
+Pozostałe dźwięki (rykoszety, łuski, kroki) są syntezowane w grze.

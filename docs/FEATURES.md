@@ -17,7 +17,7 @@
 ## 2. Materiały i destrukcja (docs/MATERIALS.md)
 | Funkcja | Kod | Testy | W grze / narzędzie | Status |
 |---|---|---|---|---|
-| Pole gęstości, chunki, Surface Nets, scalanie płaskich ścian | `world/field.ts`, `world/surfaceNets.ts`, `render/chunks.ts` | `world`, `chunks` | cała gra | ✅ |
+| Pole gęstości, chunki, Surface Nets, scalanie płaskich ścian (prostokąty i pasy `mergeRuns`) | `world/field.ts`, `world/surfaceNets.ts`, `render/chunks.ts` | `world`, `chunks` | cała gra | ✅ |
 | Siatkowanie w web workerach | `world/meshjob.ts`, `render/meshworker.ts` | `meshjob`, `chunkworker` | cała gra | ✅ |
 | Raycast, grubość bryły, warstwy | `world/raycast.ts` | `world` | strzał | ✅ |
 | Destrukcja wg materiału (kruszenie, słoje, wgniecenie, odprysk od tyłu) | `world/damage.ts` | `damage`, `damage-styles` | `range lab` | ✅ |
@@ -162,13 +162,14 @@ Kod w `src/ui/` (bez fizyki; `main.ts` podaje stan przez `GameUi.frame()` i haki
 | Statystyki dawnego HUD (solver, cele, lot pocisku, magazynek, kamera) | `main.ts` (`debugStats`) | | F3 | ✅ |
 
 ## 11. Dźwięk i efekty trafień (gałąź `fx-audio`, 2026-12-23; opis: docs/AUDIO-FX.md)
-Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały, przeładowanie, głosy) i synteza (reszta); kontekst audio rusza po pierwszym kliknięciu lub klawiszu.
+Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały, przeładowanie, głosy, trafienia, upadki, wybuchy, RPG) i synteza (rykoszety, łuski, kroki); kontekst audio rusza po pierwszym kliknięciu lub klawiszu.
 | Funkcja | Kod | Testy | W grze | Status |
 |---|---|---|---|---|
 | Akustyka: opóźnienie d/343 m/s, −6 dB na podwojenie odległości, pochłanianie wysokich tonów w powietrzu, poziom szczytowy wybuchu przy graczu z `airOverpressurePa` | `audio/acoustics.ts` | `acoustics` | wybuch daleko: najpierw błysk, potem huk | ✅ |
-| Wystrzały z nagrań (9x19, 5.56, 7.62, 12ga; 3–4 wersje), głośność z energii wylotowej; pogłos terenu lub lochów (`setSpace`); granatnik: synteza | `audio/engine.ts` (`gunshot`), `data/samples.json`, `tools/build_sounds.py` | `acoustics` (głośność), `samples` | każda broń | ✅ |
-| Trafienia wg materiału: mur, beton, tynk, drewno, sklejka, stal (mody belki 1 : 2,76 : 5,40 : 8,93), blacha, szkło, plastik, grunt, piasek, liście; barwy w `data/sounds.json` | `audio/engine.ts` (`impact`), `data/sounds.json` | `acoustics` (każdy materiał ma barwę) | ściany poligonu | ✅ |
+| Wystrzały z nagrań (9x19, 5.56, 7.62, 12ga; 3–4 wersje), głośność z energii wylotowej; pogłos terenu lub lochów (`setSpace`); granatnik: nagranie | `audio/engine.ts` (`gunshot`), `data/samples.json`, `tools/build_sounds.py` | `acoustics` (głośność), `samples` | każda broń | ✅ |
+| Trafienia wg materiału z nagrań (synteza jako zapas): mur, beton, tynk, drewno, sklejka, stal (mody belki 1 : 2,76 : 5,40 : 8,93), blacha, szkło, plastik, grunt, piasek, liście; barwy w `data/sounds.json` | `audio/engine.ts` (`impact`), `data/sounds.json` | `acoustics` (każdy materiał ma barwę) | ściany poligonu | ✅ |
 | Rykoszet (świst z miejsca odbicia), suchy spust, przeładowanie (magazynek; strzelba nabój po naboju), łuski na podłożu | `audio/engine.ts` | | V, pusty magazynek | ✅ |
+| Upadek bryły: dźwięk wg materiału, masy i energii (2026-12-25) | `audio/landings.ts`, `audio/engine.ts` (`land`) | `landings` | spadający gruz | ✅ (brzmienie do oceny) |
 | Wybuch: trzask, huk z zanikiem rosnącym z energią, gruz; chwilowe przytłumienie przy poziomie > 165 dB szczytowo (bez tonu szumu w uszach, usunięty na prośbę użytkownika); odłamki i strumień kumulacyjny bez własnych dźwięków trafień i rykoszetów | `audio/engine.ts` (`explosion`), `audio/acoustics.ts` (`blastAtListener`) | `acoustics` | RPG, poziomy z wybuchem | ✅ |
 | Głośność w ustawieniach | `ui/settings.ts`, `ui/menu.ts` | `acoustics` | menu → Ustawienia | ✅ |
 | Błysk wylotowy (światło punktowe + gwiazdka), łuski wyrzucane w prawo (mosiądz, łuska śrutu czerwona) z odbiciem od podłoża | `render/fx.ts` | | każdy strzał | ✅ (wygląd do oceny) |
@@ -188,6 +189,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Zmiana broni (chowanie / wyjmowanie, bez strzału w trakcie), kołysanie przy ruchu, bezwładność przy obrocie, oddech | `render/viewanim.ts`, `main.ts` | `viewanim` | 1–4, ruch | ✅ |
 | Celowanie PPM: przyrządy w osi wzroku (wysokość muszki z geometrii modelu), powiększenie FOV wg broni, czułość skalowana z FOV, krzyżyk znika; tylko przy przechwyconym kursorze (w F3 i edytorze PPM obraca kamerą jak dotąd) | `render/viewanim.ts`, `render/viewmodel.ts`, `main.ts` | `viewanim` | PPM | ✅ (wygląd do oceny) |
 | Błysk i łuski z gniazd modelu (wylot, okno wyrzutowe) przeliczonych na ekran | `render/viewmodel.ts` (`socketWorld`) | | strzał | ✅ |
+| Ręce trzymające broń; przeładowanie lewą ręką (magazynek, zamek, nabój po naboju, głowica RPG) (2026-12-25) | `render/hands.ts`, `render/viewanim.ts` (`leftHand`), `data/handposes.json`, `tools/hands/` | `hands`, `viewanim` | każda broń, V | ✅ (wygląd do oceny) |
 
 ## 13. Tekstury materiałów (gałąź `fx-audio`, 2026-12-23; opis: docs/AUDIO-FX.md „Tekstury materiałów”)
 | Funkcja | Kod | Testy | W grze | Status |
@@ -211,6 +213,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Animacja zombie z nagrań ruchu: 6 chodów (też w odbiciu lustrzanym), bezruch, pełzanie, wstawanie; IK rąk, patrzenie, wzdrygnięcia | `core/skeletal.ts`, `render/zombies.ts` | `skeletal` | lochy | ✅ (wygląd do oceny) |
 | Ragdoll z brył sztywnych (XPBD, 11 części, zakresy stawów, tarcie, napięcie mięśni, zasypianie) z kolizją z polem gęstości i innymi ciałami (`withCapsules`); ochłapy: ragdoll punktowy | `core/bodydoll.ts`, `core/ragdoll.ts`, `world/navgrid.ts` (`fieldCollide`) | `bodydoll`, `ragdoll` | śmierć / powalenie zombie | ✅ (zakresy stawów [P]) |
 | Odcinanie kończyn i rozerwanie głowy | `render/zombies.ts` (`sever`, `burstHead`) | – (w grze) | lochy | ✅ |
+| Gruz uderza w zombie i gracza (zachwianie, powalenie, śmierć wg energii i strefy), leżące bryły blokują przejście (2026-12-25) | `core/bodyimpact.ts`, `world/bodysolids.ts`, `render/zombies.ts`, `render/playermove.ts`, `world/navgrid.ts` | `bodysolids` | lochy, `__game.dropBox` | ✅ |
 | Głos zombie z nagrań (jęk, warknięcie, ból, śmierć), trafienie w ciało, kroki, upadek, oderwanie | `audio/engine.ts` (`zombieVoice`, `flesh`, `zombieStep`, `bodyFall`, `sever`, `playerHurt`), `data/samples.json` | `samples` | lochy | ✅ (brzmienie do oceny) |
 | Świat w niższej rozdzielczości powiększany FSR 1 (EASU + RCAS), skala z suwaka „Rozdzielczość renderu” (35–100%) | `render/upscale.ts`, `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ (bez MSAA w buforze świata) |
 | Efekty obrazu HDR: AO, bloom, poświata mgły, krzywa filmowa, korekcja barw; niebo | `render/postfx.ts`, `render/sky.ts` | – (w grze) | wszystkie sceny; ustawienie „Efekty obrazu” | ✅ (wygląd do oceny) |
