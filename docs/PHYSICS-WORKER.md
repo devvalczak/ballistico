@@ -76,7 +76,7 @@ Zasady:
    - nacisk do belek (`contactSink`: suma na punkt na klatkę);
    - ekstrema i zrzuty do odtworzenia (`onReplay`), okruszki do crashlogu.
 5. **F5:** raycast w ciała w głównym wątku z migawki póz i kopii pól (`CompositeWorld`), łańcuchy (`chainRaycast`) i `solids()` dla postaci.
-6. **F6:** diagnostyka: `takePhysStats`, `debugInfo`, inspektor i nakładki z danych odesłanych co klatkę albo na żądanie.
+6. **F6:** diagnostyka (już jest: okruszek „przyjęcie wyniku kroku N ms” z rozbiciem wg rodzaju zdarzenia, `FragmentSystem.lastApplyTiming`, gdy przyjęcie trwa > 20 ms, i „etap ciał N ms” z podziałem na siatki lalki i wynik kroku, gdy etap trwa > 40 ms; pierwsza sesja w grze 2026-12-25 miała w tym etapie zacięcia 41 i 213 ms bez znanej przyczyny): `takePhysStats`, `debugInfo`, inspektor i nakładki z danych odesłanych co klatkę albo na żądanie.
    - `guard` i watchdog obejmują worker: błąd w workerze idzie do `logs/` jako zgłoszenie z etapem „fizyka (worker)”.
 7. **F7:** e2e w Chrome w obu trybach. Pomiar tempa w stosie 300 brył (devtools „Fizyka brył”) i najgorszej klatki.
 

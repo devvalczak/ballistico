@@ -773,17 +773,35 @@ export class FragmentSystem {
   applyingRemote = false;
 
   /** Lalka: zdarzenia z kroku workera (w kolejności) i pozy wszystkich ciał po kroku. */
+  /** Rozbicie czasu ostatniego `applyStep` wg rodzaju zdarzenia (ms, liczba, największe ciało w węzłach): diagnostyka zacięć lalki. */
+  lastApplyTiming: Record<string, { n: number; ms: number; maxPoints?: number }> = {};
   applyStep(events: PhysEvt[], poses: Float64Array): void {
+    const tm: Record<string, { n: number; ms: number; maxPoints?: number }> = {};
+    this.lastApplyTiming = tm;
     for (const e of events) {
+      const t0 = performance.now();
+      try { this.applyEvent(e); } finally {
+        const r = (tm[e.t] ??= { n: 0, ms: 0 });
+        r.n++; r.ms += performance.now() - t0;
+        if ((e.t === "added" || e.t === "reshaped") && e.frag.points > (r.maxPoints ?? 0)) r.maxPoints = e.frag.points;
+      }
+    }
+    const tp = performance.now();
+    this.applyPoses(poses);
+    tm.poses = { n: poses.length / POSE_W, ms: performance.now() - tp };
+  }
+
+  private applyEvent(e: PhysEvt): void {
+    {
       if (e.t === "added") {
-        if (this.bodies.some((x) => x.id === e.id)) continue; // dodane tutaj (echo nie przychodzi, ale na wszelki wypadek)
+        if (this.bodies.some((x) => x.id === e.id)) return; // dodane tutaj (echo nie przychodzi, ale na wszelki wypadek)
         this.addWithId(e.id, fragFromMsg(e.frag), new THREE.Vector3(), e.persistent);
       } else if (e.t === "removed") {
         const b = this.bodies.find((x) => x.id === e.id);
         if (b) this.remove(b);
       } else if (e.t === "reshaped") {
         const b = this.bodies.find((x) => x.id === e.id);
-        if (!b) continue;
+        if (!b) return;
         const f = fragFromMsg(e.frag);
         Object.assign(b.frag, f);
         b.invMass = 1 / f.mass;
@@ -795,6 +813,9 @@ export class FragmentSystem {
         try { applyRegion(this.getField(), e.region); this.onBaked(e.region.b); } finally { this.applyingRemote = false; }
       }
     }
+  }
+
+  private applyPoses(poses: Float64Array): void {
     const byId = new Map<number, Body>();
     for (const b of this.bodies) byId.set(b.id, b);
     for (let o = 0; o + POSE_W <= poses.length; o += POSE_W) {

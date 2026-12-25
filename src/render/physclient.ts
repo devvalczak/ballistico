@@ -8,6 +8,8 @@ import type { DensityField } from "../world/field";
 import { snapshotField } from "../world/scanjob";
 import type { PhysCmd, PhysStepResult } from "./physproto";
 
+const SLOW_APPLY_MS = 20;
+
 export class PhysicsClient {
   private worker: Worker;
   private inFlight = false;
@@ -21,6 +23,8 @@ export class PhysicsClient {
   private drop = false;
   /** Błędy z workera (etap i komunikat): `main.ts` kieruje je do crashlogu. */
   onError: ((message: string, stack?: string) => void) | null = null;
+  /** Wolne przyjęcie wyniku kroku (> `SLOW_APPLY_MS`): `main.ts` zapisuje okruszek z rozbiciem wg rodzaju zdarzenia. */
+  onSlowApply: ((ms: number, timing: FragmentSystem["lastApplyTiming"]) => void) | null = null;
 
   private constructor() {
     this.worker = new Worker(new URL("./physworker.ts", import.meta.url), { type: "module" });
@@ -61,7 +65,12 @@ export class PhysicsClient {
   frame(sys: FragmentSystem, dt: number, viewer: { x: number; y: number; z: number } | null): void {
     const r = this.ready;
     this.ready = null;
-    if (r) sys.applyStep(r.events, r.poses);
+    if (r) {
+      const t0 = performance.now();
+      sys.applyStep(r.events, r.poses);
+      const ms = performance.now() - t0;
+      if (ms > SLOW_APPLY_MS) this.onSlowApply?.(ms, sys.lastApplyTiming);
+    }
     this.pendingDt += dt;
     if (this.inFlight || this.pendingDt <= 0) return;
     this.inFlight = true;

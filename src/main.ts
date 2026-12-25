@@ -288,7 +288,8 @@ if (new URLSearchParams(location.search).get("physics") === "worker") {
     physClient.init(field, fragments, WORKER_STEP_BUDGET_MS);
     fragments.link = physClient;
     fragments.onUnsupported = (what) => note(`fizyka w workerze: jeszcze bez obsługi: ${what}`);
-    note("fizyka brył w workerze (F1: ciała swobodne; wybuchy w ciałach, zawiasy, liny i trafienia w ciała jeszcze nie)");
+    note("fizyka brył w workerze (F1: ciała swobodne, trafienia w ciała; wybuchy w ciałach, zawiasy i liny jeszcze nie)");
+    physClient.onSlowApply = (ms, tm) => note(`fizyka w workerze: przyjęcie wyniku kroku ${ms.toFixed(0)} ms: ${Object.entries(tm).map(([k, r]) => `${k} ${r.n}× ${r.ms.toFixed(1)} ms${r.maxPoints ? ` (do ${r.maxPoints} węzłów)` : ""}`).join(", ")}`);
   }
 }
 setPerfExtra(() => ({ physics: fragments.takePhysStats() })); // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
@@ -2113,8 +2114,10 @@ function frame(now: number): void {
   guard("ciała sztywne", () => {
     const t0 = performance.now();
     fragments.update(sdt);
+    const t1 = performance.now();
     physClient?.frame(fragments, sdt, camera.position);
     const ms = performance.now() - t0;
+    if (physClient && ms > 40) note(`fizyka w workerze: etap ciał ${ms.toFixed(0)} ms (siatki i łańcuchy lalki ${(t1 - t0).toFixed(0)} ms, wynik kroku ${(performance.now() - t1).toFixed(0)} ms)`);
     solverMs = solverMs * 0.9 + ms * 0.1;
     solverWorst = Math.max(ms, solverWorst * 0.995);
   });
