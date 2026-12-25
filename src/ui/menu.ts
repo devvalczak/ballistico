@@ -147,7 +147,8 @@ export class PauseMenu {
       for (const [id, m] of Object.entries(LOOP_CFG.modes) as Array<[GameMode, { name: string; hint: string }]>) {
         const b = h("button", "card" + (now.gameMode === id ? " current" : ""), m.name, modes);
         h("small", "", m.hint, b);
-        b.addEventListener("click", () => { this.hooks.changeSettings({ ...this.hooks.settings(), gameMode: id }); this.show("level"); });
+        // Wybór trybu włącza przeciwników (Z): inaczej gra rusza pusta.
+        b.addEventListener("click", () => { this.hooks.changeSettings({ ...this.hooks.settings(), gameMode: id, zombies: true }); this.show("level"); });
       }
       h("h3", "", "Trudność (zmiana zaczyna grę od nowa)", c);
       const diffs = h("div", "cards", "", c);

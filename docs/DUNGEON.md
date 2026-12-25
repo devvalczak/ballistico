@@ -37,7 +37,7 @@ Druga mapa generowana, pierwsza na powierzchni. Ten sam generator, tryby, skrada
 ## Minimapa (M) i przełącznik zombie (Z)
 - `world/mapraster.ts` (czysty) liczy rzut z pola gęstości, więc minimapa działa na każdej scenie i pokazuje wybite dziury; `ui/minimap.ts` rysuje. Odkrywa się to, co widać z miejsca gracza (12 m w lochach, 30 m na zewnątrz). Kropki: przejścia (zielone dalej, niebieskie z powrotem).
 - Ustawienia → HUD: minimapa (rozmiar, krycie, zasięg, obracanie), broń, celownik, zdrowie i fala, licznik wydajności, tor granatu.
-- **Z** wyłącza i włącza zombie (komunikat, stan na HUD, zapis w ustawieniach). Wyłączenie usuwa żywe; po włączeniu ta sama fala rusza dalej.
+- **Z** wyłącza i włącza zombie (komunikat, stan na HUD, zapis w ustawieniach). Wyłączenie usuwa żywe; po włączeniu ta sama fala rusza dalej. Wybór trybu gry w menu zawsze włącza przeciwników.
 
 ## Tryby gry, skradanie i zapasy (2026-12-25)
 Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czytają tylko `MapMeta`, więc działają na każdej mapie generowanej; poligon i ulica nie mają trybów ani limitu amunicji.
