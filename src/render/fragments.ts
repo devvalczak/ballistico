@@ -220,6 +220,8 @@ const IDENTITY_Q = new THREE.Quaternion();
  */
 interface PairBuckets {
   n: number;
+  /** Obwiednia wszystkich próbek (układ ciała): lx, ly, lz, hx, hy, hz. */
+  all: Float64Array;
   box: Float64Array;
   start: Int32Array;
   members: Int32Array;
@@ -259,7 +261,7 @@ function pairBuckets(S: THREE.Vector3[], nS: number): PairBuckets {
     box[6 * k] = Math.min(box[6 * k]!, p.x); box[6 * k + 1] = Math.min(box[6 * k + 1]!, p.y); box[6 * k + 2] = Math.min(box[6 * k + 2]!, p.z);
     box[6 * k + 3] = Math.max(box[6 * k + 3]!, p.x); box[6 * k + 4] = Math.max(box[6 * k + 4]!, p.y); box[6 * k + 5] = Math.max(box[6 * k + 5]!, p.z);
   }
-  return { n, box, start, members };
+  return { all: Float64Array.of(lx, ly, lz, hx, hy, hz), n, box, start, members };
 }
 
 function rotMat(q: THREE.Quaternion, out: Float64Array): Float64Array {
@@ -2976,8 +2978,8 @@ export class FragmentSystem {
         if (b.joint) this.solveJoint(b, b.joint);
       }
       let change = 0;
-      for (let c = 0; c < nc; c++) {
-        const ct = this.contacts[c]!;
+      for (let cc = 0; cc < nc; cc++) {
+        const ct = this.contacts[cc]!;
         const b = ct.body!;
         if (it >= (b.iters ?? ITERATIONS)) continue;
         change = Math.max(change, this.solveContact(b, ct) * (ct.fixA ? ct.other!.invMass : b.invMass));
@@ -3577,8 +3579,24 @@ export class FragmentSystem {
         const tx = m[0]! * dx + m[3]! * dy + m[6]! * dz, ty = m[1]! * dx + m[4]! * dy + m[7]! * dz, tz = m[2]! * dx + m[5]! * dy + m[8]! * dz;
         const pad = (sweep ? swL : 0) + BUCKET_MARGIN_M;
         const ox0 = b0 - pad, oy0 = b1 - pad, oz0 = b2 - pad, ox1 = b3 + pad, oy1 = b4 + pad, oz1 = b5 + pad;
+        // Najpierw cała obwiednia próbek `b` względem obwiedni `o` w obu układach (6 osi rozdzielających): pary bez żadnego kandydata (połowa par
+        // w stosie) odpadają bez przeglądu kubełków. Test zawiera test kubełków (te są wewnątrz obwiedni), więc wynik jest ten sam.
+        const A = PB.all;
+        const ahx = 0.5 * (A[3]! - A[0]!), ahy = 0.5 * (A[4]! - A[1]!), ahz = 0.5 * (A[5]! - A[2]!), acx = A[0]! + ahx, acy = A[1]! + ahy, acz = A[2]! + ahz;
+        const aR0 = Math.abs(R00), aR1 = Math.abs(R01), aR2 = Math.abs(R02), aR3 = Math.abs(R10), aR4 = Math.abs(R11), aR5 = Math.abs(R12), aR6 = Math.abs(R20), aR7 = Math.abs(R21), aR8 = Math.abs(R22);
+        const ux = R00 * acx + R01 * acy + R02 * acz + tx, uy = R10 * acx + R11 * acy + R12 * acz + ty, uz = R20 * acx + R21 * acy + R22 * acz + tz;
+        const ex0 = aR0 * ahx + aR1 * ahy + aR2 * ahz, ey0 = aR3 * ahx + aR4 * ahy + aR5 * ahz, ez0 = aR6 * ahx + aR7 * ahy + aR8 * ahz;
+        let sep = ux - ex0 > ox1 || ux + ex0 < ox0 || uy - ey0 > oy1 || uy + ey0 < oy0 || uz - ez0 > oz1 || uz + ez0 < oz0;
+        if (!sep) {
+          // Obwiednia `o` (poszerzona) w układzie `b`: środek Rᵀ·(c − t), pół-wymiary |Rᵀ|·h.
+          const ohx = 0.5 * (ox1 - ox0), ohy = 0.5 * (oy1 - oy0), ohz = 0.5 * (oz1 - oz0), ocx = ox0 + ohx - tx, ocy = oy0 + ohy - ty, ocz = oz0 + ohz - tz;
+          const vx = R00 * ocx + R10 * ocy + R20 * ocz, vy = R01 * ocx + R11 * ocy + R21 * ocz, vz = R02 * ocx + R12 * ocy + R22 * ocz;
+          const fx = aR0 * ohx + aR3 * ohy + aR6 * ohz, fy = aR1 * ohx + aR4 * ohy + aR7 * ohz, fz = aR2 * ohx + aR5 * ohy + aR8 * ohz;
+          const m2 = BUCKET_MARGIN_M;
+          sep = vx - fx > A[3]! + m2 || vx + fx < A[0]! - m2 || vy - fy > A[4]! + m2 || vy + fy < A[1]! - m2 || vz - fz > A[5]! + m2 || vz + fz < A[2]! - m2;
+        }
         let sorted = true, last = -1;
-        for (let k = 0; k < PB.n; k++) {
+        if (!sep) for (let k = 0; k < PB.n; k++) {
           const q = 6 * k;
           const qx = cx < PB.box[q]! ? PB.box[q]! - cx : cx > PB.box[q + 3]! ? cx - PB.box[q + 3]! : 0;
           const qy = cy < PB.box[q + 1]! ? PB.box[q + 1]! - cy : cy > PB.box[q + 4]! ? cy - PB.box[q + 4]! : 0;
