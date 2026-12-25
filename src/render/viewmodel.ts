@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import viewJson from "../../data/viewmodels.json";
-import { backShadow, Hands } from "./hands";
+import { Hands } from "./hands";
+import { backShadow } from "./shadowside";
 import { ViewAnim, type HandPoseName, type ActionKind, type ViewInput, type V3t } from "./viewanim";
+import { ThrowAnim, type ThrowFrame } from "./throwanim";
 
 /**
  * Broń w kadrze: osobna scena w układzie kamery ze stałym polem widzenia (nie rozciąga się przy szerokim FOV gracza). Rysuje się do bufora HDR
@@ -67,6 +69,8 @@ const DEG = Math.PI / 180;
 
 export class ViewModel {
   readonly anim = new ViewAnim();
+  /** Rzut granatem lewą ręką. */
+  readonly throwing = new ThrowAnim();
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(VM_FOV, 1, 0.01, 10);
   private root = new THREE.Group();
@@ -167,6 +171,9 @@ export class ViewModel {
     if (!v) return;
     const hip = { x: v.hip[0], y: v.hip[1], z: v.hip[2] };
     const p = this.anim.pose(hip, this.adsPos());
+    this.throwing.update(dt);
+    this.thrown = this.throwing.frame();
+    if (this.thrown) { const k = this.thrown.low; p.x += 0.03 * k; p.y -= 0.07 * k; p.pitch -= 0.12 * k; p.roll += 0.22 * k; }
     this.root.position.set(p.x, p.y, p.z);
     this.root.rotation.set(p.pitch, p.yaw, p.roll, "YXZ");
     const m = this.models.get(this.current);
@@ -196,10 +203,11 @@ export class ViewModel {
   private updateHands(v: WeaponView, m: Loaded | undefined): void {
     const mix = this.anim.leftHand(v.action ?? "auto");
     this.root.updateMatrix();
-    this.hands.update(m?.fromFile ? this.current : "", this.root.matrix, mix, this.handOffset(mix.a, v), this.handOffset(mix.b, v), this.anim.trigger, mix.carrying && mix.hold === "shell", this.anim.ads);
+    this.hands.update(m?.fromFile ? this.current : "", this.root.matrix, mix, this.handOffset(mix.a, v), this.handOffset(mix.b, v), this.anim.trigger, mix.carrying && mix.hold === "shell", this.anim.ads, this.thrown);
     this.carrying = mix.carrying && mix.hold === "mag";
   }
   private carrying = false;
+  private thrown: ThrowFrame | null = null;
 
   private moveRigid(r: Rigid, action: ActionKind): void {
     const a = this.anim, d = r.def;

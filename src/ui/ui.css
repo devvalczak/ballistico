@@ -110,3 +110,5 @@
 /* Linki w menu (Autorzy) */
 .ui-menu a { color: var(--ui-accent); text-decoration: none; }
 .ui-menu a:hover { text-decoration: underline; }
+.ui-weapon .grenade { font-size: 11px; color: var(--ui-dim); margin-top: 2px; }
+.ui-weapon .grenade.live { color: var(--ui-bad); }

@@ -216,14 +216,14 @@ export class DungeonMode {
     for (const [id, o] of this.resting) if (!seen.has(id)) { this.resting.delete(id); this.markDirty(o.b); }
   }
 
-  /** Uderzenie bryły w gracza: obrażenia = szansa śmierci uderzenia tępego w strefę (100 = na pewno). */
-  strikePlayer(lethality: number, at: Vec3): void {
+  /** Uraz gracza (bryła, fala, odłamek): obrażenia = szansa śmierci (1 = na pewno). */
+  strikePlayer(lethality: number, at: Vec3, cause = "przygnieciony gruzem"): void {
     if (!this.active || !this.health.alive || lethality < 0.005) return;
     this.health.damage(100 * lethality);
     this.hurtA = Math.min(1, this.hurtA + 0.2 + lethality);
     this.d.audio.zombieHit(at);
     this.d.audio.playerHurt();
-    if (!this.health.alive) this.d.note(`lochy: gracz przygnieciony gruzem (fala ${this.waves.wave})`);
+    if (!this.health.alive) this.d.note(`lochy: gracz ${cause} (fala ${this.waves.wave})`);
   }
 
   update(realDt: number, sdt: number): void {

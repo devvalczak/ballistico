@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import posesJson from "../../data/handposes.json";
+import { grenadeMesh } from "./grenademesh";
+import { backShadow } from "./shadowside";
+import type { ThrowFrame } from "./throwanim";
 import type { HandMix, HandPoseName } from "./viewanim";
 
 /** Poza dłoni w układzie broni: punkt środka dłoni, kwaternion i palce [zgięcie 1, 2, 3, odchylenie] od kciuka do małego (rad). */
@@ -12,11 +15,6 @@ const FILE = "models/hands/hand.glb";
 const WRIST_MAX = 1.35;
 const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), Q1 = new THREE.Quaternion(), M1 = new THREE.Matrix4();
 const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
-
-/** Do mapy cieni idzie tył powierzchni: przód dwustronnych materiałów (GLB broni) zacieniał sam siebie w ciemne linie i kratkę. */
-export function backShadow(m: THREE.Mesh): void {
-  for (const x of Array.isArray(m.material) ? m.material : [m.material]) x.shadowSide = THREE.BackSide;
-}
 
 /** Dłoń z palcami i przedramieniem w rękawie (`tools/hands/build_hands.py`): poza dłoni z danych, przedramię celuje w łokieć. */
 class Arm {
@@ -57,6 +55,8 @@ export class Hands {
   private right: Arm | null = null;
   private left: Arm | null = null;
   private mirror = new THREE.Group();
+  /** Granat w lewej dłoni. */
+  private grenade = grenadeMesh();
   /** Nabój strzelby niesiony w palcach. */
   private shell: THREE.Group;
   /** Przekształcenie przedmiotu trzymanego w lewej ręce względem jego położenia w pozie docelowej (układ broni). */
@@ -68,6 +68,9 @@ export class Hands {
     this.shell = shotShell();
     this.shell.visible = false;
     this.group.add(this.shell);
+    this.grenade.group.visible = false;
+    this.grenade.group.matrixAutoUpdate = false;
+    this.group.add(this.grenade.group);
     const load = (then: (o: THREE.Object3D) => void) => new GLTFLoader().load(FILE, (g) => then(g.scene), undefined, () => onNote?.(`ręce: brak ${FILE}`));
     load((o) => { this.right = new Arm(o); this.group.add(o); });
     load((o) => { this.left = new Arm(o); this.mirror.add(o); onNote?.("ręce: wczytano"); });
@@ -76,9 +79,10 @@ export class Hands {
   /**
    * `toView`: układ broni → kamera (łokcie są w układzie kamery). `mix`: poza lewej ręki z przesunięciami (m, układ broni) od części, które trzyma. `ads` 0–1: przy celowaniu łokcie są niżej (rękawy nie zasłaniają widoku).
    */
-  update(weapon: string, toView: THREE.Matrix4, mix: HandMix, offA: readonly number[], offB: readonly number[], trigger: number, shell: boolean, ads: number): void {
+  update(weapon: string, toView: THREE.Matrix4, mix: HandMix, offA: readonly number[], offB: readonly number[], trigger: number, shell: boolean, ads: number, thrown: ThrowFrame | null = null): void {
     const p = HAND_POSES[weapon];
     this.group.visible = !!p?.right && !!p.hold;
+    this.grenade.group.visible = false;
     if (!p?.right || !p.hold) return;
     const inv = M2.copy(toView).invert();
     if (this.right) {
@@ -97,12 +101,28 @@ export class Hands {
     const at = tmpA.lerp(tmpB, k);
     at.x += arc; at.y -= arc * 0.6;
     qa.fromArray(A.q).slerp(qb.fromArray(B.q), k);
+    // Rzut granatem: dłoń przechodzi z broni na granat, którego położenie jest dane w układzie kamery.
+    const G = thrown ? HAND_POSES.grenade?.hold : undefined;
+    if (thrown && G) {
+      const q = thrown.pose;
+      M4.compose(tmpB.set(q.x, q.y, q.z), qb.setFromEuler(E1.set(q.pitch, q.yaw, q.roll, "YXZ")), ONE).premultiply(inv);
+      const g = this.grenade;
+      g.group.visible = thrown.held;
+      g.group.matrix.copy(M4);
+      g.ring.visible = thrown.pinned;
+      M1.copy(M_FLIP).multiply(M4).multiply(M_FLIP).multiply(M3.compose(tmpB.fromArray(G.at), qb.fromArray(G.q), ONE)).decompose(tmpB, qb, V4);
+      at.lerp(tmpB, thrown.mix);
+      qa.slerp(qb, thrown.mix);
+    }
     if (this.left) {
       const a = this.left;
       a.hand.position.copy(at);
       a.hand.quaternion.copy(qa);
       const open = Math.sin(Math.PI * k) * 0.45;
-      a.fingers(A.fingers.map((c, i) => c.map((v, j) => (v + (B.fingers[i]![j]! - v) * k) * (j < 3 ? 1 - open : 1))));
+      if (thrown && G) {
+        const m = thrown.mix, o = 1 - 0.75 * thrown.open;
+        a.fingers(A.fingers.map((c, i) => c.map((v, j) => v + (G.fingers[i]![j]! * (j < 3 ? o : 1) - v) * m)));
+      } else a.fingers(A.fingers.map((c, i) => c.map((v, j) => (v + (B.fingers[i]![j]! - v) * k) * (j < 3 ? 1 - open : 1))));
       a.aim(tmpB.set(-0.16 - 0.06 * ads, -0.46 - 0.06 * ads, -0.22 + 0.04 * ads).applyMatrix4(inv).multiply(FLIP));
     }
     // Przedmiot w ręce: ruch dłoni względem pozy, w której przedmiot leży na swoim miejscu.
@@ -113,6 +133,7 @@ export class Hands {
     if (shell) { this.shell.matrixAutoUpdate = false; this.shell.matrix.copy(this.carry).multiply(SHELL_AT); }
   }
 }
+const E1 = new THREE.Euler(), V4 = new THREE.Vector3(), M4 = new THREE.Matrix4();
 const FLIP = new THREE.Vector3(-1, 1, 1), ONE = new THREE.Vector3(1, 1, 1), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4(), M_FLIP = new THREE.Matrix4().makeScale(-1, 1, 1);
 /** Nabój przy oknie ładowania strzelby (pod komorą), dnem do tyłu, lekko uniesiony przodem. */
 const SHELL_AT = new THREE.Matrix4().makeTranslation(0, 0.018, 0.2).multiply(new THREE.Matrix4().makeRotationX(0.18));

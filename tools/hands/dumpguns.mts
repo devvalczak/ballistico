@@ -17,3 +17,10 @@ for (const [id, v] of Object.entries(VIEWS) as any) {
   writeFileSync(`${out}/${id}.f32`, Buffer.from(new Float32Array(T).buffer)); console.log("==", id, T.length / 9); if (info.length < 40) for (const i of info) console.log(i.join(" | "));
   for (const q of m.parts) { const w = q.bone.getWorldPosition(new THREE.Vector3()); console.log("kość", q.role, q.bone.name, w.toArray().map((x: number) => x.toFixed(3)).join(",")); }
 }
+{ // granat: bryła z render/grenademesh.ts (granat w dłoni, bez zawleczki)
+  const { grenadeMesh } = await import("../../src/render/grenademesh");
+  const g = grenadeMesh().group, T: number[] = [], p = new THREE.Vector3();
+  g.updateMatrixWorld(true);
+  g.traverse((o: any) => { if (!o.isMesh || o.name === "ring") return; const q = o.geometry.index, pos = o.geometry.attributes.position; for (let i = 0; i < (q ? q.count : pos.count); i++) { p.fromBufferAttribute(pos, q ? q.getX(i) : i).applyMatrix4(o.matrixWorld); T.push(p.x, p.y, p.z); } });
+  writeFileSync(`${out}/grenade.f32`, Buffer.from(new Float32Array(T).buffer)); console.log("== grenade", T.length / 9);
+}

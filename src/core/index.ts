@@ -13,3 +13,4 @@ export * from "./extremes";
 export * from "./weapon";
 export * from "./pellets";
 export * from "./targets";
+export * from "./grenade";

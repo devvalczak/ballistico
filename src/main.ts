@@ -3,7 +3,7 @@ import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, p
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
-import { muzzleShot, AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
+import { muzzleShot, GRENADE_CFG, surfaceFor, fragmentHitJ, blastLethality, blastBodyVelocity, AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material, SurfaceHit, Vec3 } from "./core";
 import { ChunkManager, createGlassMaterial, createTerrainMaterial } from "./render/chunks";
 import { DebrisSystem, debrisSpec } from "./render/debris";
@@ -23,6 +23,10 @@ import { AudioEngine } from "./audio/engine";
 import { gunshotGain, muzzleEnergyJ } from "./audio/acoustics";
 import { applyImpact } from "./world/damage";
 import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./world/blast";
+import { GrenadeSystem } from "./render/grenades";
+import { grenadeCollide } from "./world/grenadeworld";
+import type { Collide } from "./core/ragdoll";
+import type { TraceEvent, Warhead } from "./core/types";
 import { airBlastPlates } from "./world/airblast";
 import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
@@ -454,7 +458,8 @@ addEventListener("keydown", (e) => {
     if (e.code === "KeyR") { guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyF" && !e.repeat) note(`ruch: ${player.toggle() === "walk" ? "chodzenie" : "lot"}`);
-  if (e.code === "KeyV") startReload();
+  if (e.code === "KeyV" && !viewmodel.throwing.active) startReload();
+  if (e.code === "KeyG" && !e.repeat && locked) startThrow();
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
@@ -485,6 +490,8 @@ function forward(): THREE.Vector3 {
 // --- strzelanie ---
 let ammoIdx = 2;
 let firing = false;
+/** Konsola i e2e: granat trzymany bez klawisza G. */
+let holdThrow = false;
 let cooldown = 0;
 // Magazynki i przeładowanie (V): każda broń ma własny magazynek (`weapons.json`), zapas amunicji bez limitu.
 const magazines = new Map<string, number>(WEAPONS.map((w) => [w.id, w.magazine]));
@@ -512,7 +519,7 @@ function toggleNoReload(): void {
 }
 function pullTrigger(): void {
   const w = currentWeapon();
-  if (reloadLeft > 0 || viewmodel.anim.switching) return; // w trakcie zmiany broni nie da się strzelić
+  if (reloadLeft > 0 || viewmodel.anim.switching || viewmodel.throwing.active) return; // w trakcie zmiany broni nie da się strzelić
   const left = magazines.get(w.id) ?? 0;
   if (left <= 0) { audio.dryFire(); startReload(); return; }
   if (!noReload) magazines.set(w.id, left - 1);
@@ -550,7 +557,7 @@ let solverMs = 0;
 let solverWorst = 0;
 
 addEventListener("mousedown", (e) => {
-  if (locked && e.button === 0) firing = true;
+  if (locked && e.button === 0) { if (viewmodel.throwing.active) releaseSpoon(); else firing = true; }
 });
 addEventListener("mouseup", (e) => {
   if (e.button === 0) firing = false;
@@ -867,10 +874,45 @@ function processAirWaves(): void {
   }
 }
 
+/** Zniszczenia od trafień w tej klatce: podparcie wbitych pocisków sprawdzamy od razu. */
+let dirtyFrame = false;
+/** Pocisk (albo granat przebijający szybę) dociera do trafienia: zniszczenia w polu lub ciele, odrywanie, dźwięk, ślady, głowica. */
+function projectileImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo): void {
+  extreme("pocisk: energia oddana materiałowi [J]", e.result.energyDeposited, 0, 1e7, () => ({ ammo: ammo.name, outcome: e.result.outcome, material: e.hit.materialId, thicknessM: e.hit.thickness }));
+  if (e.hit.actor !== undefined) {
+    // Postać (zombie): energia do strefy ciała, krew; bez tunelu w terenie i odłamków materiału. Głowica i tak wybucha.
+    guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo));
+    addHitMarker(e.hit.point, e.result.outcome);
+    if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
+    return;
+  }
+  if (e.hit.chainSeg !== undefined) {
+    fragments.hitChain(e, ammo.massKg); // przebity drut zrywa ogniwo; reszta tylko szarpie łańcuch
+  } else if (e.hit.body !== undefined) {
+    guard("trafienie: ciało", () => hitFragment(e, ammo));
+  } else {
+    // Podetapy osobno, żeby log zacięć (`slow`) wskazywał, który z nich jest drogi.
+    let bounds: ReturnType<typeof applyImpact> = null;
+    guard("trafienie: applyImpact", () => { bounds = applyImpact(field, e, materials); });
+    if (bounds) {
+      impactStarted("trafienie pocisku");
+      const bb = bounds as NonNullable<typeof bounds>;
+      chunks.markBounds(bb);
+      beams.damaged(bb);
+      dirtyFrame = true;
+      guard("trafienie: odrywanie (releaseFloating)", () => releaseFloating(bb, e, !!ammo.warhead)); // głowica daje duży obszar: etapy w kolejnych klatkach, jak po wybuchu
+    }
+  }
+  guard("trafienie: cele", () => registerTargetHit(e));
+  addHitMarker(e.hit.point, e.result.outcome);
+  guard("trafienie: odłamki", () => spawnDebris(e));
+  guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
+  if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
+}
+
 /** Chwila ostatniej detonacji (ms, `performance.now`): pomiar opóźnienia detonacja → ciało kawałka (D4, docs/DEBRIS-ANALYSIS.md pkt 1). */
 let lastDetonationAt = 0;
 function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
-  lastDetonationAt = performance.now();
   const wh = getWarhead(ammo.warhead!);
   const hit = e.hit.point, n = e.hit.normal;
   note(`detonacja ${ammo.name} w (${hit.x.toFixed(2)}, ${hit.y.toFixed(2)}, ${hit.z.toFixed(2)}), materiał ${e.hit.materialId}`);
@@ -883,12 +925,22 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
     const d = Math.max(field.cell, Math.min(wh.cloudOffsetM, (free ? free.distance : wh.cloudOffsetM + 0.2) - 0.2));
     c.set(hit.x + n.x * d, hit.y + n.y * d, hit.z + n.z * d);
   }
+  explode(wh, c, hit, n, e.hit.materialId, e.dir);
+}
+/**
+ * Wybuch głowicy ze środkiem `c`: wspólny dla pocisków z głowicą i granatów. `hit` i `n` = trafiona powierzchnia (n = null: wybuch w powietrzu,
+ * odłamki lecą we wszystkie strony), `dir` = kierunek lotu pocisku (strumień kumulacyjny).
+ */
+function explode(wh: Warhead, c: THREE.Vector3, hit: Vec3, normal: Vec3 | null, materialId: string | undefined, dir: Vec3 | null): void {
+  lastDetonationAt = performance.now();
+  const n = normal ?? { x: 0, y: 1, z: 0 };
   guard("detonacja: zombie", () => dungeon?.blast(c, wh.blastEnergyJ));
+  guard("detonacja: gracz", () => blastPlayer(c, wh.blastEnergyJ));
+  guard("detonacja: granaty", () => grenades.blast(c, (d) => blastBodyVelocity(wh.blastEnergyJ, d, Math.PI * GRENADE_CFG.radiusM ** 2, GRENADE_CFG.massKg)));
   const fragAmmo = fragmentAmmo(wh);
-  if (fragAmmo) fragJobs.push({ c: c.clone(), n: new THREE.Vector3(n.x, n.y, n.z), ammo: fragAmmo, dirs: blastDirections(wh.fragments!.count), i: 0, seed: (Math.random() * 2 ** 32) >>> 0 });
+  if (fragAmmo) fragJobs.push({ c: c.clone(), n: normal ? new THREE.Vector3(n.x, n.y, n.z) : new THREE.Vector3(), ammo: fragAmmo, dirs: blastDirections(wh.fragments!.count), i: 0, seed: (Math.random() * 2 ** 32) >>> 0 });
   const jet = jetAmmo(wh);
-  if (jet) guard("detonacja: strumień kumulacyjny", () => {
-    const dir = e.dir;
+  if (jet && dir) guard("detonacja: strumień kumulacyjny", () => {
     const jb = createBullet(jet, { x: hit.x - dir.x * 0.02, y: hit.y - dir.y * 0.02, z: hit.z - dir.z * 0.02 }, { x: dir.x, y: dir.y, z: dir.z }, jet.muzzleVelocityMs);
     const jt = simulateShot(world, jet, jb, { rng: createRng((Math.random() * 2 ** 32) >>> 0), materials, maxTime: 0.05, maxEvents: 24 });
     drawTrace(jt.path);
@@ -907,7 +959,7 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
   });
   guard("detonacja: fala w powietrzu", () => queueAirBlast(c, wh.blastEnergyJ * (wh.airBlastFraction ?? 1)));
   // Kula ognia od razu (rozmiar z zasięgu w trafionym materiale), a krater rośnie falą w kolejnych klatkach (`blasts`).
-  const struck = materials.get(e.hit.materialId)?.strengthJPerCm3 ?? 200;
+  const struck = materials.get(materialId ?? "")?.strengthJPerCm3 ?? 200;
   explosions.spawn(c, Math.max(0.5, blastReach(wh.blastEnergyJ, struck) * 3));
   guard("detonacja: dźwięk i wstrząs", () => { const r = audio.explosion(c, wh.blastEnergyJ); fx.shake(r.shake, r.delayS); });
   const sm = smokeCloud(wh.blastEnergyJ);
@@ -936,8 +988,85 @@ function processFragments(): void {
     const b = createBullet(j.ammo, { x: j.c.x, y: j.c.y, z: j.c.z }, { x: dx, y: dy, z: dz }, v);
     const tr = simulateShot(world, j.ammo, b, { rng, materials, maxTime: 0.15, maxEvents: 6 });
     projectiles.spawn(tr, j.ammo, 600, v);
+    if (player.mode !== "fly" && !editor.active) {
+      const f = player.feet, E = fragmentHitJ(tr.path, tr.events, j.ammo, v, f.x, f.z, f.y, f.y + 1.8, 0.2);
+      if (E > 0) dungeon?.strikePlayer(GRENADE_CFG.fragmentLethality * Math.min(1, E / GRENADE_CFG.hazardJ), { x: f.x, y: f.y + 1.2, z: f.z }, "zabity odłamkiem");
+    }
   }
 }
+/** Fala z wybuchu (także własnego granatu lub głowicy RPG) uderza w gracza: uraz płuc i pęd; za przeszkodą połowa ciśnienia, jak dla zombie. */
+function blastPlayer(c: THREE.Vector3, energyJ: number): void {
+  if (player.mode === "fly" || editor.active) return;
+  const f = player.feet, chest = { x: f.x, y: f.y + 1.3, z: f.z };
+  const d = { x: chest.x - c.x, y: chest.y - c.y, z: chest.z - c.z }, r = Math.max(0.2, Math.hypot(d.x, d.y, d.z));
+  if (r > 30) return;
+  const h = new FieldWorld(field).raycast({ x: c.x, y: c.y, z: c.z }, { x: d.x / r, y: d.y / r, z: d.z / r }, r), k = h && h.distance < r - 0.3 ? 0.5 : 1;
+  dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu");
+  const v = blastBodyVelocity(energyJ, r, 0.7, playerBody.massKg) * k;
+  if (v > 0.05) player.push((d.x / r) * v, (d.z / r) * v);
+}
+
+// --- granaty ręczne (G) ---
+/** Granat jako pocisk do wspólnego modelu penetracji: przy prędkości rzutu przebija szybę, od reszty się odbija. */
+const GRENADE_AMMO: Ammo = { id: "grenade", name: `granat ${GRENADE_CFG.name}`, caliber: "grenade", type: "SLUG", massKg: GRENADE_CFG.massKg, diameterM: GRENADE_CFG.radiusM * 2, muzzleVelocityMs: GRENADE_CFG.throwMs, dragCoefficient: GRENADE_CFG.dragCoefficient, penetration: 1, expansion: 1, ricochetFactor: 0 };
+let grenadeField: { field: typeof field; collide: Collide } | null = null;
+const grenadeRng = createRng((Math.random() * 2 ** 32) >>> 0);
+const grenades = new GrenadeSystem({
+  scene, rng: grenadeRng,
+  collide: (x, y, z, r) => {
+    if (grenadeField?.field !== field) grenadeField = { field, collide: bodySolids.collide(grenadeCollide(field)) };
+    return grenadeField.collide(x, y, z, r);
+  },
+  surface: (at, n) => {
+    const R = GRENADE_CFG.radiusM, h = world.raycast({ x: at.x + n.x * R, y: at.y + n.y * R, z: at.z + n.z * R }, { x: -n.x, y: -n.y, z: -n.z }, 3 * R);
+    return { s: surfaceFor(materials.get(h?.materialId ?? "")?.fracture), materialId: h?.materialId };
+  },
+  strike: (g, at, n, vn) => {
+    const sp = Math.hypot(g.v.x, g.v.y, g.v.z);
+    if (vn < 3) return null;
+    const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = GRENADE_CFG.radiusM, back = { x: at.x + n.x * R - dir.x * R, y: at.y + n.y * R - dir.y * R, z: at.z + n.z * R - dir.z * R };
+    const tr = simulateShot(world, GRENADE_AMMO, createBullet(GRENADE_AMMO, back, dir, sp), { rng: grenadeRng, materials, maxTime: 0.03, maxEvents: 1, minSpeed: 0 });
+    const e = tr.events[0];
+    if (e?.kind !== "impact" || e.hit.actor !== undefined || e.result.outcome !== "penetrate") return null;
+    note(`granat przebija ${e.hit.materialId} przy ${sp.toFixed(1)} m/s`);
+    projectileImpact(e, GRENADE_AMMO);
+    const q = e.hit.thickness + R * 1.5;
+    return { pos: { x: e.hit.point.x + dir.x * q, y: e.hit.point.y + dir.y * q, z: e.hit.point.z + dir.z * q }, vel: e.result.velAfter };
+  },
+  actor: (o, d, m) => dungeon?.raycast(o, d, m) ?? null,
+  bounced: (at, id, energyJ) => guard("granat: dźwięk odbicia", () => audio.grenadeBounce(at, materials.get(id ?? ""), energyJ)),
+  explode: (c, n, materialId) => {
+    const R = GRENADE_CFG.radiusM;
+    note(`granat ${GRENADE_CFG.name} wybucha w (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}), ${n ? `na ${materialId ?? "bryle"}` : "w powietrzu"}`);
+    explode(getWarhead(GRENADE_CFG.warhead), new THREE.Vector3(c.x, c.y, c.z), n ? { x: c.x - n.x * R, y: c.y - n.y * R, z: c.z - n.z * R } : c, n, materialId, null);
+  },
+});
+/** Miejsce granatu w lewej dłoni w chwili wyrzutu; przy ścianie bliżej oka, żeby nie zaczynał za nią. */
+function handPoint(): Vec3 {
+  camera.updateMatrixWorld();
+  const o = camera.position, p = new THREE.Vector3(-0.09, 0.02, -0.5).applyMatrix4(camera.matrixWorld), d = p.clone().sub(o), l = d.length(), R = GRENADE_CFG.radiusM;
+  d.divideScalar(l);
+  const h = world.raycast({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, l + R);
+  p.copy(o).addScaledVector(d, h ? Math.max(0, h.distance - 1.5 * R) : l);
+  return { x: p.x, y: p.y, z: p.z };
+}
+function startThrow(): void {
+  if (editor.active || ui.paused || (dungeon?.active && !dungeon.health.alive) || !viewmodel.throwing.begin()) return;
+  if (reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
+}
+/** Łyżka puszczona jeszcze w dłoni (LPM): zapalnik biegnie, granat wybuchnie wcześniej po rzucie. */
+function releaseSpoon(): void {
+  if (!viewmodel.throwing.armed || grenades.handFuzeS !== null) return;
+  grenades.handFuzeS = grenades.fuze();
+  audio.grenade("spoon");
+}
+viewmodel.throwing.onPin = () => audio.grenade("pin");
+viewmodel.throwing.onRelease = (underhand) => guard("rzut granatem", () => {
+  if (grenades.handFuzeS === null) audio.grenade("spoon");
+  const d = forward(), own = player.mode === "fly" ? { x: 0, y: 0, z: 0 } : player.vel;
+  const g = grenades.throw(handPoint(), { x: d.x, y: d.y, z: d.z }, own, underhand);
+  note(`rzut granatem ${underhand ? "spod ręki " : ""}(${Math.hypot(g.v.x, g.v.y, g.v.z).toFixed(1)} m/s, zapalnik ${g.fuzeS.toFixed(1)} s)`);
+});
 interface BlastRun {
   job: BlastJob;
   normal: { x: number; y: number; z: number };
@@ -1119,6 +1248,7 @@ function fitSun(): void {
 function resetScene(): void {
   clearImpact();
   fragJobs.length = 0;
+  grenades.clear();
   scene.remove(chunks.group);
   chunks.dispose();
   field = buildMapField(mapFile);
@@ -1971,41 +2101,11 @@ function frame(now: number): void {
   guard("edytor", () => editor.update());
 
   // Lot pocisków; każde dotarcie do powierzchni zadaje zniszczenia, a chunki przebudowujemy raz na klatkę.
-  let dirtyFrame = false;
+  dirtyFrame = false;
   const sdt = ui.paused ? 0 : debug.simDt(dt); // menu pauzy (Esc); pauza / krok / skala czasu w trybie debugowania
   guard("odłamki głowicy", processFragments);
-  guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => {
-    extreme("pocisk: energia oddana materiałowi [J]", e.result.energyDeposited, 0, 1e7, () => ({ ammo: ammo.name, outcome: e.result.outcome, material: e.hit.materialId, thicknessM: e.hit.thickness }));
-    if (e.hit.actor !== undefined) {
-      // Postać (zombie): energia do strefy ciała, krew; bez tunelu w terenie i odłamków materiału. Głowica i tak wybucha.
-      guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo));
-      addHitMarker(e.hit.point, e.result.outcome);
-      if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
-      return;
-    }
-    if (e.hit.chainSeg !== undefined) {
-      fragments.hitChain(e, ammo.massKg); // przebity drut zrywa ogniwo; reszta tylko szarpie łańcuch
-    } else if (e.hit.body !== undefined) {
-      guard("trafienie: ciało", () => hitFragment(e, ammo));
-    } else {
-      // Podetapy osobno, żeby log zacięć (`slow`) wskazywał, który z nich jest drogi.
-      let bounds: ReturnType<typeof applyImpact> = null;
-      guard("trafienie: applyImpact", () => { bounds = applyImpact(field, e, materials); });
-      if (bounds) {
-        impactStarted("trafienie pocisku");
-        const bb = bounds as NonNullable<typeof bounds>;
-        chunks.markBounds(bb);
-        beams.damaged(bb);
-        dirtyFrame = true;
-        guard("trafienie: odrywanie (releaseFloating)", () => releaseFloating(bb, e, !!ammo.warhead)); // głowica daje duży obszar: etapy w kolejnych klatkach, jak po wybuchu
-      }
-    }
-    guard("trafienie: cele", () => registerTargetHit(e));
-    addHitMarker(e.hit.point, e.result.outcome);
-    guard("trafienie: odłamki", () => spawnDebris(e));
-    guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
-    if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
-  }), flightHooks));
+  guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => projectileImpact(e, ammo)), flightHooks));
+  guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
@@ -2097,7 +2197,8 @@ function frame(now: number): void {
   guard("broń w kadrze", () => {
     viewmodel.select(currentWeapon().id);
     viewmodel.visible = !editor.active;
-    const aiming = (rmb && locked && !uiFree()) || viewmodel.debugAim;
+    if (viewmodel.throwing.active && !ui.paused && !keys.has("KeyG") && !holdThrow) viewmodel.throwing.release(rmb);
+    const aiming = ((rmb && locked && !uiFree()) || viewmodel.debugAim) && !viewmodel.throwing.active;
     const speed = dt > 0 ? Math.hypot(camera.position.x - lastCamPos.x, camera.position.z - lastCamPos.z) / dt : 0;
     lastCamPos.copy(camera.position);
     viewmodel.anim.loaded = (magazines.get(currentWeapon().id) ?? 0) > 0;
@@ -2146,7 +2247,7 @@ function frame(now: number): void {
   });
   guard("HUD", () => {
     const w = currentWeapon();
-    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload });
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, grenade: { name: GRENADE_CFG.name, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS } });
   });
 }
 let lastRender = { calls: 0, triangles: 0, shadow: false } as { calls: number; triangles: number; shadow: boolean };
@@ -2503,4 +2604,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, grenades, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

@@ -12,6 +12,8 @@ export interface WeaponState {
   reloadLeft: number;
   /** Tryb debugowania bez przeładowania (B): ikona ∞ na HUD. */
   noReload?: boolean;
+  /** Granat: nazwa i stan w dłoni; `fuzeS` = czas do wybuchu, gdy łyżka już odskoczyła. */
+  grenade?: { name: string; inHand: boolean; fuzeS: number | null };
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
@@ -28,6 +30,7 @@ export class Hud {
   readonly root: HTMLDivElement;
   private perf: HTMLDivElement;
   private weaponEl: HTMLDivElement;
+  private grenadeEl: HTMLDivElement;
   private selector: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private selectorTimer = 0;
@@ -53,6 +56,7 @@ export class Hud {
     const pips = el("div", "pips", mag);
     const bar = el("i", "", el("div", "reload", this.weaponEl));
     const status = el("div", "status", this.weaponEl);
+    this.grenadeEl = el("div", "grenade", this.weaponEl);
     this.refs = { key, wname, ammo, tags, count, pips, bar, status };
     this.selector = el("div", "ui-selector", this.root);
     this.toastEl = el("div", "ui-toast", this.root);
@@ -94,6 +98,9 @@ export class Hud {
       R.pips.replaceChildren();
       this.pips = Array.from({ length: cap }, () => el("i", "pip", R.pips));
     }
+    const g = s.grenade;
+    this.grenadeEl.textContent = !g ? "" : !g.inHand ? `[G] granat ${g.name}` : g.fuzeS !== null ? `${g.name}: zapalnik ${Math.max(0, g.fuzeS).toFixed(1)} s` : `${g.name}: puść G = rzut · PPM = spod ręki · LPM = zwolnij łyżkę`;
+    this.grenadeEl.classList.toggle("live", !!g?.inHand && g.fuzeS !== null);
     const cap = s.weapon.magazine;
     R.count.innerHTML = s.noReload ? `∞<small>/${cap}</small>` : `${s.rounds}<small>/${cap}</small>`;
     for (let i = 0; i < this.pips.length; i++) this.pips[i]!.classList.toggle("spent", i >= s.rounds);

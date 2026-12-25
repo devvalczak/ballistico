@@ -646,6 +646,23 @@ export class AudioEngine {
     this.sfx.gain.setTargetAtTime(1, t + 0.3, len / 3);
   }
 
+  /** Granat: zawleczka (cichy metaliczny trzask), odskok łyżki przy rzucie. */
+  grenade(kind: "pin" | "spoon"): void {
+    const v = this.open(null, kind === "pin" ? 0.4 : 0.55, 0.4, 0.05);
+    if (!v) return;
+    const set = SAMPLES.reload[kind === "pin" ? "release" : "bolt"], rec = this.pick(set);
+    if (rec) this.play(v.input, v.t, rec, set!.gain, (kind === "pin" ? 1.5 : 1.35) + Math.random() * 0.08);
+    BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.01, (kind === "pin" ? 4200 : 3300) * r, 0.1 / (i + 1), kind === "pin" ? 0.06 : 0.16));
+  }
+
+  /** Stalowy granat uderza w podłoże: nagranie materiału podłoża i krótki dźwięk pustego korpusu. */
+  grenadeBounce(at: V3, material: Pick<Material, "id" | "fracture"> | undefined, energyJ: number): void {
+    this.land(at, material, 1.2, 3 + energyJ * 1.5);
+    const v = this.open(at, Math.min(0.5, 0.08 + 0.1 * Math.sqrt(energyJ)), 0.3, 0.25);
+    if (!v || material?.fracture === "powder") return;
+    BAR_MODES.slice(0, 3).forEach((r, i) => this.tone(v.input, v.t, (1500 + Math.random() * 120) * r, 0.22 / (i + 1), 0.07 / (1 + i)));
+  }
+
   /** Łuska spadająca na podłoże (mosiądz dzwoni, łuska plastikowa śrutu stuka). */
   casing(at: V3, speed: number, plastic: boolean): void {
     const v = this.open(at, Math.min(0.25, 0.05 + speed * 0.04), 0.4, 0.1);

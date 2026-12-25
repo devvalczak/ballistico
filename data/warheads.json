@@ -37,5 +37,21 @@
     "airBlastFraction": 1,
     "sourceRadiusM": 0.25,
     "cloudOffsetM": 0.2
+  },
+  {
+    "id": "m67",
+    "name": "M67 (granat ręczny)",
+    "blastEnergyJ": 500000,
+    "airBlastFraction": 1,
+    "fragments": {
+      "count": 400,
+      "massKg": 0.00043,
+      "diameterM": 0.0047,
+      "muzzleVelocityMs": 1750,
+      "dragCoefficient": 0.8,
+      "penetration": 1.0,
+      "expansion": 1.0,
+      "ricochetFactor": 1.0
+    }
   }
 ]
