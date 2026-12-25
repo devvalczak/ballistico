@@ -13,6 +13,11 @@ const WRIST_MAX = 1.35;
 const V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), Q1 = new THREE.Quaternion(), M1 = new THREE.Matrix4();
 const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
 
+/** Do mapy cieni idzie tył powierzchni: przód dwustronnych materiałów (GLB broni) zacieniał sam siebie w ciemne linie i kratkę. */
+export function backShadow(m: THREE.Mesh): void {
+  for (const x of Array.isArray(m.material) ? m.material : [m.material]) x.shadowSide = THREE.BackSide;
+}
+
 /** Dłoń z palcami i przedramieniem w rękawie (`tools/hands/build_hands.py`): poza dłoni z danych, przedramię celuje w łokieć. */
 class Arm {
   readonly hand: THREE.Object3D;
@@ -24,7 +29,7 @@ class Arm {
     this.forearm = scene.getObjectByName("forearm")!;
     for (let i = 1; i <= 5; i++) for (let k = 1; k <= 3; k++) { const bone = scene.getObjectByName(`f${i}-${k}`)!; this.rest.push({ bone, q: bone.quaternion.clone() }); }
     this.restDir = new THREE.Vector3(0, -1, 0).applyQuaternion(this.forearm.quaternion);
-    scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; } });
+    scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; backShadow(m); } });
   }
   fingers(f: readonly (readonly number[])[], trigger = 0): void {
     this.rest.forEach(({ bone, q }, j) => {

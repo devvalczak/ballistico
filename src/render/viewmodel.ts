@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import viewJson from "../../data/viewmodels.json";
-import { Hands } from "./hands";
+import { backShadow, Hands } from "./hands";
 import { ViewAnim, type HandPoseName, type ActionKind, type ViewInput, type V3t } from "./viewanim";
 
 /**
@@ -436,7 +436,7 @@ export function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
   box.translate(c.clone().negate());
   src.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; }
+    if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; backShadow(mesh); }
   });
   const h = box.max.y - box.min.y;
   const boreY = box.min.y + v.boreY * h;

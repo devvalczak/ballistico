@@ -3,7 +3,7 @@ import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, p
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
-import { AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
+import { muzzleShot, AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material, SurfaceHit, Vec3 } from "./core";
 import { ChunkManager, createGlassMaterial, createTerrainMaterial } from "./render/chunks";
 import { DebrisSystem, debrisSpec } from "./render/debris";
@@ -336,7 +336,7 @@ const debug = new DebugOverlay({
     const h = world.raycast({ x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, 80);
     return h ? { point: new THREE.Vector3(h.point.x, h.point.y, h.point.z), materialId: h.materialId, thickness: h.thickness, body: h.body } : null;
   },
-  fire: () => { guard("strzał", shoot); },
+  fire: () => { guard("strzał", () => shoot()); },
   onToggle: (on) => {
     if (on) document.exitPointerLock();
     else lockPointer();
@@ -517,7 +517,7 @@ function pullTrigger(): void {
   if (left <= 0) { audio.dryFire(); startReload(); return; }
   if (!noReload) magazines.set(w.id, left - 1);
   cooldown = 60 / w.rpm;
-  guard("strzał", shoot);
+  guard("strzał", () => shoot());
   const kick = muzzleRise(AMMO[ammoIdx]!, w);
   recoilPending += kick;
   viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, magazines.get(w.id) === 0 && !noReload, viewmodel.action);
@@ -556,12 +556,17 @@ addEventListener("mouseup", (e) => {
   if (e.button === 0) firing = false;
 });
 
-function shoot(): void {
+/** `fixture`: strzał z ustalonego punktu i kierunku (e2e, poziomy testowe), a nie z lufy broni w kadrze. */
+function shoot(fixture = false): void {
   const ammo = AMMO[ammoIdx]!;
   note(`strzał ${ammo.name} z (${camera.position.x.toFixed(2)}, ${camera.position.y.toFixed(2)}, ${camera.position.z.toFixed(2)}) yaw ${yaw.toFixed(2)} pitch ${pitch.toFixed(2)}`);
   const weapon = WEAPONS.find((w) => w.caliber === ammo.caliber)!;
   const dir = forward();
+  camera.updateMatrixWorld();
+  const eye = { x: camera.position.x, y: camera.position.y, z: camera.position.z }, mz = viewmodel.socketWorld("muzzle", camera);
+  const from = fixture ? { pos: eye, dir } : muzzleShot(eye, { x: dir.x, y: dir.y, z: dir.z }, { x: mz.x, y: mz.y, z: mz.z }, (o, d, m) => world.raycast(o, d, m));
   guard("strzał: dźwięk i błysk", () => shotFx(ammo, weapon, dir));
+  dir.set(from.dir.x, from.dir.y, from.dir.z);
   // Rozrzut stożkowy z spreadMoa.
   const spread = weapon.spreadMoa * MOA;
   const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
@@ -581,7 +586,7 @@ function shoot(): void {
     const t0 = performance.now();
     const bullet = createBullet(
       ammo,
-      { x: camera.position.x, y: camera.position.y, z: camera.position.z },
+      { ...from.pos },
       d,
       ammo.muzzleVelocityMs * weapon.velocityFactor,
     );
@@ -1242,7 +1247,7 @@ function startLevel(): void {
     camera.position.set(sh.pos.x, sh.pos.y, sh.pos.z);
     yaw = sh.yaw;
     pitch = sh.pitch;
-    shoot();
+    shoot(true);
   }
   note(`poziom ${activeLevel.levelId}/${activeLevel.sceneId}: start (analiza nośności w ${activeLevel.built.windows.length} oknach, ${activeLevel.built.spawn?.length ?? 0} ciał)`);
 }
@@ -2362,7 +2367,7 @@ const e2eApi: E2EApi = {
     const idx = AMMO.findIndex((a) => a.id === ammoId);
     if (idx < 0) throw new Error(`nieznana amunicja ${ammoId}`);
     camera.position.set(o.x, o.y, o.z); yaw = y; pitch = p; ammoIdx = idx;
-    shoot();
+    shoot(true);
     const impacts = lastImpacts;
     await sleep(1500); // zniszczenia i trafienia w cele dzieją się przy dolocie pocisku, następstwa po nim
     return impacts;
@@ -2498,4 +2503,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox };

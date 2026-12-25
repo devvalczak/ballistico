@@ -1,4 +1,4 @@
-import type { Ammo, Weapon } from "./types";
+import type { Ammo, Vec3, Weapon } from "./types";
 
 /** Mnożnik pędu pocisku dla amunicji bez `chargeMassKg` (pocisk + gazy; zastępczo). */
 export const GAS_MOMENTUM_FACTOR = 1.25;
@@ -34,4 +34,24 @@ export function recoilVelocity(ammo: RecoilAmmo, weapon: Pick<Weapon, "velocityF
 /** Uniesienie lufy po strzale (rad). */
 export function muzzleRise(ammo: RecoilAmmo, weapon: Pick<Weapon, "velocityFactor" | "recoilCoupling" | "massKg">): number {
   return recoilVelocity(ammo, weapon) * MUZZLE_RISE_PER_MS;
+}
+
+/** Gdy nic nie stoi na linii wzroku, lufa celuje w punkt w tej odległości (m) [P]. */
+export const AIM_FAR_M = 100;
+/** Cel musi być o tyle dalej od oka niż wylot (m) [P]; bliżej tor z lufy szedłby pod dużym kątem albo wstecz. */
+const MUZZLE_MARGIN_M = 0.3;
+type Ray = (o: Vec3, d: Vec3, max: number) => { distance: number } | null;
+/**
+ * Początek i kierunek lotu pocisku: z wylotu lufy do punktu, w który patrzy oko (celownik i kropka pokazują to samo miejsce). Gdy wylot jest
+ * w ścianie albo za nią, albo cel jest bliżej niż lufa, strzał idzie z oka: broń w kadrze nie zderza się ze światem i nie może strzelać przez mur.
+ */
+export function muzzleShot(eye: Vec3, dir: Vec3, muzzle: Vec3, ray: Ray): { pos: Vec3; dir: Vec3; fromEye: boolean } {
+  const fallback = { pos: { ...eye }, dir: { ...dir }, fromEye: true };
+  const m = { x: muzzle.x - eye.x, y: muzzle.y - eye.y, z: muzzle.z - eye.z }, reach = Math.hypot(m.x, m.y, m.z);
+  if (!(reach > 1e-3)) return fallback;
+  if (ray(eye, { x: m.x / reach, y: m.y / reach, z: m.z / reach }, reach + 0.02)) return fallback;
+  const t = ray(eye, dir, AIM_FAR_M)?.distance ?? AIM_FAR_M;
+  if (t < reach + MUZZLE_MARGIN_M) return fallback;
+  const d = { x: eye.x + dir.x * t - muzzle.x, y: eye.y + dir.y * t - muzzle.y, z: eye.z + dir.z * t - muzzle.z }, l = Math.hypot(d.x, d.y, d.z);
+  return { pos: { ...muzzle }, dir: { x: d.x / l, y: d.y / l, z: d.z / l }, fromEye: false };
 }

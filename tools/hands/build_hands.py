@@ -125,7 +125,8 @@ suv = np.stack([np.tile(np.arange(NU + 1) / NU * 0.26 / 0.04, (R_, 1)), np.tile(
 st3 = np.concatenate([np.stack([G[:-1, :-1], G[1:, :-1], G[1:, 1:]], -1).reshape(-1, 3), np.stack([G[:-1, :-1], G[1:, 1:], G[:-1, 1:]], -1).reshape(-1, 3)])
 sP = sp.reshape(-1, 3); fnn = np.cross(sP[st3[:, 1]] - sP[st3[:, 0]], sP[st3[:, 2]] - sP[st3[:, 0]])
 ctr = wr + axis * ((sP - wr) @ axis)[:, None]
-if (fnn[len(fnn) // 2] @ (sP - ctr)[st3[len(fnn) // 2, 0]]) < 0: st3 = st3[:, ::-1]; fnn = -fnn
+# Zwrot na zewnątrz wg większości trójkątów (pojedynczy przy mankiecie bywa odwrócony: rękaw był wywrócony na lewą stronę).
+if (np.einsum('ij,ij->i', fnn, (sP - ctr)[st3[:, 0]]) > 0).mean() < 0.5: st3 = st3[:, ::-1]; fnn = -fnn
 sn = np.zeros_like(sP)
 for c in range(3): np.add.at(sn, st3[:, c], fnn)
 sn = sn.reshape(R_, NU + 1, 3); sn[:, 0] = sn[:, -1] = sn[:, 0] + sn[:, -1]; sn = sn.reshape(-1, 3); sn /= np.maximum(np.linalg.norm(sn, axis=1, keepdims=True), 1e-12)

@@ -189,6 +189,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Zmiana broni (chowanie / wyjmowanie, bez strzału w trakcie), kołysanie przy ruchu, bezwładność przy obrocie, oddech | `render/viewanim.ts`, `main.ts` | `viewanim` | 1–4, ruch | ✅ |
 | Celowanie PPM: przyrządy w osi wzroku (wysokość muszki z geometrii modelu), powiększenie FOV wg broni, czułość skalowana z FOV, krzyżyk znika; tylko przy przechwyconym kursorze (w F3 i edytorze PPM obraca kamerą jak dotąd) | `render/viewanim.ts`, `render/viewmodel.ts`, `main.ts` | `viewanim` | PPM | ✅ (wygląd do oceny) |
 | Błysk i łuski z gniazd modelu (wylot, okno wyrzutowe) przeliczonych na ekran | `render/viewmodel.ts` (`socketWorld`) | | strzał | ✅ |
+| Pocisk wylatuje z lufy i leci w punkt pod celownikiem (2026-12-25; wcześniej ze środka kamery) | `core/weapon.ts` (`muzzleShot`), `main.ts` (`shoot`) | `muzzleshot` | każda broń, F3 „Pokazuj tor ostatniego strzału” | ✅ |
 | Ręce trzymające broń; przeładowanie lewą ręką (magazynek, zamek, nabój po naboju, głowica RPG) (2026-12-25) | `render/hands.ts`, `render/viewanim.ts` (`leftHand`), `data/handposes.json`, `tools/hands/` | `hands`, `viewanim` | każda broń, V | ✅ (wygląd do oceny) |
 
 ## 13. Tekstury materiałów (gałąź `fx-audio`, 2026-12-23; opis: docs/AUDIO-FX.md „Tekstury materiałów”)

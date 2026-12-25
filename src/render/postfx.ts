@@ -137,16 +137,18 @@ void main() {
   vec3 l = p - at(c - ivec2(1, 0)), r = at(c + ivec2(1, 0)) - p, b = p - at(c - ivec2(0, 1)), t = at(c + ivec2(0, 1)) - p;
   vec3 n = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(b.z) < abs(t.z) ? b : t));
   float ao = 1.0, z = -p.z;
+  // Blisko oka (broń, ręce) promień maleje: przedmiot ma centymetry, a stały promień dawał kratkę z 8 rzadkich próbek.
+  float q = clamp(z / 2.2, 0.15, 1.0), R = uRadius * q * q, k2 = q * q * q * q;
   if (z < 40.0) {
     float phi = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float px = clamp(uRadius * uProj[1][1] * 0.5 * uSize.y / z, 4.0, 160.0), sum = 0.0;
+    float px = clamp(R * uProj[1][1] * 0.5 * uSize.y / z, 4.0, 160.0), sum = 0.0;
     for (int i = 0; i < 8; i++) {
       float k = (float(i) + 0.5) / 8.0, a = phi + k * 6.2831853 * 3.0;
       vec3 v = at(c + ivec2(vec2(cos(a), sin(a)) * px * k)) - p;
       float vv = dot(v, v);
-      sum += max(0.0, dot(v, n) - 0.01 - 0.002 * z) / (vv + 0.012) * smoothstep(uRadius * uRadius * 1.6, 0.0, vv);
+      sum += max(0.0, dot(v, n) - 0.01 * q * q - 0.002 * z) / (vv + 0.012 * k2) * smoothstep(R * R * 1.6, 0.0, vv);
     }
-    ao = clamp(1.0 - uAo * sum * 0.25 * uRadius, 0.0, 1.0);
+    ao = clamp(1.0 - uAo * sum * 0.25 * R, 0.0, 1.0);
     ao = mix(ao, 1.0, smoothstep(28.0, 40.0, z));
   }
   vec3 haze = vec3(0.0);
