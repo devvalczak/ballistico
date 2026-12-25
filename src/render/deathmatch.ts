@@ -50,9 +50,9 @@ export class Deathmatch {
   /** Usunięcie wszystkich przeciwników (wyłączenie, zmiana mapy); po włączeniu wracają. */
   sendBack(): void { for (const b of this.bots) { b.z = null; const f = this.match.fighters[b.id]!; f.alive = false; f.respawn = 0.01; } }
 
-  /** Hałas: przeciwnicy w pobliżu, którzy nikogo nie widzą, sprawdzają miejsce. */
+  /** Hałas: przeciwnicy w pobliżu, którzy nikogo nie widzą, sprawdzają miejsce; idący na stanowisko (okno, taras) nie dają się odciągnąć. */
   hear(at: { x: number; y: number; z: number }, radiusM: number, from: number): void {
-    for (const b of this.bots) if (b.id !== from && b.z && alive(b.z) && Math.hypot(b.z.x - at.x, b.z.z - at.z) < radiusM && this.h.rng() < 0.4) alertShooter(b.s, at);
+    for (const b of this.bots) if (b.id !== from && !b.s.post && b.z && alive(b.z) && Math.hypot(b.z.x - at.x, b.z.z - at.z) < radiusM && this.h.rng() < 0.4) alertShooter(b.s, at);
   }
   /** Trafiony wie, skąd oberwał. */
   hit(z: Zombie, by: number, player: PlayerState): void {

@@ -566,3 +566,5 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Kamienica obejrzana z zewnątrz i od środka. Droga ze startu na wszystkie 7 stanowisk istnieje. Patrol bez walki, 39 s: 18% czasu na piętrze, 10 przejść między poziomami. W walce 3 na 3 przez 66 s (szansa na stanowisko 35%, potem podniesiona do 50%) nikt na górę nie dotarł.
 - GPU w 16 ujęciach (te same miejsca, skala 0,35, bez postaci): przed piętrami 10–20 ms, po 6–17 ms; układ mapy jest inny, więc to tylko brak widocznego pogorszenia. Klatka 16,7 ms przed w 16 z 16 ujęć, po w 12 z 16 (reszta 18–25 ms).
 - Walka: mediana 16,9 ms, 99% 44 ms, najgorsza 119 ms. Sterta karty 1,7–2,0 GB, szczyt 2,7 GB przy zmianie mapy.
+- Powtórka przy wolnym komputerze (load ok. 3): walka 3 na 3 przez 120 s. Idący na stanowisko nie dają się już odciągnąć hałasem: na schodach i piętrze ok. 1% czasu (wcześniej 0). Mediana 17,1 ms, 95% 30 ms, 99% 52 ms, najgorsza 518 ms: pęknięcia pochyłej szyby samochodu.
+- Poprawka `fractureTube` (przegląd tylko przy osi pęknięcia, wynik co do węzła ten sam, test `fracture-tube`): ten sam strzał 5,56 w szybę hartowaną 125 → 5,7 ms (pomiar w Node).

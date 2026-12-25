@@ -580,8 +580,18 @@ export class DensityField {
     let ci0 = Infinity, cj0 = Infinity, ck0 = Infinity, ci1 = -Infinity, cj1 = -Infinity, ck1 = -Infinity;
     let changed = false;
     for (let k = k0; k <= k1; k++)
-      for (let j = j0; j <= j1; j++)
-        for (let i = i0; i <= i1; i++) {
+      for (let j = j0; j <= j1; j++) {
+        // Tylko odcinek rzędu przy osi rury: t, dla których oś jest najwyżej `r` od rzędu w y i w z. Przegląd całej obwiedni ukośnego pęknięcia
+        // o długości kilku metrów (pochyła szyba samochodu) to miliony węzłów, 250–490 ms na jeden pocisk (logs/ 2026-12-25 23:38).
+        let t0 = 0, t1 = 1;
+        for (const [q, a, d] of [[j * c, ay, dy], [k * c, az, dz]] as const) {
+          if (Math.abs(d) < 1e-9) { if (Math.abs(q - a) > r + 1e-6) t1 = -1; continue; }
+          const u = (q - r - 1e-6 - a) / d, v = (q + r + 1e-6 - a) / d;
+          t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+        }
+        if (t0 > t1) continue;
+        const xa = ax + dx * t0, xb = ax + dx * t1, ia = Math.max(i0, Math.floor((Math.min(xa, xb) - r) / c)), ib = Math.min(i1, Math.ceil((Math.max(xa, xb) + r) / c));
+        for (let i = ia; i <= ib; i++) {
           const n = this.idx(i, j, k);
           if (this.density[n]! < (cohesive ? ISO : cracked)) continue;
           if (onlyMaterial > 0 && this.material[n] !== onlyMaterial) continue; // pęknięcie nie przechodzi do ramy ani sąsiedniej tafli
@@ -596,6 +606,7 @@ export class DensityField {
           if (j < cj0) cj0 = j; if (j > cj1) cj1 = j;
           if (k < ck0) ck0 = k; if (k > ck1) ck1 = k;
         }
+      }
     return changed ? { i0: ci0 - 1, j0: cj0 - 1, k0: ck0 - 1, i1: ci1 + 1, j1: cj1 + 1, k1: ck1 + 1 } : null;
   }
 
