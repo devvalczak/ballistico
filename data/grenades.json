@@ -1,5 +1,5 @@
 {
-  "comment": "Granat ręczny M67 (FM 3-23.30, 2009, tab. A-1: 14 oz, 6,5 oz Composition B, zapalnik 4–5,5 s, rzut 35 m, średnica 2,5 in wg FAS). throwMs: prędkość, przy której rzut pod kątem 45° z wysokości 1,8 m leci 35 m (test grenade). Odbicie (restitution), tarcie i opór toczenia: [P], dobrane. fragmentLethality: szansa śmierci od jednego odłamka o energii hazardJ (79 J = odłamek groźny, docs/SOURCES.md), [P].",
+  "comment": "Granat ręczny M67 (FM 3-23.30, 2009, tab. A-1: 14 oz, 6,5 oz Composition B, zapalnik 4–5,5 s, rzut 35 m, średnica 2,5 in wg FAS). maxThrowMs: prędkość, przy której rzut pod kątem 45° z wysokości 1,8 m leci 35 m (test grenade); w grze nieużywana, to rzut z pełnego zamachu na odległość. throwMs / tossMs: zwykły rzut i rzut spod ręki, [P], dobrane po ocenie w grze (rzut 18,7 m/s był za mocny). Opór toczenia duży, bo głowica zapalnika i łyżka nie dają się toczyć jak kula. Odbicie (restitution), tarcie i opór toczenia: [P], dobrane. fragmentLethality: szansa śmierci od jednego odłamka o energii hazardJ (79 J = odłamek groźny, docs/SOURCES.md), [P].",
   "id": "m67",
   "name": "M67",
   "warhead": "m67",
@@ -7,17 +7,18 @@
   "radiusM": 0.032,
   "dragCoefficient": 0.47,
   "fuzeS": [4.0, 5.5],
-  "throwMs": 18.7,
-  "tossMs": 7.5,
+  "maxThrowMs": 18.7,
+  "throwMs": 12,
+  "tossMs": 6,
   "liftDeg": 7,
   "tossLiftDeg": 14,
   "spinRadS": 14,
   "surfaces": {
-    "default": { "restitution": 0.35, "friction": 0.5, "rolling": 0.05 },
-    "crumble": { "restitution": 0.4, "friction": 0.6, "rolling": 0.05 },
-    "ductile": { "restitution": 0.45, "friction": 0.4, "rolling": 0.04 },
-    "shatter": { "restitution": 0.4, "friction": 0.35, "rolling": 0.04 },
-    "powder": { "restitution": 0.1, "friction": 0.7, "rolling": 0.3 }
+    "default": { "restitution": 0.35, "friction": 0.5, "rolling": 0.35 },
+    "crumble": { "restitution": 0.4, "friction": 0.6, "rolling": 0.35 },
+    "ductile": { "restitution": 0.45, "friction": 0.4, "rolling": 0.3 },
+    "shatter": { "restitution": 0.4, "friction": 0.35, "rolling": 0.3 },
+    "powder": { "restitution": 0.1, "friction": 0.7, "rolling": 0.6 }
   },
   "actor": { "restitution": 0.08, "friction": 0.6, "rolling": 0.2 },
   "hazardJ": 79,

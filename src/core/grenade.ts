@@ -10,7 +10,7 @@ import type { ImpactResult, Material, SurfaceHit, TraceEvent, Vec3 } from "./typ
 export interface Surface { restitution: number; friction: number; rolling: number }
 export const GRENADE_CFG = cfgJson as unknown as {
   id: string; name: string; warhead: string; massKg: number; radiusM: number; dragCoefficient: number; fuzeS: [number, number];
-  throwMs: number; tossMs: number; liftDeg: number; tossLiftDeg: number; spinRadS: number;
+  maxThrowMs: number; throwMs: number; tossMs: number; liftDeg: number; tossLiftDeg: number; spinRadS: number;
   surfaces: Record<string, Surface>; actor: Surface; hazardJ: number; fragmentLethality: number;
 };
 export type GrenadeSpec = Pick<typeof GRENADE_CFG, "massKg" | "radiusM" | "dragCoefficient">;

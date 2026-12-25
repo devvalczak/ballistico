@@ -8,9 +8,16 @@ const floor = (s = surfaceFor("crumble")): GrenadeEnv => ({ collide: (_x, y, _z,
 
 describe("granat ręczny", () => {
   it("rzut pod 45° z 1,8 m leci ok. 35 m (FM 3-23.30: przeciętny żołnierz)", () => {
-    const g = new Grenade(C, { x: 0, y: 1.8, z: 0 }, throwVelocity({ x: 1, y: 0, z: 0 }, C.throwMs, 45, zero), zero, 9);
+    const g = new Grenade(C, { x: 0, y: 1.8, z: 0 }, throwVelocity({ x: 1, y: 0, z: 0 }, C.maxThrowMs, 45, zero), zero, 9);
     while (!g.contact) g.step(1 / 60, floor());
     expect(g.p.x).toBeGreaterThan(33.5); expect(g.p.x).toBeLessThan(36.5);
+  });
+  it("zwykły rzut na wprost: upadek po 7–11 m, potem najwyżej drugie tyle toczenia", () => {
+    const g = new Grenade(C, { x: 0, y: 1.65, z: 0 }, throwVelocity({ x: 1, y: 0, z: 0 }, C.throwMs, C.liftDeg, zero), zero, 9);
+    let land = 0;
+    for (let i = 0; i < 5.5 * 60; i++) { g.step(1 / 60, floor()); if (!land && g.contact) land = g.p.x; }
+    expect(land).toBeGreaterThan(7); expect(land).toBeLessThan(11);
+    expect(g.p.x).toBeLessThan(2 * land); expect(Math.hypot(g.v.x, g.v.y, g.v.z)).toBeLessThan(0.1);
   });
   it("odbicie pionowe: wysokość e²·h", () => {
     const s = { restitution: 0.5, friction: 0.5, rolling: 0 }, g = new Grenade({ ...C, dragCoefficient: 0 }, { x: 0, y: 1 + r, z: 0 }, zero, zero, 9);
