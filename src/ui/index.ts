@@ -1,5 +1,6 @@
 import "./ui.css";
 import type { Ammo, Weapon } from "../core/types";
+import { ChoicePanel } from "./choice";
 import { Hud, type WeaponState } from "./hud";
 import { Loadout } from "./loadout";
 import { PauseMenu, type MenuHooks } from "./menu";
@@ -26,6 +27,7 @@ export class GameUi {
   readonly hud: Hud;
   readonly menu: PauseMenu;
   readonly minimap: Minimap;
+  readonly choice: ChoicePanel;
   readonly meter = new FrameMeter();
   settings: Settings;
   private store = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -34,6 +36,7 @@ export class GameUi {
     this.loadout = new Loadout(hooks.weapons, hooks.ammo);
     this.hud = new Hud(this.loadout);
     this.minimap = new Minimap(this.hud.root);
+    this.choice = new ChoicePanel(this.hud.root);
     this.settings = loadSettings(this.store);
     this.menu = new PauseMenu({
       ...hooks,
@@ -58,8 +61,8 @@ export class GameUi {
     if (this.menu.open) this.menu.refresh();
   }
 
-  /** Symulacja stoi, gdy gracz otworzył menu pauzy (ekran startowy nie zatrzymuje świata: e2e i wczytywanie idą dalej). */
-  get paused(): boolean { return this.menu.open && this.menu.started; }
+  /** Symulacja stoi, gdy gracz wybiera ulepszenie albo otworzył menu pauzy (ekran startowy nie zatrzymuje świata: e2e i wczytywanie idą dalej). */
+  get paused(): boolean { return this.choice.open || (this.menu.open && this.menu.started); }
 
   /** Pokaż menu, gdy kursor nie jest przejęty, a żaden panel narzędzi (devtools, edytor, poziom) go nie używa. */
   syncMenu(locked: boolean, toolOpen: boolean): void {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { WEAPONS, createRng } from "../src/core";
-import { better, clearCount, parseRecords } from "../src/core/gameloop";
-import { Inventory, LOOP_CFG as C, rollLoot, type Item } from "../src/core/inventory";
+import { better, clearCount, depthRunChance, gameTier, parseRecords, recordKey } from "../src/core/gameloop";
+import { Inventory, LOOP_CFG as C, nextWeapon, rollLoot, weaponItem, type Item } from "../src/core/inventory";
+import { Perks, UPGRADES } from "../src/core/upgrades";
 import { PlayerHealth, WaveDirector } from "../src/core/zombie";
 
 const item = (o: Partial<Item>): Item => ({ id: 1, kind: "ammo", amount: 1, x: 0, y: 0, z: 0, ...o });
@@ -47,7 +48,7 @@ describe("łupy i postęp", () => {
   const pts = Array.from({ length: 400 }, (_, i) => ({ x: i, y: 0, z: 0, rich: i % 2 === 0 }));
   it("to samo ziarno = te same łupy; w bogatych miejscach więcej, głębiej mniej", () => {
     let id = 1;
-    const roll = (s: number, seed: number) => rollLoot(pts, s, createRng(seed), () => id++);
+    const roll = (s: number, seed: number) => rollLoot({ loot: pts, chests: [] }, s, createRng(seed), () => id++);
     const a = roll(0, 5), b = roll(0, 5), deep = roll(20, 5);
     expect(b.map((i) => [i.kind, i.caliber, i.x])).toEqual(a.map((i) => [i.kind, i.caliber, i.x]));
     expect(a.filter((i) => i.x % 2 === 0).length).toBeGreaterThan(1.7 * a.filter((i) => i.x % 2).length);
@@ -72,5 +73,77 @@ describe("łupy i postęp", () => {
     expect(parseRecords(JSON.stringify({ clear: r, waves: { wave: "x" } }))).toEqual({ clear: r });
     expect(parseRecords("{nie json")).toEqual({});
     expect(parseRecords("null")).toEqual({});
+  });
+});
+
+describe("broń, skrzynie, ulepszenia, trudność", () => {
+  const chests = Array.from({ length: 3 }, (_, i) => ({ slots: [0, 1, 2].map((k) => ({ x: 10 * i + k, y: 0, z: 0 })) }));
+  it("gra zaczyna się z pistoletem; każda broń z danych pojawia się w kolejności poziomów", () => {
+    const b = new Inventory();
+    expect([...b.weapons]).toEqual(["pistol"]);
+    expect(Object.keys(C.weaponFrom).sort()).toEqual(WEAPONS.map((w) => w.id).sort());
+    const got: Array<string | null> = [];
+    for (let s = 0; s < 5; s++) { const w = nextWeapon(b.weapons, s); got.push(w); if (w) b.pick(weaponItem(1, w, { x: 0, y: 0, z: 0 })); }
+    expect(got).toEqual(["shotgun", "rifle", "dmr", "rpg", null]);
+    b.reset();
+    expect(nextWeapon(b.weapons, 9)).toBe("shotgun"); // pominięta broń czeka, żadna nie przepada
+  });
+  it("druga taka sama broń daje naboje z magazynka", () => {
+    const b = new Inventory(), at = { x: 0, y: 0, z: 0 };
+    expect(b.pick(weaponItem(1, "shotgun", at))).toBe(1);
+    expect(b.reserve("12ga")).toBe(0);
+    expect(b.pick(weaponItem(2, "shotgun", at))).toBe(6);
+    expect(b.reserve("12ga")).toBe(6);
+  });
+  it("skrzynia nigdy nie jest pusta, a broń leży zawsze dokładnie w jednej; amunicja tylko do dostępnej broni", () => {
+    for (let seed = 0; seed < 200; seed++) {
+      let id = 1;
+      const its = rollLoot({ loot: [], chests }, 0, createRng(seed), () => id++, { weapon: "shotgun" });
+      for (const c of chests) expect(its.filter((i) => c.slots.some((s) => s.x === i.x)).length).toBeGreaterThanOrEqual(C.chest.items[0]!);
+      expect(its.filter((i) => i.kind === "weapon").length).toBe(1);
+      expect(new Set(its.map((i) => i.x)).size).toBe(its.length); // nic na sobie nie leży
+      expect(its.every((i) => !i.caliber || ["9x19", "12ga"].includes(i.caliber))).toBe(true);
+    }
+    for (let seed = 0; seed < 50; seed++) { let k = 1; expect(rollLoot({ loot: [], chests: [{ ...chests[0]!, shut: true }, chests[1]!] }, 0, createRng(seed), () => k++, { weapon: "shotgun" }).find((i) => i.kind === "weapon")!.x).toBe(10); }
+    let id = 1;
+    expect(rollLoot({ loot: [{ x: 1, y: 0, z: 0, rich: true }], chests: [] }, 1, createRng(1), () => id++, { weapon: "rifle" }).some((i) => i.weapon === "rifle")).toBe(true);
+  });
+  it("ulepszenia: różne w ofercie, do limitu, a każde naprawdę zmienia swoją cechę", () => {
+    const p = new Perks(), rng = createRng(3);
+    for (const u of UPGRADES) {
+      const before = p.value(u.stat, 1);
+      for (let k = 0; k < u.max; k++) expect(p.take(u.id)).toBe(true);
+      expect(p.take(u.id), u.id).toBe(false);
+      expect(p.value(u.stat, 1)).not.toBeCloseTo(before);
+    }
+    expect(p.offer(rng)).toEqual([]);
+    p.reset();
+    const o = p.offer(rng);
+    expect(new Set(o.map((u) => u.id)).size).toBe(3);
+    expect(p.take("nie ma takiego")).toBe(false);
+  });
+  it("ulepszenia w ekwipunku: większe limity, mocniejsza i szybsza apteczka, lepszy pancerz; nowa gra je kasuje", () => {
+    const b = new Inventory(), ammo = b.maxAmmo("9x19"), hp = b.healHp, s = b.healS;
+    for (const id of ["pack", "medic", "plates", "plates", "plates"]) b.perks.take(id);
+    expect(b.maxAmmo("9x19")).toBeGreaterThan(ammo); expect(b.maxMedkits).toBe(C.medkit.max + 1);
+    expect(b.healHp).toBe(hp + 20); expect(b.healS).toBeLessThan(s);
+    b.pick(item({ kind: "armor", amount: 100 }));
+    expect(b.absorb(10)).toBeCloseTo(1);
+    b.reset();
+    expect([b.maxAmmo("9x19"), b.healHp, b.perks.count]).toEqual([ammo, hp, 0]);
+  });
+  it("trudność zmienia liczbę zombie i biegaczy; fale dochodzą do kolejnej broni", () => {
+    expect(clearCount(2, "easy")).toBeLessThan(clearCount(2)); expect(clearCount(2, "hard")).toBeGreaterThan(clearCount(2));
+    expect(depthRunChance(0.05, 0, "easy")).toBe(0); expect(depthRunChance(0.2, 0, "hard")).toBeGreaterThan(depthRunChance(0.2, 0));
+    const w = new WaveDirector(createRng(1));
+    w.factor = 2; for (let t = 0; t < 5; t += 0.1) w.step(0.1, 0);
+    expect(w.toSpawn + w.spawned).toBe(6);
+    expect([gameTier(0, 0), gameTier(0, 5), gameTier(1, 2)]).toEqual([0, 2, 2]);
+  });
+  it("rekordy osobno dla mapy i trudności, a stare zapisy zostają", () => {
+    const r = { mode: "clear" as const, sector: 3, wave: 0, kills: 20, timeS: 60 }, h = { ...r, map: "town", difficulty: "hard" as const };
+    expect(recordKey(r)).toBe("clear"); expect(recordKey({ ...r, map: "dungeon", difficulty: "normal" })).toBe("clear");
+    expect(recordKey(h)).toBe("town:clear:hard");
+    expect(parseRecords(JSON.stringify({ clear: r, [recordKey(h)]: h, "town:inne:hard": h }))).toEqual({ clear: r, "town:clear:hard": h });
   });
 });

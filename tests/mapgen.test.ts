@@ -4,12 +4,13 @@ import { generateLayout, SIDE_DX, SIDE_DZ, type Rot } from "../src/world/gen/lay
 import { FieldMemory } from "../src/world/gen/memory";
 import { buildSector, sectorLayout } from "../src/world/gen/sector";
 import { DUNGEON_THEME as T } from "../src/world/gen/themes/dungeon";
+import { TOWN_THEME } from "../src/world/gen/themes/town";
 import { DensityField, GRAIN } from "../src/world/field";
 import { MapRaster, RASTER } from "../src/world/mapraster";
 import { NavGrid, WalkColumns } from "../src/world/navgrid";
 
 describe("generator układu", () => {
-  it("300 ziaren: bez nakładania, wszystko połączone, wyjście daleko, limity presetów, powtarzalność", () => {
+  it.each([["lochy", T], ["miasto", TOWN_THEME]] as const)("%s, 300 ziaren: bez nakładania, wszystko połączone, wyjście daleko, limity presetów, powtarzalność", (_n, T) => {
     const shapes = new Set<string>();
     for (let seed = 0; seed < 300; seed++) {
       const l = generateLayout(T.presets, T.cfg, seed);
@@ -48,7 +49,7 @@ describe("pędzel presetu", () => {
 });
 
 describe("sektor", () => {
-  it.each([1, 2, 3, 4])("ziarno %i: z wejścia da się dojść do wyjścia i każdego punktu zombie; oprawy trzymają się muru", (seed) => {
+  it.each([[1, "lochy", T], [2, "lochy", T], [3, "lochy", T], [4, "lochy", T], [1, "miasto", TOWN_THEME], [2, "miasto", TOWN_THEME], [8, "miasto", TOWN_THEME], [10, "miasto", TOWN_THEME]] as const)("ziarno %i (%s): z wejścia da się dojść do wyjścia, każdego punktu zombie i skrzyni; oprawy trzymają się ściany", (seed, _n, T) => {
     const { field: f, meta } = buildSector(T, sectorLayout(T, seed, 0), seed, 0);
     const nav = new NavGrid(new WalkColumns(f));
     nav.flow(meta.start.x, meta.start.z);
@@ -58,6 +59,11 @@ describe("sektor", () => {
       const at = nav.nearestWalkable(p.x, p.z, 2);
       expect(at, n).toBeGreaterThanOrEqual(0);
       expect(nav.dist[at]!, n).toBeLessThan(200);
+    }
+    for (const c of meta.chests.filter((q) => !q.shut)) { // komórka, z której gracz sięgnie do wieka
+      let best = Infinity;
+      for (let q = 0; q < nav.dist.length; q++) if (nav.dist[q]! < 200) best = Math.min(best, Math.hypot(((q % nav.w) + 0.5) * nav.res - c.at.x, (Math.floor(q / nav.w) + 0.5) * nav.res - c.at.z));
+      expect(best, "skrzynia").toBeLessThan(1.4);
     }
     for (const t of meta.lights) expect(f.sample(t.mount.x, t.mount.y, t.mount.z)).toBeGreaterThanOrEqual(0.5);
   }, 60000);

@@ -20,6 +20,9 @@ export interface Look {
 }
 export const OUTDOOR_LOOK: Look = { exposure: 0.92, bloom: 0.05, ao: 0.85, aoRadius: 0.55, haze: 0, shadowTint: [0.97, 1.0, 1.05], lightTint: [1.02, 1.0, 0.97], saturation: 1.08, contrast: 1.04, vignette: 0.16, grain: 0.008 };
 export const DUNGEON_LOOK: Look = { exposure: 1.0, bloom: 0.07, ao: 1.15, aoRadius: 0.5, haze: 0.0035, shadowTint: [0.86, 1.0, 1.16], lightTint: [1.0, 1.0, 0.97], saturation: 0.78, contrast: 0.98, vignette: 0.3, grain: 0.02 };
+/** Zmierzch pod gołym niebem: chłodne cienie, mniej koloru niż w dzień. */
+export const DUSK_LOOK: Look = { exposure: 1.05, bloom: 0.07, ao: 0.95, aoRadius: 0.55, haze: 0.002, shadowTint: [0.88, 0.98, 1.16], lightTint: [1.03, 1.0, 0.95], saturation: 0.86, contrast: 1.0, vignette: 0.24, grain: 0.015 };
+export const LOOKS = { dungeon: DUNGEON_LOOK, dusk: DUSK_LOOK } as const;
 
 const MAX_LIGHTS = 6;
 const BLOOM_LEVELS = 5;

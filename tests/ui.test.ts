@@ -48,6 +48,17 @@ describe("UI: grupy broni i amunicji", () => {
     for (let i = 0; i < 5; i++) { cur = l.press(2, cur)!; seen.push(AMMO[cur]!.id); }
     expect(seen).toEqual(["556_fmj", "556_ap", "762_fmj", "762_ap", "556_fmj"]);
   });
+  it("w trybie gry wybiera się tylko posiadaną broń", () => {
+    const l = new Loadout(WEAPONS, AMMO), have = new Set(["pistol", "dmr"]);
+    l.press(2, idx("9x19_fmj")); // ostatnia w grupie 2: 5.56, której zaraz nie będzie
+    l.usable = (id) => have.has(id);
+    expect(AMMO[l.press(2, idx("9x19_fmj"))!]!.id).toBe("762_fmj");
+    expect(l.press(3, idx("9x19_fmj"))).toBeNull();
+    let cur = idx("9x19_fmj");
+    const seen = new Set<string>();
+    for (let i = 0; i < 12; i++) { cur = l.step(1, cur); seen.add(AMMO[cur]!.caliber); }
+    expect([...seen].sort()).toEqual(["7.62x51", "9x19"]);
+  });
   it("kółko myszy obiega wszystkie amunicje w kolejności grup", () => {
     const l = new Loadout(WEAPONS, AMMO);
     let cur = idx("9x19_fmj");

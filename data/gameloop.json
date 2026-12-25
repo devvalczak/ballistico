@@ -1,12 +1,20 @@
 {
-  "comment": "Pętla gry na mapach generowanych (core/gameloop.ts, core/inventory.ts): tryby, zapasy, przedmioty. Wartości gry [P]. ammo: ile sztuk w znalezisku i najwięcej w zapasie. loot: szansa na przedmiot w punkcie zwykłym i bogatym (magazyn, cele, karcer), maleje z głębokością (scarcity^sektor, nie niżej niż minScarcity).",
+  "comment": "Pętla gry na mapach generowanych (core/gameloop.ts, core/inventory.ts): tryby, zapasy, przedmioty. Wartości gry [P]. ammo: ile sztuk w znalezisku i najwięcej w zapasie. loot: szansa na przedmiot w punkcie zwykłym i bogatym (magazyn, cele, karcer), maleje z głębokością (scarcity^sektor, nie niżej niż minScarcity). weaponFrom: od którego sektora (od 0) pojawia się broń i jej amunicja; w falach co wavesPerTier fal liczy się jak kolejny sektor. chest: ile rzeczy w skrzyni, zasięg otwarcia, hałas (m). difficulty: mnożniki liczby zombie, obrażeń, tempa wykrycia i szans na przedmiot; run dodaje do szansy na biegacza.",
   "modes": {
-    "clear": { "name": "Czyszczenie", "hint": "Każdy poziom ma określoną liczbę zombie, które o Tobie nie wiedzą. Możesz się skradać. Schody w dół otwierają się po wybiciu wszystkich." },
-    "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Schody są zawsze otwarte." }
+    "clear": { "name": "Czyszczenie", "hint": "Każdy poziom ma określoną liczbę zombie, które o Tobie nie wiedzą. Możesz się skradać. Przejście dalej otwiera się po wybiciu wszystkich." },
+    "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Przejście dalej jest zawsze otwarte." }
   },
   "clear": { "first": 6, "perSector": 2, "max": 16, "asleep": 0.4, "awayM": 9 },
   "depth": { "runChance": 0.04, "runChanceMax": 0.5, "wavePerSector": 1 },
-  "start": { "ammo": { "9x19": 45, "5.56x45": 60, "7.62x51": 20, "12ga": 12, "rpg": 1 }, "grenades": 2, "medkits": 1, "armor": 0 },
+  "difficulty": {
+    "easy": { "name": "Łatwy", "hint": "Mniej zombie, słabsze ciosy, wolniej Cię zauważają, więcej zapasów.", "count": 0.7, "damage": 0.6, "detect": 0.7, "loot": 1.3, "run": -0.1 },
+    "normal": { "name": "Normalny", "hint": "Tak, jak zaprojektowano.", "count": 1, "damage": 1, "detect": 1, "loot": 1, "run": 0 },
+    "hard": { "name": "Trudny", "hint": "Więcej zombie i więcej biegaczy, mocniejsze ciosy, szybsze wykrycie, mniej zapasów.", "count": 1.35, "damage": 1.5, "detect": 1.4, "loot": 0.75, "run": 0.12 }
+  },
+  "start": { "weapons": ["pistol"], "ammo": { "9x19": 60, "5.56x45": 0, "7.62x51": 0, "12ga": 0, "rpg": 0 }, "grenades": 2, "medkits": 1, "armor": 0 },
+  "weaponFrom": { "pistol": 0, "shotgun": 0, "rifle": 1, "dmr": 2, "rpg": 3 },
+  "wavesPerTier": 2,
+  "chest": { "items": [2, 3], "openM": 1.5, "noiseM": 4 },
   "ammo": {
     "9x19": { "pickup": 20, "max": 150, "weight": 4 },
     "5.56x45": { "pickup": 30, "max": 210, "weight": 4 },

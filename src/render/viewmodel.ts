@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { clone as cloneRigged } from "three/examples/jsm/utils/SkeletonUtils.js";
 import viewJson from "../../data/viewmodels.json";
 import { Hands } from "./hands";
 import { backShadow } from "./shadowside";
@@ -136,6 +137,15 @@ export class ViewModel {
     );
   }
 
+  /** Kopia modelu broni do pokazania w świecie (leży na ziemi); null = brak modelu. */
+  displayModel(id: string): THREE.Object3D | null {
+    const m = this.models.get(id);
+    if (!m) return null;
+    const c = cloneRigged(m.group);
+    c.position.set(0, 0, 0); c.rotation.set(0, 0, 0);
+    c.traverse((o) => { o.frustumCulled = true; });
+    return c;
+  }
   get weaponId(): string { return this.current; }
   get loadedFromFile(): string[] { return [...this.models].filter(([, m]) => m.fromFile).map(([id]) => id); }
 

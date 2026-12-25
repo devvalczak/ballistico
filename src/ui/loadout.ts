@@ -47,6 +47,9 @@ export class Loadout {
   /** Ostatnio wybrana amunicja w każdej grupie (klawisz grupy wraca do niej). */
   private last = new Map<number, number>();
   private order: number[];
+  /** Która broń jest teraz dostępna (w trybie gry tylko znaleziona). */
+  usable: (weaponId: string) => boolean = () => true;
+  private ok(ammoIdx: number): boolean { return this.usable(this.slotOf(ammoIdx)!.entries.find((e) => e.ammoIdx === ammoIdx)!.weapon.id); }
 
   constructor(weapons: readonly Weapon[], ammo: readonly Ammo[]) {
     this.slots = buildSlots(weapons, ammo);
@@ -63,24 +66,21 @@ export class Loadout {
     if (s) this.last.set(s.key, ammoIdx);
   }
 
-  /** Naciśnięcie klawisza grupy: nowy indeks amunicji albo `null`, gdy takiej grupy nie ma. */
+  /** Naciśnięcie klawisza grupy: nowy indeks amunicji albo `null`, gdy takiej grupy nie ma albo gracz nie ma z niej broni. */
   press(key: number, current: number): number | null {
-    const s = this.slots.find((x) => x.key === key);
-    if (!s) return null;
-    const pos = s.entries.findIndex((e) => e.ammoIdx === current);
-    let next: number;
-    if (pos >= 0) next = s.entries[(pos + 1) % s.entries.length]!.ammoIdx;
-    else next = this.last.get(key) ?? s.entries[0]!.ammoIdx;
+    const have = this.slots.find((x) => x.key === key)?.entries.filter((e) => this.usable(e.weapon.id));
+    if (!have?.length) return null;
+    const pos = have.findIndex((e) => e.ammoIdx === current), last = this.last.get(key);
+    const next = pos >= 0 ? have[(pos + 1) % have.length]!.ammoIdx : last !== undefined && this.ok(last) ? last : have[0]!.ammoIdx;
     this.last.set(key, next);
     return next;
   }
 
   /** Kółko myszy: następna (+1) albo poprzednia (−1) amunicja na całej liście grup. */
   step(dir: 1 | -1, current: number): number {
-    const n = this.order.length;
+    const order = this.order.filter((i) => this.ok(i)), n = order.length;
     if (n === 0) return current;
-    const pos = this.order.indexOf(current);
-    const next = this.order[pos < 0 ? 0 : (pos + dir + n) % n]!;
+    const pos = order.indexOf(current), next = order[pos < 0 ? 0 : (pos + dir + n) % n]!;
     this.remember(next);
     return next;
   }

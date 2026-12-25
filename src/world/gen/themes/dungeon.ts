@@ -1,72 +1,17 @@
 import genJson from "../../../../data/mapgen.json";
 import { GRAIN } from "../../field";
-import { barrel, type Brush } from "../brush";
+import { barrel } from "../brush";
 import type { BuildCtx, ModuleCfg, Preset, Theme, ThemeCfg } from "../sector";
 import type { Side } from "../layout";
+import { bars, bunk, cask, chest, crate, lamp, loot, torch } from "./props";
 
 /**
  * Motyw „lochy”: presety murowanych podziemi pod sklepieniami. Wszystko to zwykłe materiały w polu (mur `buildBrickWall`, stal, drewno ze
  * słojami), więc pocisk, wybuch i nośność liczy ten sam kod co na poligonie. Wymiary w układzie presetu: moduł 4 m, y od posadzki; wnętrze
- * zaczyna się 0,2 m od krawędzi modułu (połowa ściany). Mocowania opraw mają przekrój ≥ 5 × 10 cm: cieńsze to dla analizy łączności „nitka”
- * (`STRONG_SOLID_COUNT`) i oprawa odpadłaby jako luźna bryła.
+ * zaczyna się 0,2 m od krawędzi modułu (połowa ściany). Wyposażenie: `props.ts`.
  */
 export const DUNGEON_CFG = genJson.themes.dungeon as unknown as ThemeCfg;
 const W = 0.2, S = DUNGEON_CFG.module.sizeM;
-
-// --- wyposażenie ---
-/** Pochodnia na ścianie w punkcie (x, z) lica; `n` = strona, w którą wystaje. */
-function torch(c: BuildCtx, x: number, z: number, n: Side, y = 1.75): void {
-  const b = c.b, dx = [0, 1, 0, -1][n]!, dz = [-1, 0, 1, 0][n]!, L = 0.15;
-  const span = (a: number, d: number): [number, number] => (d > 0 ? [a - 0.05, a + L] : d < 0 ? [a - L, a + 0.05] : [a - 0.025, a + 0.025]);
-  const [x0, x1] = span(x, dx), [z0, z1] = span(z, dz);
-  b.box(x0, y - 0.1, z0, x1, y, z1, "steel");
-  const tx = x + dx * 0.125, tz = z + dz * 0.125;
-  const stick = [tx - 0.025, y - 0.1, tz - 0.025, tx + 0.025, y + 0.15, tz + 0.025] as const;
-  b.box(...stick, "wood", GRAIN.y);
-  const p = b.center(...stick);
-  c.meta.lights.push({ kind: "torch", x: p.x, y: b.floor + y + 0.225, z: p.z, mount: p });
-}
-/** Lampa na płaskowniku ze stropu o wysokości `ceil`. */
-function lamp(c: BuildCtx, x: number, z: number, ceil: number, drop = 0.75): void {
-  const b = c.b, y = ceil - drop, rod = [x - 0.025, y + 0.225, z - 0.05, x + 0.025, ceil + 0.075, z + 0.05] as const;
-  b.box(...rod, "steel");
-  b.box(x - 0.1, y + 0.2, z - 0.1, x + 0.1, y + 0.25, z + 0.1, "sheet_steel");
-  b.box(x - 0.1, y, z - 0.1, x + 0.1, y + 0.025, z + 0.1, "sheet_steel");
-  b.pane(x - 0.1, y + 0.025, z - 0.1, x + 0.1, y + 0.2, z - 0.075, "glass");
-  b.pane(x - 0.1, y + 0.025, z + 0.075, x + 0.1, y + 0.2, z + 0.1, "glass");
-  b.pane(x - 0.1, y + 0.025, z - 0.1, x - 0.075, y + 0.2, z + 0.1, "glass");
-  b.pane(x + 0.075, y + 0.025, z - 0.1, x + 0.1, y + 0.2, z + 0.1, "glass");
-  const p = b.point(x, y + 0.1125, z);
-  c.meta.lights.push({ kind: "lamp", ...p, mount: b.center(x - 0.025, y + 0.3, z - 0.05, x + 0.025, y + 0.35, z + 0.05) });
-}
-function cask(b: Brush, x: number, z: number, h = 0.9, r = 0.3): void {
-  b.cylinder(x, z, r, 0, 0, h, "wood", GRAIN.y);
-  b.cylinder(x, z, r - 0.05, 0, 0.05, h - 0.05, null);
-}
-function crate(b: Brush, x: number, z: number, s: number, y = 0): void {
-  b.box(x, y, z, x + s, y + s, z + s, "wood", GRAIN.x);
-  b.clear(x + 0.025, y + 0.025, z + 0.025, x + s - 0.025, y + s - 0.025, z + s - 0.025);
-}
-/** Prycza: deska na dwóch murkach, 5 cm od ściany (przyrośnięta bokiem do muru pękałaby w poprzek słojów). */
-function bunk(b: Brush, x: number, z: number, len = 1.8): void {
-  b.box(x, 0, z, x + 0.8, 0.45, z + 0.2, "brick");
-  b.box(x, 0, z + len - 0.2, x + 0.8, 0.45, z + len, "brick");
-  b.box(x, 0.45, z, x + 0.8, 0.5, z + len, "wood", GRAIN.z);
-}
-/** Krata w płaszczyźnie x (pręty co 15 cm, trzy poprzeczki); w przedziale `gate` otwarte przejście ze skrzydłem w stronę +z. */
-function bars(b: Brush, x0: number, x1: number, z: number, head: (x: number) => number, gate?: [number, number]): void {
-  const inGate = (x: number) => gate !== undefined && x > gate[0] - 0.02 && x < gate[1] + 0.02;
-  for (let x = x0 + 0.1; x < x1 - 0.03; x += 0.15) b.box(x, inGate(x) ? 2.15 : 0, z, x + 0.025, head(x) + 0.05, z + 0.025, "steel");
-  for (const [y, t] of [[0.15, 0], [1.1, 0], [2.15, 1]] as const) {
-    if (!gate || t) b.box(x0, y, z, x1, y + 0.025, z + 0.025, "steel");
-    else { b.box(x0, y, z, gate[0], y + 0.025, z + 0.025, "steel"); b.box(gate[1], y, z, x1, y + 0.025, z + 0.025, "steel"); }
-  }
-  if (!gate) return;
-  const g = gate[0] - 0.025, w = gate[1] - gate[0];
-  b.box(g, 0, z, gate[0], 2.175, z + 0.025, "steel"); // słupek zawiasów
-  for (let k = 0.15; k <= w; k += 0.15) b.box(g, 0.05, z + k, gate[0], 2.1, z + k + 0.025, "steel");
-  for (const y of [0.15, 1.1, 2.05]) b.box(g, y, z, gate[0], y + 0.025, z + w, "steel");
-}
 
 // --- korytarze ---
 /** Rdzeń korytarza w module od (x0, z0): narożniki, zamknięte boki i sklepienie nad ramionami `arm` (strony z przejściem). */
@@ -98,8 +43,6 @@ function hallLight(c: BuildCtx, arm: readonly boolean[], x0 = 0, z0 = 0): void {
   const s = closed[Math.floor(c.rng() * closed.length)]!;
   torch(c, x0 + mid + [0, h, 0, -h][s]!, z0 + mid + [-h, 0, h, 0][s]!, ((s + 2) % 4) as Side);
 }
-/** Miejsce na przedmiot; `rich` = warto tu zajrzeć (magazyn, cela, ślepy koniec). */
-const loot = (c: BuildCtx, x: number, y: number, z: number, rich: boolean): void => { c.meta.loot.push({ ...c.b.point(x, y, z), rich }); };
 const hallPreset = (id: string, sides: Side[]): Preset => ({
   id, w: 1, d: 1, sockets: sides.map((side) => ({ x: 0, z: 0, side, kind: "hall" as const })),
   build(c) {
@@ -143,6 +86,7 @@ const krypta: Preset = {
     lamp(c, S, e - half, m.springM + m.riseM, 0.9);
     // Dwa sarkofagi (mur i kamienna płyta).
     for (const z of [2, 2 * S - 2]) { b.wall(3.1, z - 0.4, 4.9, z + 0.4, "x", 0, 0.7); b.clear(3.2, 0, z - 0.3, 4.8, 0.7, z + 0.3); b.box(3.05, 0.7, z - 0.45, 4.95, 0.8, z + 0.45, "concrete"); loot(c, 4, 0.8, z, true); }
+    if (c.rng() < 0.5) chest(c, S - 0.6, W + 0.05);
     for (const [x, z] of [[1, 1], [7, 1], [1, 7], [7, 7]] as const) c.meta.spawns.push(b.point(x, 0, z));
   },
 };
@@ -166,7 +110,8 @@ const cele: Preset = {
       torch(c, cx, e, 0);
     }
     for (const x of [S / 2, 1.5 * S]) torch(c, x, lo, 2);
-    loot(c, 0.8, 0, 6.5, true); loot(c, S + 0.9, 0, 6.5, true); // druga cela nie ma furtki: trzeba się do niej przebić
+    loot(c, 0.8, 0, 6.5, true); // druga cela nie ma furtki: trzeba się do niej przebić
+    if (c.rng() < 0.8) chest(c, S + 0.35, e - 0.55, true); else loot(c, S + 0.9, 0, 6.5, true);
     c.meta.spawns.push(b.point(S / 2, 0, 6), b.point(S, 0, S / 2));
   },
 };
@@ -187,6 +132,7 @@ const magazyn: Preset = {
     torch(c, S, W, 2);
     lamp(c, 2.6, S / 2, y + 0.25, 0.85); lamp(c, 5.4, S / 2, y + 0.25, 0.85);
     loot(c, 3.6, 1.15, S - W - 0.2, true); loot(c, 4.4, 0.45, S - W - 0.2, true); loot(c, 1.4, 0, 0.7, true);
+    if (c.rng() < 0.6) chest(c, S - 0.6, W + 0.05);
     c.meta.spawns.push(b.point(1.4, 0, 2), b.point(6.6, 0, 2.2));
   },
 };
@@ -215,7 +161,7 @@ const karcer: Preset = {
     smallRoom(c);
     bunk(b, TW + 0.05, 0.4); bunk(b, S - TW - 0.85, 0.4);
     torch(c, S / 2, W, 2);
-    loot(c, S / 2, 0, 0.7, true);
+    if (c.rng() < 0.8) chest(c, S / 2 - 0.6, 0.3); else loot(c, S / 2, 0, 0.7, true);
     c.meta.spawns.push(b.point(S / 2, 0, S / 2));
   },
 };

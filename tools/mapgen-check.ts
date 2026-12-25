@@ -1,10 +1,12 @@
 import { materialMap } from "../src/core";
 import { hangingComponents } from "../src/world/detach";
 import { buildSector, sectorLayout, singleLayout } from "../src/world/gen/sector";
-import { DUNGEON_THEME as T } from "../src/world/gen/themes/dungeon";
+import { DUNGEON_THEME } from "../src/world/gen/themes/dungeon";
+import { TOWN_THEME } from "../src/world/gen/themes/town";
 import { scanSections } from "../src/world/structure";
 
 // npx tsx tools/mapgen-check.ts <preset> | sektor <ziarno> [sektor]: czas budowy, luźne bryły i przekroje powyżej 50% nośności.
+const T = process.env.THEME === "town" ? TOWN_THEME : DUNGEON_THEME; // THEME=town: miasto
 const [id, a, b] = process.argv.slice(2);
 const l = id === "sektor" ? sectorLayout(T, Number(a ?? 1), Number(b ?? 0)) : singleLayout(T, id!, 0, T.presets.find((p) => p.id === id)!.sockets.map(() => true));
 const t0 = performance.now(), { field: f, meta } = buildSector(T, l, 1, 1), t1 = performance.now();

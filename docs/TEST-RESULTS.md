@@ -525,3 +525,13 @@ Kursor przejęty podstawiony skryptem, klawisze i mysz jako zwykłe zdarzenia; z
 - Magazynek 30 → 27/60, po R 30/57; cios 50 przy pancerzu 50: życie 80, pancerz 20; Q leczy po 2 s i blokuje strzał; granat 2 → 1.
 - Śmierć: podsumowanie, Enter zaczyna od poziomu 1. Fale: 3 zombie w pościgu, po fali przedmioty 12 → 17 (w tym upuszczony).
 - 0 błędów gry. Nie sprawdzono: dłuższej zwykłej rozgrywki (trudność, liczba łupów), scenariuszy e2e, 16 zombie naraz.
+
+## Rozwój między poziomami i miasto (2026-12-25, Chrome, port 5199, skala 35%, load 10–15)
+Kursor przejęty podstawiony skryptem, gracz przenoszony skryptem, zombie w teście przejścia zabite skryptem.
+- Miasto: gra zaczyna się z pistoletem; skrzynia otwiera się na E, strzelba podniesiona (6/14), klawisz 3 ją wybiera, klawisz 2 (brak broni) nic nie robi. Brama zamknięta przy 6 zombie, po wybiciu prowadzi do kwartału 2 (8 zombie), tam wybór ulepszenia i gra stoi.
+- Śmierć: podsumowanie z trybem, trudnością i mapą, rekord zapisany osobno.
+- Lochy, fale: po drugiej fali wybór ulepszenia, klawisz 1 je bierze. Powrót na poligon: dzienne światło i pełny arsenał.
+- Klatki w mieście: ulica do 60, podwórko 45, z 16 zombie 41 kl./s (GPU). Budowa kwartału: do 1,9 s w jednym zadaniu, pod zasłoną tylko przy przejściu bramą.
+- Zgłoszenia fizyki z samego miasta: 0. Dwa trafienia OG-7V (dom, podwórko; `SCENE=town tools/streetsim.ts`, bez gry): dach wytrzymuje, deska odpada, ekstrema: brak.
+- Pełne testy: 988 z 991 w dwóch częściach równolegle; trzy (`extremes`, `scanjob`, `detach`) przekroczyły limit czasu pod obciążeniem, osobno przeszły.
+- Nie sprawdzono: zwykłej rozgrywki od początku do końca, strzelania w mieście w samej grze, e2e.

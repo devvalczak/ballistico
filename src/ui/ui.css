@@ -142,3 +142,13 @@
 .ui-loading { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #05070a; font-size: 20px; letter-spacing: 0.08em; color: var(--ui-dim); }
 .ui-menu .seed { display: flex; gap: 8px; }
 .ui-menu .seed input { font: inherit; font-size: 13px; width: 130px; color: var(--ui-text); background: #1d2631; border: 1px solid var(--ui-line); border-radius: 4px; padding: 5px 8px; }
+
+/* --- wybór ulepszenia --- */
+.ui-choice { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: rgba(5, 8, 12, 0.72); }
+.ui-choice h2 { margin: 0; font-size: 20px; font-weight: 700; }
+.ui-choice .cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; padding: 0 20px; }
+.ui-choice .card { width: 210px; padding: 16px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-bg-solid); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.ui-choice kbd { align-self: flex-start; font-family: var(--ui-mono); font-size: 13px; border: 1px solid var(--ui-accent); border-radius: 4px; padding: 2px 9px; color: var(--ui-accent); }
+.ui-choice b { font-size: 15px; }
+.ui-choice .card p { margin: 0; line-height: 1.45; flex: 1; }
+.ui-choice small, .ui-choice .hint { color: var(--ui-dim); font-size: 12px; margin: 0; }

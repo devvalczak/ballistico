@@ -1,5 +1,5 @@
 import creditsJson from "../../data/credits.json";
-import { LOOP_CFG, type GameMode } from "../core/inventory";
+import { LOOP_CFG, type Difficulty, type GameMode } from "../core/inventory";
 import { ANTIALIAS, DEFAULT_SETTINGS, SETTING_LIMITS, type Antialias, type Settings } from "./settings";
 
 export interface MenuScene { id: string; name: string; hint?: string }
@@ -38,10 +38,10 @@ const CONTROLS: Array<[string, string]> = [
   ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
   ["H", "podgląd toru granatu: włącz / wyłącz (kontrolka TOR na HUD)"],
   ["M", "minimapa: pokaż / ukryj"],
-  ["Q", "lochy: użyj apteczki"],
-  ["E", "przejście na sąsiedni poziom (przy drzwiach na schodach)"],
-  ["Z", "lochy: włącz / wyłącz zombie"],
-  ["T", "lochy: latarka"],
+  ["Q", "tryb gry: użyj apteczki"],
+  ["E", "otwórz skrzynię; przejście dalej (drzwi na schodach, brama)"],
+  ["Z", "tryb gry: włącz / wyłącz zombie"],
+  ["T", "tryb gry: latarka"],
   ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
   ["Esc", "menu pauzy"],
   ["L", "panel poziomu testowego (Enter: start, Backspace: restart)"],
@@ -147,6 +147,13 @@ export class PauseMenu {
         h("small", "", m.hint, b);
         b.addEventListener("click", () => { this.hooks.changeSettings({ ...this.hooks.settings(), gameMode: id }); this.show("level"); });
       }
+      h("h3", "", "Trudność (zmiana zaczyna grę od nowa)", c);
+      const diffs = h("div", "cards", "", c);
+      for (const [id, d] of Object.entries(LOOP_CFG.difficulty) as Array<[Difficulty, { name: string; hint: string }]>) {
+        const b = h("button", "card" + (now.difficulty === id ? " current" : ""), d.name, diffs);
+        h("small", "", d.hint, b);
+        b.addEventListener("click", () => { this.hooks.changeSettings({ ...this.hooks.settings(), difficulty: id }); this.show("level"); });
+      }
       h("h3", "", "Mapa generowana", c);
       h("p", "", `Ziarno ${gen.seed}, poziom ${gen.sector + 1}. To samo ziarno daje zawsze tę samą mapę.`, c);
       const row = h("div", "seed", "", c), inp = h("input", "", "", row);
@@ -225,9 +232,9 @@ export class PauseMenu {
     check("Wskaźnik wykrycia przez zombie", "showDetect");
     check("Licznik wydajności", "showPerf");
     check("Podgląd toru granatu (H)", "grenadeArc");
-    h("h3", "", "Lochy", c);
+    h("h3", "", "Tryb gry", c);
     check("Zombie (Z)", "zombies");
-    check("Ograniczona amunicja i granaty", "limitedAmmo");
+    check("Skończone zapasy, broń do znalezienia", "limitedAmmo");
     const reset = h("button", "btn", "Przywróć domyślne", c);
     reset.style.marginTop = "14px";
     reset.addEventListener("click", () => { this.hooks.changeSettings({ ...DEFAULT_SETTINGS }); this.show("settings"); });

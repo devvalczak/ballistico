@@ -1,4 +1,4 @@
-import type { GameMode } from "../core/inventory";
+import type { Difficulty, GameMode } from "../core/inventory";
 
 /** Wygładzanie krawędzi (`render/upscale.ts`). */
 export const ANTIALIAS = [["smaa", "SMAA"], ["fxaa", "FXAA"], ["msaa", "MSAA 4×"], ["off", "Wyłączone"]] as const;
@@ -34,15 +34,16 @@ export interface Settings {
   zombies: boolean;
   /** Głośność dźwięku 0–1 (wzmocnienie = głośność², bliżej odczuwanej skali). */
   volume: number;
-  /** Tryb gry na mapach generowanych i skończony zapas amunicji; wskaźnik wykrycia wokół celownika. */
+  /** Tryb gry na mapach generowanych i trudność, skończone zapasy (z bronią do znalezienia); wskaźnik wykrycia wokół celownika. */
   gameMode: GameMode;
+  difficulty: Difficulty;
   limitedAmmo: boolean;
   showDetect: boolean;
 }
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, antialias: "smaa", effects: true, showPerf: true, grenadeArc: false, minimap: true, minimapSize: 200, minimapOpacity: 0.85, minimapRangeM: 12, minimapRotate: true, showWeapon: true, showCross: true, showStatus: true, zombies: true, volume: 0.7, gameMode: "clear", limitedAmmo: true, showDetect: true };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, antialias: "smaa", effects: true, showPerf: true, grenadeArc: false, minimap: true, minimapSize: 200, minimapOpacity: 0.85, minimapRangeM: 12, minimapRotate: true, showWeapon: true, showCross: true, showStatus: true, zombies: true, volume: 0.7, gameMode: "clear", difficulty: "normal", limitedAmmo: true, showDetect: true };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
@@ -82,7 +83,7 @@ export function sanitize(raw: unknown): Settings {
     minimap: bool("minimap"), minimapSize: num("minimapSize"), minimapOpacity: num("minimapOpacity"), minimapRangeM: num("minimapRangeM"), minimapRotate: bool("minimapRotate"),
     showWeapon: bool("showWeapon"), showCross: bool("showCross"), showStatus: bool("showStatus"), zombies: bool("zombies"),
     volume: num("volume"),
-    gameMode: o.gameMode === "waves" || o.gameMode === "clear" ? o.gameMode : D.gameMode, limitedAmmo: bool("limitedAmmo"), showDetect: bool("showDetect"),
+    gameMode: o.gameMode === "waves" || o.gameMode === "clear" ? o.gameMode : D.gameMode, difficulty: o.difficulty === "easy" || o.difficulty === "normal" || o.difficulty === "hard" ? o.difficulty : D.difficulty, limitedAmmo: bool("limitedAmmo"), showDetect: bool("showDetect"),
   };
 }
 

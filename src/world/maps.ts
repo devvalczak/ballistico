@@ -4,6 +4,7 @@ import { buildFlatLab, buildRangeLab, FLAT_SIZE } from "./scene";
 import { buildStreet, STREET_SIZE } from "./street";
 import { buildSector, sectorLayout, sectorSize, type MapMeta, type Theme } from "./gen/sector";
 import { DUNGEON_THEME } from "./gen/themes/dungeon";
+import { TOWN_THEME } from "./gen/themes/town";
 import { CELL } from "./scene";
 import { active, buildActiveLevel } from "./levels/active";
 
@@ -49,6 +50,7 @@ export const BASES: Record<BaseId, BaseInfo> = {
     get start() { return (active.built ?? buildActiveLevel()).start; },
   },
   dungeon: generated("dungeon", "Lochy (zombie)", DUNGEON_THEME),
+  town: generated("town", "Miasto o zmierzchu (zombie)", TOWN_THEME),
 };
 export const BASE_LIST = BASE_IDS.map((id) => BASES[id]);
 

@@ -16,7 +16,7 @@ export class PickupSystem {
   private t = 0;
 
   /** `solidAt`: czy w punkcie jest materiał (podłoże przedmiotu). */
-  constructor(private scene: THREE.Scene, private solidAt: (x: number, y: number, z: number) => boolean) {
+  constructor(private scene: THREE.Scene, private solidAt: (x: number, y: number, z: number) => boolean, private weaponModel: (id: string) => THREE.Object3D | null) {
     const c = document.createElement("canvas"); c.width = c.height = 64;
     const g = c.getContext("2d")!, r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
     r.addColorStop(0, "rgba(255,255,255,.55)"); r.addColorStop(1, "rgba(255,255,255,0)");
@@ -35,9 +35,16 @@ export class PickupSystem {
     m.scale.set(...size); m.position.set(...at); m.castShadow = true;
     g.add(m);
   }
-  private build(kind: ItemKind, caliber?: string): THREE.Group {
+  private build(kind: ItemKind, caliber?: string, weapon?: string): THREE.Group {
     const g = new THREE.Group();
-    if (kind === "ammo") {
+    const gun = kind === "weapon" ? this.weaponModel(weapon!) : null;
+    if (gun) {
+      // Leży na boku; wysokość z obwiedni, żeby nie zapadała się w podłoże.
+      const lay = new THREE.Group(); lay.add(gun); lay.rotation.set(0, Math.PI / 2, Math.PI / 2, "YXZ");
+      const box = new THREE.Box3().setFromObject(lay), c = box.getCenter(new THREE.Vector3());
+      lay.position.set(-c.x, 0.005 - box.min.y, -c.z);
+      g.add(lay);
+    } else if (kind === "ammo") {
       this.part(g, [0.2, 0.12, 0.11], [0, 0.06, 0], 0x4b5230);
       this.part(g, [0.206, 0.03, 0.116], [0, 0.085, 0], CALIBER_COLOR[caliber ?? ""] ?? 0xcccccc);
       this.part(g, [0.06, 0.012, 0.02], [0, 0.128, 0], 0x2a2a2a, 0.6);
@@ -72,8 +79,8 @@ export class PickupSystem {
     for (const it of items) this.add(it);
   }
   add(it: Item): void {
-    const v = this.build(it.kind, it.caliber);
-    v.position.set(it.x, it.y, it.z); v.rotation.y = it.id * 2.4;
+    const v = this.build(it.kind, it.caliber, it.weapon);
+    v.position.set(it.x, it.y, it.z); v.rotation.y = it.yaw ?? it.id * 2.4;
     this.items.push(it); this.views.set(it.id, v); this.group.add(v);
   }
   remove(it: Item): void {

@@ -42,7 +42,7 @@ import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
 import { MapEditor, isTyping } from "./render/editor";
 import { BASES, BASE_LIST, buildMapField, metaOf } from "./world/maps";
 import { SectorStore, type SectorState } from "./world/gen/sectors";
-import type { MapExit } from "./world/gen/sector";
+import type { Chest, MapExit } from "./world/gen/sector";
 import { MapRaster } from "./world/mapraster";
 import { WALK_CFG } from "./core/walker";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
@@ -54,7 +54,8 @@ import { active as activeLevel, setActive as setActiveLevel } from "./world/leve
 import { FieldWorld } from "./world/raycast";
 import { PlayerMove } from "./render/playermove";
 import { DungeonMode } from "./render/dungeonmode";
-import { better, parseRecords } from "./core/gameloop";
+import type { Stat } from "./core/upgrades";
+import { better, parseRecords, recordKey } from "./core/gameloop";
 import type { Inventory } from "./core/inventory";
 import { SENSES_CFG } from "./core/senses";
 import { Balance, bluntLethality, standingBody } from "./core/bodyimpact";
@@ -320,11 +321,20 @@ const writeStore = (k: string, v: string): void => { try { localStorage.setItem(
     bodies: bodySolids,
     kick: kickBody,
     newRun: (seed) => newGenerated(seed),
+    mapId: () => mapFile.base,
+    choose: (o) => { firing = false; ui.choice.show(o); },
+    weaponModel: (id) => viewmodel.displayModel(id),
+    openLid: (l) => {
+      const n = (v: number) => Math.round(v / field.cell), b = { i0: n(l.x0), j0: n(l.y0), k0: n(l.z0), i1: n(l.x1), j1: n(l.y1), k1: n(l.z1) };
+      field.clearBox(b.i0, b.j0, b.k0, b.i1, b.j1, b.k1);
+      chunks.markBounds(b);
+      shadowDirty = true;
+    },
     toast: (text) => ui.hud.toast(text),
     assisted: () => !ui.settings.limitedAmmo || noReload || player.mode === "fly",
     record: (res) => {
-      const all = parseRecords(readStore(RECORDS_KEY)), best = all[res.mode] ?? null, isNew = better(res, all[res.mode]);
-      if (isNew) writeStore(RECORDS_KEY, JSON.stringify({ ...all, [res.mode]: res }));
+      const all = parseRecords(readStore(RECORDS_KEY)), key = recordKey(res), best = all[key] ?? null, isNew = better(res, all[key]);
+      if (isNew) writeStore(RECORDS_KEY, JSON.stringify({ ...all, [key]: res }));
       return { best, isNew };
     },
   });
@@ -434,7 +444,7 @@ const ui = new GameUi({
     upscaler.aa = s.antialias;
     upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
-    if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; dungeon.mode = s.gameMode; }
+    if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; dungeon.difficulty = s.difficulty; dungeon.mode = s.gameMode; }
   },
 });
 /** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
@@ -494,6 +504,7 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
   if (e.code === "KeyM" && !e.repeat) ui.toggleSetting("minimap", "minimapa włączona (M)", "minimapa ukryta (M)");
   if (e.code === "KeyZ" && !e.repeat && !e.ctrlKey && !e.metaKey && dungeon?.active) ui.toggleSetting("zombies", "ZOMBIE WŁĄCZONE (Z)", "ZOMBIE WYŁĄCZONE (Z)");
+  if (e.code === "KeyE" && !e.repeat && locked && nearChest) { const c = nearChest; nearChest = null; guard("skrzynia", () => dungeon?.openChest(c)); return; }
   if (e.code === "KeyE" && !e.repeat && locked && nearExit) { const lock = dungeon?.exitLock(nearExit.kind); if (lock) ui.hud.toast(lock); else useExit(nearExit); }
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
@@ -531,6 +542,12 @@ let cooldown = 0;
 // Magazynki i przeładowanie (R): każda broń ma własny magazynek (`weapons.json`); zapas bez limitu, a w trybie walki z ekwipunku (`bag`).
 /** Skończone zapasy gracza albo null (inne sceny, wyłączone w ustawieniach, tryb B). */
 const bag = (): Inventory | null => (dungeon?.active && ui.settings.limitedAmmo && !noReload ? dungeon.bag : null);
+/** Wartość po ulepszeniach gracza (tylko w trybie gry). */
+const perk = (stat: Stat, v: number): number => (dungeon?.active ? dungeon.bag.perks.value(stat, v) : v);
+/** W trybie gry strzela się tylko ze znalezionej broni; inna w dłoni (start gry, zmiana ustawień) wraca do pistoletu. */
+const hasWeapon = (id: string): boolean => bag()?.weapons.has(id) ?? true;
+ui.loadout.usable = hasWeapon;
+function checkWeapon(): void { if (!hasWeapon(currentWeapon().id)) selectAmmo(AMMO.findIndex((a) => WEAPONS.some((w) => w.caliber === a.caliber && hasWeapon(w.id)))); }
 const fillMagazines = (): void => { for (const w of WEAPONS) magazines.set(w.id, w.magazine); };
 const magazines = new Map<string, number>(WEAPONS.map((w) => [w.id, w.magazine]));
 let reloadLeft = 0;
@@ -542,10 +559,11 @@ function startReload(): void {
   const w = currentWeapon();
   if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine || bag()?.reserve(w.caliber) === 0 || (dungeon?.active && dungeon.bag.healLeft > 0)) return;
   dungeon?.noise(camera.position, SENSES_CFG.noiseM.reload);
-  reloadLeft = w.reloadS;
-  audio.reload(w.reloadS, w.id === "shotgun", w.id === "pistol");
-  viewmodel.anim.startReload(w.reloadS, w.id === "shotgun");
-  note(`przeładowanie ${w.name} (${w.reloadS} s)`);
+  const s = perk("reload", w.reloadS);
+  reloadLeft = s;
+  audio.reload(s, w.id === "shotgun", w.id === "pistol");
+  viewmodel.anim.startReload(s, w.id === "shotgun");
+  note(`przeładowanie ${w.name} (${s.toFixed(2)} s)`);
 }
 /** Spust: magazynek, odrzut (pęd pocisku i gazów / masa broni → uniesienie lufy), puste → przeładowanie. */
 /** Tryb debugowania „bez przeładowania” (B): magazynek się nie opróżnia; odrzut i szybkostrzelność bez zmian. */
@@ -565,7 +583,7 @@ function pullTrigger(): void {
   cooldown = 60 / w.rpm;
   guard("strzał", () => shoot());
   dungeon?.noise(camera.position, SENSES_CFG.noiseM.shot[w.caliber] ?? 40, true);
-  const kick = muzzleRise(AMMO[ammoIdx]!, w);
+  const kick = perk("recoil", muzzleRise(AMMO[ammoIdx]!, w));
   recoilPending += kick;
   viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, magazines.get(w.id) === 0 && !noReload, viewmodel.action);
   if (magazines.get(w.id) === 0) startReload();
@@ -1465,20 +1483,22 @@ function newGenerated(seed: number | null): void {
   ui.hud.toast(`Ziarno ${mapFile.gen!.seed}`, 4);
 }
 let nearExit: MapExit | null = null;
+let nearChest: Chest | null = null;
 let travelling = false;
 /** Szuka przejścia w zasięgu ręki i pokazuje podpowiedź. */
 function updateExits(): void {
   const p = player.feet;
   nearExit = travelling || editor.active || (dungeon?.active && !dungeon.health.alive) ? null
     : metaOf(field)?.exits.find((e) => Math.hypot(e.at.x - p.x, e.at.z - p.z) < 1.3 && Math.abs(e.at.y - p.y) < 1.2) ?? null;
-  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : null);
+  nearChest = nearExit || travelling || editor.active ? null : dungeon?.nearChest() ?? null;
+  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : nearChest ? "[E] Otwórz skrzynię" : null);
 }
 function useExit(e: MapExit): void {
   if (travelling || !mapFile.gen) return;
   const sector = mapFile.gen.sector + (e.kind === "next" ? 1 : -1);
   travelling = true;
   covered = true;
-  ui.hud.loading(`POZIOM ${sector + 1}`);
+  ui.hud.loading(`${metaOf(field)?.text.level ?? "poziom"} ${sector + 1}`.toUpperCase());
   // Budowa sektora blokuje wątek: najpierw klatka z zasłoną.
   requestAnimationFrame(() => setTimeout(() => {
     const t0 = performance.now();
@@ -1514,7 +1534,7 @@ function updateMinimap(): void {
     revealAt = now + 150;
     raster.setLevel(eyeFloor());
     raster.refresh();
-    raster.reveal(camera.position.x, camera.position.z, dungeon?.active ? 12 : 30);
+    raster.reveal(camera.position.x, camera.position.z, metaOf(field)?.env.revealM ?? 30);
   }
   ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, [...(metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })), ...(dungeon?.foes() ?? []).map((z) => ({ x: z.x, z: z.z, kind: "foe" as const }))]);
 }
@@ -2287,6 +2307,7 @@ function frame(now: number): void {
   guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
   guard("granaty: podgląd toru", updateGrenadeArc);
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
+  guard("broń z ekwipunku", checkWeapon);
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
   for (let n = blasts.length - 1; n >= 0; n--) {
@@ -2394,7 +2415,7 @@ function frame(now: number): void {
   });
   cooldown -= dt;
   updateRecoil(dt);
-  if (firing && cooldown <= 0) pullTrigger();
+  if (firing && cooldown <= 0 && !ui.choice.open) pullTrigger();
 
 
   guard("debug", () => debug.update(dt));
@@ -2431,7 +2452,7 @@ function frame(now: number): void {
     updateLoading();
     const w = currentWeapon(), b = bag();
     ui.hud.updateVitals(editor.active ? null : dungeon?.vitals(ui.settings.showDetect) ?? null, ui.settings.showStatus);
-    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, reserve: b?.reserve(w.caliber), grenade: { name: GRENADE_CFG.name, count: b?.grenades, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, reloadS: perk("reload", w.reloadS), noReload, reserve: b?.reserve(w.caliber), grenade: { name: GRENADE_CFG.name, count: b?.grenades, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
   });
 }
 let lastRender = { calls: 0, triangles: 0, shadow: false } as { calls: number; triangles: number; shadow: boolean };

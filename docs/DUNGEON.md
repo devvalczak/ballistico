@@ -20,8 +20,17 @@ Podejście proceduralne: reguły i ziarno, więc to samo ziarno daje zawsze tę 
 - Po powrocie zostają zniszczenia, zgaszone światła i odkryta minimapa. **Nie wracają** leżące bryły gruzu, ciała i ślady krwi. Przełączenie na inną mapę (np. poligon) też kasuje zniszczenia bieżącego sektora.
 - **Ziarno**: menu → Poziom i mapa (wpisane albo losowe). Zapis mapy z edytora ma pole `gen` (ziarno, sektor).
 - Wejście do sektora: 3,7–4,3 s zasłony w Chrome przy mocno obciążonym komputerze (load 14–27, bez pomiaru w spokoju); zasłona schodzi, gdy gotowe są siatki 8 m od gracza, reszta dochodzi w tle przez kilka sekund.
-- **Nowa mapa generowana**: plik w `themes/` (presety i `Theme`), wpis w `data/mapgen.json`, `generated(...)` w `world/maps.ts` i `BASE_IDS`. Uwaga: dziś każda baza z `theme` włącza tryb lochów (ciemność, zombie); motyw na powierzchni wymaga rozdzielenia tego w `main.ts` (`resetScene`).
-- Narzędzia: `npx tsx tools/mapgen-check.ts <preset> | sektor <ziarno>` (czas, luźne bryły, przekroje > 50%), `npx tsx tools/mapgen-plan.ts <ziarno> [sektor]` (plan przejezdności w znakach). Testy: `mapgen`, `mapgen-presets-1..3`. Dojście do wyjścia i wszystkich zombie sprawdzone dla ziaren 1–99.
+- **Nowa mapa generowana**: plik w `themes/` (presety i `Theme`), wpis w `data/mapgen.json`, `generated(...)` w `world/maps.ts` i `BASE_IDS`. Każda baza z `theme` ma tryb gry; wygląd i nazwy daje motyw: `env` (niebo, mgła, światło, księżyc, jasność dla wzroku zombie, dźwięk, zasięg minimapy) i `text` („poziom”, „kwartał”).
+- Narzędzia: `npx tsx tools/mapgen-check.ts <preset> | sektor <ziarno>` (czas, luźne bryły, przekroje > 50%), `npx tsx tools/mapgen-plan.ts <ziarno> [sektor]` (plan przejezdności w znakach). Testy: `mapgen`, `mapgen-presets-1..3`, `mapgen-town-1..3`; `THEME=town` przełącza narzędzia na miasto. Dojście do wyjścia i wszystkich zombie sprawdzone dla ziaren 1–99.
+
+## Miasto o zmierzchu (baza `town`, `themes/town.ts`, 2026-12-25)
+Druga mapa generowana, pierwsza na powierzchni. Ten sam generator, tryby, skradanie, przedmioty i nośność co w lochach.
+- Presety: ulica, zakręt, rozwidlenie, skrzyżowanie (bez stropu, latarnie, ślepe zaułki), dom 8 × 8 m z dwoma pokojami, sklep, szopa, podwórko, parking, skwer, brama wjazdowa i wyjazdowa. Niezajęte moduły to działki z drzewem za murem.
+- Domy: cegła 3,4 m, dach z desek na belkach, okna z szybą tam, gdzie nie ma drzwi. Mury ulic: beton 2,2 m. Granica mapy: mur 2,9 m. Największy przekrój: nadproże okna, 62% nośności.
+- Otwarte niebo daje jasność 0,3 dla wzroku zombie, pod dachem jej nie ma. Latarka na starcie zgaszona.
+- Dojście z wejścia do wyjścia, zombie, skrzyń i przedmiotów sprawdzone dla ziaren 1–42 (`THEME=town npx tsx tools/mapgen-reach.ts <od> <do>`), ok. 2 skrzynie na kwartał.
+- Klatki (Chrome, skala 35%, komputer obciążony, load ok. 15): ulica do 60, podwórko 45, z 16 zombie 41 kl./s; ogranicza GPU.
+- Ograniczenia: niebo to jednolita barwa, domy są parterowe, kwartał ma 24,8 × 20,8 m.
 
 ## Minimapa (M) i przełącznik zombie (Z)
 - `world/mapraster.ts` (czysty) liczy rzut z pola gęstości, więc minimapa działa na każdej scenie i pokazuje wybite dziury; `ui/minimap.ts` rysuje. Odkrywa się to, co widać z miejsca gracza (12 m w lochach, 30 m na zewnątrz). Kropki: przejścia (zielone dalej, niebieskie z powrotem).
@@ -38,7 +47,11 @@ Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czyta
 - **Stany** (`core/senses.ts`): śpi → stoi → nasłuchuje (0,25) → szuka (0,55) → goni (1). Po 4 s bez śladu gracza szuka w ostatnim znanym miejscu, po 7 s się uspokaja. Drogi szukających liczy `NavGrid.path`.
 - **Wskaźnik wykrycia** (`ui/detect.ts`): łuk w stronę zombie, biały → pomarańczowy → czerwony.
 - **Zapasy** (`core/inventory.ts`): amunicja według kalibru, granaty, apteczki (Q: 50 HP po 2 s, bez strzelania), pancerz (pochłania 60% ciosu i tyle samo się zużywa; na falę wybuchu nie działa). Miejsca przedmiotów są w presetach (`MapMeta.loot`; bogatsze: magazyn, cele, karcer, sarkofagi, ślepe końce), 25% zabitych zombie coś zostawia. Ten sam poziom z tym samym ziarnem ma te same przedmioty na starcie.
-- **Rekord** osobno dla trybu, w pamięci przeglądarki; bez zapisu, gdy w grze włączono nieograniczoną amunicję, B, lot albo wyłączono zombie.
+- **Broń** (`Inventory.weapons`, `weaponFrom`): gra zaczyna się z pistoletem. Na każdym poziomie leży jedna broń, której gracz jeszcze nie ma: strzelba od poziomu 1, 5.56 od 2, 7.62 od 3, RPG od 4; pominięta wraca na następnym. W falach dwie odparte fale liczą się jak kolejny poziom. Amunicja leży tylko do broni dostępnej na danym etapie; druga taka sama broń daje naboje.
+- **Skrzynie** (`chest` w `themes/props.ts`, `MapMeta.chests`): drewno w polu gęstości, 2–3 rzeczy na dnie, wieko zdejmuje E (słychać na 4 m) albo zniszczenie. Podnosi się tylko to, co widać z oczu gracza, więc zamknięta skrzynia i krata chronią zawartość. Nowa broń nigdy nie trafia do skrzyni za murem (`shut`: cela bez furtki).
+- **Ulepszenia** (`core/upgrades.ts`, `data/upgrades.json`): po zejściu na nowy poziom, a w falach co 2 fale, jedno z trzech losowych (klawisze 1–3, gra stoi): życie, pancerz, przeładowanie, odrzut, kroki, widoczność, apteczka, plecak. Żadne nie zmienia balistyki. Śmierć je kasuje.
+- **Trudność** (menu → Poziom i mapa): łatwy, normalny, trudny; mnożniki liczby zombie, obrażeń, tempa wykrycia, łupów i biegaczy.
+- **Rekord** osobno dla trybu, mapy i trudności, w pamięci przeglądarki; bez zapisu, gdy w grze włączono nieograniczoną amunicję, B, lot albo wyłączono zombie.
 - Koszt zmysłów: ok. 0,14 ms na klatkę przy 6 zombie (Chrome, komputer obciążony).
 
 ## Nawigacja (`src/world/navgrid.ts`)

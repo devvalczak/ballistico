@@ -589,11 +589,14 @@ export class AudioEngine {
   }
 
   /** Podniesienie przedmiotu: krótki szelest i stuk zależny od rodzaju; `heal` = rozpakowanie apteczki. */
-  pickup(kind: "ammo" | "medkit" | "grenade" | "armor" | "heal"): void {
+  pickup(kind: "ammo" | "medkit" | "grenade" | "armor" | "weapon" | "heal" | "chest"): void {
     const v = this.open(null, 0.45, kind === "heal" ? 0.9 : 0.4, 0.05);
     if (!v) return;
     this.noiseHit(v.input, v.t, "bandpass", kind === "heal" ? 3200 : 1900, 0.8, 0.35, kind === "heal" ? 0.5 : 0.12, 0.02);
-    if (kind === "ammo" || kind === "grenade") BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.04, (kind === "ammo" ? 2600 : 1500) * r, 0.14 / (i + 1), 0.08));
+    if (kind === "chest") { // skrzyp zawiasu i stuk deski
+      this.tone(v.input, v.t, 210, 0.25, 0.3, "sawtooth", 330);
+      this.noiseHit(v.input, v.t + 0.3, "lowpass", 420, 0.8, 0.9, 0.12);
+    } else if (kind === "ammo" || kind === "grenade" || kind === "weapon") BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.04, (kind === "ammo" ? 2600 : 1500) * r, 0.14 / (i + 1), 0.08));
     else this.noiseHit(v.input, v.t + 0.06, "lowpass", kind === "armor" ? 500 : 900, 0.8, 0.6, 0.09);
   }
 

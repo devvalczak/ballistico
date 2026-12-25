@@ -32,7 +32,7 @@ export type Op =
   | { t: "brick"; i: number; j: number; k: number; L: number; H: number; T: number; alongZ: boolean; plaster: boolean }
   | { t: "paste"; i: number; j: number; k: number; prefab: PrefabData; overwrite: boolean };
 
-export const BASE_IDS = ["range", "flat", "street", "levels", "dungeon"] as const;
+export const BASE_IDS = ["range", "flat", "street", "levels", "dungeon", "town"] as const;
 export type BaseId = (typeof BASE_IDS)[number];
 
 export interface MapFile {

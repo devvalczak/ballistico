@@ -1,25 +1,27 @@
 import * as THREE from "three";
 import type { Ammo, SurfaceHit, TraceEvent, Vec3 } from "../core";
 import { createRng } from "../core";
-import { clearCount, depthRunChance, type RunResult } from "../core/gameloop";
-import { Inventory, LOOP_CFG, rollItem, rollLoot, type GameMode, type Item, type ItemKind } from "../core/inventory";
+import { clearCount, depthRunChance, gameTier, type RunResult } from "../core/gameloop";
+import { Inventory, LOOP_CFG, nextWeapon, rollItem, rollLoot, weaponItem, type Difficulty, type GameMode, type Item, type ItemKind } from "../core/inventory";
+import { UPGRADE_CFG, type Upgrade } from "../core/upgrades";
+import { WEAPONS } from "../core";
 import { SENSES_CFG, createMind, inView, noiseStrength, provoke, sightGain, sightRange, stepMind, stepNoise } from "../core/senses";
 import { PLAYER_CFG, PlayerHealth, WaveDirector, ZOMBIE_CFG, alive, type Zombie, type ZombieNav } from "../core/zombie";
 import type { VitalsState } from "../ui/hud";
 import type { DetectMark } from "../ui/detect";
 import type { Bounds, DensityField } from "../world/field";
-import { sectorSeed, type MapMeta } from "../world/gen/sector";
+import { sectorSeed, type Chest, type MapMeta } from "../world/gen/sector";
 import type { BodySolids } from "../world/bodysolids";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
 import type { ChunkPart } from "./chunks";
 import { OcclusionCuller } from "./occlusioncull";
 import { PickupSystem } from "./pickups";
-import { DUNGEON_LOOK, OUTDOOR_LOOK, type PostFx } from "./postfx";
+import { LOOKS, OUTDOOR_LOOK, type PostFx } from "./postfx";
 import { ZombieSystem, type ZombieAudio } from "./zombies";
 
 /**
- * Tryb gry w ciemnych mapach generowanych (scena „Lochy”; światła, punkty zombie, przedmioty i start z `MapMeta` mapy, nie ze stałych). Dwa tryby (`mode`): czyszczenie
+ * Tryb gry na mapach generowanych (lochy, miasto; światła, otoczenie, punkty zombie, przedmioty i start z `MapMeta` mapy, nie ze stałych). Dwa tryby (`mode`): czyszczenie
  * (stała liczba nieświadomych zombie na sektor, zmysły z `core/senses.ts`, schody zamknięte do końca) i fale; zapasy gracza `bag`, przedmioty `pickups`. Zombie z nawigacją po polu gęstości (`WalkColumns`, `NavGrid`), zdrowie gracza,
  * HUD (stan gry; życie i pancerz rysuje `ui/hud.ts` z `vitals()`), śmierć i restart (Enter, N), latarka (T). Ruch gracza jest wspólny dla wszystkich scen (`playermove.ts`). Wszystko poza tym modułem działa jak na poligonie:
  * strzały, zniszczenia, wybuchy. `main.ts` woła tylko: `setScene`, `update`, `raycast`, `onImpact`, `blast`, `fieldChanged`.
@@ -39,7 +41,7 @@ export interface DungeonDeps {
   post: PostFx;
   shake: (amount: number) => void;
   /** Dźwięki (AudioEngine): głos i ciało zombie, cios w gracza, stęknięcie gracza. */
-  audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void; pickup(kind: ItemKind | "heal"): void; setSpace(s: "open" | "dungeon"): void };
+  audio: ZombieAudio & { zombieHit(at: Vec3): void; playerHurt(): void; pickup(kind: ItemKind | "heal" | "chest"): void; setSpace(s: "open" | "dungeon"): void };
   note: (msg: string) => void;
   /** Części chunków bieżącej sceny (`ChunkManager.parts`; ukrywanie zasłoniętych, `OcclusionCuller`). */
   chunkParts: () => readonly ChunkPart[];
@@ -48,6 +50,13 @@ export interface DungeonDeps {
   kick: (id: number, at: Vec3, dir: Vec3, impulse: number) => void;
   /** Nowa gra od pierwszego sektora: te same lochy (ziarno) albo nowe (null). */
   newRun: (seed: number | null) => void;
+  /** Zdejmuje wieko skrzyni z pola (pudełko w metrach). */
+  openLid: (lid: Chest["lid"]) => void;
+  /** Pokazuje wybór ulepszenia i zatrzymuje grę do decyzji; null = schowaj. */
+  choose: (o: { title: string; list: Array<Upgrade & { level: number }>; done: (id: string) => void } | null) => void;
+  /** Model broni leżącej na ziemi. */
+  weaponModel: (id: string) => THREE.Object3D | null;
+  mapId: () => string;
   toast: (text: string) => void;
   /** Włączone ułatwienie (amunicja bez limitu, lot): wynik nie wejdzie do rekordów. */
   assisted: () => boolean;
@@ -94,6 +103,16 @@ export class DungeonMode {
     this.gameMode = m;
     if (this.active && this.meta) this.d.newRun(this.meta.seed);
   }
+  private level: Difficulty = "normal";
+  get difficulty(): Difficulty { return this.level; }
+  set difficulty(d: Difficulty) {
+    if (d === this.level) return;
+    this.level = d;
+    if (this.active && this.meta) this.d.newRun(this.meta.seed);
+  }
+  private get diff() { return LOOP_CFG.difficulty[this.level]; }
+  /** Etap gry: od niego zależy, jaka broń i amunicja się pojawia. */
+  private get tier(): number { return gameTier(this.meta?.sector ?? 0, this.gameMode === "waves" ? Math.max(0, this.waves.wave - (this.waves.resting ? 0 : 1)) : 0); }
   /** Zapasy gracza i przedmioty na mapie. */
   readonly bag = new Inventory();
   readonly pickups: PickupSystem;
@@ -150,7 +169,7 @@ export class DungeonMode {
       },
     });
     this.zombies.group.visible = false;
-    this.pickups = new PickupSystem(d.scene, (x, y, z) => !!this.field && this.field.sample(x, y, z) >= 0.5);
+    this.pickups = new PickupSystem(d.scene, (x, y, z) => !!this.field && this.field.sample(x, y, z) >= 0.5, d.weaponModel);
     this.culler = new OcclusionCuller(d.chunkParts);
     this.ambience = new DungeonAmbience({
       scene: d.scene, camera: d.camera, renderer: d.renderer, sun: d.sun,
@@ -201,9 +220,9 @@ export class DungeonMode {
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
     this.culler.enter(field);
     this.d.note(`lochy: siatka zasłaniania ${(performance.now() - t0).toFixed(0)} ms`);
-    this.ambience.enter(meta.lights);
-    this.d.audio.setSpace("dungeon");
-    this.d.post.look = DUNGEON_LOOK;
+    this.ambience.enter(meta.lights, meta.env);
+    this.d.audio.setSpace(meta.env.space);
+    this.d.post.look = LOOKS[meta.env.look];
     this.d.post.lights = this.ambience.pool;
     this.zombies.group.visible = true;
     this.active = true;
@@ -212,13 +231,14 @@ export class DungeonMode {
     this.flowAt = { x: Infinity, z: Infinity };
     const warm = this.pickups.samples();
     this.d.renderer.compile(warm, this.d.camera, this.d.scene);
-    if (keepRun) this.sendBack(); else this.restart();
-    this.enterSector(meta);
+    if (keepRun) this.sendBack(); else { this.restart(); this.ambience.flashlightOn = meta.env.flashlight; }
+    this.enterSector(meta, keepRun);
   }
 
   private leave(): void {
     if (!this.active) return;
     this.active = false;
+    this.d.choose(null);
     this.ambience.exit();
     this.d.audio.setSpace("open");
     this.d.post.look = OUTDOOR_LOOK;
@@ -240,7 +260,7 @@ export class DungeonMode {
   get remaining(): number { return this.gameMode === "waves" ? this.waves.remaining(this.zombies.aliveCount) : this.toSpawn + this.zombies.aliveCount; }
   /** Powód, dla którego przejście jest zamknięte, albo null. */
   exitLock(kind: "next" | "prev"): string | null {
-    return kind === "next" && this.active && this.gameMode === "clear" && this.zombiesOn && this.remaining > 0 ? `Zejście zamknięte: zostało zombie ${this.remaining}` : null;
+    return kind === "next" && this.active && this.gameMode === "clear" && this.zombiesOn && this.remaining > 0 ? `${this.meta!.text.locked}: zostało zombie ${this.remaining}` : null;
   }
   /** Ostatnie zombie na minimapie, żeby nie szukać ich po całym sektorze. */
   foes(): Array<{ x: number; z: number }> {
@@ -251,9 +271,11 @@ export class DungeonMode {
     this.zombies.clear();
     this.saved.clear();
     this.bag.reset();
+    this.d.choose(null);
     this.toSpawn = 0;
     this.run = { timeS: 0, sector: 1, clean: true, over: null };
     this.waves = new WaveDirector(this.rng);
+    this.waves.factor = this.diff.count;
     this.health.reset();
     this.lastWave = 0;
     this.deathEl.style.display = "none";
@@ -356,7 +378,7 @@ export class DungeonMode {
         if (e.kind === "died") this.died(e.zombie);
         const at = { x: e.zombie.x, y: e.zombie.y + 1.5, z: e.zombie.z };
         if (e.kind === "attack") {
-          this.hurt(e.damage!, true);
+          this.hurt(e.damage! * this.diff.damage, true);
           this.hurtA = Math.min(1, this.hurtA + 0.6);
           this.d.shake(0.25);
           this.d.audio.zombieHit(at);
@@ -373,9 +395,9 @@ export class DungeonMode {
     if (this.waves.wave !== this.lastWave) { this.lastWave = this.waves.wave; this.bannerT = 2.5; }
     this.bannerT -= realDt;
     const waves = this.gameMode === "waves", n = this.remaining, S = (this.meta?.sector ?? 0) + 1, on = this.zombiesOn;
-    const left = !on ? "zombie wyłączone" : waves ? (this.waves.resting ? (this.waves.wave === 0 ? "przygotuj się…" : "fala odparta") : `zombie: ${n}`) : n > 0 ? `zostało zombie: ${n}` : "CZYSTO, zejście otwarte";
+    const left = !on ? "zombie wyłączone" : waves ? (this.waves.resting ? (this.waves.wave === 0 ? "przygotuj się…" : "fala odparta") : `zombie: ${n}`) : n > 0 ? `zostało zombie: ${n}` : (this.meta?.text.clear ?? "");
     const html = `${waves && on && this.bannerT > 0 && this.waves.wave > 0 ? `<div style="font-size:30px;color:#e04a2a;margin-bottom:6px">FALA ${this.waves.wave}</div>` : ""}`
-      + `<div>${waves ? `FALA ${Math.max(1, this.waves.wave)}` : "CZYSZCZENIE"} · poziom ${S} · <span style="color:${!waves && on && n === 0 ? "#7fbf6a" : "inherit"}">${left}</span> · zabite: ${this.zombies.kills}</div>`
+      + `<div>${waves ? `FALA ${Math.max(1, this.waves.wave)}` : "CZYSZCZENIE"} · ${this.meta?.text.level ?? ""} ${S}${this.level === "normal" ? "" : ` · ${this.diff.name.toLowerCase()}`} · <span style="color:${!waves && on && n === 0 ? "#7fbf6a" : "inherit"}">${left}</span> · zabite: ${this.zombies.kills}</div>`
       + `<div style="font-size:11px;opacity:.6;margin-top:4px">T – latarka (${this.ambience.flashlightOn ? "wł." : "wył."}) · Z – zombie (<span style="color:${on ? "#7fbf6a" : "#d94a3a"}">${on ? "wł." : "wył."}</span>) · światła: ${this.ambience.litCount()}/${this.meta?.lights.length ?? 0}</div>`;
     if (html !== this.hudKey) this.hud.innerHTML = this.hudKey = html;
     this.hurtA = Math.max(0, this.hurtA - realDt * 0.9);
@@ -388,13 +410,13 @@ export class DungeonMode {
 
   /** Śmierć: podsumowanie i rekord (raz). */
   private finish(): void {
-    const r: RunResult = { mode: this.gameMode, sector: this.run.sector, wave: this.waves.wave, kills: this.zombies.kills, timeS: Math.round(this.run.timeS) };
+    const r: RunResult = { mode: this.gameMode, map: this.d.mapId(), difficulty: this.level, sector: this.run.sector, wave: this.waves.wave, kills: this.zombies.kills, timeS: Math.round(this.run.timeS) };
     this.run.over = this.run.clean ? this.d.record(r) : { best: null, isNew: false };
     const time = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-    const line = (q: RunResult) => `${q.mode === "waves" ? `fala ${q.wave}, ` : ""}poziom ${q.sector}, zabite: ${q.kills}, czas ${time(q.timeS)}`;
+    const line = (q: RunResult) => `${q.mode === "waves" ? `fala ${q.wave}, ` : ""}${this.meta?.text.level ?? "poziom"} ${q.sector}, zabite: ${q.kills}, czas ${time(q.timeS)}`;
     const o = this.run.over, best = !this.run.clean ? "Włączone ułatwienia: wynik poza rekordami" : o.isNew ? "NOWY REKORD" : o.best ? `Rekord: ${line(o.best)}` : "";
     this.deathEl.style.display = "flex";
-    this.deathEl.innerHTML = `<div style="font-size:44px;color:#e04a2a;letter-spacing:.1em">ZGINĄŁEŚ</div><div style="margin-top:10px">${LOOP_CFG.modes[this.gameMode].name}: ${line(r)}</div><div style="margin-top:6px;color:${o.isNew ? "#ffb347" : "inherit"}">${best}</div><div style="margin-top:18px;font-size:14px;opacity:.8">Enter: te same lochy od początku · N: nowe lochy</div>`;
+    this.deathEl.innerHTML = `<div style="font-size:44px;color:#e04a2a;letter-spacing:.1em">ZGINĄŁEŚ</div><div style="margin-top:10px">${LOOP_CFG.modes[this.gameMode].name} (${this.diff.name.toLowerCase()}): ${line(r)}</div><div style="margin-top:6px;color:${o.isNew ? "#ffb347" : "inherit"}">${best}</div><div style="margin-top:18px;font-size:14px;opacity:.8">Enter: ta sama mapa od początku · N: nowa mapa</div>`;
   }
 
   private spawnOne(): void {
@@ -414,16 +436,51 @@ export class DungeonMode {
     if (c < 0) return;
     const x = (c % this.nav.w + 0.5) * this.nav.res, z = (Math.floor(c / this.nav.w) + 0.5) * this.nav.res;
     const y = this.cols.at(x, z);
-    this.zombies.spawn(x, y === y ? y : best.y, z, { runChance: depthRunChance(ZOMBIE_CFG.runChance, this.meta!.sector) });
+    this.zombies.spawn(x, y === y ? y : best.y, z, { runChance: depthRunChance(ZOMBIE_CFG.runChance, this.meta!.sector, this.level) });
   }
 
-  private enterSector(meta: MapMeta): void {
+  private enterSector(meta: MapMeta, keepRun: boolean): void {
     const s = this.saved.get(meta.sector);
     this.noises = []; this.sight.clear(); this.spots = null;
     this.waves.extra = LOOP_CFG.depth.wavePerSector * meta.sector;
+    const deeper = keepRun && meta.sector + 1 > this.run.sector;
     this.run.sector = Math.max(this.run.sector, meta.sector + 1);
-    if (this.gameMode === "clear") this.toSpawn = s ? s.left : clearCount(meta.sector);
-    this.pickups.set(s ? s.items : rollLoot(meta.loot, meta.sector, createRng(sectorSeed(meta.seed, meta.sector) ^ 0x5bd1e995), this.nextItem));
+    if (this.gameMode === "clear") this.toSpawn = s ? s.left : clearCount(meta.sector, this.level);
+    this.pickups.set(s ? s.items : rollLoot(meta, meta.sector, createRng(sectorSeed(meta.seed, meta.sector) ^ 0x5bd1e995), this.nextItem, { weapon: nextWeapon(this.bag.weapons, this.tier), factor: this.diff.loot }));
+    if (deeper && this.gameMode === "clear") this.offerUpgrade(`${meta.text.level} ${meta.sector} za Tobą`);
+  }
+
+  /** Trzy losowe ulepszenia do wyboru; gra stoi do decyzji. */
+  private offerUpgrade(title: string): void {
+    const perks = this.bag.perks, list = perks.offer(this.rng).map((u) => ({ ...u, level: perks.level(u.id) }));
+    if (!list.length) return;
+    this.d.choose({
+      title: `${title[0]!.toUpperCase()}${title.slice(1)}: wybierz ulepszenie`, list,
+      done: (id) => {
+        if (!perks.take(id)) return;
+        const max = perks.value("maxHp", PLAYER_CFG.hp);
+        this.health.hp += max - this.health.max; this.health.max = max; // nowe punkty od razu
+        this.d.audio.pickup("armor");
+        this.d.note(`ulepszenie: ${id} (${perks.level(id)})`);
+      },
+    });
+  }
+
+  /** Zamknięta skrzynia w zasięgu ręki. */
+  nearChest(): Chest | null {
+    if (!this.active || !this.health.alive || !this.field) return null;
+    const p = this.d.camera.position, f = this.field, feet = this.d.playerFeet();
+    return this.meta!.chests.find((c) => {
+      if (Math.hypot(c.at.x - p.x, c.at.z - p.z) > LOOP_CFG.chest.openM || Math.abs(c.at.y - feet) > 1) return false;
+      // Wieko (sama blacha okuć też) i nic po drodze: przez mur i kratę się nie otworzy.
+      const mid = { x: (c.lid.x0 + c.lid.x1) / 2, y: (c.lid.y0 + c.lid.y1) / 2, z: (c.lid.z0 + c.lid.z1) / 2 };
+      return f.sample(mid.x, mid.y, mid.z) >= 0.5 && this.clearRay(p, { ...mid, y: c.lid.y1 + 0.08 });
+    }) ?? null;
+  }
+  openChest(c: Chest): void {
+    this.d.openLid(c.lid);
+    this.d.audio.pickup("chest");
+    this.noise(c.at, LOOP_CFG.chest.noiseM);
   }
 
   /** Czyszczenie: rozstawia zombie po dwa na klatkę, z dala od gracza i poza jego wzrokiem; część śpi, reszta stoi albo się przechadza. */
@@ -445,7 +502,7 @@ export class DungeonMode {
       const x = ((c % nav.w) + 0.5) * nav.res, z = (Math.floor(c / nav.w) + 0.5) * nav.res, y = cols.at(x, z);
       const mind = createMind(this.rng() < C.asleep ? "sleep" : "idle");
       mind.roam = this.rng() * 12;
-      this.zombies.spawn(x, y === y ? y : p.y, z, { mind, runChance: depthRunChance(ZOMBIE_CFG.runChance, this.meta!.sector) });
+      this.zombies.spawn(x, y === y ? y : p.y, z, { mind, runChance: depthRunChance(ZOMBIE_CFG.runChance, this.meta!.sector, this.level) });
     }
   }
 
@@ -471,7 +528,10 @@ export class DungeonMode {
     const nav = this.nav!, cam = this.d.camera.position, feet = this.d.playerFeet(), mv = this.d.playerMotion(), out: Zombie[] = [];
     const list = this.zombies.zombies.filter(alive), body = { x: cam.x, y: (feet + cam.y) / 2, z: cam.z };
     this.flashT -= dt;
-    if ((this.lightT -= dt) <= 0) { this.lightT = 0.2; this.light = this.ambience.lightAt(body, (from) => this.clearRay(from, body)); }
+    if ((this.lightT -= dt) <= 0) { this.lightT = 0.2; 
+      const env = this.meta!.env, sky = env.daylight > 0 && this.clearRay(body, { x: body.x, y: this.field!.ny * this.field!.cell, z: body.z }) ? env.daylight : 0;
+      this.light = Math.min(1, sky + this.ambience.lightAt(body, (from) => this.clearRay(from, body)));
+    }
     const at = (d: Float32Array, z: Zombie): number => { const c = nav.nearestWalkable(z.x, z.z, 2); return c < 0 ? Infinity : d[c]!; };
     // Dźwięki: przy graczu z gotowego pola drogi, gdzie indziej jedno osobne pole na klatkę (najgłośniejszy pierwszy).
     const bursts = new Map<Zombie, { x: number; z: number; strength: number }>();
@@ -490,8 +550,8 @@ export class DungeonMode {
         return false;
       });
     } else this.noises = [];
-    const steps = stepNoise(mv.speedMs, mv.crouched, mv.grounded);
-    const range = sightRange({ light: this.flashT > 0 ? 1 : this.light, flashlight: this.ambience.flashlightOn, crouched: mv.crouched, moving: mv.speedMs > 0.3 });
+    const perks = this.bag.perks, steps = perks.value("steps", stepNoise(mv.speedMs, mv.crouched, mv.grounded));
+    const range = perks.value("sight", sightRange({ light: this.flashT > 0 ? 1 : this.light, flashlight: this.ambience.flashlightOn, crouched: mv.crouched, moving: mv.speedMs > 0.3 }));
     for (const z of list) {
       const dx = Math.hypot(z.x - cam.x, z.z - cam.z), level = Math.abs(z.y - feet) < 1.6;
       let s = this.sight.get(z.id);
@@ -504,7 +564,7 @@ export class DungeonMode {
         }
       }
       const heard = steps > 0 && dx < steps ? noiseStrength(steps, at(nav.dist, z), dx) : 0;
-      if (stepMind(z.mind, { sight: s.gain, steps: heard, burst: bursts.get(z) ?? null, player: cam, playerAlive: this.health.alive, dist: level ? dx : Infinity }, dt)) out.push(z);
+      if (stepMind(z.mind, { sight: s.gain * this.diff.detect, steps: heard, burst: bursts.get(z) ?? null, player: cam, playerAlive: this.health.alive, dist: level ? dx : Infinity }, dt)) out.push(z);
     }
     return out;
   }
@@ -525,7 +585,7 @@ export class DungeonMode {
   vitals(detect: boolean): VitalsState | null {
     if (!this.active) return null;
     const b = this.bag;
-    return { hp: this.health.hp, maxHp: this.health.max, armor: b.armor, maxArmor: LOOP_CFG.armor.max, medkits: b.medkits, healing: b.healLeft > 0 ? 1 - b.healLeft / LOOP_CFG.medkit.useS : null, crouched: this.d.playerMotion().crouched, detect: detect ? this.detectMarks() : null };
+    return { hp: this.health.hp, maxHp: this.health.max, armor: b.armor, maxArmor: LOOP_CFG.armor.max, medkits: b.medkits, healing: b.healLeft > 0 ? 1 - b.healLeft / b.healS : null, crouched: this.d.playerMotion().crouched, detect: detect ? this.detectMarks() : null };
   }
 
   /** Apteczka (Q). */
@@ -543,22 +603,32 @@ export class DungeonMode {
     if (!this.health.alive) return;
     const cam = this.d.camera.position;
     for (const it of this.pickups.near({ x: cam.x, y: this.d.playerFeet(), z: cam.z }, LOOP_CFG.loot.pickupM)) {
-      const n = this.bag.pick(it);
+      if (!this.clearRay(cam, { x: it.x, y: it.y + 0.1, z: it.z })) continue; // zamknięta skrzynia, mur, krata
+      const isNew = it.kind === "weapon" && !this.bag.weapons.has(it.weapon!), rounds = it.amount, n = this.bag.pick(it);
       if (!n) continue;
       if (it.amount <= 0) this.pickups.remove(it);
       this.d.audio.pickup(it.kind);
-      this.d.toast(it.kind === "ammo" ? `+${n} amunicji ${it.caliber === "rpg" ? "RPG-7" : it.caliber}` : it.kind === "medkit" ? "+1 apteczka (Q)" : it.kind === "grenade" ? `+${n} granat (G)` : `+${Math.round(n)} pancerza`);
+      if (isNew) {
+        const w = WEAPONS.find((q) => q.id === it.weapon)!;
+        // Znaleziona broń ma pełny magazynek (magazynki są w `main.ts`) i jeden w zapasie.
+        this.bag.pick({ ...it, kind: "ammo", amount: rounds });
+        this.d.toast(`NOWA BROŃ: ${w.name} (klawisz ${w.slot})`);
+        this.d.note(`lochy: znaleziona broń ${w.id}`);
+      } else this.d.toast(it.kind === "ammo" || it.kind === "weapon" ? `+${n} amunicji ${it.caliber === "rpg" ? "RPG-7" : it.caliber}` : it.kind === "medkit" ? "+1 apteczka (Q)" : it.kind === "grenade" ? `+${n} granat (G)` : `+${Math.round(n)} pancerza`);
     }
   }
   private hurt(d: number, armored: boolean): void { this.health.damage(armored ? this.bag.absorb(d) : d); }
   private died(z: Zombie): void {
     this.sight.delete(z.id);
-    if (this.rng() < LOOP_CFG.loot.dropChance) this.pickups.add(rollItem(this.nextItem(), { x: z.x, y: z.y + 0.1, z: z.z }, this.rng));
+    if (this.rng() < LOOP_CFG.loot.dropChance * this.diff.loot) this.pickups.add(rollItem(this.nextItem(), { x: z.x, y: z.y + 0.1, z: z.z }, this.rng, this.tier));
   }
   /** Po każdej fali nowe zapasy w wolnych miejscach. */
   private resupply(): void {
     const free = (this.meta?.loot ?? []).filter((p) => !this.pickups.items.some((i) => Math.hypot(i.x - p.x, i.z - p.z) < 0.5));
-    for (let n = 0; n < LOOP_CFG.loot.perWave && free.length; n++) this.pickups.add(rollItem(this.nextItem(), free.splice(Math.floor(this.rng() * free.length), 1)[0]!, this.rng));
+    for (let n = 0; n < LOOP_CFG.loot.perWave && free.length; n++) this.pickups.add(rollItem(this.nextItem(), free.splice(Math.floor(this.rng() * free.length), 1)[0]!, this.rng, this.tier));
+    const w = nextWeapon(this.bag.weapons, this.tier), lying = this.pickups.items.some((i) => i.kind === "weapon" && i.weapon === w);
+    if (w && !lying && free.length) this.pickups.add(weaponItem(this.nextItem(), w, free[Math.floor(this.rng() * free.length)]!));
+    if (this.waves.wave % UPGRADE_CFG.everyWaves === 0) this.offerUpgrade(`fala ${this.waves.wave} odparta`);
     this.d.toast("Fala odparta: na mapie pojawiły się zapasy");
   }
 

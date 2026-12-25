@@ -351,6 +351,8 @@ export class WaveDirector {
   resting = true;
   /** Dodatkowe zombie w każdej fali (głębokość). */
   extra = 0;
+  /** Mnożnik wielkości fali (trudność). */
+  factor = 1;
   constructor(private rng: () => number, private cfg: WaveCfg = WAVE_CFG) {
     this.cd = cfg.firstDelayS;
   }
@@ -360,7 +362,7 @@ export class WaveDirector {
     if (this.resting) {
       if (this.cd > 0) return 0;
       this.wave++;
-      this.toSpawn = this.cfg.first + this.cfg.perWave * (this.wave - 1) + this.extra;
+      this.toSpawn = Math.max(1, Math.round((this.cfg.first + this.cfg.perWave * (this.wave - 1) + this.extra) * this.factor));
       this.spawned = 0;
       this.resting = false;
       this.cd = 0;
@@ -384,7 +386,9 @@ export class WaveDirector {
 export class PlayerHealth {
   hp: number;
   sinceHit = 99;
-  constructor(private cfg: PlayerCfg = PLAYER_CFG) { this.hp = cfg.hp; }
+  /** Największe życie (ulepszenia podnoszą je ponad wartość z danych). */
+  max: number;
+  constructor(private cfg: PlayerCfg = PLAYER_CFG) { this.hp = this.max = cfg.hp; }
   get alive(): boolean { return this.hp > 0; }
   damage(d: number): void {
     if (this.hp <= 0) return;
@@ -393,9 +397,8 @@ export class PlayerHealth {
   }
   step(dt: number): void {
     this.sinceHit += dt;
-    if (this.hp > 0 && this.sinceHit >= this.cfg.regenDelayS) this.hp = Math.min(this.cfg.hp, this.hp + this.cfg.regenPerS * dt);
+    if (this.hp > 0 && this.sinceHit >= this.cfg.regenDelayS) this.hp = Math.min(this.max, this.hp + this.cfg.regenPerS * dt);
   }
-  heal(d: number): void { if (this.hp > 0) this.hp = Math.min(this.cfg.hp, this.hp + d); }
-  get max(): number { return this.cfg.hp; }
-  reset(): void { this.hp = this.cfg.hp; this.sinceHit = 99; }
+  heal(d: number): void { if (this.hp > 0) this.hp = Math.min(this.max, this.hp + d); }
+  reset(): void { this.hp = this.max = this.cfg.hp; this.sinceHit = 99; }
 }

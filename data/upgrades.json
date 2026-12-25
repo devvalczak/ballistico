@@ -1,0 +1,15 @@
+{
+  "comment": "Ulepszenia gracza wybierane po oczyszczonym poziomie albo co kilka fal (core/upgrades.ts). Wartości gry [P]. Żadne nie zmienia balistyki ani materiałów: broń bije zawsze tak samo. stat: co zmienia; add dodaje, mul mnoży za każdy stopień; max: ile razy można wziąć.",
+  "offer": 3,
+  "everyWaves": 2,
+  "list": [
+    { "id": "vigor", "name": "Twardziel", "hint": "+20 do maksymalnego życia", "stat": "maxHp", "add": 20, "max": 4 },
+    { "id": "plates", "name": "Lepsze płyty", "hint": "pancerz pochłania o 10 punktów procentowych więcej ciosu", "stat": "absorb", "add": 0.1, "max": 3 },
+    { "id": "hands", "name": "Szybkie ręce", "hint": "przeładowanie krótsze o 15%", "stat": "reload", "mul": 0.85, "max": 3 },
+    { "id": "grip", "name": "Pewny chwyt", "hint": "odrzut podnosi lufę o 20% mniej", "stat": "recoil", "mul": 0.8, "max": 3 },
+    { "id": "soles", "name": "Miękkie podeszwy", "hint": "kroki słychać z o 25% mniejszej odległości", "stat": "steps", "mul": 0.75, "max": 3 },
+    { "id": "shadow", "name": "Cień", "hint": "zombie dostrzegają Cię z o 12% mniejszej odległości", "stat": "sight", "mul": 0.88, "max": 3 },
+    { "id": "medic", "name": "Sanitariusz", "hint": "apteczka leczy o 20 punktów więcej i działa o 25% szybciej", "stat": "medkit", "add": 1, "max": 2 },
+    { "id": "pack", "name": "Duży plecak", "hint": "o 30% większy zapas amunicji, jedna apteczka i dwa granaty więcej", "stat": "carry", "add": 1, "max": 3 }
+  ]
+}

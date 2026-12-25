@@ -11,6 +11,8 @@ export interface WeaponState {
   rounds: number;
   /** Pozostały czas przeładowania (s); 0 = nie przeładowuje. */
   reloadLeft: number;
+  /** Pełny czas przeładowania po ulepszeniach. */
+  reloadS: number;
   /** Tryb debugowania bez przeładowania (B): ikona ∞ na HUD. */
   noReload?: boolean;
   /** Zapas amunicji bieżącego kalibru; brak = bez limitu. */
@@ -152,7 +154,7 @@ export class Hud {
     this.weaponEl.classList.toggle("reloading", reloading);
     this.weaponEl.classList.toggle("empty", !reloading && s.rounds === 0);
     this.weaponEl.classList.toggle("low", !reloading && s.rounds > 0 && s.rounds <= Math.max(1, Math.floor(cap * 0.25)) && cap > 1);
-    R.bar.style.width = reloading ? `${(100 * (1 - s.reloadLeft / s.weapon.reloadS)).toFixed(1)}%` : "0";
+    R.bar.style.width = reloading ? `${(100 * (1 - s.reloadLeft / s.reloadS)).toFixed(1)}%` : "0";
     R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 && s.reserve === 0 ? "brak amunicji: szukaj zapasów albo zmień broń" : s.rounds === 0 ? "pusty magazynek  [R] przeładuj" : s.rounds < cap && s.reserve !== 0 ? "[R] przeładuj" : "";
   }
 
@@ -161,12 +163,14 @@ export class Hud {
     const active = this.loadout.slotOf(current)?.key;
     this.selector.replaceChildren();
     for (const s of this.loadout.slots) {
+      const have = s.entries.filter((e) => this.loadout.usable(e.weapon.id));
+      if (!have.length) continue; // tylko broń, którą gracz ma
       const col = el("div", "slot" + (s.key === active ? " active" : ""), this.selector);
       const h = el("h4", "", col);
       el("span", "key", h).textContent = String(s.key);
       el("span", "", h).textContent = s.name;
       let w = "";
-      for (const e of s.entries) {
+      for (const e of have) {
         if (e.weapon.id !== w) { w = e.weapon.id; el("div", "wpn", col).textContent = e.weapon.name; }
         el("div", "entry" + (e.ammoIdx === current ? " current" : ""), col).textContent = e.ammo.name;
       }

@@ -1,14 +1,16 @@
 import * as THREE from "three";
 import type { LightFixture } from "../world/gen/brush";
+import type { EnvCfg } from "../world/gen/sector";
 
 /**
- * Nastrój lochów: ciemność i mgła, migoczące pochodnie, lampy na prętach, latarka gracza (T), płomienie z cząstek, unoszący się kurz.
+ * Otoczenie map generowanych (`EnvCfg` w `data/mapgen.json`): niebo, mgła, światło rozproszone i księżyc, migoczące pochodnie, lampy na prętach, latarka gracza (T), płomienie z cząstek, unoszący się kurz.
  * Światła: stała pula `POOL` świateł punktowych (bez cieni) przypisywana co 0,15 s do najbliższych zapalonych opraw; liczba świateł w scenie
  * nie zmienia się w trakcie gry (zmiana kompilowałaby wszystkie shadery), więc zgaszona oprawa i wyłączona latarka mają natężenie 0.
  * Latarka to `SpotLight` z cieniem 1024²: mapę cieni odświeżamy co klatkę tylko w lochach (słońce wyłączone, więc to tylko ona).
  * Oprawa gaśnie, gdy w punkcie mocowania nie ma już materiału (zestrzelony uchwyt albo pręt lampy, `solidAt`).
  */
 const POOL = 6;
+const SUN_SHADOW_S = 0.5;
 const TORCH_COLOR = 0xff8a3c;
 const LAMP_COLOR = 0xffcf8a;
 
@@ -27,9 +29,10 @@ export class DungeonAmbience {
   readonly pool: THREE.PointLight[] = [];
   private fixtures: FixtureState[] = [];
   private flashlight: THREE.SpotLight;
-  private saved: { bg: THREE.Color | THREE.Texture | null; fog: THREE.Fog | THREE.FogExp2 | null; hemi: number; sun: boolean; sunShadow: boolean } | null = null;
+  private saved: { bg: THREE.Color | THREE.Texture | null; fog: THREE.Fog | THREE.FogExp2 | null; hemi: number; sun: boolean; sunShadow: boolean; sunK: number; sunColor: THREE.Color } | null = null;
   private hemi: THREE.HemisphereLight | null = null;
   private hemiColors: [THREE.Color, THREE.Color] | null = null;
+  private sunT = 0;
   private assignT = 0;
   private checkT = 0;
   private t = 0;
@@ -81,24 +84,29 @@ export class DungeonAmbience {
     this.group.add(this.embers);
   }
 
-  enter(fixtures: readonly LightFixture[]): void {
+  enter(fixtures: readonly LightFixture[], env: EnvCfg): void {
     if (this.active) this.exit();
     const { scene, sun } = this.d;
     this.hemi = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight) ?? null;
-    this.saved = { bg: scene.background as THREE.Color, fog: scene.fog as THREE.Fog, hemi: this.hemi?.intensity ?? 0, sun: sun.visible, sunShadow: sun.castShadow };
+    this.saved = { bg: scene.background as THREE.Color, fog: scene.fog as THREE.Fog, hemi: this.hemi?.intensity ?? 0, sun: sun.visible, sunShadow: sun.castShadow, sunK: sun.intensity, sunColor: sun.color.clone() };
     const sky = scene.getObjectByName("niebo");
     if (sky) sky.visible = false;
-    scene.background = new THREE.Color(0x030202);
-    scene.fog = new THREE.FogExp2(0x070504, 0.075);
+    scene.background = new THREE.Color(env.sky);
+    scene.fog = new THREE.FogExp2(env.fog, env.fogDensity);
     if (this.hemi) {
-      // Światło odbite od murów: słabe i chłodne, żeby cienie nie były czarną plamą (kontrast z ciepłymi pochodniami).
+      // Światło rozproszone (pod ziemią odbite od murów): słabe i chłodne, żeby cienie nie były czarną plamą (kontrast z ciepłymi pochodniami).
       this.hemiColors = [this.hemi.color.clone(), this.hemi.groundColor.clone()];
-      this.hemi.intensity = 0.3;
-      this.hemi.color.setHex(0x6f86a8);
-      this.hemi.groundColor.setHex(0x5a4636);
+      this.hemi.intensity = env.hemi;
+      this.hemi.color.set(env.hemiSky);
+      this.hemi.groundColor.set(env.hemiGround);
     }
-    sun.visible = false;
-    sun.castShadow = false;
+    sun.visible = sun.castShadow = env.sun > 0;
+    sun.intensity = env.sun;
+    sun.color.set(env.sunColor);
+    // Latarka odświeża cienie co klatkę; księżyc stoi, więc jego mapę liczymy najwyżej co `SUN_SHADOW_S`.
+    sun.shadow.autoUpdate = false;
+    sun.shadow.needsUpdate = true;
+    this.sunT = 0;
     const flameTex = flameTexture(), glowTex = glowTexture();
     this.fixtures = fixtures.map((f, i) => {
       const torch = f.kind === "torch";
@@ -134,6 +142,9 @@ export class DungeonAmbience {
       if (this.hemi) { this.hemi.intensity = this.saved.hemi; if (this.hemiColors) { this.hemi.color.copy(this.hemiColors[0]); this.hemi.groundColor.copy(this.hemiColors[1]); } }
       sun.visible = this.saved.sun;
       sun.castShadow = this.saved.sunShadow;
+      sun.intensity = this.saved.sunK;
+      sun.color.copy(this.saved.sunColor);
+      sun.shadow.autoUpdate = true;
     }
     this.active = false;
   }
@@ -209,7 +220,8 @@ export class DungeonAmbience {
     this.flashlight.target.position.copy(cp).addScaledVector(fwd, 6);
     this.flashlight.target.updateMatrixWorld();
     this.flashlight.intensity = this.flashlightOn ? 20 : 0;
-    // Mapa cieni: w lochach tylko latarka, ale porusza się z graczem.
+    if (this.d.sun.visible && (this.sunT -= dt) <= 0) { this.sunT = SUN_SHADOW_S; this.d.sun.shadow.needsUpdate = true; this.d.renderer.shadowMap.needsUpdate = true; }
+    // Mapa cieni latarki: porusza się z graczem.
     if (this.flashlightOn) this.d.renderer.shadowMap.needsUpdate = true;
   }
 
