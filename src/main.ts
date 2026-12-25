@@ -3,7 +3,7 @@ import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, p
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
-import { muzzleShot, GRENADE_CFG, surfaceFor, fragmentHitJ, blastLethality, blastBodyVelocity, AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
+import { muzzleShot, GRENADE_CFG, strikePane, surfaceFor, fragmentHitJ, blastLethality, blastBodyVelocity, AMMO, WEAPONS, RECOIL_RECOVERY_S, RECOIL_RETURN_FRACTION, RECOIL_RISE_S, muzzleRise, createBullet, createRng, blastReach, airArrivalS, airOverpressurePa, MANNEQUIN_REGIONS, TargetState, type TargetRegion, projectileImpulse, dustCloud, powderFraction, smokeCloud, getWarhead, jetAmmo, fragmentAmmo, blastDirections, materialMap, simulateShot, pelletDirections, patternHalfAngle, type Ammo } from "./core";
 import type { Material, SurfaceHit, Vec3 } from "./core";
 import { ChunkManager, createGlassMaterial, createTerrainMaterial } from "./render/chunks";
 import { DebrisSystem, debrisSpec } from "./render/debris";
@@ -1007,7 +1007,7 @@ function blastPlayer(c: THREE.Vector3, energyJ: number): void {
 }
 
 // --- granaty ręczne (G) ---
-/** Granat jako pocisk do wspólnego modelu penetracji: przy prędkości rzutu przebija szybę, od reszty się odbija. */
+/** Granat jako „amunicja” trafienia w taflę (dźwięk, odłamki szkła). */
 const GRENADE_AMMO: Ammo = { id: "grenade", name: `granat ${GRENADE_CFG.name}`, caliber: "grenade", type: "SLUG", massKg: GRENADE_CFG.massKg, diameterM: GRENADE_CFG.radiusM * 2, muzzleVelocityMs: GRENADE_CFG.throwMs, dragCoefficient: GRENADE_CFG.dragCoefficient, penetration: 1, expansion: 1, ricochetFactor: 0 };
 let grenadeField: { field: typeof field; collide: Collide } | null = null;
 const grenadeRng = createRng((Math.random() * 2 ** 32) >>> 0);
@@ -1023,15 +1023,16 @@ const grenades = new GrenadeSystem({
   },
   strike: (g, at, n, vn) => {
     const sp = Math.hypot(g.v.x, g.v.y, g.v.z);
-    if (vn < 3) return null;
-    const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = GRENADE_CFG.radiusM, back = { x: at.x + n.x * R - dir.x * R, y: at.y + n.y * R - dir.y * R, z: at.z + n.z * R - dir.z * R };
-    const tr = simulateShot(world, GRENADE_AMMO, createBullet(GRENADE_AMMO, back, dir, sp), { rng: grenadeRng, materials, maxTime: 0.03, maxEvents: 1, minSpeed: 0 });
-    const e = tr.events[0];
-    if (e?.kind !== "impact" || e.hit.actor !== undefined || e.result.outcome !== "penetrate") return null;
-    note(`granat przebija ${e.hit.materialId} przy ${sp.toFixed(1)} m/s`);
-    projectileImpact(e, GRENADE_AMMO);
-    const q = e.hit.thickness + R * 1.5;
-    return { pos: { x: e.hit.point.x + dir.x * q, y: e.hit.point.y + dir.y * q, z: e.hit.point.z + dir.z * q }, vel: e.result.velAfter };
+    if (vn < 1) return null;
+    const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = GRENADE_CFG.radiusM;
+    const hit = world.raycast({ x: at.x + n.x * R - dir.x * R, y: at.y + n.y * R - dir.y * R, z: at.z + n.z * R - dir.z * R }, dir, 4 * R), m = materials.get(hit?.materialId ?? "");
+    const q = hit && m && hit.actor === undefined ? strikePane(GRENADE_CFG.massKg, R, g.v, vn, hit, m) : null;
+    if (!hit || !q) return null;
+    note(`granat ${q.passes ? "przebija" : "stłukł"} ${hit.materialId} przy ${sp.toFixed(1)} m/s`);
+    projectileImpact({ kind: "impact", hit, result: q.result, dir }, GRENADE_AMMO);
+    if (!q.passes) return null;
+    const d = hit.thickness + 1.5 * R;
+    return { pos: { x: hit.point.x + dir.x * d, y: hit.point.y + dir.y * d, z: hit.point.z + dir.z * d }, vel: q.result.velAfter };
   },
   actor: (o, d, m) => dungeon?.raycast(o, d, m) ?? null,
   bounced: (at, id, energyJ) => guard("granat: dźwięk odbicia", () => audio.grenadeBounce(at, materials.get(id ?? ""), energyJ)),

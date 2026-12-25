@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRENADE_CFG, Grenade, airOverpressurePa, blastLethality, createBullet, createRng, fragmentAmmo, fragmentHitJ, getWarhead, materialMap, simulateShot, surfaceFor, throwVelocity, type GrenadeEnv } from "../src/core";
+import { GRENADE_CFG, Grenade, airOverpressurePa, blastLethality, createBullet, createRng, fragmentAmmo, fragmentHitJ, getWarhead, materialMap, simulateShot, plateImpactEnergyJ, strikePane, surfaceFor, throwVelocity, type GrenadeEnv } from "../src/core";
 import { grenadeCollide } from "../src/world/grenadeworld";
 import { DensityField } from "../src/world/field";
 
@@ -52,6 +52,16 @@ describe("granat ręczny", () => {
     const g = new Grenade(C, { x: 0, y: 2, z: 0 }, { x: 15, y: 0, z: 0 }, zero, 5);
     g.step(0.1, wall);
     expect(g.p.x).toBeGreaterThan(1.1); expect(g.v.x).toBeCloseTo(6, 0);
+  });
+  it("szyba: tafla 4 mm pęka przy rzucie, klejona trzyma na folii, hartowana wytrzymuje więcej, beton bez zmian", () => {
+    const M = materialMap(), hit = { thickness: 0.004, normal: { x: -1, y: 0, z: 0 }, point: zero, distance: 0, materialId: "glass" } as never;
+    const at = (id: string, v: number) => strikePane(C.massKg, r, { x: v, y: 0, z: 0 }, v, hit, M.get(id)!);
+    expect(at("glass", 15)!.passes).toBe(true);
+    expect(at("glass", 15)!.result.velAfter.x).toBeGreaterThan(8); expect(at("glass", 15)!.result.velAfter.x).toBeLessThan(15);
+    expect(at("glass", 0.5)).toBeNull();
+    expect(at("laminated_glass", 15)!.passes).toBe(false);
+    expect(at("concrete", 15)).toBeNull();
+    expect(plateImpactEnergyJ(0.004, 0.3, 120e6, 70e9) / plateImpactEnergyJ(0.004, 0.3, 40e6, 70e9)).toBeCloseTo(9, 5);
   });
   it("głowica M67: bilans masy i energii; odłamek 15 m dalej wciąż groźny (≥ 79 J), 5 m od wybuchu fala nie zabija", () => {
     const w = getWarhead(C.warhead), a = fragmentAmmo(w)!, n = w.fragments!.count, filler = 6.5 * 0.02835;

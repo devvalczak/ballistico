@@ -99,3 +99,14 @@ export function soilBearingCapacityPa(unconfinedCompressionPa: number): number {
 export function maxSoilContactForce(bearingPa: number, areaM2: number): number {
   return Math.max(0, bearingPa) * Math.max(0, areaM2);
 }
+
+/**
+ * Energia (J), przy której tępy przedmiot łamie kruchą płytę zginaniem: płyta kołowa swobodnie podparta o promieniu `a`, siła skupiona w środku
+ * (Timoshenko): σ = 3F/(2πt²)·[(1+ν)·ln(a/r₀) + 1], w = F·a²(3+ν)/(16πD(1+ν)), U = F·w/2; r₀ = 0,325·t (styk punktowy). Quasi-statycznie, bez drgań tafli.
+ */
+export function plateImpactEnergyJ(thicknessM: number, radiusM: number, strengthPa: number, youngPa: number, nu = 0.22): number {
+  const t = thicknessM, a = Math.max(radiusM, t);
+  const F = (strengthPa * 2 * Math.PI * t * t) / (3 * ((1 + nu) * Math.log(a / (0.325 * t)) + 1));
+  const D = (youngPa * t ** 3) / (12 * (1 - nu * nu));
+  return (F * F * a * a * (3 + nu)) / (32 * Math.PI * D * (1 + nu));
+}

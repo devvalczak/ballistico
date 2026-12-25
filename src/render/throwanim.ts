@@ -11,7 +11,7 @@ const FETCH_S = 0.16, READY_S = 0.42, PIN_S = 0.34, WIND_S = 0.13, RELEASE_S = 0
 export const THROW_MIN_S = READY_S + RELEASE_S, THROW_TAIL_S = BACK_S;
 
 const POUCH: ThrowPose = { x: -0.16, y: -0.4, z: -0.2, pitch: 0.4, yaw: -0.6, roll: 0.3 };
-const READY: ThrowPose = { x: -0.115, y: -0.045, z: -0.36, pitch: 0.15, yaw: -1.25, roll: 0.12 };
+const READY: ThrowPose = { x: -0.13, y: -0.085, z: -0.47, pitch: 0.15, yaw: -1.25, roll: 0.12 };
 const WIND: ThrowPose = { x: -0.21, y: 0.04, z: -0.24, pitch: 0.9, yaw: -0.7, roll: 0.35 };
 const RELEASE: ThrowPose = { x: -0.07, y: 0.075, z: -0.52, pitch: -0.55, yaw: -0.25, roll: 0 };
 const FOLLOW: ThrowPose = { x: 0.02, y: -0.2, z: -0.5, pitch: -1.3, yaw: -0.2, roll: -0.3 };

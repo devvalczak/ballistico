@@ -8,7 +8,7 @@ let mats: { body: THREE.Material; band: THREE.Material; steel: THREE.Material } 
 /** M67: stalowa kula Ø 64 mm w kolorze oliwkowym z żółtym paskiem u góry (FM 3-23.30), zapalnik, łyżka po stronie −x, zawleczka po stronie +x. Środek kuli w zerze, zapalnik ku +y. */
 export function grenadeMesh(): GrenadeMesh {
   mats ??= {
-    body: new THREE.MeshStandardMaterial({ color: 0x4a5230, roughness: 0.62, metalness: 0.15 }),
+    body: new THREE.MeshStandardMaterial({ color: 0x3f4430, roughness: 0.62, metalness: 0.15 }),
     band: new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.6, metalness: 0.05 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x8d9088, roughness: 0.42, metalness: 0.85 }),
   };

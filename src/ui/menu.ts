@@ -30,6 +30,7 @@ const CONTROLS: Array<[string, string]> = [
   ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
   ["Kółko myszy", "poprzednia / następna amunicja"],
   ["V", "przeładuj"],
+  ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
   ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
   ["Esc", "menu pauzy"],
   ["L", "panel poziomu testowego (Enter: start, R: restart)"],

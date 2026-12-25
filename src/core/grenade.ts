@@ -1,6 +1,7 @@
 import cfgJson from "../../data/grenades.json";
 import type { Collide } from "./ragdoll";
-import type { TraceEvent, Vec3 } from "./types";
+import { plateImpactEnergyJ } from "./collision";
+import type { ImpactResult, Material, SurfaceHit, TraceEvent, Vec3 } from "./types";
 
 /**
  * Granat ręczny jako tocząca się kula: lot z oporem powietrza, odbicia (współczynnik restytucji, tarcie Coulomba z obrotem kuli), toczenie
@@ -138,3 +139,26 @@ export function fragmentHitJ(path: readonly Vec3[], events: readonly TraceEvent[
 
 /** Szansa śmierci (0–1) od fali: liniowo między progiem uszkodzenia płuc 69 kPa a śmiertelnością 193 kPa (FM 8-9), jak dla zombie. */
 export const blastLethality = (pa: number): number => Math.min(1, Math.max(0, (pa - 69_000) / (193_000 - 69_000)));
+
+/** Promień płyty zastępczej tafli (m) [P]: rozmiaru tafli nie mierzymy, energia pęknięcia zależy od niego słabo wobec rozrzutu wytrzymałości szkła. */
+const PANE_RADIUS_M = 0.3;
+/**
+ * Tępe uderzenie granatu w kruchą taflę (`fracture: "shatter"`): pęka od zginania (`plateImpactEnergyJ`), a nie od wybicia objętości jak przy pocisku.
+ * Granat zabiera wybity krążek (promień dwa razy większy od granatu, zderzenie niesprężyste) i leci dalej; folia szkła klejonego trzyma odłamki, więc granat się odbija.
+ * `null` = tafla cała.
+ */
+export function strikePane(massKg: number, radiusM: number, v: Vec3, vn: number, hit: SurfaceHit, m: Material): { result: ImpactResult; passes: boolean } | null {
+  if (m.fracture !== "shatter") return null;
+  const t = Math.max(m.typicalThicknessM ?? 0.004, hit.thickness > 0.03 ? hit.thickness : 0);
+  const E = 0.5 * massKg * (v.x * v.x + v.y * v.y + v.z * v.z), En = 0.5 * massKg * vn * vn, U = plateImpactEnergyJ(t, PANE_RADIUS_M, (m.flexMPa ?? m.holdMPa ?? 40) * 1e6, (m.youngGPa ?? 70) * 1e9);
+  if (En < U) return null;
+  const plug = m.densityKgM3 * Math.PI * (2 * radiusM) ** 2 * t, k = m.crackCohesive ? 0 : (massKg / (massKg + plug)) * Math.sqrt(1 - U / En), after = E * k * k;
+  return {
+    passes: k > 0,
+    result: {
+      outcome: k > 0 ? "penetrate" : "stop", velAfter: { x: v.x * k, y: v.y * k, z: v.z * k }, energyBefore: E, energyAfter: after, energyDeposited: E - after,
+      grazingAngleDeg: (Math.asin(Math.min(1, vn / Math.max(1e-6, Math.hypot(v.x, v.y, v.z)))) * 180) / Math.PI,
+      tunnelDepth: k > 0 ? hit.thickness : 0, tunnelRadius: radiusM, entryCraterRadius: k > 0 ? 2 * radiusM : 0, exitCraterRadius: 0,
+    },
+  };
+}
