@@ -1,13 +1,13 @@
 /**
- * Dźwięk gry w Web Audio. Z nagrań (`data/samples.json`, `public/sounds`, CC0): wystrzały, przeładowanie, głosy zombie, mlaśnięcia.
- * Z syntezy: trafienia wg materiału, rykoszety, wybuchy, łuski, kroki; synteza zastępuje też nagranie, które się nie wczytało.
+ * Dźwięk gry w Web Audio. Z nagrań (`data/samples.json`, `public/sounds`, CC0): wystrzały, przeładowanie, głosy zombie, mlaśnięcia,
+ * trafienia wg materiału, upadki brył, wybuchy, granatnik. Z syntezy: rykoszety, łuski, kroki; synteza zastępuje też nagranie, które się nie wczytało.
  * Każde zdarzenie w świecie ma pozycję: dźwięk dochodzi z opóźnieniem d/c, ciszej (1/r) i ciemniej (pochłanianie w powietrzu),
  * z kierunku (HRTF). Kontekst audio powstaje dopiero po geście gracza (wymóg przeglądarek); do tego czasu wszystko jest no-op,
  * więc e2e i wczytywanie bez kliknięcia działają bez dźwięku.
  */
 import type { Ammo, Material } from "../core/types";
 import {
-  BAR_MODES, airCutoffHz, arrivalDelayS, blastAtListener, distanceGain, explosionGain, gunshotGain, impactGain, impactVoice,
+  BAR_MODES, airCutoffHz, arrivalDelayS, blastAtListener, distanceGain, explosionGain, gunshotGain, impactGain, impactVoice, impactVoiceName,
   isSupersonic, muzzleEnergyJ, type Voice,
 } from "./acoustics";
 import { reloadEvents, type ReloadEventKind } from "../render/viewanim";
@@ -20,7 +20,18 @@ export type ZombieVoiceKind = "groan" | "snarl" | "pain" | "death";
 export const SAMPLES = samplesJson as unknown as {
   shots: Record<string, SampleSet | undefined>; reload: Kinds<ReloadEventKind>; pistolReload: Kinds<ReloadEventKind>; dry: SampleSet;
   zombie: Kinds<ZombieVoiceKind>; gore: SampleSet; hurt: SampleSet;
+  /** Trafienia wg głosu z `data/sounds.json`, upadki brył wg grupy (`fallGroup`), wybuch z bliska i z daleka, odpalenie granatnika. */
+  impacts: Kinds<string>; falls: Kinds<FallGroup>; explosion: Record<"near" | "far", SampleSet>; launch: SampleSet;
 };
+export type FallGroup = "stone" | "wood" | "metal" | "glass";
+/** Barwa upadku bryły z głosu trafienia jej materiału. */
+export function fallGroup(voice: string): FallGroup {
+  if (voice === "steel" || voice === "sheet") return "metal";
+  if (voice === "glass") return "glass";
+  return voice === "wood" || voice === "plywood" || voice === "cardboard" || voice === "plastic" || voice === "leaves" ? "wood" : "stone";
+}
+/** Od tej odległości (m) wybuch gra z nagrania dalekiego (bez trzasku czoła fali, sam pomruk). */
+const FAR_BLAST_M = 70;
 /** Otoczenie słuchacza: otwarty teren z budynkami albo murowane korytarze. */
 export type AcousticSpace = "open" | "dungeon";
 
@@ -266,10 +277,11 @@ export class AudioEngine {
   gunshot(ammo: Ammo, velocityFactor = 1, at: V3 | null = null): void {
     const E = muzzleEnergyJ(ammo, velocityFactor);
     const launcher = !!ammo.warhead;
-    const set = SAMPLES.shots[ammo.caliber], rec = launcher ? null : this.pick(set);
-    const v = this.open(at, (launcher ? 0.9 : gunshotGain(E)) * 0.9, launcher ? 1.6 : rec ? rec.duration + 0.1 : 0.9, launcher ? 0.25 : 0.55);
+    const set = SAMPLES.shots[ammo.caliber], rec = this.pick(launcher ? SAMPLES.launch : set);
+    const v = this.open(at, (launcher ? 0.9 : gunshotGain(E)) * 0.9, rec ? rec.duration + 0.1 : launcher ? 1.6 : 0.9, launcher ? 0.25 : 0.55);
     if (!v) return;
     const { input, t } = v;
+    if (rec && launcher) { this.play(input, t, rec, SAMPLES.launch.gain, 0.96 + Math.random() * 0.08); return; }
     if (rec) {
       this.play(input, t, rec, set!.gain, 0.97 + Math.random() * 0.06);
       // Uderzenie basu, którego mikrofon przy lufie nie oddaje.
@@ -356,9 +368,25 @@ export class AudioEngine {
   impact(at: V3, material: Pick<Material, "id" | "fracture"> | undefined, energyJ: number, outcome: string): void {
     const voice = impactVoice(material);
     const g = impactGain(energyJ) * (outcome === "penetrate" ? 1 : 0.85);
-    const v = this.open(at, g, voice.decayS + 0.3, 0.25);
+    const set = SAMPLES.impacts[impactVoiceName(material)], rec = this.pick(set);
+    const v = this.open(at, g, rec ? rec.duration + 0.1 : voice.decayS + 0.3, 0.25);
     if (!v) return;
+    if (rec) {
+      // Mocniejsze trafienie brzmi niżej (większy krater i dłuższy styk): −12% wysokości na dekadę energii [P].
+      const rate = Math.max(0.8, Math.min(1.25, 1 - 0.12 * Math.log10(Math.max(energyJ, 1) / 800)));
+      this.play(v.input, v.t, rec, set!.gain, rate * (0.94 + Math.random() * 0.12));
+      return;
+    }
     this.playVoice(v.input, v.t, voice, energyJ, outcome === "penetrate");
+  }
+
+  /** Upadek lub zderzenie bryły: nagranie wg materiału, głośność z energii straconej w zderzeniu, wysokość z masy (∝ m^(−1/6), łagodniej niż wymiar) [P]. */
+  land(at: V3, material: Pick<Material, "id" | "fracture"> | undefined, massKg: number, energyJ: number): void {
+    const set = SAMPLES.falls[fallGroup(impactVoiceName(material))], rec = this.pick(set);
+    if (!rec) return;
+    const rate = Math.max(0.6, Math.min(1.5, (massKg / 30) ** (-1 / 6)));
+    const v = this.open(at, Math.min(1, 0.16 * (energyJ / 10) ** 0.28), rec.duration / rate + 0.1, 0.4);
+    if (v) this.play(v.input, v.t, rec, set!.gain, rate * (0.94 + Math.random() * 0.12));
   }
 
   private playVoice(dst: AudioNode, t: number, vo: Voice, energyJ: number, through: boolean): void {
@@ -585,8 +613,16 @@ export class AudioEngine {
     const b = blastAtListener(energyJ, d);
     const big = Math.log10(Math.max(energyJ, 1e4) / 1e4); // 0 przy 10 kJ, 2,6 przy 4 MJ
     const tail = 1.2 + big * 0.7;
-    const v = this.open(at, explosionGain(energyJ), tail + 1.5, 0.7);
-    if (v) {
+    // Wybuch jest o rząd głośniejszy od trafień pocisku (ciśnienie), z bliska ograniczony, żeby nie przesterować.
+    const loud = Math.min(4.5 * explosionGain(energyJ), 1.7 / distanceGain(d));
+    const v = this.open(at, loud, Math.max(tail + 1.5, 5.8), 0.7);
+    const set = SAMPLES.explosion[d > FAR_BLAST_M ? "far" : "near"], rec = this.pick(set);
+    if (v && rec) {
+      // Większy ładunek: dłużej i niżej (czas trwania fali ∝ E^(1/3); nagranie dobrane do ok. 4 MJ, zakres ograniczony, żeby nie brzmiało sztucznie).
+      const rate = Math.max(0.75, Math.min(1.35, (Math.max(energyJ, 1e4) / 4e6) ** (-1 / 12)));
+      this.play(v.input, v.t, rec, set.gain * 1.2, rate * (0.95 + Math.random() * 0.1));
+      this.tone(v.input, v.t, 62, 0.6, 1.1, "sine", 24, 0.008);
+    } else if (v) {
       const { input, t } = v;
       this.noiseHit(input, t, "highpass", 1500, 0.6, 0.9, 0.05);
       this.noiseHit(input, t, "lowpass", 2400, 0.7, 1.0, tail, 0.004, 140);
@@ -602,7 +638,7 @@ export class AudioEngine {
   private ring(strength: number, delayS: number): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running") return;
-    const t = ctx.currentTime + delayS;
+    const t = ctx.currentTime + delayS + 0.35; // po uderzeniu huku, nie razem z nim
     const len = 1 + strength * 2;
     this.sfx.gain.cancelScheduledValues(t);
     this.sfx.gain.setValueAtTime(1, t);

@@ -183,5 +183,178 @@
    "z_hurt-3"
   ],
   "gain": 0.8
+ },
+ "impacts": {
+  "masonry": {
+   "files": [
+    "hit_masonry-1",
+    "hit_masonry-2",
+    "hit_masonry-3",
+    "hit_masonry-4"
+   ],
+   "gain": 1.0
+  },
+  "concrete": {
+   "files": [
+    "hit_concrete-1",
+    "hit_concrete-2",
+    "hit_concrete-3",
+    "hit_concrete-4"
+   ],
+   "gain": 1.1
+  },
+  "plaster": {
+   "files": [
+    "hit_plaster-1",
+    "hit_plaster-2",
+    "hit_plaster-3"
+   ],
+   "gain": 0.9
+  },
+  "wood": {
+   "files": [
+    "hit_wood-1",
+    "hit_wood-2",
+    "hit_wood-3",
+    "hit_wood-4"
+   ],
+   "gain": 0.95
+  },
+  "plywood": {
+   "files": [
+    "hit_plywood-1",
+    "hit_plywood-2",
+    "hit_plywood-3"
+   ],
+   "gain": 0.9
+  },
+  "cardboard": {
+   "files": [
+    "hit_cardboard-1",
+    "hit_cardboard-2"
+   ],
+   "gain": 0.7
+  },
+  "steel": {
+   "files": [
+    "hit_steel-1",
+    "hit_steel-2",
+    "hit_steel-3",
+    "hit_steel-4"
+   ],
+   "gain": 0.9
+  },
+  "sheet": {
+   "files": [
+    "hit_sheet-1",
+    "hit_sheet-2",
+    "hit_sheet-3",
+    "hit_sheet-4"
+   ],
+   "gain": 0.9
+  },
+  "glass": {
+   "files": [
+    "hit_glass-1",
+    "hit_glass-2",
+    "hit_glass-3",
+    "hit_glass-4"
+   ],
+   "gain": 0.95
+  },
+  "plastic": {
+   "files": [
+    "hit_plastic-1",
+    "hit_plastic-2",
+    "hit_plastic-3"
+   ],
+   "gain": 0.8
+  },
+  "soft": {
+   "files": [
+    "hit_soft-1",
+    "hit_soft-2",
+    "hit_soft-3"
+   ],
+   "gain": 0.7
+  },
+  "sand": {
+   "files": [
+    "hit_sand-1",
+    "hit_sand-2",
+    "hit_sand-3"
+   ],
+   "gain": 0.85
+  },
+  "leaves": {
+   "files": [
+    "hit_leaves-1",
+    "hit_leaves-2",
+    "hit_leaves-3"
+   ],
+   "gain": 0.7
+  }
+ },
+ "falls": {
+  "stone": {
+   "files": [
+    "fall_stone-1",
+    "fall_stone-2",
+    "fall_stone-3",
+    "fall_stone-4"
+   ],
+   "gain": 1.0
+  },
+  "wood": {
+   "files": [
+    "fall_wood-1",
+    "fall_wood-2",
+    "fall_wood-3",
+    "fall_wood-4"
+   ],
+   "gain": 1.0
+  },
+  "metal": {
+   "files": [
+    "fall_metal-1",
+    "fall_metal-2",
+    "fall_metal-3"
+   ],
+   "gain": 1.0
+  },
+  "glass": {
+   "files": [
+    "fall_glass-1",
+    "fall_glass-2",
+    "fall_glass-3"
+   ],
+   "gain": 1.0
+  }
+ },
+ "explosion": {
+  "near": {
+   "files": [
+    "boom_near-1",
+    "boom_near-2",
+    "boom_near-3",
+    "boom_near-4"
+   ],
+   "gain": 1.0
+  },
+  "far": {
+   "files": [
+    "boom_far-1",
+    "boom_far-2",
+    "boom_far-3"
+   ],
+   "gain": 0.9
+  }
+ },
+ "launch": {
+  "files": [
+   "rpg_launch-1",
+   "rpg_launch-2"
+  ],
+  "gain": 1.0
  }
 }
