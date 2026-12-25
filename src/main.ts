@@ -343,7 +343,8 @@ const writeStore = (k: string, v: string): void => { try { localStorage.setItem(
   dungeon = new DungeonMode({
     scene, camera, renderer, sun,
     playerFeet: () => player.feet.y,
-    playerMotion: () => ({ speedMs: Math.hypot(player.vel.x, player.vel.z), crouched: player.crouched, grounded: player.mode === "walk" && player.grounded }),
+    playerMotion: () => ({ speedMs: Math.hypot(player.vel.x, player.vel.z), crouched: player.crouched, prone: player.prone, grounded: player.mode === "walk" && player.grounded }),
+    playerAt: () => ({ x: player.feet.x, z: player.feet.z, yaw }),
     raycastField: (o, d, m) => { if (!fw || fw.field !== field) fw = new FieldWorld(field); return fw.raycast(o, d, m); },
     decal: (at, n, r, c) => fx.decal(at, n, r, c, "blood"),
     post: upscaler.post,
@@ -356,6 +357,8 @@ const writeStore = (k: string, v: string): void => { try { localStorage.setItem(
     newRun: (seed) => newGenerated(seed),
     mapId: () => mapFile.base,
     botShot: (s) => botShot(s),
+    botGrenade: (at, v, owner) => { grenades.spawn(at, v, { x: 4, y: 0, z: 3 }, grenades.fuze(), owner); audio.grenade("spoon", at); },
+    grenades: () => grenades.live.flatMap((l) => (l.stone ? [] : [{ p: l.g.p, ageS: l.ageS }])),
     placePlayer: (at) => {
       camera.position.set(at.x, at.y + WALK_CFG.eyeM, at.z);
       // Twarzą w najdłuższy wolny kierunek, nie w ścianę.
@@ -538,8 +541,8 @@ addEventListener("keydown", (e) => {
     if (e.code === "Backspace") { e.preventDefault(); guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyF" && !e.repeat) note(`ruch: ${player.toggle() === "walk" ? "chodzenie" : "lot"}`);
-  if (e.code === "KeyC" && !e.repeat && !editor.active) player.toggleCrouch();
-  if (e.code === "KeyQ" && !e.repeat && locked && dungeon?.useMedkit() && reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
+  if (e.code === "KeyC" && !e.repeat && !editor.active) { downAt.set("KeyC", performance.now()); player.toggleCrouch(); }
+  if ((e.code === "KeyQ" || e.code === "KeyE") && !e.repeat && locked && !e.ctrlKey && !e.metaKey) downAt.set(e.code, performance.now()); // akcja przy puszczeniu (`tapKey`), przytrzymanie = wychylenie
   if (e.code === "KeyR" && !viewmodel.throwing.active) startReload();
   if (e.code === "KeyG" && !e.repeat && locked) startThrow();
   if (e.code === "KeyV" && !e.repeat && locked && !e.ctrlKey && !e.metaKey) guard("atak z bliska", meleeAttack);
@@ -547,8 +550,6 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
   if (e.code === "KeyM" && !e.repeat) ui.toggleSetting("minimap", "minimapa włączona (M)", "minimapa ukryta (M)");
   if (e.code === "KeyZ" && !e.repeat && !e.ctrlKey && !e.metaKey && dungeon?.active) ui.toggleSetting("zombies", "ZOMBIE WŁĄCZONE (Z)", "ZOMBIE WYŁĄCZONE (Z)");
-  if (e.code === "KeyE" && !e.repeat && locked && nearChest) { const c = nearChest; nearChest = null; guard("skrzynia", () => dungeon?.openChest(c)); return; }
-  if (e.code === "KeyE" && !e.repeat && locked && nearExit) { const lock = dungeon?.exitLock(nearExit.kind); if (lock) ui.hud.toast(lock); else useExit(nearExit); }
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
@@ -564,7 +565,23 @@ function selectAmmo(i: number | null): void {
   if (AMMO[i]!.caliber !== AMMO[ammoIdx]!.caliber) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
   ammoIdx = i;
 }
-addEventListener("keyup", (e) => keys.delete(e.code));
+/** Q i E: krótko = apteczka / użyj, przytrzymane = wychylenie w lewo / w prawo; C przytrzymane = połóż się. Chwile wciśnięcia (ms). */
+const downAt = new Map<string, number>(), HOLD_MS = 200, PRONE_HOLD_MS = 350;
+const held = (code: string, ms: number): boolean => keys.has(code) && performance.now() - (downAt.get(code) ?? Infinity) > ms;
+function stanceKeys(): void {
+  player.lean = locked && !editor.active ? (held("KeyE", HOLD_MS) ? 1 : 0) - (held("KeyQ", HOLD_MS) ? 1 : 0) : 0;
+  if (held("KeyC", PRONE_HOLD_MS)) { downAt.delete("KeyC"); if (!editor.active) player.goProne(); }
+}
+function tapKey(code: string): void {
+  const t = downAt.get(code);
+  downAt.delete(code);
+  if (t === undefined || performance.now() - t > HOLD_MS || !locked) return;
+  if (code === "KeyQ" && dungeon?.useMedkit() && reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
+  if (code !== "KeyE") return;
+  if (nearChest) { const c = nearChest; nearChest = null; guard("skrzynia", () => dungeon?.openChest(c)); return; }
+  if (nearExit) { const lock = dungeon?.exitLock(nearExit.kind); if (lock) ui.hud.toast(lock); else useExit(nearExit); }
+}
+addEventListener("keyup", (e) => { keys.delete(e.code); if (downAt.has(e.code)) tapKey(e.code); });
 addEventListener("blur", () => keys.clear());
 addEventListener("resize", () => {
   camera.aspect = innerWidth / innerHeight;
@@ -626,7 +643,7 @@ function pullTrigger(): void {
   cooldown = 60 / w.rpm;
   guard("strzał", () => shoot());
   dungeon?.noise(camera.position, SENSES_CFG.noiseM.shot[w.caliber] ?? 40, true);
-  const kick = perk("recoil", muzzleRise(AMMO[ammoIdx]!, w));
+  const kick = perk("recoil", muzzleRise(AMMO[ammoIdx]!, w)) * (player.prone ? WALK_CFG.recoilProne : player.crouched ? WALK_CFG.recoilCrouch : 1);
   recoilPending += kick;
   viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, magazines.get(w.id) === 0 && !noReload, viewmodel.action);
   if (magazines.get(w.id) === 0) startReload();
@@ -1068,14 +1085,14 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
  * Wybuch głowicy ze środkiem `c`: wspólny dla pocisków z głowicą i granatów. `hit` i `n` = trafiona powierzchnia (n = null: wybuch w powietrzu,
  * odłamki lecą we wszystkie strony), `dir` = kierunek lotu pocisku (strumień kumulacyjny).
  */
-function explode(wh: Warhead, c: THREE.Vector3, hit: Vec3, normal: Vec3 | null, materialId: string | undefined, dir: Vec3 | null): void {
+function explode(wh: Warhead, c: THREE.Vector3, hit: Vec3, normal: Vec3 | null, materialId: string | undefined, dir: Vec3 | null, owner = 0): void {
   lastDetonationAt = performance.now();
   const n = normal ?? { x: 0, y: 1, z: 0 };
-  guard("detonacja: zombie", () => dungeon?.blast(c, wh.blastEnergyJ));
-  guard("detonacja: gracz", () => blastPlayer(c, wh.blastEnergyJ));
+  guard("detonacja: zombie", () => dungeon?.blast(c, wh.blastEnergyJ, owner));
+  guard("detonacja: gracz", () => blastPlayer(c, wh.blastEnergyJ, owner));
   guard("detonacja: granaty", () => grenades.blast(c, (d) => blastBodyVelocity(wh.blastEnergyJ, d, Math.PI * GRENADE_CFG.radiusM ** 2, GRENADE_CFG.massKg)));
   const fragAmmo = fragmentAmmo(wh);
-  if (fragAmmo) fragJobs.push({ c: c.clone(), n: normal ? new THREE.Vector3(n.x, n.y, n.z) : new THREE.Vector3(), ammo: fragAmmo, dirs: blastDirections(wh.fragments!.count), i: 0, seed: (Math.random() * 2 ** 32) >>> 0 });
+  if (fragAmmo) fragJobs.push({ c: c.clone(), n: normal ? new THREE.Vector3(n.x, n.y, n.z) : new THREE.Vector3(), ammo: fragAmmo, dirs: blastDirections(wh.fragments!.count), i: 0, seed: (Math.random() * 2 ** 32) >>> 0, owner });
   const jet = jetAmmo(wh);
   if (jet && dir) guard("detonacja: strumień kumulacyjny", () => {
     const jb = createBullet(jet, { x: hit.x - dir.x * 0.02, y: hit.y - dir.y * 0.02, z: hit.z - dir.z * 0.02 }, { x: dir.x, y: dir.y, z: dir.z }, jet.muzzleVelocityMs);
@@ -1108,7 +1125,7 @@ function explode(wh: Warhead, c: THREE.Vector3, hit: Vec3, normal: Vec3 | null, 
  * Tor liczymy w budżecie czasu na klatkę, a lot, trafienia i zniszczenia obsługuje ten sam `ProjectileSystem` co dla pocisków z broni.
  * Kierunki w powierzchnię trafioną przez głowicę pomijamy: te odłamki grzęzną na milimetrach, a ich energia jest w kraterze.
  */
-interface FragJob { c: THREE.Vector3; n: THREE.Vector3; ammo: Ammo; dirs: Float64Array; i: number; seed: number }
+interface FragJob { c: THREE.Vector3; n: THREE.Vector3; ammo: Ammo; dirs: Float64Array; i: number; seed: number; owner: number }
 const fragJobs: FragJob[] = [];
 const FRAG_BUDGET_MS = 5;
 function processFragments(): void {
@@ -1124,21 +1141,21 @@ function processFragments(): void {
     const v = j.ammo.muzzleVelocityMs * (0.92 + 0.16 * rng());
     const b = createBullet(j.ammo, { x: j.c.x, y: j.c.y, z: j.c.z }, { x: dx, y: dy, z: dz }, v);
     const tr = simulateShot(world, j.ammo, b, { rng, materials, maxTime: 0.15, maxEvents: 6 });
-    projectiles.spawn(tr, j.ammo, 600, v);
+    projectiles.spawn(tr, j.ammo, 600, v, j.owner);
     if (player.mode !== "fly" && !editor.active) {
-      const f = player.feet, E = fragmentHitJ(tr.path, tr.events, j.ammo, v, f.x, f.z, f.y, f.y + 1.8, 0.2);
-      if (E > 0) dungeon?.strikePlayer(GRENADE_CFG.fragmentLethality * Math.min(1, E / GRENADE_CFG.hazardJ), { x: f.x, y: f.y + 1.2, z: f.z }, "zabity odłamkiem");
+      const f = player.feet, E = fragmentHitJ(tr.path, tr.events, j.ammo, v, f.x, f.z, f.y, f.y + WALK_CFG.eyeM + 0.18 - player.lowered, 0.2); // skulony i leżący ma mniejszy cel
+      if (E > 0) dungeon?.strikePlayer(GRENADE_CFG.fragmentLethality * Math.min(1, E / GRENADE_CFG.hazardJ), { x: f.x, y: f.y + 1.2, z: f.z }, "zabity odłamkiem", true, j.owner);
     }
   }
 }
 /** Fala z wybuchu (także własnego granatu lub głowicy RPG) uderza w gracza: uraz płuc i pęd; za przeszkodą połowa ciśnienia, jak dla zombie. */
-function blastPlayer(c: THREE.Vector3, energyJ: number): void {
+function blastPlayer(c: THREE.Vector3, energyJ: number, owner = 0): void {
   if (player.mode === "fly" || editor.active) return;
-  const f = player.feet, chest = { x: f.x, y: f.y + 1.3, z: f.z };
+  const f = player.feet, chest = { x: f.x, y: f.y + 1.3 * (1 - player.lowered / WALK_CFG.eyeM), z: f.z };
   const d = { x: chest.x - c.x, y: chest.y - c.y, z: chest.z - c.z }, r = Math.max(0.2, Math.hypot(d.x, d.y, d.z));
   if (r > 30) return;
   const h = new FieldWorld(field).raycast({ x: c.x, y: c.y, z: c.z }, { x: d.x / r, y: d.y / r, z: d.z / r }, r), k = h && h.distance < r - 0.3 ? 0.5 : 1;
-  dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu", false);
+  dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu", false, owner);
   const v = blastBodyVelocity(energyJ, r, 0.7, playerBody.massKg) * k;
   if (v > 0.05) player.push((d.x / r) * v, (d.z / r) * v);
 }
@@ -1175,10 +1192,10 @@ const grenades = new GrenadeSystem({
   },
   actor: (o, d, m) => dungeon?.raycast(o, d, m) ?? null,
   bounced: (at, id, energyJ, stone) => guard("granat: dźwięk odbicia", () => { audio.grenadeBounce(at, materials.get(id ?? ""), energyJ); dungeon?.noise(at, SENSES_CFG.noiseM[stone ? "stone" : "grenadeBounce"] * Math.min(1, energyJ / 1.5)); }),
-  explode: (c, n, materialId) => {
+  explode: (c, n, materialId, owner) => {
     const R = GRENADE_CFG.radiusM;
     note(`granat ${GRENADE_CFG.name} wybucha w (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}), ${n ? `na ${materialId ?? "bryle"}` : "w powietrzu"}`);
-    explode(getWarhead(GRENADE_CFG.warhead), new THREE.Vector3(c.x, c.y, c.z), n ? { x: c.x - n.x * R, y: c.y - n.y * R, z: c.z - n.z * R } : c, n, materialId, null);
+    explode(getWarhead(GRENADE_CFG.warhead), new THREE.Vector3(c.x, c.y, c.z), n ? { x: c.x - n.x * R, y: c.y - n.y * R, z: c.z - n.z * R } : c, n, materialId, null, owner);
   },
 });
 /** Miejsce granatu w lewej dłoni w chwili wyrzutu; przy ścianie bliżej oka, żeby nie zaczynał za nią. */
@@ -1612,7 +1629,7 @@ function updateMinimap(): void {
     raster.refresh();
     raster.reveal(camera.position.x, camera.position.z, metaOf(field)?.env.revealM ?? 30);
   }
-  ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, [...(metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })), ...(dungeon?.foes() ?? []).map((z) => ({ x: z.x, z: z.z, kind: "foe" as const }))]);
+  ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, [...(metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })), ...(dungeon?.foes() ?? []).map((z) => ({ x: z.x, z: z.z, kind: "foe" as const })), ...(dungeon?.mates() ?? []).map((z) => ({ x: z.x, z: z.z, kind: "mate" as const }))]);
 }
 
 // --- poziomy testowe (L): panel, start i restart (docs/LEVELS.md) ---
@@ -2366,11 +2383,11 @@ function frame(now: number): void {
   guard("dźwięk: upadki brył", () => { for (const l of landings.update(bodySolids.list, dt)) { audio.land(l.at, matByIdx(l.materialIdx), l.massKg, l.energyJ); if (l.energyJ > SENSES_CFG.noiseM.rubbleMinJ) dungeon?.noise(l.at, Math.min(SENSES_CFG.noiseM.explosion, SENSES_CFG.noiseM.rubblePerSqrtJ * Math.sqrt(l.energyJ))); } });
   if (!ui.paused && !ui.menu.open) guard("ruch gracza", () => {
     const dead = !!dungeon?.active && !dungeon.health.alive;
-    if (dead) player.stand();
+    if (dead) player.stand(); else stanceKeys();
     player.lie = dead ? 1.3 : 0;
     player.update(field, keys, yaw, dt, { fly: editor.active, frozen: dead });
   });
-  camera.rotation.set(pitch, yaw, 0, "YXZ");
+  camera.rotation.set(pitch, yaw, player.roll, "YXZ");
   guard("dźwięk: słuchacz", () => audio.setListener(camera.position, forward(), new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
   fx.applyShake(camera);
   guard("edytor", () => editor.update());
@@ -2895,4 +2912,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get gpuMs() { return gpuTimer.ms; }, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

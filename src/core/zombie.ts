@@ -48,12 +48,13 @@ export type ZombieMode = "rise" | "walk" | "attack" | "stagger" | "down" | "dead
 
 /** Nawigacja widziana przez zombie (implementacja: `world/navgrid.ts`). */
 export interface ZombieNav {
-  direction(x: number, z: number): { x: number; z: number; dist: number } | null;
-  lineWalkable(x0: number, z0: number, x1: number, z1: number): boolean;
+  direction(x: number, z: number, y?: number): { x: number; z: number; dist: number } | null;
+  /** `y` = wysokość stóp postaci: na mapie z piętrami wybiera poziom; `y1`: linia musi skończyć się na tym piętrze. */
+  lineWalkable(x0: number, z0: number, x1: number, z1: number, y0?: number, y1?: number): boolean;
   /** Podłoga pod punktem dla postaci (m), NaN = nie da się tu stać. */
-  floorAt(x: number, z: number): number;
+  floorAt(x: number, z: number, y?: number): number;
   /** Droga do dowolnego punktu (szukanie, spacer); null = brak drogi. */
-  path?(x0: number, z0: number, x1: number, z1: number): Point[] | null;
+  path?(x0: number, z0: number, x1: number, z1: number, y0?: number, y1?: number): Point[] | null;
 }
 
 export interface Zombie {
@@ -266,8 +267,8 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
     const w = unaware(z, ctx, dt);
     if (!w) return ev;
     wx = w.x; wz = w.z;
-  } else if (ctx.playerAlive && dist < 7 && nav.lineWalkable(z.x, z.z, player.x, player.z)) { wx = dx / (dist || 1); wz = dz / (dist || 1); }
-  else if (ctx.playerAlive) { const d = nav.direction(z.x, z.z); if (d) { wx = d.x; wz = d.z; } }
+  } else if (ctx.playerAlive && dist < 7 && nav.lineWalkable(z.x, z.z, player.x, player.z, z.y, player.y)) { wx = dx / (dist || 1); wz = dz / (dist || 1); }
+  else if (ctx.playerAlive) { const d = nav.direction(z.x, z.z, z.y); if (d) { wx = d.x; wz = d.z; } }
   if (hunt && (!ctx.playerAlive || (wx === 0 && wz === 0))) {
     if (ctx.rng() < dt * 0.5) z.heading += (ctx.rng() - 0.5) * 2;
     wx = -Math.sin(z.heading) * 0.4; wz = -Math.cos(z.heading) * 0.4;
@@ -314,12 +315,12 @@ function unaware(z: Zombie, ctx: StepCtx, dt: number): { x: number; z: number } 
   m.pathCd -= dt;
   if (m.state === "idle" && !m.target && m.roam <= 0 && ctx.nav.path) {
     const a = ctx.rng() * Math.PI * 2, r = M.roamM * (0.4 + 0.6 * ctx.rng());
-    m.target = { x: z.x + Math.cos(a) * r, z: z.z + Math.sin(a) * r }; m.stale = true;
+    m.target = { x: z.x + Math.cos(a) * r, y: z.y, z: z.z + Math.sin(a) * r }; m.stale = true;
     m.roam = M.roamS[0]! + ctx.rng() * (M.roamS[1]! - M.roamS[0]!);
   }
   if (m.target && m.stale && m.pathCd <= 0) {
     m.stale = false; m.pathCd = 0.6; m.t = 0;
-    m.path = ctx.nav.path?.(z.x, z.z, m.target.x, m.target.z) ?? [];
+    m.path = ctx.nav.path?.(z.x, z.z, m.target.x, m.target.z, z.y, m.target.y) ?? [];
     if (m.state === "idle") { let l = 0, p: Point = z; for (const q of m.path) { l += Math.hypot(q.x - p.x, q.z - p.z); p = q; } if (l > 2.5 * M.roamM) m.path = []; } // spacer blisko, nie dookoła mapy
   }
   while (m.path.length && Math.hypot(m.path[0]!.x - z.x, m.path[0]!.z - z.z) < 0.4) { m.path.shift(); m.t = 0; }
@@ -340,7 +341,7 @@ export function clearDirection(z: Zombie, x: number, zz: number, nav: ZombieNav,
   x /= l; zz /= l;
   for (let i = 0; i < 9; i++) {
     const a = Math.ceil(i / 2) * 0.436 * (i % 2 ? 1 : -1), c = Math.cos(a), s = Math.sin(a), dx = x * c - zz * s, dz = x * s + zz * c;
-    const h = nav.floorAt(z.x + dx * probe, z.z + dz * probe);
+    const h = nav.floorAt(z.x + dx * probe, z.z + dz * probe, z.y);
     if (h === h && h - z.y <= PLAYER_CFG.stepM) return { x: dx, z: dz };
   }
   return null;
@@ -350,9 +351,9 @@ export function clearDirection(z: Zombie, x: number, zz: number, nav: ZombieNav,
  * Odstęp między postaciami (wołać raz na krok, po `stepZombie` wszystkich): pary bliższe niż `spacingM` rozsuwają się po podłodze, najwyżej
  * `pushMs`. Atakujący ustępuje mniej, leżący i zombie bez miejsca wcale (cały ruch bierze drugi). Gracz odpycha zombie, zombie gracza nie.
  */
-export function separateZombies(list: readonly Zombie[], nav: ZombieNav, player: { x: number; z: number } | null, dt: number, cfg: ZombieCfg = ZOMBIE_CFG, pr = PLAYER_CFG.radiusM): void {
+export function separateZombies(list: readonly Zombie[], nav: ZombieNav, player: Point | null, dt: number, cfg: ZombieCfg = ZOMBIE_CFG, pr = PLAYER_CFG.radiusM): void {
   const shift = (z: Zombie, x: number, zz: number): boolean => {
-    const h = nav.floorAt(z.x + x, z.z + zz);
+    const h = nav.floorAt(z.x + x, z.z + zz, z.y);
     if (!(h === h) || Math.abs(h - z.y) > PLAYER_CFG.stepM) return false;
     z.x += x; z.z += zz; z.y = h;
     return true;
@@ -374,7 +375,7 @@ export function separateZombies(list: readonly Zombie[], nav: ZombieNav, player:
       if (!oa && ob && ma > 0) shift(b, -ux * ma, -uz * ma);
       else if (!ob && oa && mb > 0) shift(a, ux * mb, uz * mb);
     }
-    if (!player || a.mode === "down") continue;
+    if (!player || a.mode === "down" || (player.y !== undefined && Math.abs(player.y - a.y) > 1.6)) continue;
     const px = a.x - player.x, pz = a.z - player.z, pd = Math.hypot(px, pz), need = pr + cfg.radiusM;
     if (pd < need && pd > 1e-3) { const m = Math.min(need - pd, 3 * dt); shift(a, (px / pd) * m, (pz / pd) * m); }
   }
@@ -388,18 +389,24 @@ export function faceToward(z: Zombie, x: number, zz: number, rate: number, dt: n
   z.heading += Math.max(-rate * dt, Math.min(rate * dt, d));
 }
 
+/** Podłoga zniknęła (wybuch, zawalony strop): spada na niższy poziom zamiast wisieć w powietrzu. Wołać raz na krok. */
+export function dropToFloor(z: Zombie, nav: ZombieNav, dt: number): void {
+  const h = nav.floorAt(z.x, z.z, z.y);
+  if (h < z.y - 0.05) z.y = Math.max(h, z.y - 6 * dt);
+}
+
 /** Przesuwa po podłodze: najpierw cały krok, potem osobno x i z (ślizg po ścianie); stopień do 0,42 m w górę, spadek dowolny. */
 export function moveOnNav(z: Zombie, mx: number, mz: number, nav: ZombieNav, r: number): void {
   // Postać w komórce nieprzejezdnej (zepchnięta przy murze, stary punkt pojawienia się): idzie, dokąd prowadzi pole, aż wyjdzie.
-  const here = nav.floorAt(z.x, z.z);
+  const here = nav.floorAt(z.x, z.z, z.y);
   if (!(here === here)) { z.x += mx; z.z += mz; return; }
   const ok = (x: number, zz: number): number => {
-    const h = nav.floorAt(x, zz);
+    const h = nav.floorAt(x, zz, z.y);
     if (!(h === h) || h - z.y > PLAYER_CFG.stepM) return NaN;
     // Ciało ma promień: sprawdzamy też punkty na obwodzie w kierunku ruchu.
     const l = Math.hypot(x - z.x, zz - z.z) || 1;
     const ex = x + (x - z.x) / l * r * 0.8, ez = zz + (zz - z.z) / l * r * 0.8;
-    const he = nav.floorAt(ex, ez);
+    const he = nav.floorAt(ex, ez, z.y);
     if (!(he === he) || he - z.y > PLAYER_CFG.stepM) return NaN;
     return h;
   };

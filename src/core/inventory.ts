@@ -27,7 +27,9 @@ export interface LoopCfg {
   armor: { plate: number; max: number; absorb: number };
   loot: { weights: Record<SupplyKind, number>; chance: number; richChance: number; scarcity: number; minScarcity: number; dropChance: number; perWave: number; pickupM: number };
 }
-export type GameMode = "clear" | "waves" | "escape" | "hunt" | "deathmatch";
+export type GameMode = "clear" | "waves" | "escape" | "hunt" | "deathmatch" | "teams";
+/** Tryby z uzbrojonymi przeciwnikami i odradzaniem (`core/deathmatch.ts`). */
+export const matchMode = (m: GameMode): m is "deathmatch" | "teams" => m === "deathmatch" || m === "teams";
 /** Wyposażenie na start (albo po odrodzeniu). */
 export type Loadout = LoopCfg["start"];
 export const LOOP_CFG: LoopCfg = cfgJson;

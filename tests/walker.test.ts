@@ -78,14 +78,35 @@ describe("chodzenie gracza w dowolnym polu gęstości", () => {
     const ww = fieldWalk(f), p = { x: 1, y: 0.2, z: 1.5 }, w = new Walker();
     run(p, w, 1.5, 0, 2, f);
     expect(p.x).toBeLessThan(2);
-    for (let t = 0; t < 0.4; t += dt) w.stance(p, true, dt, ww);
+    for (let t = 0; t < 0.4; t += dt) w.stance(p, "crouch", dt, ww);
     expect(w.eye).toBe(WALK_CFG.crouchEyeM);
     run(p, w, 1.5, 0, 1, f);
     expect(p.x).toBeGreaterThan(2.4);
-    for (let t = 0; t < 1; t += dt) w.stance(p, false, dt, ww);
+    for (let t = 0; t < 1; t += dt) w.stance(p, "stand", dt, ww);
     expect(w.eye).toBeLessThan(1.3);
     run(p, w, 1.5, 0, 1.5, f);
-    for (let t = 0; t < 1; t += dt) w.stance(p, false, dt, ww);
+    for (let t = 0; t < 1; t += dt) w.stance(p, "stand", dt, ww);
     expect(w.eye).toBe(WALK_CFG.eyeM);
+  });
+  it("leżąc przeczołga się pod belką 0,6 m, ale nie pod 0,3 m, i nie wejdzie na próg 0,3 m; ściana nadal zatrzymuje", () => {
+    const f = new DensityField(n(8), n(3), n(3), C), ww = fieldWalk(f);
+    f.fillBox(0, 0, 0, f.nx, n(0.2), f.nz, "concrete");
+    f.fillBox(n(2), n(0.8), 0, n(3), n(1.2), f.nz, "wood");
+    f.fillBox(n(5), n(0.2), 0, n(5.5), n(0.5), f.nz, "concrete");
+    const p = { x: 1, y: 0.2, z: 1.5 }, w = new Walker();
+    for (let t = 0; t < 1; t += dt) w.stance(p, "prone", dt, ww);
+    expect(w.eye).toBe(WALK_CFG.proneEyeM);
+    run(p, w, 0.7, 0, 2.2, f);
+    expect(p.x).toBeGreaterThan(2.3);
+    for (let t = 0; t < 1; t += dt) w.stance(p, "stand", dt, ww);
+    expect(w.eye).toBeLessThan(0.6);
+    run(p, w, 0.7, 0, 6, f);
+    expect(p.x).toBeLessThan(5); expect(p.x).toBeGreaterThan(4.4);
+    expect(p.y).toBeCloseTo(0.2, 1);
+  });
+  it("wychylenie: swobodne w powietrzu, przy ścianie tylko do niej", () => {
+    const f = world(), ww = fieldWalk(f), w = new Walker();
+    expect(w.leanRoom({ x: 3, y: 0.2, z: 1 }, 0.4, 0, ww)).toBe(1);
+    expect(w.leanRoom({ x: 3.65, y: 0.2, z: 1 }, 0.4, 0, ww)).toBeLessThan(0.7);
   });
 });

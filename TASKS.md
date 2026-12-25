@@ -49,6 +49,8 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 - [x] Z19. Druga mapa generowana „Miasto o zmierzchu” i oddzielenie otoczenia od trybu gry (`env`, `text` w motywie). Niebo, szyldy, elewacje i 3 nowe presety zrobione 2026-12-25. Zostaje do decyzji: piętra (nawigacja jednopoziomowa) i większy kwartał (pamięć: pole ok. 700 MB). Klasa trybu nadal nazywa się `DungeonMode`, choć działa na każdej mapie generowanej.
 - [x] Z17. Różnorodność walki (2026-12-25): krzykacz, opancerzone, wabienie kamieniem (X), cichy atak (V), tryby Ucieczka i Polowanie. Zostaje ocena balansu po grze.
 - [x] Z20. Samochód od nowa (`world/vehicle.ts`), przegląd wszystkich elementów katalogu i tryb Deathmatch (2026-12-25; docs/DUNGEON.md „Deathmatch”).
+- [x] Z22. Gracz: leżenie i wychylanie; przeciwnicy: osłony, postawy, granaty; tryb Drużynowy 3 na 3 (2026-12-26).
+- [~] Z23. Miasto z piętrami (2026-12-26): nawigacja wielopoziomowa, kamienica, stanowiska przy oknach. Zostało: większy rzut mapy (blokuje pamięć: pole 1089 MB; potrzebna gęstość w 1 bajcie albo pole w blokach, zmiana wspólna z agentem fizyki).
 - [ ] Z21. Deathmatch po ocenie użytkownika: obrażenia, celność i liczba przeciwników; możliwe dalej: granaty przeciwników, osłony, drużyny. Gdy pełna mapa się wczytuje, a strzela kilku naraz, zdarzają się klatki po 80–100 ms.
 - [x] Z13. Lochy generowane z presetów: sektory, ziarno, minimapa, HUD w ustawieniach, przełącznik zombie (2026-12-25; docs/DUNGEON.md). Naprawione: niskie stropy, łuki zasłonięte sklepieniem, błąd audytu wiszącego materiału po zmianie mapy tuż po wybuchu.
 - [ ] Z14. Sektory, dalej: leżący gruz i ciała po powrocie, krótsze wczytywanie (3400 siatek na 3 workery; pomiar w spokoju).

@@ -18,6 +18,8 @@ export interface MapMeta {
   lights: LightFixture[];
   /** Punkty pojawiania się postaci (na posadzce). */
   spawns: XYZ[];
+  /** Stanowiska strzeleckie (okna piętra, tarasy): stopy i kierunek patrzenia. */
+  posts: Pose[];
   /** Miejsca, w których mogą leżeć przedmioty. */
   loot: LootPoint[];
   chests: Chest[];
@@ -87,7 +89,7 @@ export function sectorSize(cfg: ThemeCfg, cells = cfg.cells): [number, number, n
 export function buildSector(t: Theme, layout: Layout, seed: number, sector: number, reuse?: DensityField): { field: DensityField; meta: MapMeta } {
   const m = t.cfg.module, M = m.sizeM, O = m.marginM, top = m.topM - m.floorM;
   const f = new DensityField(...sectorSize(t.cfg, [layout.w, layout.d]), CELL, reuse);
-  const meta: MapMeta = { lights: [], spawns: [], loot: [], chests: [], start: { x: 0, y: 0, z: 0, yaw: 0 }, exits: [], areas: [], signs: [], seed, sector, env: t.cfg.env, text: t.cfg.text };
+  const meta: MapMeta = { lights: [], spawns: [], posts: [], loot: [], chests: [], start: { x: 0, y: 0, z: 0, yaw: 0 }, exits: [], areas: [], signs: [], seed, sector, env: t.cfg.env, text: t.cfg.text };
   const rngAt = (i: number) => createRng((layout.seed ^ Math.imul(i + 1, 83492791)) >>> 0);
   const name = (i: number): string | null => (i < 0 ? null : layout.placements[i]!.preset);
   const at = (x: number, z: number) => (x >= 0 && z >= 0 && x < layout.w && z < layout.d ? layout.cells[x + layout.w * z]! : -1);

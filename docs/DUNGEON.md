@@ -69,6 +69,19 @@ Wartości gry [P] w `data/deathmatch.json`. Każdy przeciw każdemu: gracz i 5 p
 - **Wygląd**: ciała zombie z mundurem, kamizelką, kominiarką i goglami w shaderze (`uSuit`), bieg z nagrań, dłonie na broni z `data/handposes.json` przez IK. Zabity upuszcza broń.
 - Nie ma: rzucania granatów przez przeciwników, drużyn, kucania i wychylania zza osłony.
 
+## Piętra (2026-12-26)
+- **Nawigacja** (`world/navgrid.ts`): kolumna ma do 3 podłóg (tylko w polach wyższych niż 5 m), komórki sąsiednich kolumn łączą się po wysokości podłogi (stopień ≤ 0,42 m), więc schody i dziury w stropie wynikają z pola, bez opisu mapy. Zapytania przyjmują wysokość `y` (stopy albo oczy); bez niej najniższy poziom, a w lochach wszystko jest jak dawniej.
+- **Kamienica** (`themes/town.ts`): 1 lub 2 w każdym kwartale; parter, schody betonowe 15 × 20/25 cm, piętro z 4 oknami, taras z attyką 0,9 m nad tylną izbą. Nośność tym samym testem co reszta presetów.
+- **Stanowiska** (`MapMeta.posts`): okna i taras; patrolujący przeciwnik wybiera je z szansą `postChance` i zostaje tam kilka sekund.
+- Pole miasta urosło z 693 do 1089 MB (wyższe, ten sam rzut 6 × 5 modułów). Powiększenie rzutu wymaga najpierw oszczędniejszego pola (gęstość to 4 bajty na węzeł).
+
+## Osłony, granaty i drużyny (2026-12-26)
+Liczby gry [P] w `data/deathmatch.json` (`tactics`, `grenade`, `teams`).
+- **Osłona** (`core/cover.ts`, czyste): miejsce do 7 m, z którego wzrok przeciwnika nie sięga głowy ani tułowia na całej szerokości ciała, a obok (albo w wyższej postawie) jest skąd strzelać. Osłoną jest wszystko w polu gęstości; zniszczona przestaje działać i strzelec ją porzuca. Fazy w `Shooter.cover`: dojście, krycie (przeładowanie, apteczka), wyjście, strzał.
+- **Postawy**: z daleka klęka (od 9 m) albo kładzie się (od 20 m), celuje wtedy dokładniej; wysokość oczu `eyeM` przesuwa broń, wzrok i cel. Leżący nie czołga się.
+- **Granaty**: 2 na życie, rzut tam, gdzie zniknął cel (6–15 m), prędkość jak u gracza, tor sprawdzany odcinkami. Przeciwnicy uciekają przed uzbrojonym granatem po czasie reakcji; gracz widzi „GRANAT!” w promieniu 7 m. Zabicie granatem i jego odłamkami liczy się rzucającemu (`owner`).
+- **Drużynowy** (`teams`): gracz i dwóch swoich przeciw trzem, do 25 zabić drużyny. Kule i granaty swoich nie ranią, strzelec czeka, gdy swój stoi na linii, a zauważonego przeciwnika przekazuje swoim w pobliżu. Własny granat nadal rani rzucającego.
+
 ## Nawigacja (`src/world/navgrid.ts`)
 - `WalkColumns` zapisuje dla każdej kolumny węzłów wysokość podłogi z prześwitem 1,6 m.
 - `NavGrid` (komórka 0,25 m, stopień ≤ 0,42 m, erozja o 1 komórkę) liczy pole przepływu algorytmem Dijkstry w 8 kierunkach, bez ścinania narożników.

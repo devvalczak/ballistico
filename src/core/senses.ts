@@ -3,9 +3,10 @@
 import cfgJson from "../../data/senses.json";
 
 export type MindState = "sleep" | "idle" | "suspicious" | "search" | "chase";
-export interface Point { x: number; z: number }
+/** Miejsce w rzucie; `y` (wysokość stóp albo oczu) wybiera piętro. */
+export interface Point { x: number; y?: number | undefined; z: number }
 export interface SensesCfg {
-  sight: { rangeM: number; halfAngleDeg: number; nearM: number; nearHalfAngleDeg: number; dark: number; crouch: number; still: number; flashlight: number; nearS: number; farS: number };
+  sight: { rangeM: number; halfAngleDeg: number; nearM: number; nearHalfAngleDeg: number; dark: number; crouch: number; prone: number; still: number; flashlight: number; nearS: number; farS: number };
   hearing: { wallFactor: number; asleep: number; stepGainPerS: number; burstGain: number; cap: number };
   noiseM: { stone: number; crouch: number; walk: number; sprint: number; land: number; shot: Record<string, number>; reload: number; explosion: number; grenadeBounce: number; rubblePerSqrtJ: number; rubbleMinJ: number; heal: number };
   mind: { suspicious: number; search: number; wake: number; holdS: number; decayPerS: number; loseS: number; searchS: number; touchM: number; idlePace: number; searchPace: number; roamS: number[]; roamM: number };
@@ -31,12 +32,12 @@ export function createMind(state: MindState = "chase", hunter = state === "chase
 }
 
 /** Jak widać gracza: światło w jego miejscu 0–1, latarka, kucanie i ruch. */
-export interface Visibility { light: number; flashlight: boolean; crouched: boolean; moving: boolean }
+export interface Visibility { light: number; flashlight: boolean; crouched: boolean; prone?: boolean; moving: boolean }
 
 /** Zasięg, z którego zombie dostrzeże gracza patrząc wprost na niego (m). */
 export function sightRange(v: Visibility, cfg: SensesCfg = SENSES_CFG): number {
   const s = cfg.sight, light = Math.max(Math.min(1, Math.max(0, v.light)), v.flashlight ? s.flashlight : 0);
-  return s.rangeM * (s.dark + (1 - s.dark) * light) * (v.crouched ? s.crouch : 1) * (v.moving ? 1 : s.still);
+  return s.rangeM * (s.dark + (1 - s.dark) * light) * (v.prone ? s.prone : v.crouched ? s.crouch : 1) * (v.moving ? 1 : s.still);
 }
 
 /** Czy kierunek na gracza mieści się w polu widzenia (z bliska szerszym). `heading` jak w `Zombie`: przód = (−sin, −cos). */
@@ -70,7 +71,7 @@ export interface Percept {
   /** Kroki gracza u zombie 0–1. */
   steps: number;
   /** Nagły dźwięk (strzał, wybuch, gruz) od ostatniego kroku. */
-  burst: { x: number; z: number; strength: number } | null;
+  burst: { x: number; y?: number; z: number; strength: number } | null;
   player: Point;
   playerAlive: boolean;
   /** Odległość do gracza (m) na tym samym poziomie; Infinity = inny poziom. */
@@ -80,7 +81,7 @@ export interface Percept {
 function go(m: Mind, s: MindState): void { if (m.state !== s) { m.state = s; m.t = 0; } }
 const aim = (m: Mind, p: Point): void => {
   if (m.target && Math.hypot(m.target.x - p.x, m.target.z - p.z) < 0.6) return;
-  m.target = { x: p.x, z: p.z }; m.stale = true;
+  m.target = { x: p.x, y: p.y, z: p.z }; m.stale = true;
 };
 const forget = (m: Mind): void => { m.target = null; m.path = []; m.stale = false; };
 
@@ -88,13 +89,13 @@ const forget = (m: Mind): void => { m.target = null; m.path = []; m.stale = fals
 export function stepMind(m: Mind, p: Percept, dt: number, cfg: SensesCfg = SENSES_CFG): boolean {
   const M = cfg.mind, H = cfg.hearing;
   m.t += dt;
-  if (m.hunter && p.playerAlive) { const was = m.state; go(m, "chase"); m.detect = 1; m.lost = 0; m.target = { x: p.player.x, z: p.player.z }; return was !== "chase"; }
+  if (m.hunter && p.playerAlive) { const was = m.state; go(m, "chase"); m.detect = 1; m.lost = 0; m.target = { x: p.player.x, y: p.player.y, z: p.player.z }; return was !== "chase"; }
   if (!p.playerAlive) { if (m.state !== "sleep") { go(m, "idle"); m.detect = 0; } return false; }
   const asleep = m.state === "sleep", ear = asleep ? H.asleep : 1, touch = !asleep && p.dist < M.touchM;
   const seen = asleep ? 0 : p.sight + (touch ? 2 : 0), heard = p.steps * ear, burst = p.burst && p.burst.strength > 0 ? p.burst : null;
 
   if (m.state === "chase") {
-    if (seen > 0 || heard > 0.05) { m.lost = 0; m.target = { x: p.player.x, z: p.player.z }; } else m.lost += dt;
+    if (seen > 0 || heard > 0.05) { m.lost = 0; m.target = { x: p.player.x, y: p.player.y, z: p.player.z }; } else m.lost += dt;
     if (m.lost > M.loseS) { go(m, "search"); m.detect = H.cap; m.calm = 0; m.path = []; m.stale = true; }
     return false;
   }
@@ -110,7 +111,7 @@ export function stepMind(m: Mind, p: Percept, dt: number, cfg: SensesCfg = SENSE
   // Szukający idzie do celu bez uspokajania; reszta zapomina po chwili ciszy.
   if (m.calm > M.holdS && m.state !== "search") m.detect = Math.max(0, m.detect - M.decayPerS * dt);
 
-  if (m.detect >= 1) { go(m, "chase"); m.lost = 0; m.target = { x: p.player.x, z: p.player.z }; return true; }
+  if (m.detect >= 1) { go(m, "chase"); m.lost = 0; m.target = { x: p.player.x, y: p.player.y, z: p.player.z }; return true; }
   if (asleep) { if (m.detect >= M.wake) { go(m, m.detect >= M.search ? "search" : "suspicious"); } return false; }
   if (m.state === "search") {
     if (m.calm === 0) m.t = 0;
@@ -124,5 +125,5 @@ export function stepMind(m: Mind, p: Percept, dt: number, cfg: SensesCfg = SENSE
 
 /** Zombie trafione albo popchnięte wie, skąd oberwało: od razu goni. */
 export function provoke(m: Mind, from: Point): void {
-  go(m, "chase"); m.detect = 1; m.lost = 0; m.calm = 0; m.target = { x: from.x, z: from.z }; m.path = [];
+  go(m, "chase"); m.detect = 1; m.lost = 0; m.calm = 0; m.target = { x: from.x, y: from.y, z: from.z }; m.path = [];
 }

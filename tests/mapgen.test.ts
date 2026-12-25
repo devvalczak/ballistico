@@ -56,13 +56,13 @@ describe("sektor", () => {
     const exit = meta.exits.find((e) => e.kind === "next")!;
     expect(meta.exits.length).toBe(1); // w pierwszym sektorze nie ma powrotu
     for (const [n, p] of [["wyjście", exit.arrive], ...meta.spawns.map((s, i) => [`zombie ${i}`, s] as const)] as const) {
-      const at = nav.nearestWalkable(p.x, p.z, 2);
+      const at = nav.nearestWalkable(p.x, p.z, 2, p.y);
       expect(at, n).toBeGreaterThanOrEqual(0);
       expect(nav.dist[at]!, n).toBeLessThan(200);
     }
     for (const c of meta.chests.filter((q) => !q.shut)) { // komórka, z której gracz sięgnie do wieka
       let best = Infinity;
-      for (let q = 0; q < nav.dist.length; q++) if (nav.dist[q]! < 200) best = Math.min(best, Math.hypot(((q % nav.w) + 0.5) * nav.res - c.at.x, (Math.floor(q / nav.w) + 0.5) * nav.res - c.at.z));
+      for (let q = 0; q < nav.dist.length; q++) if (nav.dist[q]! < 200) best = Math.min(best, Math.hypot(nav.point(q).x - c.at.x, nav.point(q).z - c.at.z));
       expect(best, "skrzynia").toBeLessThan(1.4);
     }
     for (const t of meta.lights) expect(f.sample(t.mount.x, t.mount.y, t.mount.z)).toBeGreaterThanOrEqual(0.5);

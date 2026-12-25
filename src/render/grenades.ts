@@ -13,14 +13,14 @@ export interface GrenadeDeps {
   actor: (o: Vec3, d: Vec3, maxM: number) => SurfaceHit | null;
   bounced: (at: Vec3, materialId: string | undefined, energyJ: number, stone: boolean) => void;
   /** Wybuch: środek granatu, normalna podłoża (null = w powietrzu albo w dłoni). */
-  explode: (c: Vec3, n: Vec3 | null, materialId: string | undefined) => void;
+  explode: (c: Vec3, n: Vec3 | null, materialId: string | undefined, owner: number) => void;
   rng: () => number;
 }
 
 /** Kamień do wabienia: ta sama fizyka co granat, bez zapalnika. */
 const STONE = { massKg: 0.12, radiusM: 0.025, dragCoefficient: 0.5, throwMs: 13, liftDeg: 12, lifeS: 12 };
 
-interface Live { g: Grenade; stone: boolean; ageS: number; mesh: THREE.Group; q: THREE.Quaternion; lastSound: number; materialId?: string }
+interface Live { g: Grenade; /** Kto rzucił (0 = gracz). */ owner: number; stone: boolean; ageS: number; mesh: THREE.Group; q: THREE.Quaternion; lastSound: number; materialId?: string }
 
 /** Przerwa między dźwiękami odbić tego samego granatu (s). */
 const SOUND_GAP_S = 0.05;
@@ -63,7 +63,7 @@ export class GrenadeSystem {
       mesh.add(m);
     }
     this.d.scene.add(mesh);
-    const l: Live = { g, stone: true, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
+    const l: Live = { g, owner: 0, stone: true, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
     this.live.push(l);
     this.place(l, 0);
   }
@@ -102,7 +102,7 @@ export class GrenadeSystem {
     return { points, land, end: g.p.y > -5 ? { ...g.p } : null };
   }
 
-  spawn(pos: Vec3, vel: Vec3, spin: Vec3, fuzeS: number): Grenade {
+  spawn(pos: Vec3, vel: Vec3, spin: Vec3, fuzeS: number, owner = 0): Grenade {
     const g = new Grenade(GRENADE_CFG, pos, vel, spin, fuzeS);
     let mesh = this.pool.pop();
     if (!mesh) {
@@ -112,7 +112,7 @@ export class GrenadeSystem {
       mesh = m.group;
     }
     this.d.scene.add(mesh);
-    const l: Live = { g, stone: false, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
+    const l: Live = { g, owner, stone: false, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
     this.live.push(l);
     this.place(l, 0);
     return g;
@@ -135,7 +135,7 @@ export class GrenadeSystem {
     if (dt <= 0) return false;
     this.time += dt;
     let inHand = false;
-    if (this.handFuzeS !== null && (this.handFuzeS -= dt) <= 0) { this.handFuzeS = null; inHand = true; this.d.explode(hand(), null, undefined); }
+    if (this.handFuzeS !== null && (this.handFuzeS -= dt) <= 0) { this.handFuzeS = null; inHand = true; this.d.explode(hand(), null, undefined, 0); }
     for (let i = this.live.length - 1; i >= 0; i--) {
       const l = this.live[i]!, g = l.g;
       this.hitActor(g, dt);
@@ -156,7 +156,7 @@ export class GrenadeSystem {
       this.remove(l);
       if (!boom) continue;
       const n = g.contact ?? (g.asleep ? { x: 0, y: 1, z: 0 } : null);
-      this.d.explode({ ...g.p }, n, n ? l.materialId : undefined);
+      this.d.explode({ ...g.p }, n, n ? l.materialId : undefined, l.owner);
     }
     return inHand;
   }

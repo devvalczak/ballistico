@@ -4,14 +4,20 @@ import type { Bounds } from "./field";
 /**
  * Przejezdność terenu dla chodzących zombie (gracz: `walkworld.ts`) wprost z pola gęstości, bez osobnej mapy:
  * - `WalkColumns`: dla każdej kolumny węzłów (x, z) wysokość podłogi, nad którą jest co najmniej `clearM` wolnego miejsca
- *   (najniższa taka podłoga). Kraty, mury i niskie sklepienia nie mają takiej podłogi (NaN). Po zniszczeniu przeliczamy tylko kolumny
+ *   (poziom 0 = najniższa taka podłoga, wyżej kolejne piętra: `levels`, tylko w polach wyższych niż `STOREYS_FROM_M`). Kraty, mury i niskie sklepienia nie mają takiej podłogi (NaN). Po zniszczeniu przeliczamy tylko kolumny
  *   w zmienionym obszarze (`update`): wybita dziura w murze od razu staje się przejściem.
  * - `NavGrid`: komórki 25 cm (podłoga = najwyższa kolumna, gdy różnica wysokości w komórce ≤ stopień), zwężone o jedną komórkę od
  *   przeszkód (postać ma promień), i pole odległości od celu (Dijkstra, 8 sąsiadów, stopień ≤ `stepM`) do prowadzenia zombie.
+ *   Komórka ma tyle poziomów co kolumny; sąsiednie komórki łączą się po wysokości podłogi, nie po numerze poziomu, więc schody prowadzą na piętro
+ *   bez żadnego opisu mapy. Numer komórki = rzut + `size` · poziom; poziom wybiera wysokość stóp `y` (bez niej: najniższy).
  * Czyste (bez DOM i Three.js); testy `navgrid`.
  */
+const STOREYS_FROM_M = 5, STOREYS = 3;
 export class WalkColumns {
+  /** Najniższa podłoga; `floors[l]` = podłoga poziomu `l` (NaN = nie ma). */
   readonly floor: Float32Array;
+  readonly levels: number;
+  readonly floors: Float32Array[];
   readonly nx: number;
   readonly nz: number;
   readonly cell: number;
@@ -24,7 +30,9 @@ export class WalkColumns {
     this.nx = f.nx;
     this.nz = f.nz;
     this.cell = f.cell;
-    this.floor = new Float32Array(f.nx * f.nz).fill(NaN);
+    this.levels = f.ny * f.cell > STOREYS_FROM_M ? STOREYS : 1;
+    this.floors = Array.from({ length: this.levels }, () => new Float32Array(f.nx * f.nz).fill(NaN));
+    this.floor = this.floors[0]!;
     this.update(0, 0, f.nx, f.nz);
   }
 
@@ -37,12 +45,12 @@ export class WalkColumns {
     const j0 = x ? x.y0 / c : 0, j1 = x ? x.y1 / c : -1;
     for (let k = k0; k < k1; k++)
       for (let i = i0; i < i1; i++) {
-        let floorJ = -1, run = 0, out = NaN;
+        let floorJ = -1, run = 0, level = 0;
         for (let j = 0; j < ny; j++) {
           if (d[i + nx * (j + ny * k)]! >= 0.5 || (j >= j0 && j <= j1 && x!.at(i * c, j * c, k * c))) { floorJ = j; run = 0; }
-          else if (floorJ >= 0 && ++run >= need) { out = (floorJ + 0.5) * c; break; }
+          else if (floorJ >= 0 && ++run === need) { this.floors[level]![i + nx * k] = (floorJ + 0.5) * c; if (++level === this.levels) break; }
         }
-        this.floor[i + nx * k] = out;
+        for (; level < this.levels; level++) this.floors[level]![i + nx * k] = NaN;
       }
   }
 
@@ -50,20 +58,31 @@ export class WalkColumns {
     this.update(b.i0 - pad, b.k0 - pad, b.i1 + pad, b.k1 + pad);
   }
 
-  /** Podłoga kolumny pod punktem (m) albo NaN. */
-  at(x: number, z: number): number {
+  /** Podłoga kolumny o numerze `n` najbliższa wysokości `y`. */
+  near(n: number, y: number): number {
+    let best = NaN, d = Infinity;
+    for (const f of this.floors) { const v = f[n]!, q = Math.abs(v - y); if (q < d) { d = q; best = v; } }
+    return best;
+  }
+  /** Podłoga kolumny pod punktem (m) albo NaN; `y`: z kilku poziomów najbliższy tej wysokości. */
+  at(x: number, z: number, y?: number): number {
     const i = Math.floor(x / this.cell + 0.5), k = Math.floor(z / this.cell + 0.5);
     if (i < 0 || k < 0 || i >= this.nx || k >= this.nz) return NaN;
-    return this.floor[i + this.nx * k]!;
+    const n = i + this.nx * k;
+    return y === undefined || this.levels === 1 ? this.floor[n]! : this.near(n, y);
   }
 }
 
+/** `y` w zapytaniach bywa wysokością stóp albo oczu (1,6 m wyżej): najlepsza podłoga leży tyle poniżej `y`; dalej niż `Y_REACH` to inne piętro. */
+const Y_BIAS = 0.65, Y_REACH = 1.4;
 const SQ2 = Math.SQRT2;
 const N8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, SQ2], [1, -1, SQ2], [-1, 1, SQ2], [-1, -1, SQ2]] as const;
 
 export class NavGrid {
   readonly w: number;
   readonly h: number;
+  /** Liczba komórek w rzucie. */
+  readonly size: number;
   /** Podłoga komórki (m) albo NaN (nieprzejezdna). */
   readonly floor: Float32Array;
   /** Odległość drogi do celu (m); Infinity = brak drogi. */
@@ -74,23 +93,26 @@ export class NavGrid {
   constructor(readonly cols: WalkColumns, readonly res = 0.25, readonly stepM = 0.42) {
     this.w = Math.floor((cols.nx * cols.cell) / res);
     this.h = Math.floor((cols.nz * cols.cell) / res);
-    this.floor = new Float32Array(this.w * this.h).fill(NaN);
-    this.dist = new Float32Array(this.w * this.h).fill(Infinity);
-    this.heap = new Int32Array(this.w * this.h * 8 + 16);
+    this.size = this.w * this.h;
+    this.floor = new Float32Array(this.size * cols.levels).fill(NaN);
+    this.dist = new Float32Array(this.size * cols.levels).fill(Infinity);
+    this.heap = new Int32Array(this.size * cols.levels * 8 + 16);
     this.rebuild(0, 0, this.w, this.h);
   }
 
   /** Przelicza komórki w prostokącie [x0, x1) × [z0, z1) (indeksy komórek) z kolumn; zwężenie od przeszkód o jedną komórkę. */
   rebuild(x0: number, z0: number, x1: number, z1: number): void {
-    const { cols, res } = this;
+    const { cols, res } = this, L = cols.levels;
     const per = Math.round(res / cols.cell);
     x0 = Math.max(0, x0 - 1); z0 = Math.max(0, z0 - 1); x1 = Math.min(this.w, x1 + 1); z1 = Math.min(this.h, z1 + 1);
-    const raw = (cx: number, cz: number): number => {
+    const raw = (cx: number, cz: number, l: number): number => {
       if (cx < 0 || cz < 0 || cx >= this.w || cz >= this.h) return NaN;
+      const seed = cols.floors[l]![cx * per + cols.nx * cz * per]!;
+      if (!(seed === seed)) return NaN;
       let lo = Infinity, hi = -Infinity;
       for (let k = cz * per; k < (cz + 1) * per; k++)
         for (let i = cx * per; i < (cx + 1) * per; i++) {
-          const v = cols.floor[i + cols.nx * k]!;
+          const v = L === 1 ? cols.floor[i + cols.nx * k]! : cols.near(i + cols.nx * k, seed);
           if (!(v === v)) return NaN;
           if (v < lo) lo = v;
           if (v > hi) hi = v;
@@ -99,18 +121,21 @@ export class NavGrid {
     };
     // Surowe komórki z zapasem jednej komórki (zwężenie potrzebuje sąsiadów spoza prostokąta).
     const W = x1 - x0 + 2, H = z1 - z0 + 2;
-    const r = new Float32Array(W * H);
-    for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) r[x + W * z] = raw(x0 - 1 + x, z0 - 1 + z);
+    const r = Array.from({ length: L }, () => new Float32Array(W * H));
+    for (let l = 0; l < L; l++) for (let z = 0; z < H; z++) for (let x = 0; x < W; x++) r[l]![x + W * z] = raw(x0 - 1 + x, z0 - 1 + z, l);
+    for (let l = 0; l < L; l++)
     for (let z = z0; z < z1; z++)
       for (let x = x0; x < x1; x++) {
-        const me = r[x - x0 + 1 + W * (z - z0 + 1)]!;
+        const me = r[l]![x - x0 + 1 + W * (z - z0 + 1)]!;
         let ok = me === me;
         for (let dz = -1; ok && dz <= 1; dz++)
           for (let dx = -1; ok && dx <= 1; dx++) {
-            const v = r[x - x0 + 1 + dx + W * (z - z0 + 1 + dz)]!;
-            if (!(v === v) || Math.abs(v - me) > this.stepM * 2) ok = false;
+            const n = x - x0 + 1 + dx + W * (z - z0 + 1 + dz);
+            let near = false;
+            for (let q = 0; q < L; q++) if (Math.abs(r[q]![n]! - me) <= this.stepM * 2) near = true;
+            if (!near) ok = false;
           }
-        this.floor[x + this.w * z] = ok ? me : NaN;
+        this.floor[x + this.w * z + this.size * l] = ok ? me : NaN;
       }
   }
 
@@ -119,18 +144,38 @@ export class NavGrid {
     this.rebuild(Math.floor(b.i0 * k) - 1, Math.floor(b.k0 * k) - 1, Math.ceil(b.i1 * k) + 1, Math.ceil(b.k1 * k) + 1);
   }
 
-  cellOf(x: number, z: number): number {
+  /** Środek komórki i jej podłoga (m). */
+  point(c: number): { x: number; y: number; z: number } {
+    const p = c % this.size;
+    return { x: ((p % this.w) + 0.5) * this.res, y: this.floor[c]!, z: (Math.floor(p / this.w) + 0.5) * this.res };
+  }
+  /** Poziom komórki `p` (numer w rzucie), którego podłoga jest najbliżej `y`; bez przejezdnego poziomu zwraca `p`. */
+  private levelAt(p: number, y: number | undefined): number {
+    if (this.cols.levels === 1) return p;
+    let best = p, bd = Infinity;
+    for (let c = p; c < this.floor.length; c += this.size) {
+      const f = this.floor[c]!, d = y === undefined ? f : Math.abs(f - y + Y_BIAS);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
+  cellOf(x: number, z: number, y?: number): number {
     const cx = Math.floor(x / this.res), cz = Math.floor(z / this.res);
     if (cx < 0 || cz < 0 || cx >= this.w || cz >= this.h) return -1;
-    return cx + this.w * cz;
+    return this.levelAt(cx + this.w * cz, y);
   }
 
   walkable(c: number): boolean {
     return c >= 0 && this.floor[c]! === this.floor[c]!;
   }
 
-  /** Najbliższa przejezdna komórka (spirala do `maxR` komórek) albo −1. */
-  nearestWalkable(x: number, z: number, maxR = 8): number {
+  /** Najbliższa przejezdna komórka (spirala do `maxR` komórek) albo −1; z `y` najpierw na tym piętrze, a gdy go tu nie ma, na dowolnym. */
+  nearestWalkable(x: number, z: number, maxR = 8, y?: number): number {
+    if (y !== undefined && this.cols.levels > 1) { const c = this.nearest(x, z, maxR, y); if (c >= 0) return c; }
+    return this.nearest(x, z, maxR);
+  }
+  private nearest(x: number, z: number, maxR: number, y?: number): number {
     const cx = Math.floor(x / this.res), cz = Math.floor(z / this.res);
     for (let r = 0; r <= maxR; r++)
       for (let dz = -r; dz <= r; dz++)
@@ -138,8 +183,8 @@ export class NavGrid {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
           const x2 = cx + dx, z2 = cz + dz;
           if (x2 < 0 || z2 < 0 || x2 >= this.w || z2 >= this.h) continue;
-          const c = x2 + this.w * z2;
-          if (this.walkable(c)) return c;
+          const c = this.levelAt(x2 + this.w * z2, y);
+          if (this.walkable(c) && (y === undefined || Math.abs(this.floor[c]! - y + Y_BIAS) < Y_REACH)) return c;
         }
     return -1;
   }
@@ -148,46 +193,55 @@ export class NavGrid {
     return this.walkable(b) && Math.abs(this.floor[a]! - this.floor[b]!) <= this.stepM;
   }
 
+  /** Komórka w rzucie `p`, na którą da się wejść z komórki `a` (stopień ≤ `stepM`), albo −1. */
+  private stepTo(a: number, p: number): number {
+    if (this.cols.levels === 1) return this.canStep(a, p) ? p : -1;
+    for (let c = p; c < this.floor.length; c += this.size) if (this.canStep(a, c)) return c;
+    return -1;
+  }
+
   /** Pole odległości od gracza (cel ruchu goniących zombie). */
-  flow(goalX: number, goalZ: number): void {
-    this.goal = this.nearestWalkable(goalX, goalZ);
+  flow(goalX: number, goalZ: number, y?: number): void {
+    this.goal = this.nearestWalkable(goalX, goalZ, 8, y);
     this.spread(this.goal, this.dist);
   }
 
   private aux: Float32Array | null = null;
   /** Odległości po drodze od punktu do `maxM` (Infinity dalej) w buforze pomocniczym, ważnym do następnego wywołania `reach` lub `path`. */
-  reach(x: number, z: number, maxM: number): Float32Array {
+  reach(x: number, z: number, maxM: number, y?: number): Float32Array {
     const d = (this.aux ??= new Float32Array(this.dist.length));
-    this.spread(this.nearestWalkable(x, z), d, maxM);
+    this.spread(this.nearestWalkable(x, z, 8, y), d, maxM);
     return d;
   }
 
   /** Droga z (x0, z0) do (x1, z1) jako punkty załamania (bez startu); null = brak drogi. */
-  path(x0: number, z0: number, x1: number, z1: number): Array<{ x: number; z: number }> | null {
-    const from = this.nearestWalkable(x0, z0, 3), to = this.nearestWalkable(x1, z1), d = (this.aux ??= new Float32Array(this.dist.length));
+  path(x0: number, z0: number, x1: number, z1: number, y0?: number, y1?: number): Array<{ x: number; y: number; z: number }> | null {
+    const from = this.nearestWalkable(x0, z0, 3, y0), to = this.nearestWalkable(x1, z1, 8, y1), d = (this.aux ??= new Float32Array(this.dist.length));
     if (from < 0 || to < 0) return null;
     this.spread(to, d, Infinity, from);
     if (d[from] === Infinity) return null;
-    const w = this.w, at = (c: number) => ({ x: ((c % w) + 0.5) * this.res, z: (Math.floor(c / w) + 0.5) * this.res }), cells: number[] = [];
+    const w = this.w, cells: number[] = [];
     for (let c = from; c !== to && cells.length < 4096;) {
-      const cx = c % w, cz = (c - cx) / w;
+      const p = c % this.size, cx = p % w, cz = (p - cx) / w;
       let best = c;
       for (const [dx, dz] of N8) {
-        const x2 = cx + dx, z2 = cz + dz, n2 = x2 + w * z2;
-        if (x2 < 0 || z2 < 0 || x2 >= w || z2 >= this.h || !this.canStep(c, n2) || d[n2]! >= d[best]!) continue;
-        if (dx !== 0 && dz !== 0 && (!this.canStep(c, cx + dx + w * cz) || !this.canStep(c, cx + w * (cz + dz)))) continue;
+        const x2 = cx + dx, z2 = cz + dz;
+        if (x2 < 0 || z2 < 0 || x2 >= w || z2 >= this.h) continue;
+        const n2 = this.stepTo(c, x2 + w * z2);
+        if (n2 < 0 || d[n2]! >= d[best]!) continue;
+        if (dx !== 0 && dz !== 0 && (this.stepTo(c, cx + dx + w * cz) < 0 || this.stepTo(c, cx + w * (cz + dz)) < 0)) continue;
         best = n2;
       }
       if (best === c) return null;
       cells.push(c = best);
     }
     // Wyprostowanie: z każdego punktu najdalsza komórka w przejezdnej linii prostej.
-    const out: Array<{ x: number; z: number }> = [];
-    let p = { x: x0, z: z0 };
+    const out: Array<{ x: number; y: number; z: number }> = [];
+    let p = { x: x0, y: this.floor[from]!, z: z0 };
     for (let i = 0; i < cells.length;) {
       let j = i;
-      while (j + 1 < cells.length) { const q = at(cells[j + 1]!); if (!this.lineWalkable(p.x, p.z, q.x, q.z)) break; j++; }
-      out.push(p = at(cells[j]!));
+      while (j + 1 < cells.length) { const q = this.point(cells[j + 1]!); if (!this.lineWalkable(p.x, p.z, q.x, q.z, p.y, q.y)) break; j++; }
+      out.push(p = this.point(cells[j]!));
       i = j + 1;
     }
     return out;
@@ -229,13 +283,13 @@ export class NavGrid {
     while (size > 0) {
       const c = pop();
       if (c === until) return;
-      const cx = c % w, cz = (c - cx) / w, dc = dist[c]!;
+      const p = c % this.size, cx = p % w, cz = (p - cx) / w, dc = dist[c]!;
       for (const [dx, dz, cost] of N8) {
         const x2 = cx + dx, z2 = cz + dz;
         if (x2 < 0 || z2 < 0 || x2 >= w || z2 >= this.h) continue;
-        const n2 = x2 + w * z2;
-        if (!this.canStep(c, n2)) continue;
-        if (dx !== 0 && dz !== 0 && (!this.canStep(c, cx + dx + w * cz) || !this.canStep(c, cx + w * (cz + dz)))) continue; // bez ścinania narożników
+        const n2 = this.stepTo(c, x2 + w * z2);
+        if (n2 < 0) continue;
+        if (dx !== 0 && dz !== 0 && (this.stepTo(c, cx + dx + w * cz) < 0 || this.stepTo(c, cx + w * (cz + dz)) < 0)) continue; // bez ścinania narożników
         const nd = dc + cost * this.res;
         if (nd < dist[n2]! && nd <= maxM) {
           dist[n2] = nd;
@@ -249,16 +303,17 @@ export class NavGrid {
    * Kierunek ruchu po polu odległości z punktu (x, z): ku sąsiadowi o najmniejszej odległości (z wygładzeniem: średnia ważona spadkiem).
    * null, gdy punkt nie ma drogi do celu.
    */
-  direction(x: number, z: number): { x: number; z: number; dist: number } | null {
-    let c = this.cellOf(x, z);
-    if (!this.walkable(c) || this.dist[c] === Infinity) c = this.nearestWalkable(x, z, 2);
+  direction(x: number, z: number, y?: number): { x: number; z: number; dist: number } | null {
+    let c = this.cellOf(x, z, y);
+    if (!this.walkable(c) || this.dist[c] === Infinity) c = this.nearestWalkable(x, z, 2, y);
     if (c < 0 || this.dist[c] === Infinity) return null;
-    const w = this.w, cx = c % w, cz = (c - cx) / w, d0 = this.dist[c]!;
+    const w = this.w, p = c % this.size, cx = p % w, cz = (p - cx) / w, d0 = this.dist[c]!;
     if (c === this.goal) return { x: 0, z: 0, dist: 0 };
     let vx = 0, vz = 0, best = Infinity, bx = 0, bz = 0;
     for (const [dx, dz, cost] of N8) {
-      const n2 = cx + dx + w * (cz + dz);
-      if (cx + dx < 0 || cz + dz < 0 || cx + dx >= w || cz + dz >= this.h || !this.canStep(c, n2)) continue;
+      if (cx + dx < 0 || cz + dz < 0 || cx + dx >= w || cz + dz >= this.h) continue;
+      const n2 = this.stepTo(c, cx + dx + w * (cz + dz));
+      if (n2 < 0) continue;
       const dn = this.dist[n2]!;
       if (dn < best) { best = dn; bx = dx; bz = dz; }
       const drop = (d0 - dn) / cost;
@@ -273,17 +328,18 @@ export class NavGrid {
     return { x: ox / ol, z: oz / ol, dist: d0 };
   }
 
-  /** Prosta linia po komórkach przejezdnych bez skoków wysokości (krok co pół komórki). */
-  lineWalkable(x0: number, z0: number, x1: number, z1: number): boolean {
+  /** Prosta linia po komórkach przejezdnych bez skoków wysokości (krok co pół komórki); z `y1` musi też skończyć się na tym piętrze. */
+  lineWalkable(x0: number, z0: number, x1: number, z1: number, y0?: number, y1?: number): boolean {
     const L = Math.hypot(x1 - x0, z1 - z0), steps = Math.ceil(L / (this.res * 0.5));
-    let prev = this.cellOf(x0, z0);
+    let prev = this.cellOf(x0, z0, y0);
     if (!this.walkable(prev)) return false;
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
-      const c = this.cellOf(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t);
-      if (c !== prev) { if (!this.canStep(prev, c)) return false; prev = c; }
+      const cx = Math.floor((x0 + (x1 - x0) * t) / this.res), cz = Math.floor((z0 + (z1 - z0) * t) / this.res), p = cx + this.w * cz;
+      if (cx < 0 || cz < 0 || cx >= this.w || cz >= this.h) return false;
+      if (p !== prev % this.size && (prev = this.stepTo(prev, p)) < 0) return false;
     }
-    return true;
+    return y1 === undefined || Math.abs(this.floor[prev]! - y1 + Y_BIAS) < Y_REACH;
   }
 }
 

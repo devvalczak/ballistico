@@ -556,3 +556,13 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 
 ## Fizyka brył w workerze (2026-12-26, Chrome, port 5207, obciążenie 11–15, w tle gra drugiego agenta)
 - 2026-12-26, fizyka brył w workerze (`?physics=worker`, gałąź `physics-tempo`, serwer dev): pełny e2e 31 scenariuszy: najpierw 29/31 (L11 znane, L6 „skutki []”: dziennik udarów nie wracał z workera), po poprawce L6 zaliczone (beton cut ×9, stal bend/bend), czyli 30/31 jak bez workera. 0 błędów. Ekstrema w przebiegu: przenikanie w teren (to samo ciało ok. 5 kg w (20,9; 0,6; 4,2) przy starcie także bez workera), tempo przy spadku, sterta JS. Pomiar tempa: docs/PHYSICS-WORKER.md (niewiarygodny przy obciążonej maszynie).
+
+## Osłony, granaty, drużyny, postawy gracza (2026-12-26, Chrome, port 5199, miasto, ziarno 4)
+- Gracz: oczy 1,62 / 1,05 / 0,35 m (stoi, kuca, leży), wychylenie 0,42 m. Klękanie, leżenie i zamach granatem przeciwników obejrzane na zrzucie.
+- Walka 3 na 3 bez udziału gracza, ok. 80 s: 9 rzutów, wszystkie fazy osłony i ucieczka przed granatem wystąpiły, wynik 5:8, zero wyjątków. Mediana klatki 16,7 ms, 99% klatek poniżej 36,7 ms, najgorsza 61,8 ms, przy komputerze obciążonym innymi programami (load ok. 6–11 na 8 rdzeni), więc to nie jest pomiar wydajności samej gry.
+- Nie sprawdzone: cały mecz do końca, wychylanie i leżenie w prawdziwej walce gracza, dźwięk.
+
+## Piętra (2026-12-26, Chrome, port 5199, miasto, ziarno 5)
+- Kamienica obejrzana z zewnątrz i od środka. Droga ze startu na wszystkie 7 stanowisk istnieje. Patrol bez walki, 39 s: 18% czasu na piętrze, 10 przejść między poziomami. W walce 3 na 3 przez 66 s (szansa na stanowisko 35%, potem podniesiona do 50%) nikt na górę nie dotarł.
+- GPU w 16 ujęciach (te same miejsca, skala 0,35, bez postaci): przed piętrami 10–20 ms, po 6–17 ms; układ mapy jest inny, więc to tylko brak widocznego pogorszenia. Klatka 16,7 ms przed w 16 z 16 ujęć, po w 12 z 16 (reszta 18–25 ms).
+- Walka: mediana 16,9 ms, 99% 44 ms, najgorsza 119 ms. Sterta karty 1,7–2,0 GB, szczyt 2,7 GB przy zmianie mapy.

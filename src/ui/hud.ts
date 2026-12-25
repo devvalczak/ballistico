@@ -22,7 +22,7 @@ export interface WeaponState {
 }
 
 /** Stan gracza w trybie walki (lewy dolny róg) i wykrycie przez zombie. */
-export interface VitalsState { hp: number; maxHp: number; armor: number; maxArmor: number; medkits: number; /** Postęp leczenia 0–1; null = nie leczy się. */ healing: number | null; crouched: boolean; detect: readonly DetectMark[] | null }
+export interface VitalsState { hp: number; maxHp: number; armor: number; maxArmor: number; medkits: number; /** Postęp leczenia 0–1; null = nie leczy się. */ healing: number | null; crouched: boolean; prone: boolean; detect: readonly DetectMark[] | null }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -97,14 +97,14 @@ export class Hud {
   updateVitals(s: VitalsState | null, show: boolean): void {
     this.ring.draw(s?.detect ?? []);
     const on = !!s && show, hp = s ? Math.ceil(s.hp) : 0, ar = s ? Math.ceil(s.armor) : 0;
-    const key = !on ? "" : [hp, ar, s.medkits, s.healing?.toFixed(2), s.crouched].join();
+    const key = !on ? "" : [hp, ar, s.medkits, s.healing?.toFixed(2), s.crouched, s.prone].join();
     if (key === this.vitalsKey) return;
     this.vitalsKey = key;
     this.vitalsEl.style.display = on ? "block" : "none";
     if (!on) return;
     const bar = (cls: string, icon: string, v: number, max: number) => `<div class="bar ${cls}"><span>${icon}</span><i><b style="width:${(100 * v) / max}%"></b></i><em class="num">${v}</em></div>`;
     this.vitalsEl.innerHTML = bar(hp > 50 ? "hp" : hp > 25 ? "hp warn" : "hp bad", "ŻYCIE", hp, s.maxHp) + bar("armor", "PANCERZ", ar, s.maxArmor)
-      + `<div class="row"><span class="${s.medkits ? "" : "none"}">[Q] apteczki <b class="num">${s.medkits}</b></span>${s.crouched ? "<span class=\"crouch\">KUCASZ</span>" : ""}</div>`
+      + `<div class="row"><span class="${s.medkits ? "" : "none"}">[Q] apteczki <b class="num">${s.medkits}</b></span>${s.crouched ? `<span class="crouch">${s.prone ? "LEŻYSZ" : "KUCASZ"}</span>` : ""}</div>`
       + (s.healing !== null ? `<div class="heal"><b style="width:${(100 * s.healing).toFixed(0)}%"></b></div>` : "");
   }
   setPerfVisible(v: boolean): void { this.perf.style.display = v ? "" : "none"; }

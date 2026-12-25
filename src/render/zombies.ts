@@ -11,10 +11,11 @@ import {
 } from "../core/skeletal";
 import type { Mind } from "../core/senses";
 import {
-  KIND_CFG, MELEE_CFG, PLAYER_CFG, ZOMBIE_CFG, takedown, unawareOf, blastZombie, woundSoldier, createZombie, hitZombie, moveOnNav, pinZombie, separateZombies, stepZombie, strikeZombie,
+  KIND_CFG, MELEE_CFG, PLAYER_CFG, ZOMBIE_CFG, takedown, unawareOf, blastZombie, woundSoldier, createZombie, hitZombie, moveOnNav, pinZombie, dropToFloor, separateZombies, stepZombie, strikeZombie,
   type StepCtx, type Zombie, type ZombieEvent, type ZombieRegion,
 } from "../core/zombie";
 import { bulletDamage } from "../core/shooter";
+import { STANCE_EYE } from "../core/cover";
 import { LOOP_CFG } from "../core/inventory";
 import gripsJson from "../../data/handposes.json";
 import { ALL_SEGMENTS, MAX_WOUNDS, SEGMENTS, ZombieAssets, gibGeometry, stumpGeometry, zombieMaterial, type SegmentId, type ZombieBody, type ZombieMaterial } from "./zombiemodel";
@@ -126,9 +127,11 @@ interface Skin { mesh: THREE.SkinnedMesh; world: World }
 type Motion = "gait" | "getup" | "doll";
 
 /** Broń w rękach uzbrojonego człowieka: model (wylot w −z, środek w zerze), długość, uniesienie do ramienia 0–1 i odrzut; po śmierci spada na ziemię. */
-interface Gun { obj: THREE.Object3D; weapon: string; L: number; muzzleY: number; w: number; pitch: number; aiming: boolean; kick: number; fall: number; right: [number, number, number]; left: [number, number, number] }
+interface Gun { obj: THREE.Object3D; weapon: string; L: number; muzzleY: number; w: number; pitch: number; aiming: boolean; /** Wysokość oczu z postawy strzelca (m) i zamach granatem 0–1. */ eyeM: number; toss: number; tag: THREE.Sprite | null; kick: number; fall: number; right: [number, number, number]; left: [number, number, number] }
 /** Kolory mundurów (liniowe): po nich odróżnia się przeciwników. */
-const SUITS: readonly [number, number, number][] = [[0.24, 0.29, 0.13], [0.46, 0.35, 0.2], [0.3, 0.33, 0.35], [0.14, 0.21, 0.34], [0.36, 0.2, 0.12]];
+/** Mundury drużyn: swoi (niebieskie) i przeciwnicy (czerwone). */
+export const TEAM_SUIT = [5, 6] as const;
+const SUITS: readonly [number, number, number][] = [[0.24, 0.29, 0.13], [0.46, 0.35, 0.2], [0.3, 0.33, 0.35], [0.14, 0.21, 0.34], [0.36, 0.2, 0.12], [0.07, 0.17, 0.5], [0.5, 0.08, 0.06]];
 const GRIPS = gripsJson as unknown as Record<string, { right: { at: number[] }; hold: { at: number[] } }>;
 
 interface View {
@@ -286,7 +289,7 @@ export class ZombieSystem {
   }
 
   /** `mind`: świadomość na starcie (domyślnie od razu goni); śpiące leży, a czuwające stoi bez wstawania z ziemi. */
-  spawn(x: number, y: number, z: number, o: { mind?: Mind; runChance?: number; kind?: "armored" | "screamer" | "target" | "soldier" | null; gun?: THREE.Object3D | null; weapon?: string } = {}): Zombie | null {
+  spawn(x: number, y: number, z: number, o: { mind?: Mind; runChance?: number; kind?: "armored" | "screamer" | "target" | "soldier" | null; gun?: THREE.Object3D | null; weapon?: string; /** Kolor munduru (`SUITS`) i znacznik swojego nad głową. */ suit?: number; mate?: boolean } = {}): Zombie | null {
     if (!this.assets) return null;
     const zb = createZombie(this.nextId++, x, y, z, this.deps.rng, undefined, o.runChance, o.kind ?? null);
     if (o.mind) zb.mind = o.mind;
@@ -294,19 +297,22 @@ export class ZombieSystem {
     this.zombies.push(zb);
     const v = this.build(zb, this.assets);
     this.views.set(zb.id, v);
-    if (o.gun && o.weapon) this.arm(v, o.gun, o.weapon);
+    if (o.suit !== undefined) v.mat.suit.value.set(...SUITS[o.suit % SUITS.length]!, 1);
+    if (o.gun && o.weapon) this.arm(v, o.gun, o.weapon, o.mate === true);
     return zb;
   }
 
-  private arm(v: View, obj: THREE.Object3D, weapon: string): void {
+  private arm(v: View, obj: THREE.Object3D, weapon: string, mate: boolean): void {
     const b = new THREE.Box3().setFromObject(obj), g = GRIPS[weapon]!.right.at, l = GRIPS[weapon]!.hold.at;
     obj.traverse((o) => { o.castShadow = true; });
     obj.visible = false;
     this.group.add(obj);
-    v.gun = { obj, weapon, L: b.max.z - b.min.z, muzzleY: b.min.y + 0.8 * (b.max.y - b.min.y), w: 0, pitch: 0, aiming: false, kick: 0, fall: -1, right: [g[0]!, g[1]!, g[2]!], left: [l[0]!, l[1]!, l[2]!] };
+    let tag: THREE.Sprite | null = null;
+    if (mate) { tag = new THREE.Sprite(tagMaterial()); tag.scale.set(0.028, 0.022, 1); tag.renderOrder = 20; this.group.add(tag); }
+    v.gun = { obj, weapon, L: b.max.z - b.min.z, muzzleY: b.min.y + 0.8 * (b.max.y - b.min.y), w: 0, pitch: 0, aiming: false, eyeM: STANCE_EYE.stand, toss: 0, tag, kick: 0, fall: -1, right: [g[0]!, g[1]!, g[2]!], left: [l[0]!, l[1]!, l[2]!] };
   }
   /** Dokąd celuje uzbrojony człowiek (rad w górę) i czy ma broń przy ramieniu. */
-  setAim(id: number, pitch: number, aiming: boolean): void { const g = this.views.get(id)?.gun; if (g) { g.pitch = pitch; g.aiming = aiming; } }
+  setAim(id: number, pitch: number, aiming: boolean, eyeM: number = STANCE_EYE.stand, toss = 0): void { const g = this.views.get(id)?.gun; if (g) { g.pitch = pitch; g.aiming = aiming; g.eyeM = eyeM; g.toss = toss; } }
   recoil(id: number): void { const g = this.views.get(id)?.gun; if (g) g.kick = 1; }
   /** Wylot lufy w świecie; null, gdy postać nie ma broni. */
   muzzle(id: number): Vec3 | null {
@@ -331,7 +337,7 @@ export class ZombieSystem {
     skin(v.skin);
     for (const s of v.stumps) this.group.remove(s.mesh);
     for (const m of v.armor) this.group.remove(m);
-    if (v.gun) this.group.remove(v.gun.obj);
+    if (v.gun) { this.group.remove(v.gun.obj); if (v.gun.tag) this.group.remove(v.gun.tag); }
     for (const p of v.pieces) { skin(p.skin); this.group.remove(p.stump); }
     v.mat.dispose();
   }
@@ -359,7 +365,7 @@ export class ZombieSystem {
     const mat = zombieMaterial(body, rng() * 40, 0.82 + rng() * 0.3);
     if (zb.kind === "screamer") mat.color.setRGB(1.5, 1.42, 1.3); // blady: widać go z daleka
     const human = zb.kind === "soldier";
-    if (human) mat.suit.value.set(...SUITS[zb.id % SUITS.length]!, 1);
+    if (human) mat.suit.value.set(...SUITS[zb.id % 5]!, 1);
     const skin = this.makeSkin(a, body, mat);
     this.group.add(skin.mesh);
     const armor = ARMORED(zb) ? [this.plateGeo, this.plateGeo, this.helmetGeo].map((g) => {
@@ -392,7 +398,7 @@ export class ZombieSystem {
     const events: ZombieEvent[] = alerts.map((zombie) => ({ kind: "alert", zombie }));
     for (const z of this.zombies) events.push(...stepZombie(z, { ...ctx, dt, others: this.zombies }));
     if (dt > 0) this.strikes(dt, events, ctx.nav);
-    if (dt > 0) { separateZombies(this.zombies, ctx.nav, ctx.playerAlive ? ctx.player : null, dt); this.collectCapsules(); }
+    if (dt > 0) { for (const z of this.zombies) if (z.mode !== "dead" && z.mode !== "down" && z.mode !== "rise") dropToFloor(z, ctx.nav, dt); separateZombies(this.zombies, ctx.nav, ctx.playerAlive ? ctx.player : null, dt); this.collectCapsules(); }
     for (const e of events) {
       const v = this.views.get(e.zombie.id);
       if (v && e.kind === "groan") this.say(v, "groan");
@@ -622,6 +628,7 @@ export class ZombieSystem {
       const h = -0.55 * Math.atan2(v3[0]! * rx + v3[2]! * rz, Math.max(0.2, v3[1]!));
       rot("neck", fx * h * 0.5, 0, fz * h * 0.5); rot("head", fx * h * 0.5, 0, fz * h * 0.5);
     }
+    if (v.gun && upright) this.lower(v, v.gun, z, rx, rz, fx, fz);
     // Reakcje na trafienia: tułów, szyja i nogi teraz, ręce po ustawieniu ich przez odwrotną kinematykę (inaczej by je nadpisała).
     for (const b of FLINCH) if (!b.includes("arm")) rot(b, ...v.flinch[b].x);
     // Głowa: patrzy na gracza (ograniczony zakres), z przechyłem charakteru.
@@ -645,6 +652,12 @@ export class ZombieSystem {
       const S = s === 0 ? "L" : "R", o = s === 0 ? -1 : 1;
       if (!(v.mask & bit(`armU${S}`))) continue;
       if (grip) {
+        const T = v.gun!.toss;
+        if (s === 0 && T > 0) { // zamach granatem: ręka za głowę, potem w przód
+          const sl = this.bonePos(v, "uarmL"), b = smooth01(Math.min(1, T / 0.6)), f = smooth01((T - 0.7) / 0.3), fw = -0.12 * b + 0.6 * f, h = 0.4 * b - 0.05 * f;
+          reachIk(a.rig, v.body.joints, v.scale, W, this.bone.uarmL!, this.bone.farmL!, this.bone.handL!, [sl.x + fx * fw - rx * 0.12, sl.y + h, sl.z + fz * fw - rz * 0.12], [-rx, -0.2, -rz], 1);
+          continue;
+        }
         reachIk(a.rig, v.body.joints, v.scale, W, this.bone[`uarm${S}`]!, this.bone[`farm${S}`]!, this.bone[`hand${S}`]!, grip[s].at, [rx * o * 0.6, -0.8, rz * o * 0.6], 1);
         this.pointHand(v, S, grip[s].fingers);
         continue;
@@ -668,6 +681,33 @@ export class ZombieSystem {
     }
     this.jaw(v, z, up ? Math.max(wind * 0.7, strike) * (1 - back) : 0);
     this.stepPieces(v, dt);
+  }
+
+  /**
+   * Kucanie i leżenie z postawy stojącej: biodra w dół, stopy zostają (nogi z odwrotnej kinematyki, kolana w przód); niżej niż kucanie ciało kładzie
+   * się na brzuchu, z głową i barkami w górze.
+   */
+  private lower(v: View, g: Gun, z: Zombie, rx: number, rz: number, fx: number, fz: number): void {
+    const W = v.skin.world, a = this.assets!, n = a.rig.parents.length, E = STANCE_EYE;
+    if (g.tag) { const h = this.bonePos(v, "head"); g.tag.position.set(h.x, h.y - (E.stand - g.eyeM) + 0.42, h.z); g.tag.visible = true; }
+    if (g.eyeM > E.stand - 0.01) return;
+    const feet = [this.bonePos(v, "footL"), this.bonePos(v, "footR")], lie = smooth01((E.crouch - g.eyeM) / (E.crouch - E.prone)), down = Math.min(E.stand - g.eyeM, E.stand - E.crouch);
+    const turn = (b: string, x: number, y: number, q: number) => addWorldRotation(a.rig, v.body.joints, v.scale, W, this.bone[b]!, x, y, q);
+    const shift = (dy: number, k: number) => { for (let i = 0; i < n; i++) { W.p[i * 3] = W.p[i * 3]! + fx * k; W.p[i * 3 + 1] = W.p[i * 3 + 1]! + dy; W.p[i * 3 + 2] = W.p[i * 3 + 2]! + fz * k; } };
+    shift(-down, 0);
+    if (lie > 0) {
+      const lean = -1.45 * lie;
+      turn("hips", rx * lean, 0, rz * lean);
+      turn("spineB", rx * 0.3 * lie, 0, rz * 0.3 * lie);
+      turn("neck", rx * 0.55 * lie, 0, rz * 0.55 * lie); turn("head", rx * 0.5 * lie, 0, rz * 0.5 * lie);
+      // Biodra na wysokość 14 cm; ciało cofnięte, żeby głowa została nad miejscem postaci.
+      shift((z.y + 0.14 - this.bonePos(v, "hips").y) * lie, -0.45 * lie);
+      if (lie > 0.5) return; // nogi wyprostowane za ciałem
+    } else { turn("spineA", -rx * 0.25, 0, -rz * 0.25); turn("neck", rx * 0.2, 0, rz * 0.2); }
+    for (const s of [0, 1] as const) {
+      const S = s === 0 ? "L" : "R", f = feet[s]!, step = (s === 0 ? 0.2 : -0.22) * Math.min(1, down / 0.4); // lewa noga z przodu, prawa z tyłu
+      reachIk(a.rig, v.body.joints, v.scale, W, this.bone[`thigh${S}`]!, this.bone[`shin${S}`]!, this.bone[`foot${S}`]!, [f.x + fx * step, f.y, f.z + fz * step], [fx, 0.15, fz], 1 - lie);
+    }
   }
 
   /** Ustawia broń przy ramieniu (celuje) albo w dół w poprzek ciała (idzie) i zwraca, gdzie mają być dłonie (lewa, prawa). */
@@ -705,7 +745,8 @@ export class ZombieSystem {
   /** Broń powalonego albo zabitego spada na podłogę i kładzie się na boku. */
   private dropGun(v: View, g: Gun, dt: number, nav: StepCtx["nav"]): void {
     if (g.fall < 0) g.fall = 0;
-    const p = g.obj.position, h = nav.floorAt(p.x, p.z), floor = (h === h ? h : v.center.y - 0.15) + 0.04;
+    if (g.tag) g.tag.visible = false;
+    const p = g.obj.position, h = nav.floorAt(p.x, p.z, p.y), floor = (h === h ? h : v.center.y - 0.15) + 0.04;
     g.fall += dt; g.w = 0;
     if (p.y > floor) p.y = Math.max(floor, p.y - 9.81 * g.fall * dt);
     F.set(0, 0, -1).applyQuaternion(g.obj.quaternion).setY(0);
@@ -898,8 +939,8 @@ export class ZombieSystem {
     // Początek układu klipu tak, żeby biodra zostały na miejscu; gdy to miejsce jest w murze, wstaje tam, gdzie leży.
     sampleClip(clip, 0, this.tmpPose);
     const s = v.scale, c = Math.cos(z.heading), n = Math.sin(z.heading), hx = this.tmpPose.hips[0]! * s, hz = this.tmpPose.hips[2]! * s;
-    let x = hip.x - (c * hx + n * hz), y = hip.z - (-n * hx + c * hz), floor = ctx.nav.floorAt(x, y);
-    if (!(floor === floor)) { x = hip.x; y = hip.z; floor = ctx.nav.floorAt(x, y); }
+    let x = hip.x - (c * hx + n * hz), y = hip.z - (-n * hx + c * hz), floor = ctx.nav.floorAt(x, y, z.y);
+    if (!(floor === floor)) { x = hip.x; y = hip.z; floor = ctx.nav.floorAt(x, y, z.y); }
     if (floor === floor && Math.abs(floor - hip.y) < 1.2) { z.x = x; z.z = y; z.y = floor; }
     v.prevRoot.set(z.x, z.y, z.z);
     v.doll = null;
@@ -1225,11 +1266,12 @@ export class ZombieSystem {
   isUnaware(z: Zombie, from: Vec3): boolean { return unawareOf(z, from); }
 
   /** Wybuch: nadciśnienie w odległości tułowia (Kinney–Graham), za przeszkodą połowa; pęd ciała z `blastBodyVelocity`. */
-  blast(c: Vec3, energyJ: number): ZombieEvent[] {
+  /** `spare`: tych fala nie rusza (swoi sprawcy, ochrona po odrodzeniu). */
+  blast(c: Vec3, energyJ: number, spare: (z: Zombie) => boolean = () => false): ZombieEvent[] {
     const out: ZombieEvent[] = [];
     for (const z of this.zombies) {
       const v = this.views.get(z.id)!;
-      if (!v.ready) continue;
+      if (!v.ready || (z.mode !== "dead" && spare(z))) continue;
       const chest = this.bonePos(v, "chest");
       const r = Math.hypot(chest.x - c.x, chest.y - c.y, chest.z - c.z);
       if (r > 30) continue;
@@ -1345,6 +1387,16 @@ export function rayCapsule(o: Vec3, d: Vec3, ax: number, ay: number, az: number,
   return { t0, t1, n: { x: (wx + d.x * t0 - ux * q) / r, y: (wy + d.y * t0 - uy * q) / r, z: (wz + d.z * t0 - uz * q) / r } };
 }
 
+let tagMat: THREE.SpriteMaterial | null = null;
+/** Znacznik swojego: niebieski trójkąt stałej wielkości na ekranie, widoczny także przez ściany. */
+function tagMaterial(): THREE.SpriteMaterial {
+  if (tagMat) return tagMat;
+  const c = document.createElement("canvas"), g = c.getContext("2d")!;
+  c.width = c.height = 64;
+  g.fillStyle = "#5db4ff"; g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 5; g.lineJoin = "round";
+  g.beginPath(); g.moveTo(8, 12); g.lineTo(56, 12); g.lineTo(32, 54); g.closePath(); g.stroke(); g.fill();
+  return (tagMat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, fog: false }));
+}
 /** Cel dłoni: nadgarstek (świat) i kierunek palców. */
 interface Hold { at: [number, number, number]; fingers: THREE.Vector3 }
 const F = new THREE.Vector3(), R = new THREE.Vector3(), U = new THREE.Vector3(), M4 = new THREE.Matrix4();

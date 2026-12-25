@@ -669,8 +669,8 @@ export class AudioEngine {
   }
 
   /** Granat: zawleczka (cichy metaliczny trzask), odskok łyżki przy rzucie. */
-  grenade(kind: "pin" | "spoon"): void {
-    const v = this.open(null, kind === "pin" ? 0.4 : 0.55, 0.4, 0.05);
+  grenade(kind: "pin" | "spoon", at: V3 | null = null): void {
+    const v = this.open(at, kind === "pin" ? 0.4 : 0.55, 0.4, 0.05);
     if (!v) return;
     const set = SAMPLES.reload[kind === "pin" ? "release" : "bolt"], rec = this.pick(set);
     if (rec) this.play(v.input, v.t, rec, set!.gain, (kind === "pin" ? 1.5 : 1.35) + Math.random() * 0.08);

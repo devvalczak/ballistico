@@ -115,6 +115,24 @@ export function throwVelocity(dir: Vec3, speed: number, liftDeg: number, own: Ve
   return { x: dir.x * k * speed + own.x, y: Math.sin(a) * speed + own.y, z: dir.z * k * speed + own.z };
 }
 
+/**
+ * Rzut w punkt: najbardziej płaski tor (bez oporu, który przy 10 m/s zabiera kilka cm) z prędkością do `maxMs`, na którym nic nie stoi;
+ * `clear` sprawdza kolejne odcinki toru. null = nie da się dorzucić.
+ */
+export function aimThrow(from: Vec3, to: Vec3, maxMs: number, clear: (a: Vec3, b: Vec3) => boolean): Vec3 | null {
+  const dx = to.x - from.x, dz = to.z - from.z, d = Math.hypot(dx, dz), h = to.y - from.y;
+  if (d < 0.5) return null;
+  for (const deg of [10, 20, 30, 40, 50]) {
+    const a = (deg * Math.PI) / 180, q = 2 * Math.cos(a) ** 2 * (d * Math.tan(a) - h), v = Math.sqrt((G * d * d) / q);
+    if (!(q > 0) || v > maxMs) continue;
+    const vh = v * Math.cos(a), vy = v * Math.sin(a), T = d / vh, n = 8, at = (t: number): Vec3 => ({ x: from.x + (dx / d) * vh * t, y: from.y + vy * t - 0.5 * G * t * t, z: from.z + (dz / d) * vh * t });
+    let ok = true, p = from;
+    for (let i = 1; ok && i < n; i++) { const e = at((T * i) / n); ok = clear(p, e); p = e; }
+    if (ok) return { x: (dx / d) * vh, y: vy, z: (dz / d) * vh };
+  }
+  return null;
+}
+
 export const surfaceFor = (fracture: string | undefined): Surface => GRENADE_CFG.surfaces[fracture ?? "default"] ?? GRENADE_CFG.surfaces.default!;
 
 /**

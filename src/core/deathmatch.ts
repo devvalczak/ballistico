@@ -4,7 +4,7 @@ import type { Difficulty } from "./inventory";
 import { LOOP_CFG } from "./inventory";
 
 /** Zawodnik; id 0 = gracz. `respawn` > 0: nie żyje, wraca za tyle sekund; `safe`: ochrona po odrodzeniu (s). */
-export interface Fighter { id: number; name: string; kills: number; deaths: number; alive: boolean; respawn: number; safe: number }
+export interface Fighter { id: number; /** Drużyna (0 = gracza); bez drużyn każdy ma własną. */ team: number; name: string; kills: number; deaths: number; alive: boolean; respawn: number; safe: number }
 export interface FeedLine { killer: string | null; victim: string; how: string; t: number }
 
 /** Ilu przeciwników przy danej trudności. */
@@ -14,19 +14,25 @@ export class Match {
   readonly fighters: Fighter[];
   timeLeft: number;
   feed: FeedLine[] = [];
-  constructor(bots: number, rng: () => number, private cfg: DeathmatchCfg = DM_CFG) {
+  /** `teams`: pierwsi `perSide − 1` przeciwników gra z graczem. */
+  constructor(bots: number, rng: () => number, private cfg: DeathmatchCfg = DM_CFG, readonly teams = false) {
     const names = [...cfg.names];
-    this.fighters = [{ id: 0, name: "Ty", kills: 0, deaths: 0, alive: true, respawn: 0, safe: cfg.match.protectS }];
+    this.fighters = [{ id: 0, team: 0, name: "Ty", kills: 0, deaths: 0, alive: true, respawn: 0, safe: cfg.match.protectS }];
     for (let i = 1; i <= bots; i++) {
       const name = names.length ? names.splice(Math.floor(rng() * names.length), 1)[0]! : `Bot ${i}`;
-      this.fighters.push({ id: i, name, kills: 0, deaths: 0, alive: false, respawn: 0.01, safe: 0 });
+      this.fighters.push({ id: i, team: !teams ? i : i < cfg.teams.perSide ? 0 : 1, name, kills: 0, deaths: 0, alive: false, respawn: 0.01, safe: 0 });
     }
     this.timeLeft = cfg.match.timeS;
   }
-  get over(): boolean { return this.timeLeft <= 0 || this.fighters.some((f) => f.kills >= this.cfg.match.killLimit); }
+  get over(): boolean { return this.timeLeft <= 0 || (this.teams ? Math.max(this.score(0), this.score(1)) >= this.limit : this.fighters.some((f) => f.kills >= this.limit)); }
+  get limit(): number { return this.teams ? this.cfg.teams.killLimit : this.cfg.match.killLimit; }
+  score(team: number): number { return this.fighters.reduce((s, f) => s + (f.team === team ? f.kills : 0), 0); }
+  /** Swój (nie on sam): pociski i granaty go nie ranią. */
+  friendly(a: number, b: number): boolean { return a !== b && this.fighters[a]?.team === this.fighters[b]?.team; }
   /** Kolejność: zabicia, potem mniej śmierci; przy pełnym remisie gracz wyżej. */
   ranking(): Fighter[] { return [...this.fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || a.id - b.id); }
-  get place(): number { return this.ranking().findIndex((f) => f.id === 0) + 1; }
+  /** Miejsce gracza; w drużynach 1 = wygrana albo remis, 2 = przegrana. */
+  get place(): number { return this.teams ? (this.score(0) >= this.score(1) ? 1 : 2) : this.ranking().findIndex((f) => f.id === 0) + 1; }
   /** Śmierć zawodnika. Zabójca dostaje punkt, chyba że zabił sam siebie albo zginął bez sprawcy (null). */
   kill(victim: number, killer: number | null, how: string): void {
     const v = this.fighters[victim]!, k = killer === null || killer === victim ? null : this.fighters[killer] ?? null;
