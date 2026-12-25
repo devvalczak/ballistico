@@ -310,7 +310,7 @@ if (new URLSearchParams(location.search).get("physics") === "worker") {
     physClient.init(field, fragments, WORKER_STEP_BUDGET_MS);
     fragments.link = physClient;
     fragments.onUnsupported = (what) => note(`fizyka w workerze: jeszcze bez obsługi: ${what}`);
-    note("fizyka brył w workerze (F1: ciała swobodne, trafienia w ciała; wybuchy w ciałach, zawiasy i liny jeszcze nie)");
+    note("fizyka brył w workerze (ciała, trafienia, wybuchy w ciałach, zawiasy, liny, belki; diagnostyka z workera)");
     physClient.onSlowApply = (ms, tm) => note(`fizyka w workerze: przyjęcie wyniku kroku ${ms.toFixed(0)} ms: ${Object.entries(tm).map(([k, r]) => `${k} ${r.n}× ${r.ms.toFixed(1)} ms${r.maxPoints ? ` (do ${r.maxPoints} węzłów)` : ""}`).join(", ")}`);
   }
 }
@@ -1625,7 +1625,7 @@ function startLevel(): void {
     frag.origin = { ...sp.origin };
     if (sp.tether) {
       const a = sp.tether.anchor;
-      fragments.addTethered(frag, { anchor: a, length: sp.tether.length, attach: sp.tether.attach, held: () => field.sample(a.x, a.y + field.cell / 2, a.z) >= ISO });
+      fragments.addTethered(frag, { anchor: a, length: sp.tether.length, attach: sp.tether.attach, probe: { kind: "point", at: a } });
       const k = sp.tether.kick, id = fragments.debugInfo().at(-1)?.id;
       if (k && id !== undefined) fragments.kick(id, new THREE.Vector3(k.at.x, k.at.y, k.at.z), new THREE.Vector3(k.dir.x, k.dir.y, k.dir.z), k.impulse);
     } else fragments.add(frag, new THREE.Vector3(sp.velocity?.x ?? 0, sp.velocity?.y ?? 0, sp.velocity?.z ?? 0));
@@ -1755,7 +1755,7 @@ function spawnPendulum(): void {
     anchor: a,
     length: PENDULUM.length,
     attach: { x: 0, y: PENDULUM.radius, z: 0 }, // górna krawędź tarczy względem jej środka
-    held: () => field.sample(a.x, a.y + field.cell / 2, a.z) >= ISO,
+    probe: { kind: "point", at: a },
   });
 }
 spawnPendulum();
@@ -2211,11 +2211,7 @@ function hingeFragment(frag: Parameters<typeof fragments.add>[0], neck: NonNulla
     ultimatePa: ((joint as { ultimateMPa?: number }).ultimateMPa ?? (joint.yieldMPa ?? holdMPa * 0.3) * DEFAULT_ULTIMATE_RATIO) * 1e6,
     maxBend: joint.maxBendRad ?? 0.6,
     // Zawias trzyma, dopóki wokół przekroju jest materiał (zniszczony przekrój zwalnia kawałek).
-    held: () => {
-      let cnt = 0;
-      for (let dk = -3; dk <= 3; dk++) for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) if (field.sample(pv.x + di * field.cell, pv.y + dj * field.cell, pv.z + dk * field.cell) >= ISO) cnt++;
-      return cnt >= 3;
-    },
+    probe: { kind: "around", at: { x: pv.x, y: pv.y, z: pv.z }, r: 3, min: 3 },
   });
 }
 fragments.onJointBreak = (at, materialIdx) => {

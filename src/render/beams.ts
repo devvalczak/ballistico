@@ -109,6 +109,9 @@ export class BeamSystem {
         bEff: new Float32Array(w).fill(b), dirty: false,
       });
     }
+    // Te same obszary co filtr w `contactSink` (w trybie workera styki zbiera worker i odsyła sumę na obszar).
+    const c = f.cell;
+    this.fragments.setSinkBoxes(this.beams.flatMap((bm) => { const s = bm.spec; return [s.i0 * c - 0.02, s.i1 * c + 0.02, s.topY - 0.15, s.topY + 0.04, s.k0 * c - 0.02, s.k1 * c + 0.02]; }));
   }
 
   /** Zniszczenie w obszarze świata (np. trafienie): belki, których dotyka, uzgodnią swój stan i wytrzymałość przy najbliższej aktualizacji. */

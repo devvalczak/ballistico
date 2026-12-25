@@ -40,7 +40,7 @@ function simulateBend(p: P1, massKg: number, opts: BuildOpts): { bend: number; r
   const mat = mats.get(materialIdFromIndex(root.neck.materialIdx))!;
   const j = mat.joint!;
   const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => g.built.field, () => {});
-  sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: fieldStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), compPa: fieldCompStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), friction: mat.friction, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad!, held: () => true });
+  sys.addHinged(root.fragment, { neck: root.neck, mode: j.mode, omega: j.omega, damping: j.damping, youngPa: j.youngGPa! * 1e9, holdPa: fieldStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), compPa: fieldCompStrengthPa(mat, root.neck.grain, root.neck.normal, root.neck.damage), friction: mat.friction, yieldPa: j.yieldMPa! * 1e6, ultimatePa: j.ultimateMPa! * 1e6, maxBend: j.maxBendRad! });
   let bend = 0;
   for (let t = 0; t < 10; t += 1 / 120) {
     sys.update(1 / 120);

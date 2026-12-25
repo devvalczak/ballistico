@@ -53,7 +53,7 @@ function simulate(p: P14, seconds: number): { t: number[]; theta: number[]; mass
   sys.materials = MATS;
   const frag = fragmentFromField(b.spawn![0]!.mini, MATS);
   const r = rM(p);
-  sys.addTethered(frag, { anchor: ANCHOR, length: p.length, attach: { x: 0, y: r, z: 0 }, held: () => true });
+  sys.addTethered(frag, { anchor: ANCHOR, length: p.length, attach: { x: 0, y: r, z: 0 } });
   const id = sys.debugInfo().at(-1)!.id;
   const d = p.length + r;
   sys.kick(id, new THREE.Vector3(ANCHOR.x, ANCHOR.y - d, ANCHOR.z), new THREE.Vector3(0, 0, 1), p.impulse);

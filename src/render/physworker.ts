@@ -8,7 +8,7 @@ interface WorkerScope {
   postMessage(msg: { result?: PhysStepResult; error?: string; stack?: string }, transfer: ArrayBuffer[]): void;
 }
 const ctx = self as unknown as WorkerScope;
-const host = new PhysicsHost(materialMap());
+const host = new PhysicsHost(materialMap(), true);
 
 ctx.onmessage = (e) => {
   try {

@@ -8,7 +8,13 @@ import type { Material } from "../core";
 import { FragmentSystem } from "./fragments";
 import { fieldFromSnapshot } from "../world/scanjob";
 import type { DensityField } from "../world/field";
-import { applyRegion, fragFromMsg, fragToMsg, fragTransfer, regionOf, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
+import { applyRegion, blastDoneToMsg, fragFromMsg, fragToMsg, fragTransfer, regionOf, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
+import { blastTransmission, bodiesTransmission } from "../world/blast";
+import { CompositeWorld } from "../world/composite";
+import { setExtremeSink } from "../core/extremes";
+
+/** Budżet czasu (ms) na krok workera na zadania wybuchu w ciałach (jak `BLAST_STEP_MS` dla pętli `bodyBlasts` w `main.ts`). */
+const BLAST_STEP_MS = 3;
 
 export class PhysicsHost {
   sys: FragmentSystem | null = null;
@@ -17,11 +23,33 @@ export class PhysicsHost {
   /** Ciała dodane poleceniem z wątku głównego: on je już ma, więc zdarzenie „dodane” nie wraca. */
   private quiet = false;
   private viewer = new THREE.Vector3();
+  /** Zadania wybuchu w ciałach (`FragmentSystem.blast` z `defer`), w plastrach przed każdym krokiem. */
+  private blastJobs: Array<() => void | false> = [];
+  private bodiesOnly: CompositeWorld | null = null;
+  private wantStats = false;
+  /** Obszary belek i sumy impulsów styków w nich od ostatniego kroku (`sink`). */
+  private sinkBoxes: number[] = [];
+  private sinkAcc: number[] = [];
+  /** Rozsypanie w pył (`onDissolve`) tuż przed usunięciem: dołączane do zdarzenia `removed`. */
+  private dissolving: { at: [number, number, number]; mass: number; materialIdx: number } | null = null;
 
-  constructor(private materials: Map<string, Material>) {}
+  /** Przepuszczalność dla fali: teren lustra i ciała (ta sama funkcja co `blastShield` w `main.ts`). */
+  private shield(energyJ: number): (a: THREE.Vector3, b: THREE.Vector3, self?: number) => number {
+    return (a, b, self) => {
+      const t = blastTransmission(this.field!, this.materials, a, b, energyJ);
+      return this.sys!.count === 0 ? t : bodiesTransmission(this.bodiesOnly!, this.materials, a, b, energyJ, t, self);
+    };
+  }
+
+  /** `captureExtremes`: ekstrema z tego wątku idą zdarzeniami do wątku głównego (tylko w workerze; w testach ujście zostaje bez zmian). */
+  constructor(private materials: Map<string, Material>, private captureExtremes = false) {}
 
   /** Wykonuje polecenie; dla `step` zwraca wynik kroku, dla reszty null. `transfer` zbiera bufory do przeniesienia z wynikiem. */
   handle(cmd: PhysCmd, transfer?: ArrayBuffer[]): PhysStepResult | null {
+    return this.run(cmd, transfer) ?? null;
+  }
+
+  private run(cmd: PhysCmd, transfer?: ArrayBuffer[]): PhysStepResult | null | undefined {
     switch (cmd.t) {
       case "init": {
         this.field = fieldFromSnapshot(cmd.field);
@@ -37,11 +65,23 @@ export class PhysicsHost {
         sys.setNextId(FragmentSystem.WORKER_ID_BASE);
         sys.hostHooks = {
           added: (b) => { if (!this.quiet) this.events.push({ t: "added", id: b.id, frag: fragToMsg(b.frag), persistent: b.persistent }); },
-          removed: (id) => this.events.push({ t: "removed", id }),
+          removed: (id) => {
+            const d = this.dissolving;
+            this.dissolving = null;
+            this.events.push(d ? { t: "removed", id, dissolved: d } : { t: "removed", id });
+          },
           reshaped: (b) => this.events.push({ t: "reshaped", id: b.id, frag: fragToMsg(b.frag) }),
         };
+        sys.onDissolve = (at, mass, materialIdx) => { this.dissolving = { at: [at.x, at.y, at.z], mass, materialIdx }; };
+        sys.onJointBreak = (at, materialIdx) => this.events.push({ t: "jointBreak", at: [at.x, at.y, at.z], materialIdx });
+        // Zrzut do odtworzenia z workera: gotowy obiekt wraca zdarzeniem (crashlog zapisuje go w wątku głównym).
+        sys.onReplay = (dump) => { void dump.then((d) => this.events.push({ t: "replay", dump: d })); };
+        if (this.captureExtremes) setExtremeSink((e) => this.events.push({ t: "extreme", ...e }));
+        this.sinkBoxes = []; this.sinkAcc = [];
         this.sys = sys;
+        this.bodiesOnly = new CompositeWorld({ raycast: () => null }, () => sys.bodyPoses());
         this.events = [];
+        this.blastJobs = [];
         return null;
       }
       case "set": {
@@ -56,6 +96,10 @@ export class PhysicsHost {
         try {
           for (const p of cmd.parts) this.sys!.addWithId(p.id, fragFromMsg(p.frag), new THREE.Vector3(p.v[0], p.v[1], p.v[2]), p.persistent ?? false);
         } finally { this.quiet = false; }
+        if (cmd.blast) {
+          const c = new THREE.Vector3(...cmd.blast.c), sh = this.shield(cmd.blast.energyJ);
+          for (const p of cmd.parts) this.sys!.blastPush(p.id, c, cmd.blast.energyJ, sh);
+        }
         return null;
       }
       case "kick":
@@ -78,6 +122,7 @@ export class PhysicsHost {
         return null;
       }
       case "clear": {
+        this.blastJobs = [];
         const ev = this.events.length;
         this.sys!.clear();
         this.events.length = ev;
@@ -86,10 +131,49 @@ export class PhysicsHost {
       case "field":
         applyRegion(this.field!, cmd.region);
         return null;
+      case "tether":
+        this.sys!.addTetheredWithId(cmd.id, cmd.chainId, fragFromMsg(cmd.frag), {
+          anchor: { x: cmd.anchor[0], y: cmd.anchor[1], z: cmd.anchor[2] }, length: cmd.length, attach: { x: cmd.attach[0], y: cmd.attach[1], z: cmd.attach[2] }, probe: cmd.probe,
+        });
+        return null;
+      case "hinge":
+        this.sys!.addHingedWithId(cmd.id, fragFromMsg(cmd.frag), cmd.spec);
+        return null;
+      case "chainHit":
+        this.sys!.applyChainHit(cmd.chainId, cmd.seg, cmd.broke, cmd.kick, cmd.imp);
+        return null;
+      case "sink": {
+        const boxes = cmd.boxes;
+        this.sinkBoxes = boxes;
+        this.sinkAcc = new Array(boxes.length / 6).fill(0);
+        this.sys!.contactSink = boxes.length === 0 ? null : (x, y, z, imp) => {
+          for (let i = 0; i < this.sinkAcc.length; i++) {
+            const o = i * 6;
+            if (x >= boxes[o]! && x <= boxes[o + 1]! && y >= boxes[o + 2]! && y <= boxes[o + 3]! && z >= boxes[o + 4]! && z <= boxes[o + 5]!) this.sinkAcc[i]! += imp;
+          }
+        };
+        return null;
+      }
+      case "stats":
+        this.wantStats = true;
+        return null;
+      case "blast": {
+        // Bez budżetu kroków (testy) całość od razu, jak `blast` bez `defer`: wynik nie zależy od szybkości maszyny.
+        const sys = this.sys!, defer = sys.stepBudgetMs < Infinity, bid = cmd.bid;
+        const jobs = sys.blast(new THREE.Vector3(...cmd.c), cmd.energyJ, this.materials, this.shield(cmd.energyJ), defer, {
+          sourceRadiusM: cmd.sourceRadiusM,
+          onDone: (d) => this.events.push({ t: "blastDone", bid, d: blastDoneToMsg(d) }),
+        });
+        this.blastJobs.push(...jobs);
+        return null;
+      }
       case "step": {
         const sys = this.sys!;
         if (cmd.viewer) { this.viewer.set(...cmd.viewer); sys.viewer = this.viewer; } else sys.viewer = null;
         const t0 = performance.now();
+        while (this.blastJobs.length > 0 && performance.now() - t0 < BLAST_STEP_MS) {
+          if (this.blastJobs[0]!() !== false) this.blastJobs.shift();
+        }
         sys.update(cmd.dt);
         const stepMs = performance.now() - t0;
         const events = this.events;
@@ -101,7 +185,13 @@ export class PhysicsHost {
             if (e.t === "added" || e.t === "reshaped") fragTransfer(e.frag, transfer);
           }
         }
-        return { events, poses, stepMs, stats: null };
+        const stats = this.wantStats ? sys.takePhysStats() : null;
+        this.wantStats = false;
+        const sink = this.sinkAcc.length > 0 ? this.sinkAcc : undefined;
+        if (sink) this.sinkAcc = new Array(sink.length).fill(0);
+        const chains = sys.chainStates();
+        if (transfer) for (const c of chains) transfer.push(c.pos.buffer as ArrayBuffer, c.broken.buffer as ArrayBuffer);
+        return { events, poses, stepMs, stats, clock: sys.clock, slowdown: sys.slowdown, chains, sink };
       }
     }
   }

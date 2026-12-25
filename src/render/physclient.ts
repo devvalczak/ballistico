@@ -56,6 +56,7 @@ export class PhysicsClient {
     if (snap.grain) tr.push(snap.grain.buffer as ArrayBuffer);
     if (snap.damage) tr.push(snap.damage.buffer as ArrayBuffer);
     this.send({ t: "init", field: snap, stepHz: sys.stepHz, substeps: sys.substeps, stepBudgetMs }, tr);
+    sys.linkResend();
     this.ready = null;
     this.pendingDt = 0;
     this.drop = this.inFlight;
@@ -68,6 +69,7 @@ export class PhysicsClient {
     if (r) {
       const t0 = performance.now();
       sys.applyStep(r.events, r.poses);
+      sys.applyExtra(r);
       const ms = performance.now() - t0;
       if (ms > SLOW_APPLY_MS) this.onSlowApply?.(ms, sys.lastApplyTiming);
     }

@@ -14,7 +14,7 @@ import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { copyFieldRegion, packField, packFloats, unpackField, unpackFloats, type BodyState, type ReplayDump } from "./replay";
 import { BlastJob, blastDamageRange, type BlastResult } from "../world/blast";
-import { POSE_W, applyRegion, fragFromMsg, fragToMsg, fragTransfer, type PhysCmd, type PhysEvt } from "./physproto";
+import { POSE_W, POSE_ASLEEP, POSE_HINGED, POSE_TETHERED, applyRegion, blastDoneFromMsg, fragFromMsg, fragToMsg, fragTransfer, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
 
 /** Wynik wybuchu w polu jednego ciała (`FragmentSystem.blast`, `onDone`): do gruzu, pyłu i logów po stronie gry. */
 export interface BodyBlastDone {
@@ -360,7 +360,24 @@ export interface HingeSpec {
   /** Wytrzymałość doraźna na rozciąganie (Pa), tylko ductile. */
   ultimatePa?: number;
   maxBend: number;
-  held: () => boolean;
+  /** Czy przekrój nadal ma materiał; bez niej `probe` (sprawdzane w polu świata tego systemu, także w workerze). */
+  held?: () => boolean;
+  probe?: HeldProbe;
+}
+
+/**
+ * Warunek „zaczep trzyma” jako dane (do przesłania do workera fizyki): `point` = materiał w punkcie (zaczep łańcucha, pół komórki nad nim),
+ * `around` = co najmniej `min` węzłów z materiałem w sześcianie ±`r` komórek wokół punktu (przekrój zawiasu).
+ */
+export type HeldProbe = { kind: "point"; at: { x: number; y: number; z: number } } | { kind: "around"; at: { x: number; y: number; z: number }; r: number; min: number };
+
+/** Sprawdza `HeldProbe` w polu świata. */
+export function heldByProbe(field: DensityField, p: HeldProbe): boolean {
+  const a = p.at, c = field.cell;
+  if (p.kind === "point") return field.sample(a.x, a.y + c / 2, a.z) >= ISO;
+  let cnt = 0;
+  for (let dk = -p.r; dk <= p.r; dk++) for (let dj = -p.r; dj <= p.r; dj++) for (let di = -p.r; di <= p.r; di++) if (field.sample(a.x + di * c, a.y + dj * c, a.z + dk * c) >= ISO) cnt++;
+  return cnt >= p.min;
 }
 
 /** Łańcuch (lina): nierozciągliwy, gdy napięty, luźny w przeciwnym razie; zaczep jest stałym punktem świata. */
@@ -390,7 +407,8 @@ export interface TetherSpec {
   anchor: { x: number; y: number; z: number };
   length: number;
   attach: { x: number; y: number; z: number };
-  held: () => boolean;
+  held?: () => boolean;
+  probe?: HeldProbe;
 }
 
 /** Wpis dziennika udarów. */
@@ -565,6 +583,8 @@ interface Body {
   onMeshed: Array<() => void>;
   /** Ciało trwałe (np. kostka na belce): nie zasypia i nigdy nie znika przy limicie ciał. */
   persistent: boolean;
+  /** Lalka (tryb workera): rodzaj ciała z bitów pozy (zawias, lina), bo sam zawias i lina żyją w workerze. */
+  puppetKind?: "hinged" | "tethered";
   /** Wspólny solver: zakres kontaktów ciała w liście kroku, liczba iteracji (dalekie: połowa) i kąt sprężyny zawiasu z fazy przygotowania. */
   cStart?: number;
   cCount?: number;
@@ -759,7 +779,7 @@ export class FragmentSystem {
     b.frag.field = field;
     return true;
   }
-  /** Lalka: operacja, której F1 jeszcze nie przenosi do workera (raz na rodzaj w okruszkach). */
+  /** Lalka: operacja, której worker nie odtworzy w pełni (raz na rodzaj w okruszkach). */
   private unsupported = new Set<string>();
   onUnsupported: ((what: string) => void) | null = null;
   private puppetSkip(what: string): void {
@@ -791,6 +811,53 @@ export class FragmentSystem {
     tm.poses = { n: poses.length / POSE_W, ms: performance.now() - tp };
   }
 
+  /** Lalka: reszta wyniku kroku (zegar, łańcuchy, belki, statystyki). */
+  applyExtra(r: PhysStepResult): void {
+    if (r.clock !== undefined) this.clock = r.clock;
+    if (r.slowdown !== undefined) this.slowdown = r.slowdown;
+    if (r.stats) this.remoteStats = r.stats;
+    for (const ch of r.chains ?? []) {
+      const c = this.chains.find((x) => x.id === ch.id);
+      if (!c || c.sim.pos.length !== ch.pos.length) continue;
+      c.sim.pos.set(ch.pos);
+      c.sim.broken.set(ch.broken);
+      c.sim.startHeld = ch.startHeld;
+      c.sim.version++; // rysowanie (`drawChains`) przerysuje łańcuch
+    }
+    if (r.sink && this.contactSink) {
+      const bx = this.sinkBoxes;
+      for (let i = 0; i < r.sink.length; i++) if (r.sink[i]! > 0) this.contactSink((bx[i * 6]! + bx[i * 6 + 1]!) / 2, (bx[i * 6 + 2]! + bx[i * 6 + 3]!) / 2, (bx[i * 6 + 4]! + bx[i * 6 + 5]!) / 2, r.sink[i]!);
+    }
+  }
+  private remoteStats: Record<string, number> | null = null;
+  private chainSent = new Map<number, number>();
+  private sinkBoxes: number[] = [];
+
+  /**
+   * Obszary, w których belki zbierają impulsy styków (po 6 liczb: x0, x1, y0, y1, z0, z1). W trybie workera styki liczy worker
+   * i odsyła sumę na obszar; bez workera `contactSink` dostaje każdy styk i sam filtruje.
+   */
+  setSinkBoxes(boxes: number[]): void {
+    this.sinkBoxes = boxes;
+    this.link?.send({ t: "sink", boxes });
+  }
+
+  /** Lalka: po `init` workera (nowy świat) stan ustawiony wcześniej poleceniami trzeba wysłać ponownie (obszary belek). */
+  linkResend(): void {
+    if (this.link && this.sinkBoxes.length > 0) this.link.send({ t: "sink", boxes: this.sinkBoxes });
+  }
+
+  /** Worker: chwilowy stan łańcuchów zmienionych od ostatniego wywołania. */
+  chainStates(): NonNullable<PhysStepResult["chains"]> {
+    const out: NonNullable<PhysStepResult["chains"]> = [];
+    for (const c of this.chains) {
+      if (this.chainSent.get(c.id) === c.sim.version) continue;
+      this.chainSent.set(c.id, c.sim.version);
+      out.push({ id: c.id, version: c.sim.version, pos: new Float64Array(c.sim.pos), broken: new Uint8Array(c.sim.broken), startHeld: c.sim.startHeld });
+    }
+    return out;
+  }
+
   private applyEvent(e: PhysEvt): void {
     {
       if (e.t === "added") {
@@ -798,6 +865,7 @@ export class FragmentSystem {
         this.addWithId(e.id, fragFromMsg(e.frag), new THREE.Vector3(), e.persistent);
       } else if (e.t === "removed") {
         const b = this.bodies.find((x) => x.id === e.id);
+        if (e.dissolved) this.onDissolve?.({ x: e.dissolved.at[0], y: e.dissolved.at[1], z: e.dissolved.at[2] }, e.dissolved.mass, e.dissolved.materialIdx);
         if (b) this.remove(b);
       } else if (e.t === "reshaped") {
         const b = this.bodies.find((x) => x.id === e.id);
@@ -808,6 +876,14 @@ export class FragmentSystem {
         b.invI.set(1 / f.inertia.x, 1 / f.inertia.y, 1 / f.inertia.z);
         b.mats = undefined;
         this.remesh(b.id);
+      } else if (e.t === "jointBreak") {
+        this.onJointBreak?.(new THREE.Vector3(...e.at), e.materialIdx);
+      } else if (e.t === "extreme") {
+        extreme(e.name, e.value, e.lo, e.hi, e.detail ? () => e.detail! : undefined);
+      } else if (e.t === "replay") {
+        this.onReplay?.(Promise.resolve(e.dump as ReplayDump));
+      } else if (e.t === "blastDone") {
+        this.blastWaiters.get(e.bid)?.(blastDoneFromMsg(e.d));
       } else if (e.t === "field") {
         this.applyingRemote = true;
         try { applyRegion(this.getField(), e.region); this.onBaked(e.region.b); } finally { this.applyingRemote = false; }
@@ -825,7 +901,9 @@ export class FragmentSystem {
       b.q.set(poses[o + 4]!, poses[o + 5]!, poses[o + 6]!, poses[o + 7]!);
       b.v.set(poses[o + 8]!, poses[o + 9]!, poses[o + 10]!);
       b.w.set(poses[o + 11]!, poses[o + 12]!, poses[o + 13]!);
-      b.asleep = (poses[o + 14]! & 1) !== 0;
+      const bits = poses[o + 14]!;
+      b.asleep = (bits & POSE_ASLEEP) !== 0;
+      b.puppetKind = bits & POSE_HINGED ? "hinged" : bits & POSE_TETHERED ? "tethered" : undefined;
       b.group.position.copy(b.pos);
       b.group.quaternion.copy(b.q);
     }
@@ -841,7 +919,7 @@ export class FragmentSystem {
       out[o + 4] = b.q.x; out[o + 5] = b.q.y; out[o + 6] = b.q.z; out[o + 7] = b.q.w;
       out[o + 8] = b.v.x; out[o + 9] = b.v.y; out[o + 10] = b.v.z;
       out[o + 11] = b.w.x; out[o + 12] = b.w.y; out[o + 13] = b.w.z;
-      out[o + 14] = b.asleep ? 1 : 0;
+      out[o + 14] = (b.asleep ? POSE_ASLEEP : 0) | (b.joint ? POSE_HINGED : 0) | (b.tether ? POSE_TETHERED : 0);
       o += POSE_W;
     }
     return out;
@@ -867,21 +945,31 @@ export class FragmentSystem {
   }
 
   /** Dodaje oderwany kawałek; `v0` to prędkość początkowa (np. od pocisku). Zwraca false, gdy nie ma czego rysować. */
-  add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): boolean {
+  add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3(), blast?: { c: [number, number, number]; energyJ: number }): boolean {
     let ok = false;
     const sent: Array<{ id: number; frag: Fragment }> = [];
     for (const part of this.connectedFragments(frag)) { const b = this.addBody(part, v0.clone()); if (b !== null) { ok = true; sent.push({ id: b.id, frag: part }); } }
-    if (this.link && sent.length > 0) this.sendAdd(sent, v0, false);
+    if (this.link && sent.length > 0) this.sendAdd(sent, v0, false, blast);
     return ok;
   }
 
   /** Lalka: ciała dodane tutaj idą do workera z tymi samymi id (pole w migawce: worker ma własną kopię). */
-  private sendAdd(parts: Array<{ id: number; frag: Fragment }>, v0: THREE.Vector3, persistent: boolean): void {
+  private sendAdd(parts: Array<{ id: number; frag: Fragment }>, v0: THREE.Vector3, persistent: boolean, blast?: { c: [number, number, number]; energyJ: number }): void {
     const msgs = parts.map((p) => ({ id: p.id, frag: fragToMsg(p.frag), v: [v0.x, v0.y, v0.z] as [number, number, number], persistent }));
     const tr: ArrayBuffer[] = [];
     for (const m of msgs) fragTransfer(m.frag, tr);
-    this.link!.send({ t: "add", parts: msgs }, tr);
+    this.link!.send(blast ? { t: "add", parts: msgs, blast } : { t: "add", parts: msgs }, tr);
   }
+
+  /** Worker: pęd od fali dla ciała dodanego jako kawałek z wybuchu (`addFromBlast` w trybie lalki). */
+  blastPush(id: number, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): void {
+    const b = this.bodies.find((x) => x.id === id);
+    if (b) this.applyBlastImpulse(b, center, blastEnergyJ, shield);
+  }
+
+  /** Lalka: wybuchy w drodze do workera (`bid` → `onDone` z wątku głównego). */
+  private blastWaiters = new Map<number, (d: BodyBlastDone) => void>();
+  private nextBlastId = 1;
 
   /** Worker: dodaje ciało o zadanym id (polecenie z wątku głównego; kawałek już podzielony na spójne części). */
   addWithId(id: number, frag: Fragment, v0: THREE.Vector3, persistent: boolean): void {
@@ -897,14 +985,51 @@ export class FragmentSystem {
    * (zniszczony wysięgnik), łańcuch odpada i ciało spada jak zwykły kawałek.
    */
   addTethered(frag: Fragment, spec: TetherSpec): boolean {
-    if (this.link) { this.puppetSkip("ciało na łańcuchu (dodane jako swobodne)"); return this.add(frag); }
     const anchor = new THREE.Vector3(spec.anchor.x, spec.anchor.y, spec.anchor.z);
     const attach = new THREE.Vector3(spec.attach.x, spec.attach.y, spec.attach.z);
+    const held = this.heldOf(spec);
     const body = this.addBody(frag, new THREE.Vector3());
     if (!body) return false;
     body.w.set(0, 0, 0);
     body.pos.copy(anchor).sub(new THREE.Vector3(0, spec.length, 0)).sub(attach); // wisi pionowo, łańcuch napięty
-    body.tether = { anchor, length: spec.length, attach, held: spec.held };
+    if (this.link) {
+      // Lalka: lina i łańcuch liczy worker; tu łańcuch tylko do rysowania i raycastu (stan ogniw przychodzi z wyniku kroku).
+      body.puppetKind = "tethered";
+      if (spec.held && !spec.probe) this.puppetSkip("lina bez `probe` (warunek zaczepu jako funkcja nie przechodzi do workera: zaczep zawsze trzyma)");
+      const chainId = this.nextChainId;
+      this.addChainEntry(body, anchor, attach, spec.length, () => true);
+      this.link.send({ t: "tether", id: body.id, chainId, frag: fragToMsg(frag), anchor: [anchor.x, anchor.y, anchor.z], length: spec.length, attach: [attach.x, attach.y, attach.z], probe: spec.probe! });
+      return true;
+    }
+    body.tether = { anchor, length: spec.length, attach, held };
+    this.addChainEntry(body, anchor, attach, spec.length, held);
+    return true;
+  }
+
+  /** Warunek zaczepu: funkcja z wołającego albo `probe` w polu tego systemu; bez obu zaczep trzyma zawsze. */
+  private heldOf(spec: { held?: () => boolean; probe?: HeldProbe }): () => boolean {
+    if (spec.held) return spec.held;
+    const p = spec.probe;
+    if (!p) return () => true;
+    return () => heldByProbe(this.getField(), p);
+  }
+
+  /** Worker: lina z łańcuchem o zadanych id (polecenie z lalki). */
+  addTetheredWithId(id: number, chainId: number, frag: Fragment, spec: TetherSpec): void {
+    const keepB = this.nextId, keepC = this.nextChainId;
+    this.nextId = id; this.nextChainId = chainId;
+    try { this.addTethered(frag, spec); } finally { this.nextId = Math.max(keepB, id + 1); this.nextChainId = Math.max(keepC, chainId + 1); }
+  }
+
+  /** Worker: zawias o zadanym id. */
+  addHingedWithId(id: number, frag: Fragment, spec: HingeSpec): void {
+    const keep = this.nextId;
+    this.nextId = id;
+    try { this.addHinged(frag, spec); } finally { this.nextId = Math.max(keep, id + 1); }
+  }
+
+  private addChainEntry(body: Body, anchor: THREE.Vector3, attach: THREE.Vector3, length: number, held: () => boolean): void {
+    const spec = { length };
     // Łańcuch: jedna cząstka na ogniwo; górny koniec na zaczepie, dolny na tarczy.
     const links = Math.max(6, Math.round(spec.length / LINK_PITCH));
     const sim = new VerletChain(anchor, links, spec.length / links);
@@ -915,8 +1040,7 @@ export class FragmentSystem {
     );
     mesh.frustumCulled = false;
     this.scene.add(mesh);
-    this.chains.push({ id: this.nextChainId++, sim, mesh, bodyId: body.id, attach, anchor, held: spec.held, drawn: -1 });
-    return true;
+    this.chains.push({ id: this.nextChainId++, sim, mesh, bodyId: body.id, attach, anchor, held, drawn: -1 });
   }
 
   /** Zegar symulacji (s) i odbiornik impulsów normalnych w punktach styku (pomiar obciążenia belek): (x, y, z, impuls N·s). */
@@ -953,10 +1077,17 @@ export class FragmentSystem {
    * i uderzeniami; pęka, gdy naprężenie przekroczy wytrzymałość materiału, albo gdy przekrój zostanie zniszczony.
    */
   addHinged(frag: Fragment, spec: HingeSpec): boolean {
-    if (this.link) { this.puppetSkip("kawałek na zawiasie (dodany jako swobodny)"); return this.add(frag); }
     const body = this.addBody(frag, new THREE.Vector3());
     if (!body) return false;
     body.w.set(0, 0, 0);
+    if (this.link) {
+      // Lalka: zawias liczy worker (pęknięcie wraca zdarzeniem `jointBreak`, rodzaj ciała bitami pozy).
+      body.puppetKind = "hinged";
+      if (spec.held && !spec.probe) this.puppetSkip("zawias bez `probe` (warunek przekroju jako funkcja nie przechodzi do workera: przekrój zawsze trzyma)");
+      const { held: _h, ...plain } = spec;
+      this.link.send({ t: "hinge", id: body.id, frag: fragToMsg(frag), spec: plain });
+      return true;
+    }
     const pivot = new THREE.Vector3(spec.neck.center.x, spec.neck.center.y, spec.neck.center.z);
     body.joint = {
       pivot,
@@ -983,7 +1114,7 @@ export class FragmentSystem {
       acc: new THREE.Vector3(),
       force: new THREE.Vector3(0, body.invMass > 0 ? 9.81 / body.invMass : 0, 0),
       over: 0,
-      held: spec.held,
+      held: this.heldOf(spec),
       tick: 0,
       ignore: new Uint8Array(body.samples.length),
       restW: new Float32Array(body.samples.length * 3),
@@ -1908,16 +2039,32 @@ export class FragmentSystem {
     const seg = code % 10000;
     if (!c || c.sim.broken[seg]) return false;
     const broke = e.result.outcome === "penetrate";
-    if (broke) c.sim.breakSegment(seg);
     // Pęd przekazany ogniwu (ograniczony: lekki łańcuch nie wystrzeli z prędkością pocisku).
     const speed = Math.min(3, Math.sqrt((2 * e.result.energyDeposited) / Math.max(bulletMassKg, 1e-4)) * 0.02);
-    c.sim.kick(seg, e.dir.x * speed, e.dir.y * speed, e.dir.z * speed, 1 / 240);
+    const kick: [number, number, number] = [e.dir.x * speed, e.dir.y * speed, e.dir.z * speed];
+    const ip = broke ? null : projectileImpulse(bulletMassKg, e.result.energyDeposited, e.dir, e.result.velAfter);
+    const imp: [number, number, number] | null = ip ? [ip.x, ip.y, ip.z] : null;
+    if (this.link) {
+      // Lalka: ogniwo zrywamy od razu (rysowanie, następny raycast), ruch łańcucha i pęd ciała liczy worker.
+      if (broke) c.sim.breakSegment(seg);
+      this.link.send({ t: "chainHit", chainId: c.id, seg, broke, kick, imp });
+      return broke;
+    }
+    this.applyChainHit(c.id, seg, broke, kick, imp);
+    return broke;
+  }
+
+  /** Skutek trafienia w ogniwo (wspólny dla trybu zwykłego i workera): zerwanie, szarpnięcie, pęd pocisku na zawieszone ciało. */
+  applyChainHit(chainId: number, seg: number, broke: boolean, kick: [number, number, number], impulse: [number, number, number] | null): void {
+    const c = this.chains.find((x) => x.id === chainId);
+    if (!c) return;
+    if (broke) c.sim.breakSegment(seg);
+    c.sim.kick(seg, kick[0], kick[1], kick[2], 1 / 240);
     // Pęd pocisku przechodzi przez łańcuch na zawieszone ciało (cząstki łańcucha nie niosą ciężaru, więc przekazujemy go
     // wprost): pocisk zatrzymany lub odbity wprawia cel w ruch. Przy zerwanym ogniwie ciało i tak spada.
     const body = c.bodyId !== null ? this.bodies.find((x) => x.id === c.bodyId) : undefined;
-    if (body?.tether && !broke) {
-      const ip = projectileImpulse(bulletMassKg, e.result.energyDeposited, e.dir, e.result.velAfter);
-      const imp = new THREE.Vector3(ip.x, ip.y, ip.z);
+    if (body?.tether && !broke && impulse) {
+      const imp = new THREE.Vector3(impulse[0], impulse[1], impulse[2]);
       const at = this.tmpP.copy(body.tether.attach).applyQuaternion(body.q).add(body.pos);
       const k0 = this.kineticOf(body);
       body.v.addScaledVector(imp, body.invMass);
@@ -1925,7 +2072,6 @@ export class FragmentSystem {
       body.injJ = (body.injJ ?? 0) + this.kineticOf(body) - k0;
       this.mark(body, "pocisk przez łańcuch");
     }
-    return broke;
   }
 
   clear(): void {
@@ -1962,7 +2108,7 @@ export class FragmentSystem {
       return {
         id: b.id,
         mass: b.frag.mass,
-        kind: b.joint ? "hinged" : b.tether ? "tethered" : b.persistent ? "persistent" : "free",
+        kind: b.joint ? "hinged" : b.tether ? "tethered" : b.puppetKind ?? (b.persistent ? "persistent" : "free"),
         asleep: b.asleep,
         min,
         max,
@@ -2378,7 +2524,7 @@ export class FragmentSystem {
 
   /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
   addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
-    if (this.link) { this.puppetSkip("kawałek z wybuchu bez pędu od fali"); return this.add(frag); }
+    if (this.link) return this.add(frag, new THREE.Vector3(), { c: [center.x, center.y, center.z], energyJ: blastEnergyJ }); // pęd od fali liczy worker (`blastPush`)
     const t0 = performance.now();
     const bodies: Body[] = [];
     for (const part of this.connectedFragments(frag)) { const body = this.addBody(part, new THREE.Vector3()); if (body) bodies.push(body); }
@@ -2404,7 +2550,15 @@ export class FragmentSystem {
     center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false,
     opts: { sourceRadiusM?: number; onDone?: (d: BodyBlastDone) => void } = {},
   ): Array<() => void | false> {
-    if (this.link) { this.puppetSkip("wybuch: pęd i zniszczenia ciał"); return []; }
+    if (this.link) {
+      // Zniszczenia i pęd liczy worker; koniec w każdym ciele wraca zdarzeniem `blastDone` (`applyStep` woła `onDone`).
+      const bid = this.nextBlastId++;
+      if (opts.onDone) this.blastWaiters.set(bid, opts.onDone);
+      if (this.blastWaiters.size > 64) this.blastWaiters.delete(this.blastWaiters.keys().next().value!);
+      this.link.send({ t: "blast", bid, c: [center.x, center.y, center.z], energyJ: blastEnergyJ, sourceRadiusM: opts.sourceRadiusM ?? 0 });
+      this.lastBlastTiming = null;
+      return [];
+    }
     const reach = blastReach(blastEnergyJ, 30) + 1; // zasięg niszczenia najsłabszego materiału + zapas
     // Zadanie zwraca `false`, gdy marsz promieni nie skończył się w budżecie plastra: wołający wywołuje je ponownie (na początku kolejki).
     const jobs: Array<() => void | false> = [];
@@ -2525,6 +2679,13 @@ export class FragmentSystem {
    * (klatka dłuższa niż 33 ms) i przez budżet `stepBudgetMs`, kroki na klatkę, koszt kroku, średnio ciał aktywnych (w ruchu) i wszystkich.
    */
   takePhysStats(): Record<string, number> | null {
+    if (this.link) {
+      // Lalka: podsumowanie z workera, zamówione przy poprzednim wywołaniu (okno sprzed jednego raportu).
+      const r = this.remoteStats;
+      this.remoteStats = null;
+      this.link.send({ t: "stats" });
+      return r;
+    }
     const s = this.physStats;
     this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0, moveV: 0, movePair: 0, moveTerr: 0, moveSleep: 0 };
     if (s.frames === 0 || s.realS <= 0) return null;

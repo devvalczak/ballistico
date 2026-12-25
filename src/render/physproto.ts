@@ -6,6 +6,9 @@
 import { fieldFromSnapshot, snapshotField, type FieldSnapshot } from "../world/scanjob";
 import { DensityField, type Bounds } from "../world/field";
 import type { Fragment } from "../world/detach";
+import type { BlastResult } from "../world/blast";
+import type { BodyBlastDone, HeldProbe, HingeSpec } from "./fragments";
+import * as THREE from "three";
 
 /** Kawałek do przesłania: pole w migawce (dokładna kopia, także słoje, uszkodzenia, temperatura). */
 export interface FragMsg {
@@ -89,14 +92,18 @@ export function applyRegion(f: DensityField, m: RegionMsg): void {
   }
 }
 
-/** Liczb na ciało w pozach: id, pozycja (3), kwaternion (4), v (3), ω (3), stan (bit 1 = śpi). */
+/** Liczb na ciało w pozach: id, pozycja (3), kwaternion (4), v (3), ω (3), stan (bity `POSE_*`). */
 export const POSE_W = 15;
+export const POSE_ASLEEP = 1, POSE_HINGED = 2, POSE_TETHERED = 4;
 
 /** Polecenia główny wątek → worker. Wykonywane w kolejności nadejścia, przed krokiem, który po nich przychodzi. */
 export type PhysCmd =
   | { t: "init"; field: FieldSnapshot; stepHz: number; substeps: number; stepBudgetMs: number }
   | { t: "set"; stepHz?: number; substeps?: number; stepBudgetMs?: number }
-  | { t: "add"; parts: Array<{ id: number; frag: FragMsg; v: [number, number, number]; persistent?: boolean }> }
+  /** `blast`: kawałek oderwany przez wybuch dostaje w workerze pęd od fali (`addFromBlast`: środek i energia wybuchu). */
+  | { t: "add"; parts: Array<{ id: number; frag: FragMsg; v: [number, number, number]; persistent?: boolean }>; blast?: { c: [number, number, number]; energyJ: number } }
+  /** Wybuch w ciałach (`FragmentSystem.blast`): zniszczenia i pęd liczy worker, koniec w każdym ciele wraca zdarzeniem `blastDone` z tym samym `bid`. */
+  | { t: "blast"; bid: number; c: [number, number, number]; energyJ: number; sourceRadiusM: number }
   | { t: "kick"; id: number; at: [number, number, number]; dir: [number, number, number]; j: number }
   | { t: "remove"; id: number }
   /** Trafienie pociskiem zmieniło pole ciała w wątku głównym: worker przyjmuje nowe pole i dzieli ciało (`split`/`remesh`). */
@@ -104,19 +111,73 @@ export type PhysCmd =
   | { t: "mass"; id: number; dm: number }
   | { t: "clear" }
   | { t: "field"; region: RegionMsg }
-  | { t: "step"; dt: number; viewer: [number, number, number] | null };
+  | { t: "step"; dt: number; viewer: [number, number, number] | null }
+  /** Ciało na łańcuchu (`addTethered`): id ciała i łańcucha z wątku głównego, warunek zaczepu jako dane. */
+  | { t: "tether"; id: number; chainId: number; frag: FragMsg; anchor: [number, number, number]; length: number; attach: [number, number, number]; probe?: HeldProbe }
+  /** Kawałek na zawiasie (`addHinged`) bez funkcji `held` (warunek w `spec.probe`). */
+  | { t: "hinge"; id: number; frag: FragMsg; spec: Omit<HingeSpec, "held"> }
+  /** Trafienie w ogniwo (`hitChain`): zerwanie, szarpnięcie, pęd pocisku na zawieszone ciało. */
+  | { t: "chainHit"; chainId: number; seg: number; broke: boolean; kick: [number, number, number]; imp: [number, number, number] | null }
+  /** Obszary belek (po 6 liczb: x0, x1, y0, y1, z0, z1): impulsy styków w nich wracają sumą na krok (`contactSink`). */
+  | { t: "sink"; boxes: number[] }
+  /** Podsumowanie fizyki (`takePhysStats`) w następnym wyniku kroku. */
+  | { t: "stats" };
 
 /** Zdarzenia worker → główny wątek, w kolejności, w jakiej zaszły; po każdym kroku pozy wszystkich ciał. */
 export type PhysEvt =
   | { t: "added"; id: number; frag: FragMsg; persistent: boolean }
-  | { t: "removed"; id: number }
+  | { t: "removed"; id: number; dissolved?: { at: [number, number, number]; mass: number; materialIdx: number } }
+  | { t: "jointBreak"; at: [number, number, number]; materialIdx: number }
+  /** Ekstremum z workera (ujście `setExtremeSink` tam) i zrzut do odtworzenia (`onReplay`). */
+  | { t: "extreme"; name: string; value: number; lo: number; hi: number; detail?: Record<string, unknown> }
+  | { t: "replay"; dump: object }
   | { t: "reshaped"; id: number; frag: FragMsg }
   | { t: "field"; region: RegionMsg }
+  | { t: "blastDone"; bid: number; d: BodyBlastMsg }
   | { t: "error"; message: string; stack?: string };
+
+/** `BodyBlastDone` w wiadomości: wektory jako tablice, `byMaterial` jako pary. */
+export interface BodyBlastMsg {
+  bodyId: number;
+  massKg: number;
+  result: Omit<BlastResult, "byMaterial"> & { byMaterial: Array<[number, number]> };
+  crater: [number, number, number] | null;
+  crumbled: { removed: number; materialIdx: number; center: [number, number, number] } | null;
+  parts: number;
+  ms: number;
+  slices: number;
+}
+
+const v3 = (v: { x: number; y: number; z: number }): [number, number, number] => [v.x, v.y, v.z];
+
+export function blastDoneToMsg(d: BodyBlastDone): BodyBlastMsg {
+  return {
+    bodyId: d.bodyId, massKg: d.massKg, result: { ...d.result, byMaterial: [...d.result.byMaterial] },
+    crater: d.crater ? v3(d.crater) : null,
+    crumbled: d.crumbled ? { removed: d.crumbled.removed, materialIdx: d.crumbled.materialIdx, center: v3(d.crumbled.center) } : null,
+    parts: d.parts, ms: d.ms, slices: d.slices,
+  };
+}
+
+export function blastDoneFromMsg(m: BodyBlastMsg): BodyBlastDone {
+  return {
+    bodyId: m.bodyId, massKg: m.massKg, result: { ...m.result, byMaterial: new Map(m.result.byMaterial) },
+    crater: m.crater ? new THREE.Vector3(...m.crater) : null,
+    crumbled: m.crumbled ? { removed: m.crumbled.removed, materialIdx: m.crumbled.materialIdx, center: new THREE.Vector3(...m.crumbled.center) } : null,
+    parts: m.parts, ms: m.ms, slices: m.slices,
+  };
+}
 
 export interface PhysStepResult {
   events: PhysEvt[];
   poses: Float64Array;
   stepMs: number;
   stats: Record<string, number> | null;
+  /** Zegar symulacji i spowolnienie (jak `FragmentSystem.clock`/`slowdown` w workerze). */
+  clock?: number;
+  slowdown?: number;
+  /** Łańcuchy zmienione w kroku: pozycje cząstek i zerwane ogniwa. */
+  chains?: Array<{ id: number; version: number; pos: Float64Array; broken: Uint8Array; startHeld: boolean }>;
+  /** Suma impulsów styków na obszar belki (`sink`), w kolejności obszarów. */
+  sink?: number[];
 }
