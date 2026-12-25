@@ -27,6 +27,8 @@ export class PhysicsHost {
   private blastJobs: Array<() => void | false> = [];
   private bodiesOnly: CompositeWorld | null = null;
   private wantStats = false;
+  /** Raporty udaru już wysłane (dziennik `impactLog` w workerze trzyma ostatnie 20). */
+  private sentImpacts = new WeakSet<object>();
   /** Obszary belek i sumy impulsów styków w nich od ostatniego kroku (`sink`). */
   private sinkBoxes: number[] = [];
   private sinkAcc: number[] = [];
@@ -176,6 +178,7 @@ export class PhysicsHost {
         }
         sys.update(cmd.dt);
         const stepMs = performance.now() - t0;
+        for (const rep of sys.impactLog) if (!this.sentImpacts.has(rep)) { this.sentImpacts.add(rep); this.events.push({ t: "impact", report: rep }); }
         const events = this.events;
         this.events = [];
         const poses = sys.posesPacked();

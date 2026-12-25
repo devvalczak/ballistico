@@ -1,22 +1,35 @@
 # Fizyka brył w osobnym wątku (plan, Z8)
 
-Stan 2026-12-25: etap F1 wdrożony (włączany adresem `?physics=worker`, domyślnie fizyka zostaje w głównym wątku).
+Stan 2026-12-26: etapy F1–F6 wdrożone (włączane adresem `?physics=worker`, domyślnie fizyka zostaje w głównym wątku). F7 (pomiar) niedokończony.
 
-**F1, co działa:** `render/physhost.ts` (gospodarz: `FragmentSystem` z `headless`, lustro pola), `render/physworker.ts` (worker), `render/physclient.ts`
-(klient: jeden krok w drodze, wynik stosowany na początku następnej klatki), `render/physproto.ts` (polecenia, zdarzenia, kawałki i wycinki pola
-w migawkach `snapshotField`). W `FragmentSystem`: `link` (tryb lalki: `update` nie liczy kroków, `applyStep` przyjmuje zdarzenia i pozy),
-`hostHooks` (zdarzenia z workera), `addWithId`, `replaceField`, `posesPacked`. Ciała dodane w wątku głównym mają jego id, ciała tworzone
-w workerze (podział) id od `WORKER_ID_BASE` = 2²². Każde `markBounds` w głównym wątku wysyła wycinek pola do workera (bez odsyłania zmian, które
-przyszły z workera: `applyingRemote`); przy zmianie sceny lustro dostaje całe pole (`init`). Trafienie pociskiem w ciało: pole zmienione w wątku
-głównym idzie do workera (`hit`), tam `split`/`remesh`, części wracają zdarzeniami. Test `tests/physworker.test.ts`: ta sama scena wprost
-i przez gospodarza (wiadomości przez `structuredClone`) daje położenia identyczne co do bitu, także z podziałem po trafieniu. W grze (Chrome):
-skrzynka 65 kg z 3 m spada i ląduje, ciała stoisk zasypiają, bez błędów z workera.
+**Co działa:** `render/physhost.ts` (gospodarz: `FragmentSystem` z `headless`, lustro pola), `render/physworker.ts` (worker), `render/physclient.ts`
+(klient: jeden krok w drodze, wynik stosowany na początku następnej klatki), `render/physproto.ts` (polecenia, zdarzenia, migawki pól).
+- Ciała dodane w wątku głównym mają jego id, ciała tworzone w workerze (podział, udar) id od `WORKER_ID_BASE` = 2²².
+- Pole: każde `markBounds` w głównym wątku wysyła wycinek do lustra (bez odsyłania zmian z workera: `applyingRemote`); teren wykruszony udarem w workerze wraca zdarzeniem `field`; przy zmianie sceny lustro dostaje całe pole (`init`), a stan ustawiony wcześniej poleceniami wraca przez `linkResend`.
+- Trafienie w ciało: pole zmienione w wątku głównym idzie do workera (`hit`), tam `split`/`remesh`.
+- Wybuch w ciałach: `blast` w lalce wysyła polecenie i zwraca pustą listę zadań; worker liczy zniszczenia i pęd w plastrach 3 ms przed krokiem (bez budżetu: od razu), z tą samą osłoną co gra (teren lustra i ciała), a koniec w każdym ciele wraca zdarzeniem `blastDone` do `onDone`. Kawałek z wybuchu (`addFromBlast`) idzie poleceniem `add` z `blast`, pęd od fali liczy worker (`blastPush`).
+- Zawiasy i liny: warunek zaczepu jako dane (`HeldProbe`: punkt albo sześcian wokół przekroju), sprawdzany w lustrze; lina z łańcuchem o id z wątku głównego. Łańcuch liczy worker, lalka dostaje jego stan (pozycje, zerwane ogniwa) w wyniku kroku i ma kopię do rysowania i raycastu; trafienie w ogniwo zrywa je od razu w lalce i idzie do workera (`chainHit`). Rodzaj ciała (zawias, lina) w bitach pozy.
+- Zdarzenia: pęknięcie zawiasu (`onJointBreak`), rozsypanie w pył (`onDissolve`, przy `removed`), udar (`impactLog`), ekstremum (ujście `setExtremeSink` w workerze → `extreme` w wątku głównym), zrzut do odtworzenia (`onReplay`).
+- Belki: obszary z `BeamSystem.reset` (`setSinkBoxes`), worker sumuje impulsy styków na obszar i krok, lalka woła `contactSink` raz na obszar.
+- Zegar (`clock`, dla belek), spowolnienie, `takePhysStats` (zamawiane przy raporcie `perf`, więc raport pokazuje okno sprzed jednego raportu).
+- Diagnostyka zacięć lalki: okruszki „przyjęcie wyniku kroku” (`lastApplyTiming`) i „etap ciał”.
 
-**F1, czego jeszcze nie ma** (w trybie workera okruszek „jeszcze bez obsługi” raz na rodzaj): wybuch w ciałach (`blast` zwraca pustą listę),
-pęd od fali dla kawałków z wybuchu (`addFromBlast` dodaje bez pędu), zawiasy i liny (dodawane jako swobodne), łańcuchy, belki (`contactSink`),
-`onJointBreak`/`onDissolve`, ekstrema i zrzuty do odtworzenia z workera, raport `perf.physics` (liczy go worker, do wątku głównego nie wraca),
-analiza przekrojów po udarze w workerze fizyki (udar idzie tam w plastrach, bez `scanRemote`). Jednoczesna zmiana tego samego wycinka pola po obu
-stronach (wątek główny wycina krater, worker kruszy teren udarem) może nadpisać jedną z nich: rzadkie, do rozwiązania w F2.
+**Testy** (`tests/physworker.test.ts`, wiadomości przez `structuredClone`): wprost i przez gospodarza co do bitu: klocki z pchnięciami, podział po trafieniu, wybuch w ciałach z kawałkiem z wybuchu, lina z zerwanym ogniwem, zawias stalowy zgięty i zerwany; suma nacisku na belkę (do 6 miejsc); wycinek pola w obie strony.
+
+**W grze (Chrome, 2026-12-26):** e2e w trybie workera 30/31, jak bez workera (oblewa znane L11). Wcześniej L6 oblewało, bo dziennik udarów nie wracał z workera (poprawione: zdarzenie `impact`). Zrzuty do odtworzenia z workera zapisują się do `logs/`.
+
+**Pomiar (F7, niewiarygodny):** sterta 200 trwałych skrzynek, ok. 220 ciał w ruchu, po dwa przebiegi na tryb przy obciążeniu 11–15 (drugi agent miał w tym czasie grę w Chrome):
+
+| | bez workera | worker |
+|---|---|---|
+| etap „ciała sztywne” w wątku głównym, ms na klatkę | 19–21 | 0,2–0,6 |
+| koszt kroku przy ok. 220 ciałach, ms | 14–26 | 13–29 |
+| tempo fizyki | 0,16–0,24 | 0,14–0,36 |
+| klatka (GPU ok. 20–29 ms) | 33–55 ms | ok. 33 ms |
+
+Pewne jest tylko odciążenie wątku głównego. Zysku tempa nie da się z tego ocenić: rozrzut między przebiegami jest większy niż różnica, a koszt kroku jest ten sam (ten sam kod). Do powtórzenia na nieobciążonej maszynie.
+
+**Czego jeszcze nie ma:** podglądu zawiasu (naprężenie, zgięcie, punkt) w devtools lalki (`jointInfo`, nakładki), `inspect`/`debugInfo` z danymi z workera poza rodzajem i stanem snu. Jednoczesna zmiana tego samego wycinka pola po obu stronach (wątek główny wycina krater, worker kruszy teren udarem) może nadpisać jedną z nich: rzadkie.
 
 Dalej: plan podziału `FragmentSystem` między główny wątek i Web Worker (etapy F2–F7).
 
@@ -66,7 +79,7 @@ Zasady:
 
 ## Etapy
 
-1. **F1 (zrobione 2026-12-25):** gospodarz w workerze i przełącznik (`?physics=worker`, devtools), przy którym `FragmentSystem` w głównym wątku zostaje domyślny. Na początek tylko ciała swobodne, bez zawiasów i lin.
+1. **F1 (zrobione 2026-12-25; F2–F6 zrobione 2026-12-26, F7 częściowo):** gospodarz w workerze i przełącznik (`?physics=worker`, devtools), przy którym `FragmentSystem` w głównym wątku zostaje domyślny. Na początek tylko ciała swobodne, bez zawiasów i lin.
 2. **F2:** lustro pola świata i jego aktualizacje z `markBounds`. Test: styk z terenem po wycięciu krateru jest ten sam w obu trybach.
 3. **F3:** polecenia: `add`, `addPersistent`, `addHinged`, `addTethered`, `kick`, `blast`, `split`, `removeBody`, `clear`.
    - `blast` zwraca dziś zadania (`BlastJob`) używane od razu w `main.ts`, więc trzeba je zamienić na zdarzenie „wybuch w ciele skończony” z wynikiem.

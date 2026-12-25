@@ -7,7 +7,7 @@ import { fieldFromSnapshot, snapshotField, type FieldSnapshot } from "../world/s
 import { DensityField, type Bounds } from "../world/field";
 import type { Fragment } from "../world/detach";
 import type { BlastResult } from "../world/blast";
-import type { BodyBlastDone, HeldProbe, HingeSpec } from "./fragments";
+import type { BodyBlastDone, HeldProbe, HingeSpec, ImpactReport } from "./fragments";
 import * as THREE from "three";
 
 /** Kawałek do przesłania: pole w migawce (dokładna kopia, także słoje, uszkodzenia, temperatura). */
@@ -131,6 +131,8 @@ export type PhysEvt =
   /** Ekstremum z workera (ujście `setExtremeSink` tam) i zrzut do odtworzenia (`onReplay`). */
   | { t: "extreme"; name: string; value: number; lo: number; hi: number; detail?: Record<string, unknown> }
   | { t: "replay"; dump: object }
+  /** Udar rozstrzygnięty w workerze (`impactLog`, raport po kroku, z wynikiem przekrojów). */
+  | { t: "impact"; report: ImpactReport }
   | { t: "reshaped"; id: number; frag: FragMsg }
   | { t: "field"; region: RegionMsg }
   | { t: "blastDone"; bid: number; d: BodyBlastMsg }

@@ -553,3 +553,6 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Klatki: miasto 60 kl./s po wczytaniu mapy, lochy 43–60. Pojedyncze klatki 80–100 ms przy trafieniach zaraz po wczytaniu, sterta JS 2181 MB przy zmianie mapy.
 - Nie sprawdzono: całego meczu rozegranego do końca (koniec wymuszony skryptem), zapisu rekordu, poziomów trudności łatwy i trudny.
 - Pełne testy po scaleniu: 1023 z 1025 w dwóch częściach równolegle; dwa (`extremes`, `scanjob`) przekroczyły limit 5 s pod obciążeniem, osobno przeszły.
+
+## Fizyka brył w workerze (2026-12-26, Chrome, port 5207, obciążenie 11–15, w tle gra drugiego agenta)
+- 2026-12-26, fizyka brył w workerze (`?physics=worker`, gałąź `physics-tempo`, serwer dev): pełny e2e 31 scenariuszy: najpierw 29/31 (L11 znane, L6 „skutki []”: dziennik udarów nie wracał z workera), po poprawce L6 zaliczone (beton cut ×9, stal bend/bend), czyli 30/31 jak bez workera. 0 błędów. Ekstrema w przebiegu: przenikanie w teren (to samo ciało ok. 5 kg w (20,9; 0,6; 4,2) przy starcie także bez workera), tempo przy spadku, sterta JS. Pomiar tempa: docs/PHYSICS-WORKER.md (niewiarygodny przy obciążonej maszynie).

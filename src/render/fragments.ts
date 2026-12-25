@@ -876,6 +876,9 @@ export class FragmentSystem {
         b.invI.set(1 / f.inertia.x, 1 / f.inertia.y, 1 / f.inertia.z);
         b.mats = undefined;
         this.remesh(b.id);
+      } else if (e.t === "impact") {
+        this.impactLog.push(e.report);
+        if (this.impactLog.length > 20) this.impactLog.shift();
       } else if (e.t === "jointBreak") {
         this.onJointBreak?.(new THREE.Vector3(...e.at), e.materialIdx);
       } else if (e.t === "extreme") {
