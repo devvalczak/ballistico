@@ -52,10 +52,10 @@ if (tr) {
     const b = S.bodies.find((x) => x.id === tr[0]);
     if (!b || simT < tr[1]! || simT > tr[2]!) return;
     let nt = 0, nb = 0, sumN = 0; const cs: string[] = [];
-    for (let c = 0; c < S.nContacts; c++) { const ct = S.contacts[c]; if (ct.body !== b && ct.other !== b) continue; if (ct.other) nb++; else nt++; sumN += ct.accN; if (ct.accN > 0.01 || ct.depth > 0.005) cs.push(`${ct.other ? "#" + (ct.body === b ? ct.other.id : ct.body.id) + (ct.body === b ? "" : "*") : "T"} d${(ct.depth * 1000).toFixed(1)} n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) j${ct.accN.toFixed(3)}${ct.fixA ? " fA" : ""}${ct.fixB ? " fB" : ""}`); }
+    for (let c = 0; c < S.nContacts; c++) { const ct = S.contacts[c]; if (ct.body !== b && ct.other !== b) continue; if (ct.other) nb++; else nt++; sumN += ct.accN; if (ct.accN > 0.01 || ct.depth > 0.005) cs.push(`${ct.other ? "#" + (ct.body === b ? ct.other.id : ct.body.id) + (ct.body === b ? "" : "*") : "T"} d${(ct.depth * 1000).toFixed(1)} n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) j${ct.accN.toFixed(3)}${process.env.TFULL ? ` vn${((sys as any).relVel(ct.body, ct.oLive, ct).dot(ct.n) * 100).toFixed(2)}cm/s` : ""}${process.env.TFULL ? ` t(${ct.accT1.toFixed(3)},${ct.accT2.toFixed(3)}) μ${ct.mu.toFixed(2)} r(${(ct.body === b ? ct.rA : ct.rB).toArray().map((x: number) => (x * 100).toFixed(1)).join(",")})cm` : ""}${ct.fixA ? " fA" : ""}${ct.fixB ? " fB" : ""}`); }
     const dq = prevQ ? (b.q.angleTo(prevQ) * 57.3).toFixed(3) : "-", dp = prevP ? (b.pos.distanceTo(prevP) * 1000).toFixed(3) : "-";
     prevQ = b.q.clone(); prevP = b.pos.clone();
-    console.log(`  [${simT.toFixed(4)}] #${b.id} ${b.asleep ? "ŚPI" : ""} v ${(b.v.length() * 100).toFixed(2)} ω ${b.w.length().toFixed(3)} Δp ${dp} mm Δq ${dq}° [v·dt ${(b.v.length() / sys.stepHz * 1000).toFixed(3)} mm] calm ${b.calm.toFixed(3)} styki T${nt} B${nb} ΣjN ${sumN.toFixed(3)} | ${cs.slice(0, 8).join("; ")}`);
+    console.log(`  [${simT.toFixed(4)}] #${b.id} ${b.asleep ? "ŚPI" : ""} v ${(b.v.length() * 100).toFixed(2)}${process.env.TFULL ? `(${b.v.toArray().map((x: number) => (x * 100).toFixed(2)).join(",")}) w(${b.w.toArray().map((x: number) => x.toFixed(3)).join(",")}) m${b.frag.mass.toFixed(1)} y${(b.pos.y * 100).toFixed(2)}` : ""} ω ${b.w.length().toFixed(3)} Δp ${dp} mm Δq ${dq}° [v·dt ${(b.v.length() / sys.stepHz * 1000).toFixed(3)} mm] calm ${b.calm.toFixed(3)} it ${(sys as any).lastIters} styki T${nt} B${nb} ΣjN ${sumN.toFixed(3)} | ${cs.slice(0, 8).join("; ")}`);
   };
 }
 for (let k = 0; k < T * 60; k++) {
@@ -86,8 +86,9 @@ for (let k = 0; k < T * 60; k++) {
   }
 }
 const minY = Math.min(...bodies().map((b) => b.pos.y));
+const lowB = bodies().find((b) => b.pos.y === minY) as unknown as { id: number; frag: { mass: number }; radius: number } | undefined;
 console.log(`N=${bodies().length} ziarno ${seed}: w ruchu co 0,5 s ${line.join(" ")}`);
-console.log(`  wszystkie śpią od ${allAsleep >= 0 ? allAsleep.toFixed(2) + " s" : "— (ostatni ruch " + lastActive.toFixed(2) + " s)"}, ciało-kroków ${Math.round(bodySteps)}, czas ${(ms / 1000).toFixed(1)} s, najniższe y ${minY.toFixed(3)}`);
+console.log(`  wszystkie śpią od ${allAsleep >= 0 ? allAsleep.toFixed(2) + " s" : "— (ostatni ruch " + lastActive.toFixed(2) + " s)"}, ciało-kroków ${Math.round(bodySteps)}, czas ${(ms / 1000).toFixed(1)} s, najniższe y ${minY.toFixed(3)} (#${lowB?.id} ${lowB?.frag.mass.toFixed(1)} kg)`);
 if (process.env.WHY) console.log(`  ciało-kroki po 3 s wg przyczyny: ${[...whyCnt].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${Math.round(v)}`).join(", ")}`);
 // DIAG=1: ciała w ruchu na końcu: masa, prędkość, obrót, okno bezruchu, styki z terenem i ciałami, kto obudził, droga w ostatniej sekundzie.
 if (process.env.DIAG) {

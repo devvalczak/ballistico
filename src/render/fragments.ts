@@ -433,6 +433,8 @@ interface Contact {
   bias: number;
   /** Prędkość korekty wnikania (m/s) rozwiązywana na pseudo-prędkościach (`Body.pv`, `pw`), bez wpływu na prawdziwą prędkość. */
   pbias: number;
+  /** Styk z próbki uśpionego drugiego ciała (`pairContactRev`): zapamiętane tarcie ma przeciwny znak niż w styku tej próbki od strony jej ciała. */
+  rev: boolean;
   accP: number;
   /**
    * Sprzężenie jednostronne (W5): `fixA` – ciało z próbką jest niżej i podparte (nie przyjmuje impulsu tego styku), `fixB` – to samo dla drugiego ciała.
@@ -601,7 +603,16 @@ interface Body {
   fsJoint?: JointData | null;
   /** Diagnostyka przenikania: próbki głęboko w terenie / w innym ciele w bieżącym kroku, największa liczba w klatce, czas trwania (s). */
   deepStepT?: number;
+  /**
+   * W ostatnim kroku nieruchoma przeszkoda (teren, uśpione ciało) dociskała ciało od góry. Takie ciało nie dostaje sąsiada pod sobą jako
+   * nieruchomej podpory (sprzężenie jednostronne, `backs`): zaklinowane między dwiema nieruchomymi stronami nie ma rozwiązania, a impulsy
+   * rosły bez końca (poligon, bryła 2,4 t pod nawisem ściany na kawałku 1 t: 4829 J w klatce).
+   */
+  lid?: boolean;
   deepStepB?: number;
+  /** Obrót i tablica, dla których policzono `world` (`worldSamples`). */
+  worldQ?: THREE.Quaternion;
+  worldFor?: THREE.Vector3[];
   /** Normalne własnej powierzchni w próbkach (lokalnie, na zewnątrz; 0 = brak kierunku), liczone dla zestawu `sampleNFor` (`ownNormal`). */
   sampleN?: Float32Array;
   /** Czas (s), przez który sąsiad ma ≥ PENETRATION_SAMPLES próbek głęboko w tej (dużej) bryle (`checkBigOverlap`). */
@@ -1321,7 +1332,7 @@ export class FragmentSystem {
       f[0] = b.pos.x; f[1] = b.pos.y; f[2] = b.pos.z; f[3] = b.q.x; f[4] = b.q.y; f[5] = b.q.z; f[6] = b.q.w;
       f[7] = b.v.x; f[8] = b.v.y; f[9] = b.v.z; f[10] = b.w.x; f[11] = b.w.y; f[12] = b.w.z;
       f[13] = b.asleep ? 1 : 0; f[14] = b.calm; f[15] = b.calmPos.x; f[16] = b.calmPos.y; f[17] = b.calmPos.z;
-      f[18] = b.calmQ.x; f[19] = b.calmQ.y; f[20] = b.calmQ.z; f[21] = b.calmQ.w; f[22] = b.rest; f[23] = b.supported ? 1 : 0;
+      f[18] = b.calmQ.x; f[19] = b.calmQ.y; f[20] = b.calmQ.z; f[21] = b.calmQ.w; f[22] = b.rest; f[23] = (b.supported ? 1 : 0) | (b.lid ? 2 : 0);
       f[24] = b.sleepTick; f[25] = b.hover; f[26] = b.pressedAt ?? NaN; f[27] = b.lastImpact; f[28] = b.age; f[29] = b.lastSpeed;
       f[30] = b.carryScale ?? NaN; f[31] = this.frameNo; f[32] = b.meshPending ? 1 : 0; f[33] = b.radius;
       b.fsRestOn = b.restOn;
@@ -1416,7 +1427,7 @@ export class FragmentSystem {
       const fr = b.frag;
       const state: BodyState = {
         id: b.id, pos: [f[0]!, f[1]!, f[2]!], q: [f[3]!, f[4]!, f[5]!, f[6]!], v: [f[7]!, f[8]!, f[9]!], w: [f[10]!, f[11]!, f[12]!],
-        asleep: f[13] === 1, calm: f[14]!, calmPos: [f[15]!, f[16]!, f[17]!], calmQ: [f[18]!, f[19]!, f[20]!, f[21]!], rest: f[22]!, supported: f[23] === 1,
+        asleep: f[13] === 1, calm: f[14]!, calmPos: [f[15]!, f[16]!, f[17]!], calmQ: [f[18]!, f[19]!, f[20]!, f[21]!], rest: f[22]!, supported: (f[23]! & 1) === 1, lid: (f[23]! & 2) === 2,
         sleepTick: f[24]!, hover: f[25]!, pressedAt: Number.isNaN(f[26]!) ? null : f[26]!, lastImpact: f[27]!, age: f[28]!, lastSpeed: f[29]!,
         carryScale: Number.isNaN(f[30]!) ? null : f[30]!, persistent: b.persistent,
         restsOn: f[31] === cur ? [...(b.fsRestsOn ?? [])] : (b.restsOn ?? []).map((o) => o.id),
@@ -1461,7 +1472,7 @@ export class FragmentSystem {
       b.q.set(s0.q[0]!, s0.q[1]!, s0.q[2]!, s0.q[3]!);
       b.w.set(s0.w[0]!, s0.w[1]!, s0.w[2]!);
       b.asleep = s0.asleep; b.calm = s0.calm; b.calmPos.set(s0.calmPos[0]! - ox, s0.calmPos[1]! - oy, s0.calmPos[2]! - oz); b.calmQ.set(s0.calmQ[0]!, s0.calmQ[1]!, s0.calmQ[2]!, s0.calmQ[3]!);
-      b.rest = s0.rest; b.supported = s0.supported; b.sleepTick = s0.sleepTick; b.hover = s0.hover; b.pressedAt = s0.pressedAt ?? undefined;
+      b.rest = s0.rest; b.supported = s0.supported; b.lid = s0.lid ?? false; b.sleepTick = s0.sleepTick; b.hover = s0.hover; b.pressedAt = s0.pressedAt ?? undefined;
       b.lastImpact = s0.lastImpact; b.age = s0.age; b.lastSpeed = s0.lastSpeed; b.carryScale = s0.carryScale ?? undefined; b.persistent = s0.persistent;
       b.meshPending = s0.meshPending; b.meshArriving = undefined;
       if (s0.jointData) {
@@ -2937,18 +2948,7 @@ export class FragmentSystem {
     // Kolejność kroku (Euler półjawny): grawitacja → kontakty i więzy na prędkościach w bieżącej pozie → położenie z prędkości po solverze.
     // Całkowanie położenia przed solverem (jak dawniej) wpychało leżące ciało co krok o g·dt² w podłoże, a korekta wypychała je wzdłuż
     // skośnej normalnej styku: ciało oparte o pochyłość pełzło w bok ok. 4 cm/s (maskowało to sztuczne tłumienie przy kontakcie).
-    {
-      // Próbki do świata macierzą obrotu (raz na ciało i krok) zamiast kwaternionu na próbkę: ten sam obrót, kilka razy taniej.
-      const m = rotMat(b.q, this.rotA);
-      const S = b.samples, W = b.world;
-      for (let i = 0; i < S.length; i++) {
-        const s = S[i]!, w = W[i]!;
-        const x = s.x, y = s.y, z = s.z;
-        w.x = m[0]! * x + m[1]! * y + m[2]! * z;
-        w.y = m[3]! * x + m[4]! * y + m[5]! * z;
-        w.z = m[6]! * x + m[7]! * y + m[8]! * z;
-      }
-    }
+    this.worldSamples(b);
 
     // Kontakty zbieramy raz na krok (próbkowanie pola jest najdroższe), a solver iteruje po gotowej liście wszystkich ciał.
     b.cStart = this.nContacts;
@@ -2966,6 +2966,8 @@ export class FragmentSystem {
    * z lekkim zachowywało się jak lekkie. Teraz kontakt startuje od impulsu z poprzedniego kroku (warm start, klucz: ciało, druga strona, próbka),
    * a impulsy przechodzą przez cały stos w jednej pętli iteracji.
    */
+  /** Iteracje solvera w ostatnim kroku (diagnostyka zbieżności). */
+  lastIters = 0;
   private solveAll(active: Body[]): void {
     let maxIters = 0, constrained = false;
     for (const b of active) { maxIters = Math.max(maxIters, b.iters ?? ITERATIONS); if (b.joint || b.tether) constrained = true; }
@@ -2986,7 +2988,8 @@ export class FragmentSystem {
         if (ct.pbias > 0) this.solvePseudo(b, ct);
       }
       // Zbieżność: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV. Więzy (zawias, lina) liczą pełną liczbę iteracji.
-      if (!constrained && it >= 1 && change < CONVERGED_DV) break;
+      if (!constrained && it >= 1 && change < CONVERGED_DV) { this.lastIters = it + 1; break; }
+      this.lastIters = it + 1;
     }
     // Impulsy tego kroku startują następny (mapa podmieniana, bez alokacji krotek dla istniejących kluczy).
     const next = this.warmNext;
@@ -2997,7 +3000,8 @@ export class FragmentSystem {
       if (ct.accN <= 0) continue;
       if (ct.other) ct.other.pressedAt = this.clock;
       // Tarcie jako wektor w świecie (warm start rzutuje go na osie styczne następnego kroku).
-      const tx = ct.accT1 * ct.t1.x + ct.accT2 * ct.t2.x, ty = ct.accT1 * ct.t1.y + ct.accT2 * ct.t2.y, tz = ct.accT1 * ct.t1.z + ct.accT2 * ct.t2.z;
+      const sg = ct.rev ? -1 : 1;
+      const tx = sg * (ct.accT1 * ct.t1.x + ct.accT2 * ct.t2.x), ty = sg * (ct.accT1 * ct.t1.y + ct.accT2 * ct.t2.y), tz = sg * (ct.accT1 * ct.t1.z + ct.accT2 * ct.t2.z);
       const old = this.warm.get(ct.key);
       if (old) { old[0] = ct.accN; old[1] = tx; old[2] = ty; old[3] = tz; next.set(ct.key, old); }
       else next.set(ct.key, [ct.accN, tx, ty, tz]);
@@ -3061,7 +3065,7 @@ export class FragmentSystem {
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
     const restsOn = b.restsOn ??= [];
     restsOn.length = 0;
-    let dMax = 0, aMax = 0;
+    let dMax = 0, aMax = 0, lid = false;
     for (let c = 0; c < nc; c++) {
       const ct = contacts[base + c]!;
       if (ct.depth > dMax) dMax = ct.depth;
@@ -3073,6 +3077,7 @@ export class FragmentSystem {
         this.tmpC.addScaledVector(ct.n, (ct.depth - PENETRATION_SLOP) * share);
         cnt++;
       }
+      if (ct.n.y < -0.5 && ct.accSum > 0 && !ct.oLive) lid = true;
       if (ct.n.y > 0.5) {
         supN++;
         if (ct.other && !restsOn.includes(ct.other)) restsOn.push(ct.other);
@@ -3089,7 +3094,7 @@ export class FragmentSystem {
         }
       } else if (this.contactSink && ct.accSum > 0) this.contactSink(ct.p.x, ct.p.y, ct.p.z, ct.accSum * (b.carryScale ?? 1));
     }
-    b.stepDepth = dMax; b.stepAccN = aMax;
+    b.stepDepth = dMax; b.stepAccN = aMax; b.lid = lid;
     if (cnt > 0) {
       this.tmpC.divideScalar(cnt).multiplyScalar(CORRECTION);
       if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
@@ -3269,7 +3274,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accSum: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0, J: new Float64Array(36) };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, rev: false, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accSum: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0, J: new Float64Array(36) };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -3342,11 +3347,27 @@ export class FragmentSystem {
       // Bez niego ciało zakleszczone między terenem a nieruchomym kawałkiem zbierało impuls krok po kroku (46 → 253 tys. N·s)
       // i wyskakiwało z 30 m/s (PG-7 w domek: ciała do 80–100 m/s i 800 rad/s).
       const an = Math.min(w0[0] * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * dt) / c.kN), lim = c.mu * an;
-      const wt1 = (w0[1] * c.t1.x + w0[2] * c.t1.y + w0[3] * c.t1.z) * WARM_START, wt2 = (w0[1] * c.t2.x + w0[2] * c.t2.y + w0[3] * c.t2.z) * WARM_START;
+      const sg = c.rev ? -WARM_START : WARM_START;
+      const wt1 = (w0[1] * c.t1.x + w0[2] * c.t1.y + w0[3] * c.t1.z) * sg, wt2 = (w0[1] * c.t2.x + w0[2] * c.t2.y + w0[3] * c.t2.z) * sg;
       const a1 = Math.max(-lim, Math.min(lim, wt1)), a2 = Math.max(-lim, Math.min(lim, wt2));
       c.accN = an; c.accT1 = a1; c.accT2 = a2; c.warm0 = an;
       // Stosowane razem dla wszystkich styków po przygotowaniu kroku (`applyWarm`), z limitem wypadkowej na ciało.
     }
+  }
+
+  /** Próbki do świata macierzą obrotu (raz na ciało i krok) zamiast kwaternionu na próbkę: ten sam obrót, kilka razy taniej. Zapamiętuje obrót i zestaw próbek. */
+  private worldSamples(b: Body): void {
+    const m = rotMat(b.q, this.rotA);
+    const S = b.samples, W = b.world;
+    for (let i = 0; i < S.length; i++) {
+      const s = S[i]!, w = W[i]!;
+      const x = s.x, y = s.y, z = s.z;
+      w.x = m[0]! * x + m[1]! * y + m[2]! * z;
+      w.y = m[3]! * x + m[4]! * y + m[5]! * z;
+      w.z = m[6]! * x + m[7]! * y + m[8]! * z;
+    }
+    (b.worldQ ??= new THREE.Quaternion()).copy(b.q);
+    b.worldFor = b.world;
   }
 
   /** Punkt trafienia ostatniego `sweepHit` (układ pola). */
@@ -3444,6 +3465,7 @@ export class FragmentSystem {
       c.rA.copy(r);
       c.n.copy(nrm);
       c.other = null;
+      c.rev = false;
       c.fixA = false;
       c.fixB = false;
       c.depth = depth;
@@ -3534,144 +3556,190 @@ export class FragmentSystem {
     for (let q = 0; q < nB; q++) {
       const o = this.bodies[bc ? bc[q]! : q]!;
       if (o === b) continue;
-      const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
-      // Przemiatanie (SWEEP_STEP_CELLS): gdy względny ruch punktów pary w kroku przekracza szczelinę wyprzedzającą, próbki sprawdzamy wzdłuż drogi
-      // względem drugiego ciała, a zasięg kandydatów rośnie o tę drogę. Uśpione albo czekające na siatkę drugie ciało jest nieruchome.
-      const dt = this.sweepDt, gapM = SPECULATIVE_D * o.frag.field.cell * 1.5;
-      const oMov = !o.asleep && !o.meshPending;
-      const swL = (Math.hypot(b.v.x - (oMov ? o.v.x : 0), b.v.y - (oMov ? o.v.y : 0), b.v.z - (oMov ? o.v.z : 0)) + b.w.length() * b.radius + (oMov ? o.w.length() * (o.radius + b.radius) : 0)) * dt;
-      const sweep = swL > gapM;
-      const rr = b.radius + o.radius + 0.05 + (sweep ? swL : 0);
-      if (dx * dx + dy * dy + dz * dz > rr * rr) continue;
-      this.physStats.pairsNear++;
-      // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
-      // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
-      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b, WAKE_SPEED)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
-      const field = o.frag.field;
-      const cl = o.frag.comLocal;
-      // Obrót świat → układ drugiego ciała (transpozycja jego macierzy obrotu), raz na parę: próbki odrzucane przez obwiednię bryły
-      // (zdecydowana większość) nie przechodzą już przez obiekty Vector3 i kwaternion.
-      const m = rotMat(o.q, this.rotB);
-      const box = this.solidBox(o);
-      const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
-      // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
-      const reach = o.radius + 2 * field.cell + (sweep ? swL : 0), reach2 = reach * reach;
-      // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
-      // względem swojego rozmiaru), a gęste próbki dużego ciała przy każdym pobliskim gruzie kosztowały 4× więcej (płyta 4096 próbek na 30 cegłach).
-      const nS = Math.min(b.samples.length, COARSE_SAMPLES);
-      // Kandydaci: próbki z kubełków, których pudełko (układ lokalny `b`) leży w zasięgu środka drugiego ciała; rosnąco, więc styki powstają
-      // w tej samej kolejności co przy przeglądzie wszystkich próbek (wynik solvera od niej zależy). Dalej ten sam test zasięgu co dawniej.
-      const cand = this.pairCand;
-      let nCand = 0;
-      {
-        if (b.pairIdxFor !== b.samples) { b.pairIdx = pairBuckets(b.samples, nS); b.pairIdxFor = b.samples; }
-        const PB = b.pairIdx!;
-        const mb = rotMat(b.q, this.rotC);
-        const cx = -(mb[0]! * dx + mb[3]! * dy + mb[6]! * dz), cy = -(mb[1]! * dx + mb[4]! * dy + mb[7]! * dz), cz = -(mb[2]! * dx + mb[5]! * dy + mb[8]! * dz);
-        const rm = reach + BUCKET_MARGIN_M, rm2 = rm * rm;
-        // Drugi test kubełka: jego pudełko przeniesione do układu `o` (obrót R = Rₒᵀ·R_b, przesunięcie Rₒᵀ·d; pół-wymiary przez |R|) musi sięgać
-        // obwiedni bryły `o` (`solidBox`), poszerzonej o drogę przemiatania. Próbka poza tą obwiednią i tak odpada (`outside`, a przy przemiataniu
-        // jej droga w kroku nie dochodzi do bryły), więc wynik jest ten sam co do bitu; odpada za to większość kandydatów z testu kuli wokół `o`,
-        // który dla bryły wydłużonej albo płaskiej obejmuje dużo pustego miejsca (stos 300 brył: 32 kandydatów na parę, 2,6 w obwiedni).
-        const R00 = m[0]! * mb[0]! + m[3]! * mb[3]! + m[6]! * mb[6]!, R01 = m[0]! * mb[1]! + m[3]! * mb[4]! + m[6]! * mb[7]!, R02 = m[0]! * mb[2]! + m[3]! * mb[5]! + m[6]! * mb[8]!;
-        const R10 = m[1]! * mb[0]! + m[4]! * mb[3]! + m[7]! * mb[6]!, R11 = m[1]! * mb[1]! + m[4]! * mb[4]! + m[7]! * mb[7]!, R12 = m[1]! * mb[2]! + m[4]! * mb[5]! + m[7]! * mb[8]!;
-        const R20 = m[2]! * mb[0]! + m[5]! * mb[3]! + m[8]! * mb[6]!, R21 = m[2]! * mb[1]! + m[5]! * mb[4]! + m[8]! * mb[7]!, R22 = m[2]! * mb[2]! + m[5]! * mb[5]! + m[8]! * mb[8]!;
-        const tx = m[0]! * dx + m[3]! * dy + m[6]! * dz, ty = m[1]! * dx + m[4]! * dy + m[7]! * dz, tz = m[2]! * dx + m[5]! * dy + m[8]! * dz;
-        const pad = (sweep ? swL : 0) + BUCKET_MARGIN_M;
-        const ox0 = b0 - pad, oy0 = b1 - pad, oz0 = b2 - pad, ox1 = b3 + pad, oy1 = b4 + pad, oz1 = b5 + pad;
-        // Najpierw cała obwiednia próbek `b` względem obwiedni `o` w obu układach (6 osi rozdzielających): pary bez żadnego kandydata (połowa par
-        // w stosie) odpadają bez przeglądu kubełków. Test zawiera test kubełków (te są wewnątrz obwiedni), więc wynik jest ten sam.
-        const A = PB.all;
-        const ahx = 0.5 * (A[3]! - A[0]!), ahy = 0.5 * (A[4]! - A[1]!), ahz = 0.5 * (A[5]! - A[2]!), acx = A[0]! + ahx, acy = A[1]! + ahy, acz = A[2]! + ahz;
-        const aR0 = Math.abs(R00), aR1 = Math.abs(R01), aR2 = Math.abs(R02), aR3 = Math.abs(R10), aR4 = Math.abs(R11), aR5 = Math.abs(R12), aR6 = Math.abs(R20), aR7 = Math.abs(R21), aR8 = Math.abs(R22);
-        const ux = R00 * acx + R01 * acy + R02 * acz + tx, uy = R10 * acx + R11 * acy + R12 * acz + ty, uz = R20 * acx + R21 * acy + R22 * acz + tz;
-        const ex0 = aR0 * ahx + aR1 * ahy + aR2 * ahz, ey0 = aR3 * ahx + aR4 * ahy + aR5 * ahz, ez0 = aR6 * ahx + aR7 * ahy + aR8 * ahz;
-        let sep = ux - ex0 > ox1 || ux + ex0 < ox0 || uy - ey0 > oy1 || uy + ey0 < oy0 || uz - ez0 > oz1 || uz + ez0 < oz0;
-        if (!sep) {
-          // Obwiednia `o` (poszerzona) w układzie `b`: środek Rᵀ·(c − t), pół-wymiary |Rᵀ|·h.
-          const ohx = 0.5 * (ox1 - ox0), ohy = 0.5 * (oy1 - oy0), ohz = 0.5 * (oz1 - oz0), ocx = ox0 + ohx - tx, ocy = oy0 + ohy - ty, ocz = oz0 + ohz - tz;
-          const vx = R00 * ocx + R10 * ocy + R20 * ocz, vy = R01 * ocx + R11 * ocy + R21 * ocz, vz = R02 * ocx + R12 * ocy + R22 * ocz;
-          const fx = aR0 * ohx + aR3 * ohy + aR6 * ohz, fy = aR1 * ohx + aR4 * ohy + aR7 * ohz, fz = aR2 * ohx + aR5 * ohy + aR8 * ohz;
-          const m2 = BUCKET_MARGIN_M;
-          sep = vx - fx > A[3]! + m2 || vx + fx < A[0]! - m2 || vy - fy > A[4]! + m2 || vy + fy < A[1]! - m2 || vz - fz > A[5]! + m2 || vz + fz < A[2]! - m2;
-        }
-        let sorted = true, last = -1;
-        if (!sep) for (let k = 0; k < PB.n; k++) {
-          const q = 6 * k;
-          const qx = cx < PB.box[q]! ? PB.box[q]! - cx : cx > PB.box[q + 3]! ? cx - PB.box[q + 3]! : 0;
-          const qy = cy < PB.box[q + 1]! ? PB.box[q + 1]! - cy : cy > PB.box[q + 4]! ? cy - PB.box[q + 4]! : 0;
-          const qz = cz < PB.box[q + 2]! ? PB.box[q + 2]! - cz : cz > PB.box[q + 5]! ? cz - PB.box[q + 5]! : 0;
-          if (qx * qx + qy * qy + qz * qz > rm2) continue;
-          const hx = 0.5 * (PB.box[q + 3]! - PB.box[q]!), hy = 0.5 * (PB.box[q + 4]! - PB.box[q + 1]!), hz = 0.5 * (PB.box[q + 5]! - PB.box[q + 2]!);
-          const sx = PB.box[q]! + hx, sy = PB.box[q + 1]! + hy, sz = PB.box[q + 2]! + hz;
-          const lcx = R00 * sx + R01 * sy + R02 * sz + tx, ex = Math.abs(R00) * hx + Math.abs(R01) * hy + Math.abs(R02) * hz;
-          if (lcx - ex > ox1 || lcx + ex < ox0) continue;
-          const lcy = R10 * sx + R11 * sy + R12 * sz + ty, ey = Math.abs(R10) * hx + Math.abs(R11) * hy + Math.abs(R12) * hz;
-          if (lcy - ey > oy1 || lcy + ey < oy0) continue;
-          const lcz = R20 * sx + R21 * sy + R22 * sz + tz, ez = Math.abs(R20) * hx + Math.abs(R21) * hy + Math.abs(R22) * hz;
-          if (lcz - ez > oz1 || lcz + ez < oz0) continue;
-          for (let j = PB.start[k]!; j < PB.start[k + 1]!; j++) { const i = PB.members[j]!; if (i < last) sorted = false; last = i; cand[nCand++] = i; }
-        }
-        if (!sorted) cand.subarray(0, nCand).sort();
-      }
-      for (let ci = 0; ci < nCand; ci++) {
-        const i = cand[ci]!;
-        const r = b.world[i]!;
-        const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
-        if (ex * ex + ey * ey + ez * ez > reach2) continue;
-        this.physStats.pairSamples++;
-        const lx = m[0]! * ex + m[3]! * ey + m[6]! * ez, ly = m[1]! * ex + m[4]! * ey + m[7]! * ez, lz = m[2]! * ex + m[5]! * ey + m[8]! * ez;
-        const outside = lx < b0 || ly < b1 || lz < b2 || lx > b3 || ly > b4 || lz > b5; // poza bryłą: gęstość < ISO
-        if (outside && !sweep) continue;
-        const p = this.tmpP.copy(r).add(b.pos);
-        const lp = this.tmpR.set(lx, ly, lz);
-        const fx = lx + cl.x, fy = ly + cl.y, fz = lz + cl.z;
-        const d = outside ? 0 : field.sample(fx, fy, fz);
-        const nrm = this.tmpN;
-        const own = this.ownNormal(b, i);
-        let depth: number;
-        let pSwept = false;
-        if (d < ISO - SPECULATIVE_D) {
-          if (!sweep || !this.sweepPair(b, o, oMov, r, ex, ey, ez, m, dt, gapM, box, cl, field, lx, ly, lz)) continue;
-          // Kontakt wyprzedzający z przemiatania: normalna z powierzchni drugiego ciała (świat), szczelina wzdłuż niej.
-          // Normalna w punkcie wejścia na powierzchnię `o` wskazuje stronę, z której próbka przyszła: bez reguły odwracania z normalnej własnej
-          // (ta dotyczy próbek już w materiale; tu odwrócona normalna wpychała ciało w sąsiada: ulica, duża bryła w sąsiedzie do 12 s).
-          nrm.copy(this.sweepN);
-          const into = -nrm.dot(this.sweepD);
-          if (into <= 0) continue;
-          depth = -this.sweepT * into;
-          pSwept = true;
-        } else {
-        const g = field.gradient(fx, fy, fz);
-        nrm.set(-g[0], -g[1], -g[2]);
-        // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
-        if (nrm.lengthSq() < 1e-8) {
-          // Bez gradientu (punkt w pełni we wnętrzu drugiego ciała, gęstość nasycona): próbka wraca tam, skąd weszła, czyli przeciw
-          // normalnej własnej powierzchni. Dawniej: od środka masy drugiego ciała, co w bryle wklęsłej (otwór, wnęka) albo przy belce
-          // wsuniętej w długą ścianę pchało próbkę wzdłuż ściany przez jej materiał (ulica, OG-7V: 42 cm w 2,5 s, sterta bez końca w ruchu).
-          if (own) nrm.copy(own).negate();
-          else {
-            nrm.copy(lp).applyQuaternion(o.q);
-            if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
-          }
-          nrm.normalize();
-          depth = field.cell;
-          b.deepStepB = (b.deepStepB ?? 0) + 1; b.deepOther = o.id; // próbka w pełni wewnątrz drugiego ciała (diagnostyka przenikania)
-        } else {
-          nrm.normalize().applyQuaternion(o.q);
-          depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
-          // Normalna ma wskazywać od drugiego ciała. Gradient pola gęstości wskazuje najbliższą powierzchnię drugiego ciała, a w cienkiej płycie
-          // za jej środkiem tę po przeciwnej stronie (przez płytę). Rozstrzyga strona wejścia próbki: normalna zgodna z własną normalną
-          // powierzchni (w stronę drugiego ciała) jest odwracana. Dawniej rozstrzygał kierunek do środka masy drugiego ciała, a to odwraca
-          // poprawną normalną przy krawędzi otworu i we wnęce (styk wskazuje wtedy do środka masy): próbkę wpychało głębiej.
-          if (own) { if (nrm.dot(own) > 0.3) nrm.negate(); }
-          else if (nrm.dot(this.tmpP2.copy(lp).applyQuaternion(o.q)) < -0.3 * lp.length()) nrm.negate();
-        }
-        }
-        if (depth > MAX_PAIR_DEPTH) continue;
-        this.pairContact(b, o, i, r, nrm, depth, pSwept);
+      this.pairSamples(b, o, false);
+      // Uśpione (albo czekające na siatkę) drugie ciało nie zbiera styków własnymi próbkami, więc jego próbki w polu `b` sprawdzamy tutaj
+      // (styk należy do `b`, normalna odwrócona). Bez tego podpora z narożnika sąsiada wbitego w ścianę ciała znikała w chwili, gdy sąsiad
+      // zasypiał: ciało opadało, budziło sąsiada dotykiem, a sterta gruzu pełzła i nie zasypiała (Z8, `tools/settle.ts`).
+      if (o.asleep || o.meshPending) {
+        // Próbki w świecie uśpionego ciała pochodzą z jego ostatniego kroku; ciało nigdy nie liczone (albo obrócone poza krokiem) liczymy teraz.
+        if (o.worldFor !== o.world || !o.worldQ!.equals(o.q)) this.worldSamples(o);
+        this.pairSamples(o, b, true);
       }
     }
+  }
+
+  /**
+   * Próbki ciała `b` w polu ciała `o`: styki pary. `rev` = próbki uśpionego `b` w polu ruchomego `o`; styk należy wtedy do `o`
+   * (`pairContactRev` odwraca strony), a `b` jest w nim nieruchome.
+   */
+  private pairSamples(b: Body, o: Body, rev: boolean): void {
+    const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
+    // Przemiatanie (SWEEP_STEP_CELLS): gdy względny ruch punktów pary w kroku przekracza szczelinę wyprzedzającą, próbki sprawdzamy wzdłuż drogi
+    // względem drugiego ciała, a zasięg kandydatów rośnie o tę drogę. Uśpione albo czekające na siatkę drugie ciało jest nieruchome.
+    const dt = this.sweepDt, gapM = SPECULATIVE_D * o.frag.field.cell * 1.5;
+    const oMov = !o.asleep && !o.meshPending;
+    const swL = (Math.hypot(b.v.x - (oMov ? o.v.x : 0), b.v.y - (oMov ? o.v.y : 0), b.v.z - (oMov ? o.v.z : 0)) + b.w.length() * b.radius + (oMov ? o.w.length() * (o.radius + b.radius) : 0)) * dt;
+    const sweep = swL > gapM;
+    const rr = b.radius + o.radius + 0.05 + (sweep ? swL : 0);
+    if (dx * dx + dy * dy + dz * dz > rr * rr) return;
+    this.physStats.pairsNear++;
+    // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
+    // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
+    if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b, WAKE_SPEED)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
+    const field = o.frag.field;
+    const cl = o.frag.comLocal;
+    // Obrót świat → układ drugiego ciała (transpozycja jego macierzy obrotu), raz na parę: próbki odrzucane przez obwiednię bryły
+    // (zdecydowana większość) nie przechodzą już przez obiekty Vector3 i kwaternion.
+    const m = rotMat(o.q, this.rotB);
+    const box = this.solidBox(o);
+    const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
+    // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
+    const reach = o.radius + 2 * field.cell + (sweep ? swL : 0), reach2 = reach * reach;
+    // Z innym ciałem tylko rzadki zestaw (`COARSE_SAMPLES`): przenikanie w drugą stronę sprawdzają próbki drugiego ciała (mała bryła ma je gęste
+    // względem swojego rozmiaru), a gęste próbki dużego ciała przy każdym pobliskim gruzie kosztowały 4× więcej (płyta 4096 próbek na 30 cegłach).
+    const nS = Math.min(b.samples.length, COARSE_SAMPLES);
+    // Kandydaci: próbki z kubełków, których pudełko (układ lokalny `b`) leży w zasięgu środka drugiego ciała; rosnąco, więc styki powstają
+    // w tej samej kolejności co przy przeglądzie wszystkich próbek (wynik solvera od niej zależy). Dalej ten sam test zasięgu co dawniej.
+    const cand = this.pairCand;
+    let nCand = 0;
+    {
+      if (b.pairIdxFor !== b.samples) { b.pairIdx = pairBuckets(b.samples, nS); b.pairIdxFor = b.samples; }
+      const PB = b.pairIdx!;
+      const mb = rotMat(b.q, this.rotC);
+      const cx = -(mb[0]! * dx + mb[3]! * dy + mb[6]! * dz), cy = -(mb[1]! * dx + mb[4]! * dy + mb[7]! * dz), cz = -(mb[2]! * dx + mb[5]! * dy + mb[8]! * dz);
+      const rm = reach + BUCKET_MARGIN_M, rm2 = rm * rm;
+      // Drugi test kubełka: jego pudełko przeniesione do układu `o` (obrót R = Rₒᵀ·R_b, przesunięcie Rₒᵀ·d; pół-wymiary przez |R|) musi sięgać
+      // obwiedni bryły `o` (`solidBox`), poszerzonej o drogę przemiatania. Próbka poza tą obwiednią i tak odpada (`outside`, a przy przemiataniu
+      // jej droga w kroku nie dochodzi do bryły), więc wynik jest ten sam co do bitu; odpada za to większość kandydatów z testu kuli wokół `o`,
+      // który dla bryły wydłużonej albo płaskiej obejmuje dużo pustego miejsca (stos 300 brył: 32 kandydatów na parę, 2,6 w obwiedni).
+      const R00 = m[0]! * mb[0]! + m[3]! * mb[3]! + m[6]! * mb[6]!, R01 = m[0]! * mb[1]! + m[3]! * mb[4]! + m[6]! * mb[7]!, R02 = m[0]! * mb[2]! + m[3]! * mb[5]! + m[6]! * mb[8]!;
+      const R10 = m[1]! * mb[0]! + m[4]! * mb[3]! + m[7]! * mb[6]!, R11 = m[1]! * mb[1]! + m[4]! * mb[4]! + m[7]! * mb[7]!, R12 = m[1]! * mb[2]! + m[4]! * mb[5]! + m[7]! * mb[8]!;
+      const R20 = m[2]! * mb[0]! + m[5]! * mb[3]! + m[8]! * mb[6]!, R21 = m[2]! * mb[1]! + m[5]! * mb[4]! + m[8]! * mb[7]!, R22 = m[2]! * mb[2]! + m[5]! * mb[5]! + m[8]! * mb[8]!;
+      const tx = m[0]! * dx + m[3]! * dy + m[6]! * dz, ty = m[1]! * dx + m[4]! * dy + m[7]! * dz, tz = m[2]! * dx + m[5]! * dy + m[8]! * dz;
+      const pad = (sweep ? swL : 0) + BUCKET_MARGIN_M;
+      const ox0 = b0 - pad, oy0 = b1 - pad, oz0 = b2 - pad, ox1 = b3 + pad, oy1 = b4 + pad, oz1 = b5 + pad;
+      // Najpierw cała obwiednia próbek `b` względem obwiedni `o` w obu układach (6 osi rozdzielających): pary bez żadnego kandydata (połowa par
+      // w stosie) odpadają bez przeglądu kubełków. Test zawiera test kubełków (te są wewnątrz obwiedni), więc wynik jest ten sam.
+      const A = PB.all;
+      const ahx = 0.5 * (A[3]! - A[0]!), ahy = 0.5 * (A[4]! - A[1]!), ahz = 0.5 * (A[5]! - A[2]!), acx = A[0]! + ahx, acy = A[1]! + ahy, acz = A[2]! + ahz;
+      const aR0 = Math.abs(R00), aR1 = Math.abs(R01), aR2 = Math.abs(R02), aR3 = Math.abs(R10), aR4 = Math.abs(R11), aR5 = Math.abs(R12), aR6 = Math.abs(R20), aR7 = Math.abs(R21), aR8 = Math.abs(R22);
+      const ux = R00 * acx + R01 * acy + R02 * acz + tx, uy = R10 * acx + R11 * acy + R12 * acz + ty, uz = R20 * acx + R21 * acy + R22 * acz + tz;
+      const ex0 = aR0 * ahx + aR1 * ahy + aR2 * ahz, ey0 = aR3 * ahx + aR4 * ahy + aR5 * ahz, ez0 = aR6 * ahx + aR7 * ahy + aR8 * ahz;
+      let sep = ux - ex0 > ox1 || ux + ex0 < ox0 || uy - ey0 > oy1 || uy + ey0 < oy0 || uz - ez0 > oz1 || uz + ez0 < oz0;
+      if (!sep) {
+        // Obwiednia `o` (poszerzona) w układzie `b`: środek Rᵀ·(c − t), pół-wymiary |Rᵀ|·h.
+        const ohx = 0.5 * (ox1 - ox0), ohy = 0.5 * (oy1 - oy0), ohz = 0.5 * (oz1 - oz0), ocx = ox0 + ohx - tx, ocy = oy0 + ohy - ty, ocz = oz0 + ohz - tz;
+        const vx = R00 * ocx + R10 * ocy + R20 * ocz, vy = R01 * ocx + R11 * ocy + R21 * ocz, vz = R02 * ocx + R12 * ocy + R22 * ocz;
+        const fx = aR0 * ohx + aR3 * ohy + aR6 * ohz, fy = aR1 * ohx + aR4 * ohy + aR7 * ohz, fz = aR2 * ohx + aR5 * ohy + aR8 * ohz;
+        const m2 = BUCKET_MARGIN_M;
+        sep = vx - fx > A[3]! + m2 || vx + fx < A[0]! - m2 || vy - fy > A[4]! + m2 || vy + fy < A[1]! - m2 || vz - fz > A[5]! + m2 || vz + fz < A[2]! - m2;
+      }
+      let sorted = true, last = -1;
+      if (!sep) for (let k = 0; k < PB.n; k++) {
+        const q = 6 * k;
+        const qx = cx < PB.box[q]! ? PB.box[q]! - cx : cx > PB.box[q + 3]! ? cx - PB.box[q + 3]! : 0;
+        const qy = cy < PB.box[q + 1]! ? PB.box[q + 1]! - cy : cy > PB.box[q + 4]! ? cy - PB.box[q + 4]! : 0;
+        const qz = cz < PB.box[q + 2]! ? PB.box[q + 2]! - cz : cz > PB.box[q + 5]! ? cz - PB.box[q + 5]! : 0;
+        if (qx * qx + qy * qy + qz * qz > rm2) continue;
+        const hx = 0.5 * (PB.box[q + 3]! - PB.box[q]!), hy = 0.5 * (PB.box[q + 4]! - PB.box[q + 1]!), hz = 0.5 * (PB.box[q + 5]! - PB.box[q + 2]!);
+        const sx = PB.box[q]! + hx, sy = PB.box[q + 1]! + hy, sz = PB.box[q + 2]! + hz;
+        const lcx = R00 * sx + R01 * sy + R02 * sz + tx, ex = Math.abs(R00) * hx + Math.abs(R01) * hy + Math.abs(R02) * hz;
+        if (lcx - ex > ox1 || lcx + ex < ox0) continue;
+        const lcy = R10 * sx + R11 * sy + R12 * sz + ty, ey = Math.abs(R10) * hx + Math.abs(R11) * hy + Math.abs(R12) * hz;
+        if (lcy - ey > oy1 || lcy + ey < oy0) continue;
+        const lcz = R20 * sx + R21 * sy + R22 * sz + tz, ez = Math.abs(R20) * hx + Math.abs(R21) * hy + Math.abs(R22) * hz;
+        if (lcz - ez > oz1 || lcz + ez < oz0) continue;
+        for (let j = PB.start[k]!; j < PB.start[k + 1]!; j++) { const i = PB.members[j]!; if (i < last) sorted = false; last = i; cand[nCand++] = i; }
+      }
+      if (!sorted) cand.subarray(0, nCand).sort();
+    }
+    for (let ci = 0; ci < nCand; ci++) {
+      const i = cand[ci]!;
+      const r = b.world[i]!;
+      const ex = r.x + dx, ey = r.y + dy, ez = r.z + dz;
+      if (ex * ex + ey * ey + ez * ez > reach2) continue;
+      this.physStats.pairSamples++;
+      const lx = m[0]! * ex + m[3]! * ey + m[6]! * ez, ly = m[1]! * ex + m[4]! * ey + m[7]! * ez, lz = m[2]! * ex + m[5]! * ey + m[8]! * ez;
+      const outside = lx < b0 || ly < b1 || lz < b2 || lx > b3 || ly > b4 || lz > b5; // poza bryłą: gęstość < ISO
+      if (outside && !sweep) continue;
+      const p = this.tmpP.copy(r).add(b.pos);
+      const lp = this.tmpR.set(lx, ly, lz);
+      const fx = lx + cl.x, fy = ly + cl.y, fz = lz + cl.z;
+      const d = outside ? 0 : field.sample(fx, fy, fz);
+      const nrm = this.tmpN;
+      const own = this.ownNormal(b, i);
+      let depth: number;
+      let pSwept = false;
+      if (d < ISO - SPECULATIVE_D) {
+        if (!sweep || !this.sweepPair(b, o, oMov, r, ex, ey, ez, m, dt, gapM, box, cl, field, lx, ly, lz)) continue;
+        // Kontakt wyprzedzający z przemiatania: normalna z powierzchni drugiego ciała (świat), szczelina wzdłuż niej.
+        // Normalna w punkcie wejścia na powierzchnię `o` wskazuje stronę, z której próbka przyszła: bez reguły odwracania z normalnej własnej
+        // (ta dotyczy próbek już w materiale; tu odwrócona normalna wpychała ciało w sąsiada: ulica, duża bryła w sąsiedzie do 12 s).
+        nrm.copy(this.sweepN);
+        const into = -nrm.dot(this.sweepD);
+        if (into <= 0) continue;
+        depth = -this.sweepT * into;
+        pSwept = true;
+      } else {
+      const g = field.gradient(fx, fy, fz);
+      nrm.set(-g[0], -g[1], -g[2]);
+      // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
+      const noGrad = nrm.lengthSq() < 1e-8;
+      if (noGrad || (d >= 1 && own)) {
+        // Bez gradientu albo gęstość nasycona (punkt w pełni we wnętrzu drugiego ciała): próbka wraca tam, skąd weszła, czyli przeciw
+        // normalnej własnej powierzchni. Przy nasyceniu gradient z próbek o pół komórki obok wskazuje którąś z pobliskich powierzchni
+        // (w cienkiej części raz jedną, raz drugą): dwa kawałki zachodzące na siebie o 2 cm obracały się w miejscu z ω ok. 2,5 rad/s
+        // (`tools/settle.ts`, ziarno 19). Dawniej: od środka masy drugiego ciała, co w bryle wklęsłej (otwór, wnęka) albo przy belce
+        // wsuniętej w długą ścianę pchało próbkę wzdłuż ściany przez jej materiał (ulica, OG-7V: 42 cm w 2,5 s, sterta bez końca w ruchu).
+        if (own) nrm.copy(own).negate();
+        else {
+          nrm.copy(lp).applyQuaternion(o.q);
+          if (nrm.lengthSq() < 1e-12) nrm.set(0, 1, 0);
+        }
+        nrm.normalize();
+        if (noGrad) {
+          depth = field.cell;
+          if (!rev) { b.deepStepB = (b.deepStepB ?? 0) + 1; b.deepOther = o.id; } // próbka w pełni wewnątrz drugiego ciała (diagnostyka przenikania)
+        } else depth = (1 - ISO) * field.cell * 1.5;
+      } else {
+        nrm.normalize().applyQuaternion(o.q);
+        depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
+        // Normalna ma wskazywać od drugiego ciała. Gradient pola gęstości wskazuje najbliższą powierzchnię drugiego ciała, a w cienkiej płycie
+        // za jej środkiem tę po przeciwnej stronie (przez płytę). Rozstrzyga strona wejścia próbki: normalna zgodna z własną normalną
+        // powierzchni (w stronę drugiego ciała) jest odwracana. Dawniej rozstrzygał kierunek do środka masy drugiego ciała, a to odwraca
+        // poprawną normalną przy krawędzi otworu i we wnęce (styk wskazuje wtedy do środka masy): próbkę wpychało głębiej.
+        if (own) { if (nrm.dot(own) > 0.3) nrm.negate(); }
+        else if (nrm.dot(this.tmpP2.copy(lp).applyQuaternion(o.q)) < -0.3 * lp.length()) nrm.negate();
+      }
+      }
+      if (depth > MAX_PAIR_DEPTH) continue;
+      if (rev) this.pairContactRev(b, o, i, r, nrm, depth, pSwept);
+      else this.pairContact(b, o, i, r, nrm, depth, pSwept);
+    }
+  }
+
+  /**
+   * Styk próbki `i` uśpionego ciała `s` (położenie względem jego środka `r`, świat) w ruchomym ciele `b` (normalna `nrm` od `b` do `s`): styk należy
+   * do `b` z normalną odwróconą, `s` jest w nim nieruchome. Klucz ten sam co styku tej próbki, gdy `s` było ruchome (`rev` odwraca zapamiętane
+   * tarcie), więc impuls przechodzi przez zaśnięcie podpory bez skoku.
+   */
+  private pairContactRev(s: Body, b: Body, i: number, r: THREE.Vector3, nrm: THREE.Vector3, depth: number, swept: boolean): void {
+    const c = this.newContact();
+    c.p.copy(r).add(s.pos);
+    if (swept) c.p.addScaledVector(this.sweepD, this.sweepT);
+    c.rA.copy(c.p).sub(b.pos);
+    c.rB.copy(c.p).sub(s.pos);
+    c.n.copy(nrm).negate();
+    c.other = s;
+    c.rev = true;
+    const lower = this.pairLower.get(pairKey(b, s));
+    c.fixB = false;
+    c.fixA = lower === b.id && this.backsStill(b, s);
+    c.depth = depth;
+    c.body = b;
+    c.key = pairContactKey(s.id, b.id, i);
+    c.mu = this.pairFriction(b, s.frag.materialIdx);
+    this.finishContact(b, c);
   }
 
   /** Styk próbki `i` ciała `b` (położenie względem środka `r`, świat) z ciałem `o`: normalna od `o` do `b`, głębokość; `swept` = z przemiatania. */
@@ -3683,6 +3751,7 @@ export class FragmentSystem {
         if (swept) c.p.addScaledVector(this.sweepD, this.sweepT); // punkt styku na powierzchni `o` (jak przy terenie)
         c.n.copy(nrm);
         c.other = o;
+        c.rev = false;
         // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
         // Bez tego warunku poruszające się „podparte” ciało odbijało górne jak ściana, samo nie tracąc pędu, i sterta gruzu pompowała energię
         // (PG-7 w domek: ciała rozpędzały się w 2 s do 80–100 m/s i 800 rad/s).
@@ -3692,8 +3761,8 @@ export class FragmentSystem {
         // odrzutu na deskę: kostka 122,7 kg dostała 101 J w jednym kroku (impuls rosnący z każdą iteracją, 36 → 114 N·s; logs/ 2026-12-23 18:48,
         // tools/replay.ts). Para zazębiona (styki wskazują oba kierunki) jest dwustronna.
         const lower = this.pairLower.get(pairKey(b, o));
-        c.fixB = lower === o.id && this.backs(o, b);
-        c.fixA = lower === b.id && this.backs(b, o);
+        c.fixB = lower === o.id && this.backs(o, b) && !b.lid;
+        c.fixA = lower === b.id && this.backsStill(b, o);
         c.depth = depth;
         c.body = b;
         c.key = pairContactKey(b.id, o.id, i);
@@ -3731,6 +3800,17 @@ export class FragmentSystem {
     this.sweepD.set(ddx, ddy, ddz);
     this.sweepT = t;
     return true;
+  }
+
+  /**
+   * `b` jest nieruchomą podporą dla leżącego na nim `top` w styku tej pary (`fixA`). Górne ciało uśpione (nieruchome): wystarczy, że `b` samo stoi
+   * (prędkość punktów < BACK_SPEED); styk wtedy nie działa na żadne z nich, a wnikanie zostaje zamrożone razem z uśpionym ciałem. Bez tego warunek
+   * `supported` (liczba punktów podparcia) migał z kroku na krok, a korekta położenia raz liczyła styk, raz nie: ciało zaklinowane między gruntem
+   * a uśpionym sąsiadem skakało co krok o 7 mm (`tools/settle.ts`, ziarno 12). Górne ruchome: `backs` i brak docisku górnego od góry (`lid`).
+   */
+  private backsStill(b: Body, top: Body): boolean {
+    if (top.asleep || top.meshPending) return !b.joint && !b.tether && b.v.lengthSq() < BACK_SPEED * BACK_SPEED && b.w.lengthSq() * b.radius * b.radius < BACK_SPEED * BACK_SPEED;
+    return this.backs(b, top) && !top.lid;
   }
 
   /** Ciało jest nieruchomą podporą dla leżącego na nim (W5): podparte od dołu, swobodne i w spoczynku (prędkość punktów < BACK_SPEED). */
@@ -3795,7 +3875,9 @@ export class FragmentSystem {
     next.clear();
     for (let c = 0; c < this.nContacts; c++) {
       const ct = this.contacts[c]!, o = ct.other;
-      if (!o || ct.accN <= 0) continue;
+      // Styk z nieruchomą podporą (`fixA`/`fixB`) bez impulsu też liczy się do kierunku pary: przy uśpionym górnym ciele ma impuls zero
+      // (żadna strona go nie przyjmuje), a bez niego para traciła kierunek co drugi krok i podpora migała.
+      if (!o || (ct.accN <= 0 && !ct.fixA && !ct.fixB)) continue;
       const ny = ct.n.y;
       const lower = ny > SHOCK_UP ? o.id : ny < -SHOCK_UP ? ct.body!.id : 0;
       if (lower === 0) continue;
