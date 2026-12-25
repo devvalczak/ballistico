@@ -195,6 +195,14 @@ const CORRECTION = 0.7;
 const MAX_CORRECTION = 0.04;
 /** Głębsze wnikanie w inne ciało uznajemy za nakładanie się od narodzin (kawałki wycięte obok siebie) i nie rozpychamy go. */
 const MAX_PAIR_DEPTH = 0.08;
+/**
+ * Od tej gęstości w próbce (głębiej niż (0,75 − ISO)·1,5 komórki ≈ 9 mm) styk ciało–ciało bierze normalną przeciw własnej normalnej próbki
+ * („wraca tam, skąd weszła”) zamiast z gradientu gęstości drugiego ciała. Gradient przy powierzchni jest dokładny, ale słabnie ku nasyceniu
+ * (d = 1) i w cienkiej części zmienia zwrot z kroku na krok (próbka o d 0,88–1,0 w kawałku obok: normalna w górę i w dół na przemian,
+ * kawałek 5 kg skakał o 4 mm na krok przez 7 s, `tools/settle.ts 80 2`). Dawniej dopiero od d = 1: na 32 stertach × 80 kawałków mediana
+ * zaśnięcia 8,6 s i 4 sterty w ruchu po 16 s; od 0,75: 6,6 s i 0 (0,6: 5,9 s i 1; 0,5: gorzej niż 1).
+ */
+const OWN_NORMAL_DENSITY = 0.75;
 /** Prędkość zbliżania (m/s), od której kontakt się odbija; wolniej leżenie i toczenie bez podskoków. */
 const BOUNCE_SPEED = 1.5;
 /** Po udarze ciało nie wywołuje kolejnego przez tyle sekund (odbicia i toczenie to nie osobne udary). */
@@ -3699,8 +3707,8 @@ export class FragmentSystem {
       nrm.set(-g[0], -g[1], -g[2]);
       // Normalna powierzchni własnej bryły w tej próbce (na zewnątrz, w świecie): strona, z której próbka weszła w drugie ciało.
       const noGrad = nrm.lengthSq() < 1e-8;
-      if (noGrad || (d >= 1 && own)) {
-        // Bez gradientu albo gęstość nasycona (punkt w pełni we wnętrzu drugiego ciała): próbka wraca tam, skąd weszła, czyli przeciw
+      if (noGrad || (d >= OWN_NORMAL_DENSITY && own)) {
+        // Bez gradientu albo próbka głęboko w materiale (`OWN_NORMAL_DENSITY`): próbka wraca tam, skąd weszła, czyli przeciw
         // normalnej własnej powierzchni. Przy nasyceniu gradient z próbek o pół komórki obok wskazuje którąś z pobliskich powierzchni
         // (w cienkiej części raz jedną, raz drugą): dwa kawałki zachodzące na siebie o 2 cm obracały się w miejscu z ω ok. 2,5 rad/s
         // (`tools/settle.ts`, ziarno 19). Dawniej: od środka masy drugiego ciała, co w bryle wklęsłej (otwór, wnęka) albo przy belce
@@ -3714,7 +3722,7 @@ export class FragmentSystem {
         if (noGrad) {
           depth = field.cell;
           if (!rev) { b.deepStepB = (b.deepStepB ?? 0) + 1; b.deepOther = o.id; } // próbka w pełni wewnątrz drugiego ciała (diagnostyka przenikania)
-        } else depth = (1 - ISO) * field.cell * 1.5;
+        } else depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
       } else {
         nrm.normalize().applyQuaternion(o.q);
         depth = (Math.min(d, 1) - ISO) * field.cell * 1.5;
