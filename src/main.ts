@@ -163,7 +163,7 @@ function onFieldMark(b: Bounds, low: boolean): void {
   // Fizyka brył w workerze: każda zmiana pola tutaj idzie do jego lustra (zmiany z workera wracają przez `applyStep` i nie są odsyłane).
   if (physClient && physSync && !fragments.applyingRemote) physClient.send({ t: "field", region: regionOf(field, b) });
 }
-/** Fizyka brył w workerze (docs/PHYSICS-WORKER.md, F1; adres z `?physics=worker`): null = w tym wątku jak dotąd. */
+/** Fizyka brył w workerze (docs/PHYSICS-WORKER.md; domyślnie włączona, devtools „Fizyka brył w osobnym wątku”): null = w tym wątku jak dotąd. */
 let physClient: PhysicsClient | null = null;
 /** Wyłączone na czas budowy nowej sceny: lustro dostaje wtedy całe nowe pole (`init`), a nie wycinki starego rozmiaru. */
 let physSync = true;
@@ -303,7 +303,10 @@ setDetachProbe((f, idxs, b, why) => {
   postDetach(summary, rep);
 });
 fragments.stepBudgetMs = 6;
-if (new URLSearchParams(location.search).get("physics") === "worker") {
+// Fizyka brył domyślnie w Web Workerze (docs/PHYSICS-WORKER.md); devtools „Fizyka brył” przełącza na wątek główny (zapamiętane, przeładowanie strony).
+const PHYS_MODE_KEY = "ballistic.physicsThread";
+const physInMain = (() => { try { return localStorage.getItem(PHYS_MODE_KEY) === "main"; } catch { return false; } })();
+if (!physInMain) {
   physClient = PhysicsClient.create();
   if (physClient) {
     physClient.onError = (msg, stack) => guard("fizyka brył (worker)", () => { const e = new Error(msg); if (stack) e.stack = stack; throw e; });
@@ -1741,6 +1744,10 @@ syncUi(); // ekran startowy
   debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 120)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; physClient?.send({ t: "set", stepHz: v }); note(`fizyka: ${v} kroków/s`); });
   debug.slider("Fizyka: podkroki solvera na krok (domyślnie 1; styki raz na krok)", 1, 4, 1, fragments.substeps, (v) => { fragments.substeps = v; physClient?.send({ t: "set", substeps: v }); note(`fizyka: ${v} podkroki`); });
   // Budżet czasu kroków na klatkę: większy = fizyka rzadziej zwalnia przy wielu ciałach, ale klatka trwa dłużej.
+  debug.check("Fizyka brył w osobnym wątku (worker; zmiana przeładowuje stronę)", physClient !== null, (v) => {
+    try { localStorage.setItem(PHYS_MODE_KEY, v ? "worker" : "main"); } catch { /* tryb prywatny: bez zapamiętania */ }
+    location.reload();
+  });
   if (physClient) debug.check("Fizyka w workerze: wygładzanie ruchu brył (między dwiema ostatnimi pozami)", fragments.smoothing, (v) => { fragments.smoothing = v; note(`fizyka w workerze: wygładzanie ${v ? "włączone" : "wyłączone"}`); });
   debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; physClient?.send({ t: "set", stepBudgetMs: v }); note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);

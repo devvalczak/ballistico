@@ -1,6 +1,6 @@
 # Fizyka brył w osobnym wątku (plan, Z8)
 
-Stan 2026-12-26: etapy F1–F6 wdrożone (włączane adresem `?physics=worker`, domyślnie fizyka zostaje w głównym wątku). F7 (pomiar) niedokończony.
+Stan 2026-12-26: etapy F1–F7 wdrożone; **fizyka brył jest domyślnie w workerze**. Devtools „Fizyka brył w osobnym wątku” przełącza na wątek główny (zapamiętane w `localStorage`, klucz `ballistic.physicsThread`, przeładowanie strony); parametru w adresie już nie ma. Testy i narzędzia (`tools/*.ts`) liczą `FragmentSystem` wprost jak wcześniej.
 
 **Co działa:** `render/physhost.ts` (gospodarz: `FragmentSystem` z `headless`, lustro pola), `render/physworker.ts` (worker), `render/physclient.ts`
 (klient: jeden krok w drodze, wynik stosowany na początku następnej klatki), `render/physproto.ts` (polecenia, zdarzenia, migawki pól).
