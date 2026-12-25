@@ -220,6 +220,8 @@ const IDENTITY_Q = new THREE.Quaternion();
  */
 interface PairBuckets {
   n: number;
+  /** Obwiednia wszystkich próbek (układ ciała): lx, ly, lz, hx, hy, hz. */
+  all: Float64Array;
   box: Float64Array;
   start: Int32Array;
   members: Int32Array;
@@ -259,7 +261,7 @@ function pairBuckets(S: THREE.Vector3[], nS: number): PairBuckets {
     box[6 * k] = Math.min(box[6 * k]!, p.x); box[6 * k + 1] = Math.min(box[6 * k + 1]!, p.y); box[6 * k + 2] = Math.min(box[6 * k + 2]!, p.z);
     box[6 * k + 3] = Math.max(box[6 * k + 3]!, p.x); box[6 * k + 4] = Math.max(box[6 * k + 4]!, p.y); box[6 * k + 5] = Math.max(box[6 * k + 5]!, p.z);
   }
-  return { n, box, start, members };
+  return { all: Float64Array.of(lx, ly, lz, hx, hy, hz), n, box, start, members };
 }
 
 function rotMat(q: THREE.Quaternion, out: Float64Array): Float64Array {
@@ -455,6 +457,12 @@ interface Contact {
   body: Body | null;
   /** Klucz kontaktu między krokami (ciało, druga strona, próbka): impulsy z poprzedniego kroku startują solver (warm start). */
   key: number;
+  /**
+   * Jakobian styku na czas iteracji (`prepareJacobian`, na początku `solveAll`): rA×d i rB×d oraz I⁻¹(r×d) obu ciał dla d = n, t1, t2
+   * (po 3 liczby, kolejno [rA×n, rA×t1, rA×t2, rB×n, rB×t1, rB×t2, IA⁻¹…, IB⁻¹…]). Prędkość względna wzdłuż d to vA·d + ωA·(rA×d) − vB·d − ωB·(rB×d),
+   * a impuls λ·d zmienia ωA o λ·IA⁻¹(rA×d): ta sama algebra co `relVel`/`applyContact`, bez iloczynów wektorowych i mnożenia przez tensor w każdej iteracji.
+   */
+  J: Float64Array;
 }
 
 interface Body {
@@ -2962,6 +2970,7 @@ export class FragmentSystem {
     let maxIters = 0, constrained = false;
     for (const b of active) { maxIters = Math.max(maxIters, b.iters ?? ITERATIONS); if (b.joint || b.tether) constrained = true; }
     const nc = this.nContacts;
+    for (let c = 0; c < nc; c++) this.prepareJacobian(this.contacts[c]!);
     for (let it = 0; it < maxIters; it++) {
       for (const b of active) {
         if (it >= (b.iters ?? ITERATIONS)) continue;
@@ -2969,8 +2978,8 @@ export class FragmentSystem {
         if (b.joint) this.solveJoint(b, b.joint);
       }
       let change = 0;
-      for (let c = 0; c < nc; c++) {
-        const ct = this.contacts[c]!;
+      for (let cc = 0; cc < nc; cc++) {
+        const ct = this.contacts[cc]!;
         const b = ct.body!;
         if (it >= (b.iters ?? ITERATIONS)) continue;
         change = Math.max(change, this.solveContact(b, ct) * (ct.fixA ? ct.other!.invMass : b.invMass));
@@ -3260,7 +3269,7 @@ export class FragmentSystem {
   private newContact(): Contact {
     let c = this.contacts[this.nContacts];
     if (!c) {
-      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accSum: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0 };
+      c = { p: new THREE.Vector3(), rA: new THREE.Vector3(), rB: new THREE.Vector3(), n: new THREE.Vector3(), t1: new THREE.Vector3(), t2: new THREE.Vector3(), other: null, oLive: null, depth: 0, kN: 1, kT1: 1, kT2: 1, bounce: 0, bias: 0, pbias: 0, accP: 0, fixA: false, fixB: false, warm0: 0, closing: 0, accN: 0, accSum: 0, accT1: 0, accT2: 0, mu: FRICTION, body: null, key: 0, J: new Float64Array(36) };
       this.contacts.push(c);
     }
     this.nContacts++;
@@ -3459,7 +3468,7 @@ export class FragmentSystem {
    */
   private buildBroad(dt: number): void {
     const B = this.bodies, N = B.length;
-    if (this.bpLo.length < N) { const c = Math.max(N, 2 * this.bpLo.length); this.bpLo = new Float64Array(c); this.bpHi = new Float64Array(c); this.bpOrder = new Int32Array(c); this.bpCand = new Int32Array(c); }
+    if (this.bpLo.length < N) { const c = Math.max(N, 2 * this.bpLo.length); this.bpLo = new Float64Array(c); this.bpHi = new Float64Array(c); this.bpY = new Float64Array(c); this.bpZ = new Float64Array(c); this.bpHe = new Float64Array(c); this.bpOrder = new Int32Array(c); this.bpCand = new Int32Array(c); }
     let rMax = 0;
     for (let i = 0; i < N; i++) rMax = Math.max(rMax, B[i]!.radius);
     this.bpRMax = rMax;
@@ -3470,7 +3479,7 @@ export class FragmentSystem {
       if (o.joint || o.tether) { this.bpAlways.push(i); continue; }
       const mov = !o.asleep && !o.meshPending;
       const he = o.radius + 0.025 + (mov ? (o.v.length() + GRAVITY * dt + o.w.length() * (o.radius + rMax)) * dt * 1.01 : 0);
-      this.bpLo[i] = o.pos.x - he; this.bpHi[i] = o.pos.x + he;
+      this.bpLo[i] = o.pos.x - he; this.bpHi[i] = o.pos.x + he; this.bpY[i] = o.pos.y; this.bpZ[i] = o.pos.z; this.bpHe[i] = he;
       this.bpOrder[n++] = i;
     }
     const lo = this.bpLo;
@@ -3481,6 +3490,10 @@ export class FragmentSystem {
   }
   private bpLo = new Float64Array(0);
   private bpHi = new Float64Array(0);
+  /** Środek (y, z) i pół-wymiar przedziału ciała: te same przedziały w osiach y i z odrzucają pary nakładające się tylko w x (stos rozciągnięty wzdłuż x). */
+  private bpY = new Float64Array(0);
+  private bpZ = new Float64Array(0);
+  private bpHe = new Float64Array(0);
   private bpOrder = new Int32Array(0);
   private bpCand = new Int32Array(0);
   private bpAlways: number[] = [];
@@ -3507,7 +3520,7 @@ export class FragmentSystem {
     for (let k = a; k < this.bpN; k++) {
       const i = ord[k]!;
       if (lo[i]! > xh) break;
-      if (hi[i]! >= xl) cand[n++] = i;
+      if (hi[i]! >= xl && Math.abs(this.bpY[i]! - b.pos.y) <= he + this.bpHe[i]! && Math.abs(this.bpZ[i]! - b.pos.z) <= he + this.bpHe[i]!) cand[n++] = i;
     }
     for (const i of this.bpAlways) cand[n++] = i;
     const out = cand.subarray(0, n);
@@ -3550,20 +3563,53 @@ export class FragmentSystem {
       // w tej samej kolejności co przy przeglądzie wszystkich próbek (wynik solvera od niej zależy). Dalej ten sam test zasięgu co dawniej.
       const cand = this.pairCand;
       let nCand = 0;
-      if (nS <= 32) for (let i = 0; i < nS; i++) cand[nCand++] = i;
-      else {
+      {
         if (b.pairIdxFor !== b.samples) { b.pairIdx = pairBuckets(b.samples, nS); b.pairIdxFor = b.samples; }
         const PB = b.pairIdx!;
         const mb = rotMat(b.q, this.rotC);
         const cx = -(mb[0]! * dx + mb[3]! * dy + mb[6]! * dz), cy = -(mb[1]! * dx + mb[4]! * dy + mb[7]! * dz), cz = -(mb[2]! * dx + mb[5]! * dy + mb[8]! * dz);
         const rm = reach + BUCKET_MARGIN_M, rm2 = rm * rm;
+        // Drugi test kubełka: jego pudełko przeniesione do układu `o` (obrót R = Rₒᵀ·R_b, przesunięcie Rₒᵀ·d; pół-wymiary przez |R|) musi sięgać
+        // obwiedni bryły `o` (`solidBox`), poszerzonej o drogę przemiatania. Próbka poza tą obwiednią i tak odpada (`outside`, a przy przemiataniu
+        // jej droga w kroku nie dochodzi do bryły), więc wynik jest ten sam co do bitu; odpada za to większość kandydatów z testu kuli wokół `o`,
+        // który dla bryły wydłużonej albo płaskiej obejmuje dużo pustego miejsca (stos 300 brył: 32 kandydatów na parę, 2,6 w obwiedni).
+        const R00 = m[0]! * mb[0]! + m[3]! * mb[3]! + m[6]! * mb[6]!, R01 = m[0]! * mb[1]! + m[3]! * mb[4]! + m[6]! * mb[7]!, R02 = m[0]! * mb[2]! + m[3]! * mb[5]! + m[6]! * mb[8]!;
+        const R10 = m[1]! * mb[0]! + m[4]! * mb[3]! + m[7]! * mb[6]!, R11 = m[1]! * mb[1]! + m[4]! * mb[4]! + m[7]! * mb[7]!, R12 = m[1]! * mb[2]! + m[4]! * mb[5]! + m[7]! * mb[8]!;
+        const R20 = m[2]! * mb[0]! + m[5]! * mb[3]! + m[8]! * mb[6]!, R21 = m[2]! * mb[1]! + m[5]! * mb[4]! + m[8]! * mb[7]!, R22 = m[2]! * mb[2]! + m[5]! * mb[5]! + m[8]! * mb[8]!;
+        const tx = m[0]! * dx + m[3]! * dy + m[6]! * dz, ty = m[1]! * dx + m[4]! * dy + m[7]! * dz, tz = m[2]! * dx + m[5]! * dy + m[8]! * dz;
+        const pad = (sweep ? swL : 0) + BUCKET_MARGIN_M;
+        const ox0 = b0 - pad, oy0 = b1 - pad, oz0 = b2 - pad, ox1 = b3 + pad, oy1 = b4 + pad, oz1 = b5 + pad;
+        // Najpierw cała obwiednia próbek `b` względem obwiedni `o` w obu układach (6 osi rozdzielających): pary bez żadnego kandydata (połowa par
+        // w stosie) odpadają bez przeglądu kubełków. Test zawiera test kubełków (te są wewnątrz obwiedni), więc wynik jest ten sam.
+        const A = PB.all;
+        const ahx = 0.5 * (A[3]! - A[0]!), ahy = 0.5 * (A[4]! - A[1]!), ahz = 0.5 * (A[5]! - A[2]!), acx = A[0]! + ahx, acy = A[1]! + ahy, acz = A[2]! + ahz;
+        const aR0 = Math.abs(R00), aR1 = Math.abs(R01), aR2 = Math.abs(R02), aR3 = Math.abs(R10), aR4 = Math.abs(R11), aR5 = Math.abs(R12), aR6 = Math.abs(R20), aR7 = Math.abs(R21), aR8 = Math.abs(R22);
+        const ux = R00 * acx + R01 * acy + R02 * acz + tx, uy = R10 * acx + R11 * acy + R12 * acz + ty, uz = R20 * acx + R21 * acy + R22 * acz + tz;
+        const ex0 = aR0 * ahx + aR1 * ahy + aR2 * ahz, ey0 = aR3 * ahx + aR4 * ahy + aR5 * ahz, ez0 = aR6 * ahx + aR7 * ahy + aR8 * ahz;
+        let sep = ux - ex0 > ox1 || ux + ex0 < ox0 || uy - ey0 > oy1 || uy + ey0 < oy0 || uz - ez0 > oz1 || uz + ez0 < oz0;
+        if (!sep) {
+          // Obwiednia `o` (poszerzona) w układzie `b`: środek Rᵀ·(c − t), pół-wymiary |Rᵀ|·h.
+          const ohx = 0.5 * (ox1 - ox0), ohy = 0.5 * (oy1 - oy0), ohz = 0.5 * (oz1 - oz0), ocx = ox0 + ohx - tx, ocy = oy0 + ohy - ty, ocz = oz0 + ohz - tz;
+          const vx = R00 * ocx + R10 * ocy + R20 * ocz, vy = R01 * ocx + R11 * ocy + R21 * ocz, vz = R02 * ocx + R12 * ocy + R22 * ocz;
+          const fx = aR0 * ohx + aR3 * ohy + aR6 * ohz, fy = aR1 * ohx + aR4 * ohy + aR7 * ohz, fz = aR2 * ohx + aR5 * ohy + aR8 * ohz;
+          const m2 = BUCKET_MARGIN_M;
+          sep = vx - fx > A[3]! + m2 || vx + fx < A[0]! - m2 || vy - fy > A[4]! + m2 || vy + fy < A[1]! - m2 || vz - fz > A[5]! + m2 || vz + fz < A[2]! - m2;
+        }
         let sorted = true, last = -1;
-        for (let k = 0; k < PB.n; k++) {
+        if (!sep) for (let k = 0; k < PB.n; k++) {
           const q = 6 * k;
           const qx = cx < PB.box[q]! ? PB.box[q]! - cx : cx > PB.box[q + 3]! ? cx - PB.box[q + 3]! : 0;
           const qy = cy < PB.box[q + 1]! ? PB.box[q + 1]! - cy : cy > PB.box[q + 4]! ? cy - PB.box[q + 4]! : 0;
           const qz = cz < PB.box[q + 2]! ? PB.box[q + 2]! - cz : cz > PB.box[q + 5]! ? cz - PB.box[q + 5]! : 0;
           if (qx * qx + qy * qy + qz * qz > rm2) continue;
+          const hx = 0.5 * (PB.box[q + 3]! - PB.box[q]!), hy = 0.5 * (PB.box[q + 4]! - PB.box[q + 1]!), hz = 0.5 * (PB.box[q + 5]! - PB.box[q + 2]!);
+          const sx = PB.box[q]! + hx, sy = PB.box[q + 1]! + hy, sz = PB.box[q + 2]! + hz;
+          const lcx = R00 * sx + R01 * sy + R02 * sz + tx, ex = Math.abs(R00) * hx + Math.abs(R01) * hy + Math.abs(R02) * hz;
+          if (lcx - ex > ox1 || lcx + ex < ox0) continue;
+          const lcy = R10 * sx + R11 * sy + R12 * sz + ty, ey = Math.abs(R10) * hx + Math.abs(R11) * hy + Math.abs(R12) * hz;
+          if (lcy - ey > oy1 || lcy + ey < oy0) continue;
+          const lcz = R20 * sx + R21 * sy + R22 * sz + tz, ez = Math.abs(R20) * hx + Math.abs(R21) * hy + Math.abs(R22) * hz;
+          if (lcz - ez > oz1 || lcz + ez < oz0) continue;
           for (let j = PB.start[k]!; j < PB.start[k + 1]!; j++) { const i = PB.members[j]!; if (i < last) sorted = false; last = i; cand[nCand++] = i; }
         }
         if (!sorted) cand.subarray(0, nCand).sort();
@@ -3780,50 +3826,83 @@ export class FragmentSystem {
     return vp;
   }
 
+  /** Wypełnia `c.J` (patrz `Contact.J`) dla bieżących obrotów ciał. */
+  private prepareJacobian(c: Contact): void {
+    const J = c.J, b = c.body!, o = c.oLive;
+    const t = this.tmpT, x = this.tmpS;
+    for (let k = 0; k < 3; k++) {
+      const d = k === 0 ? c.n : k === 1 ? c.t1 : c.t2;
+      x.copy(c.rA).cross(d);
+      J[3 * k] = x.x; J[3 * k + 1] = x.y; J[3 * k + 2] = x.z;
+      this.invInertia(b, x, t);
+      J[18 + 3 * k] = t.x; J[19 + 3 * k] = t.y; J[20 + 3 * k] = t.z;
+      if (o) {
+        x.copy(c.rB).cross(d);
+        J[9 + 3 * k] = x.x; J[10 + 3 * k] = x.y; J[11 + 3 * k] = x.z;
+        this.invInertia(o, x, t);
+        J[27 + 3 * k] = t.x; J[28 + 3 * k] = t.y; J[29 + 3 * k] = t.z;
+      }
+    }
+  }
+
+  /** Prędkość względna wzdłuż kierunku k (0 = n, 1 = t1, 2 = t2) z Jakobianu; `v`, `w` – prędkości (prawdziwe albo pseudo). */
+  private static jVel(J: Float64Array, k: number, d: THREE.Vector3, vA: THREE.Vector3, wA: THREE.Vector3, vB: THREE.Vector3 | null, wB: THREE.Vector3 | null): number {
+    const q = 3 * k;
+    let r = vA.x * d.x + vA.y * d.y + vA.z * d.z + wA.x * J[q]! + wA.y * J[q + 1]! + wA.z * J[q + 2]!;
+    if (vB) r -= vB.x * d.x + vB.y * d.y + vB.z * d.z + wB!.x * J[q + 9]! + wB!.y * J[q + 10]! + wB!.z * J[q + 11]!;
+    return r;
+  }
+
+  /** Impuls λ wzdłuż kierunku k: `b` dostaje +λ·d, drugie ciało −λ·d (z pominięciem strony nieruchomej, `fixA`/`fixB`). */
+  private static jApply(c: Contact, k: number, d: THREE.Vector3, lam: number, vA: THREE.Vector3, wA: THREE.Vector3, invA: number, vB: THREE.Vector3 | null, wB: THREE.Vector3 | null, invB: number): void {
+    const J = c.J, q = 18 + 3 * k;
+    if (!c.fixA) {
+      const s = lam * invA;
+      vA.x += d.x * s; vA.y += d.y * s; vA.z += d.z * s;
+      wA.x += J[q]! * lam; wA.y += J[q + 1]! * lam; wA.z += J[q + 2]! * lam;
+    }
+    if (vB && !c.fixB) {
+      const s = lam * invB;
+      vB.x -= d.x * s; vB.y -= d.y * s; vB.z -= d.z * s;
+      wB!.x -= J[q + 9]! * lam; wB!.y -= J[q + 10]! * lam; wB!.z -= J[q + 11]! * lam;
+    }
+  }
+
   /** Korekta wnikania na pseudo-prędkościach (split impulse): impuls skumulowany ≥ 0 wzdłuż normalnej, bez tarcia i bez wpływu na prędkość. */
   private solvePseudo(b: Body, c: Contact): void {
     const o = c.fixB ? null : c.oLive;
     const pvA = b.pv ??= new THREE.Vector3(), pwA = b.pw ??= new THREE.Vector3();
-    const rel = this.tmpU.copy(pwA).cross(c.rA).add(pvA);
-    if (o) {
-      const pvB = o.pv ??= new THREE.Vector3(), pwB = o.pw ??= new THREE.Vector3();
-      rel.sub(this.tmpV.copy(pwB).cross(c.rB).add(pvB));
-    }
-    const lam = (c.pbias - rel.dot(c.n)) / c.kN;
+    let pvB: THREE.Vector3 | null = null, pwB: THREE.Vector3 | null = null;
+    if (o) { pvB = o.pv ??= new THREE.Vector3(); pwB = o.pw ??= new THREE.Vector3(); }
+    const lam = (c.pbias - FragmentSystem.jVel(c.J, 0, c.n, pvA, pwA, pvB, pwB)) / c.kN;
     const acc = Math.max(c.accP + lam, 0);
     const d = acc - c.accP;
     c.accP = acc;
     if (d === 0) return;
-    const P = this.tmpA.copy(c.n).multiplyScalar(d);
-    if (!c.fixA) {
-      pvA.addScaledVector(P, b.invMass);
-      pwA.add(this.invInertia(b, this.tmpS.copy(c.rA).cross(P), this.tmpT));
-    }
-    if (o) {
-      o.pv!.addScaledVector(P, -o.invMass);
-      o.pw!.sub(this.invInertia(o, this.tmpS.copy(c.rB).cross(P), this.tmpT));
-    }
+    FragmentSystem.jApply(c, 0, c.n, d, pvA, pwA, b.invMass, pvB, pwB, o ? o.invMass : 0);
   }
 
   /** Jedna iteracja solvera kontaktu: impuls normalny (skumulowany ≥ 0, z odbiciem) i dwa styczne ograniczone tarciem. */
   private solveContact(b: Body, c: Contact): number {
     const o = c.oLive;
-    const lam = (c.bounce + c.bias - this.relVel(b, o, c).dot(c.n)) / c.kN;
+    const vB = o ? o.v : null, wB = o ? o.w : null, iA = b.invMass, iB = o ? o.invMass : 0;
+    const J = c.J;
+    const lam = (c.bounce + c.bias - FragmentSystem.jVel(J, 0, c.n, b.v, b.w, vB, wB)) / c.kN;
     const accN = Math.max(c.accN + lam, 0);
     const dn = accN - c.accN;
     c.accN = accN;
-    if (dn !== 0) this.applyContact(b, c, this.tmpA.copy(c.n).multiplyScalar(dn));
+    if (dn !== 0) FragmentSystem.jApply(c, 0, c.n, dn, b.v, b.w, iA, vB, wB, iB);
     const lim = c.mu * c.accN;
-    const lt1 = -this.relVel(b, o, c).dot(c.t1) / c.kT1;
+    const lt1 = -FragmentSystem.jVel(J, 1, c.t1, b.v, b.w, vB, wB) / c.kT1;
     const a1 = Math.max(-lim, Math.min(lim, c.accT1 + lt1));
     const d1 = a1 - c.accT1;
     c.accT1 = a1;
-    if (d1 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t1).multiplyScalar(d1));
-    const lt2 = -this.relVel(b, o, c).dot(c.t2) / c.kT2;
+    if (d1 !== 0) FragmentSystem.jApply(c, 1, c.t1, d1, b.v, b.w, iA, vB, wB, iB);
+    const lt2 = -FragmentSystem.jVel(J, 2, c.t2, b.v, b.w, vB, wB) / c.kT2;
     const a2 = Math.max(-lim, Math.min(lim, c.accT2 + lt2));
     const d2 = a2 - c.accT2;
     c.accT2 = a2;
-    if (d2 !== 0) this.applyContact(b, c, this.tmpA.copy(c.t2).multiplyScalar(d2));
+    if (d2 !== 0) FragmentSystem.jApply(c, 2, c.t2, d2, b.v, b.w, iA, vB, wB, iB);
     return Math.max(Math.abs(dn), Math.abs(d1), Math.abs(d2)); // największa zmiana impulsu w tej iteracji (N·s)
   }
 
