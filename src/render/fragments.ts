@@ -499,6 +499,9 @@ interface Body {
   asleep: boolean;
   /** Powód ostatniego przebudzenia (diagnostyka: spis ciał w ruchu, `TRACE` w streetsim). */
   wokeBy?: string;
+  /** Wypadkowa impulsów startowych styków (warm start) i jej skala w bieżącym (pod)kroku (`applyWarm`). */
+  warmNet?: THREE.Vector3;
+  warmScale?: number;
   calm: number;
   /** Położenie i obrót z początku okna bezruchu (patrz REST_DRIFT_M). */
   calmPos: THREE.Vector3;
@@ -1147,6 +1150,7 @@ export class FragmentSystem {
         this.prepare(b, h, iters);
         active.push(b);
       }
+      this.applyWarm(active, h);
       this.physStats.contacts += this.nContacts;
       const tSolve = performance.now();
       this.physStats.prepMs += tSolve - tPrep;
@@ -1242,6 +1246,8 @@ export class FragmentSystem {
   private replayWant: { name: string; value: number; id: number } | null = null;
   private replayCount = 0;
   private replayNames = new Map<string, number>();
+  /** Największa wartość zrzuconego ekstremum danego rodzaju (`flushReplay`). */
+  private replayTop = new Map<string, number>();
   private replayAt = -Infinity;
 
   /** Zmiana prędkości ciała spoza solvera (fala, pocisk, podział, masa): `lastWrite` i dziennik zdarzeń zrzutu. */
@@ -1307,12 +1313,15 @@ export class FragmentSystem {
     this.replayWant = null;
     if (!want || !this.onReplay || this.replayCount >= REPLAY_MAX || this.clock - this.replayAt < 1) return;
     // Limit na rodzaj ekstremum: seria drobnych przenikań nie zabiera miejsca rzadkiemu wystrzeleniu ciała.
-    const perName = this.replayNames.get(want.name) ?? 0;
-    if (perName >= REPLAY_PER_NAME) return;
+    // Ponad limit tylko zgłoszenie co najmniej 2× większe niż największe już zrzucone tego rodzaju (jak zapis ekstremów): seria drobnych
+    // „energii z niczego” (2–5 J) nie blokuje zrzutu prawdziwego wybuchu (849 J, ulica, 2026-12-25).
+    const perName = this.replayNames.get(want.name) ?? 0, top = this.replayTop.get(want.name) ?? 0;
+    if (perName >= REPLAY_PER_NAME && !(Math.abs(want.value) >= 2 * top)) return;
     const root = this.bodies.find((b) => b.id === want.id);
     if (!root) return;
     this.replayCount++;
     this.replayNames.set(want.name, perName + 1);
+    this.replayTop.set(want.name, Math.max(top, Math.abs(want.value)));
     this.replayAt = this.clock;
     const field = this.getField();
     const cur = this.frameNo;
@@ -3099,7 +3108,44 @@ export class FragmentSystem {
       const an = ct.kN === Infinity ? 0 : Math.min(ct.accN * WARM_START, (Math.max(0, -vn) + WARM_CAP_G * GRAVITY * h) / ct.kN), lim = ct.mu * an;
       const a1 = Math.max(-lim, Math.min(lim, ct.accT1 * WARM_START)), a2 = Math.max(-lim, Math.min(lim, ct.accT2 * WARM_START));
       ct.accN = an; ct.accT1 = a1; ct.accT2 = a2;
-      if (an > 0 || a1 !== 0 || a2 !== 0) this.applyContact(b, ct, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(ct.t1, a1).addScaledVector(ct.t2, a2));
+    }
+    this.applyWarm(active, h);
+  }
+
+  /**
+   * Warm start wszystkich styków kroku (albo podkroku `dt`) naraz, z limitem **wypadkowej** na ciało: suma wektorowa impulsów startowych działających na ciało
+   * nie większa niż m·(|v| + WARM_CAP_G·g·dt), czyli tyle, ile trzeba do zatrzymania bieżącego ruchu i utrzymania ciężaru przez kilka kroków (zamiar
+   * limitu `WARM_CAP_G`). Dawniej limit był na każdy styk osobno, więc przy 30–90 stykach suma mogła być dziesiątki razy większa: bryła zaklinowana
+   * między stykami o przeciwnych normalnych (teren nad nią, podpora nieruchoma pod nią) startowała od dużych impulsów z obu stron, a gdy zbiór styków
+   * z jednej strony się zmienił, starty z drugiej nie miały przeciwwagi i solver nie zdążył ich zdjąć (ulica, 120 Hz × 2: 381 kg z 0,09 do 2,07 m/s
+   * w jednym kroku, 849 J). Impulsy przeciwne znoszą się w wypadkowej, więc zaklinowana bryła w równowadze startuje od pełnego nacisku, a stos
+   * (dolne ciało: grunt pcha w górę ciężarem obu, górne w dół swoim) ma wypadkową równą własnemu ciężarowi.
+   */
+  private applyWarm(active: Body[], dt: number): void {
+    const nc = this.nContacts;
+    for (const b of active) { (b.warmNet ??= new THREE.Vector3()).set(0, 0, 0); b.warmScale = 1; }
+    const P = this.tmpA;
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.accN <= 0 && ct.accT1 === 0 && ct.accT2 === 0) continue;
+      P.copy(ct.n).multiplyScalar(ct.accN).addScaledVector(ct.t1, ct.accT1).addScaledVector(ct.t2, ct.accT2);
+      const b = ct.body!, o = ct.oLive;
+      if (!ct.fixA && b.warmNet) b.warmNet.add(P);
+      if (o && !ct.fixB && o.warmNet) o.warmNet.sub(P);
+    }
+    for (const b of active) {
+      const net = b.warmNet!.length(), cap = b.frag.mass * (b.v.length() + WARM_CAP_G * GRAVITY * dt);
+      if (net > cap) b.warmScale = cap / net;
+    }
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      if (ct.accN <= 0 && ct.accT1 === 0 && ct.accT2 === 0) continue;
+      const b = ct.body!, o = ct.oLive;
+      let k = 1;
+      if (!ct.fixA) k = Math.min(k, b.warmScale ?? 1);
+      if (o && !ct.fixB) k = Math.min(k, o.warmScale ?? 1);
+      if (k < 1) { ct.accN *= k; ct.accT1 *= k; ct.accT2 *= k; ct.warm0 *= k; }
+      this.applyContact(b, ct, P.copy(ct.n).multiplyScalar(ct.accN).addScaledVector(ct.t1, ct.accT1).addScaledVector(ct.t2, ct.accT2));
     }
   }
 
@@ -3235,7 +3281,7 @@ export class FragmentSystem {
       const wt1 = (w0[1] * c.t1.x + w0[2] * c.t1.y + w0[3] * c.t1.z) * WARM_START, wt2 = (w0[1] * c.t2.x + w0[2] * c.t2.y + w0[3] * c.t2.z) * WARM_START;
       const a1 = Math.max(-lim, Math.min(lim, wt1)), a2 = Math.max(-lim, Math.min(lim, wt2));
       c.accN = an; c.accT1 = a1; c.accT2 = a2; c.warm0 = an;
-      this.applyContact(b, c, this.tmpA.copy(n).multiplyScalar(an).addScaledVector(c.t1, a1).addScaledVector(c.t2, a2));
+      // Stosowane razem dla wszystkich styków po przygotowaniu kroku (`applyWarm`), z limitem wypadkowej na ciało.
     }
   }
 
@@ -3364,7 +3410,7 @@ export class FragmentSystem {
       this.physStats.pairsNear++;
       // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
       // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
-      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
+      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b, WAKE_SPEED)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
       const field = o.frag.field;
       const cl = o.frag.comLocal;
       const box = this.solidBox(o);
@@ -3542,7 +3588,12 @@ export class FragmentSystem {
   }
 
   /** Czy któraś próbka ciała `o` jest w bryle ciała `b` albo tuż przy niej (gęstość ≥ ISO/2): test budzenia uśpionego ciała własnymi próbkami. */
-  private samplesTouch(o: Body, b: Body): boolean {
+  /**
+   * Czy ruchome ciało `b` dotyka uśpionego `o` z prędkością ponad `minSpeed` (m/s) w miejscu dotyku: próbka `o` w materiale `b`, a prędkość punktu `b`
+   * w tej próbce |v + ω × r| > minSpeed. Bez progu (0) wystarczy dotyk. Dawniej o budzeniu decydowało v + ω·promień obwiedni: belka 1 m drgająca
+   * z ω 0,3 rad/s „miała” 0,3 m/s na końcu obwiedni i budziła wszystko, czego dotykała, choć w miejscu dotyku stała (ogon pełzania w lochach).
+   */
+  private samplesTouch(o: Body, b: Body, minSpeed = 0): boolean {
     this.physStats.wakeTests++;
     const cl = b.frag.comLocal, field = b.frag.field, box = this.solidBox(b);
     // Złożenie obrotów raz na parę: lokalne próbki `o` → układ `b` = Rbᵀ·(Ro·s + (o.pos − b.pos)).
@@ -3552,7 +3603,11 @@ export class FragmentSystem {
       const wx = mo[0]! * sm.x + mo[1]! * sm.y + mo[2]! * sm.z + dx, wy = mo[3]! * sm.x + mo[4]! * sm.y + mo[5]! * sm.z + dy, wz = mo[6]! * sm.x + mo[7]! * sm.y + mo[8]! * sm.z + dz;
       const fx = mb[0]! * wx + mb[3]! * wy + mb[6]! * wz + cl.x, fy = mb[1]! * wx + mb[4]! * wy + mb[7]! * wz + cl.y, fz = mb[2]! * wx + mb[5]! * wy + mb[8]! * wz + cl.z;
       if (fx < box[0]! - field.cell || fy < box[1]! - field.cell || fz < box[2]! - field.cell || fx > box[3]! + field.cell || fy > box[4]! + field.cell || fz > box[5]! + field.cell) continue;
-      if (field.sample(fx, fy, fz) >= ISO * 0.5) return true;
+      if (field.sample(fx, fy, fz) < ISO * 0.5) continue;
+      if (minSpeed <= 0) return true;
+      const w = b.w, v = b.v; // prędkość punktu b w miejscu dotyku (r = wx, wy, wz względem środka masy b)
+      const px = v.x + w.y * wz - w.z * wy, py = v.y + w.z * wx - w.x * wz, pz = v.z + w.x * wy - w.y * wx;
+      if (px * px + py * py + pz * pz > minSpeed * minSpeed) return true;
     }
     return false;
   }
