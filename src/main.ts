@@ -874,6 +874,27 @@ function processAirWaves(): void {
   }
 }
 
+/**
+ * Odrywanie po odłamkach głowicy i granatu: setki trafień w jednej klatce (105 ms w logu), więc sąsiednie otwory łączymy w jeden obszar
+ * i liczymy w budżecie czasu na klatkę. Analiza ta sama co po zwykłym pocisku.
+ */
+const fragReleases: Array<{ b: FieldBounds; e: Parameters<typeof applyImpact>[1]; field: typeof field }> = [];
+const FRAG_RELEASE_MS = 3, FRAG_MERGE_CELLS = 8000;
+const boundsCells = (b: FieldBounds): number => (b.i1 - b.i0 + 1) * (b.j1 - b.j0 + 1) * (b.k1 - b.k0 + 1);
+function queueFragRelease(b: FieldBounds, e: Parameters<typeof applyImpact>[1]): void {
+  for (const q of fragReleases) {
+    const u = unionBounds(q.b, b)!;
+    if (q.field === field && boundsCells(u) <= FRAG_MERGE_CELLS) { q.b = u; return; }
+  }
+  fragReleases.push({ b, e, field });
+}
+function processFragReleases(): void {
+  const t0 = performance.now();
+  while (fragReleases.length > 0 && performance.now() - t0 < FRAG_RELEASE_MS) {
+    const q = fragReleases.shift()!;
+    if (q.field === field) releaseFloating(q.b, q.e, true);
+  }
+}
 /** Zniszczenia od trafień w tej klatce: podparcie wbitych pocisków sprawdzamy od razu. */
 let dirtyFrame = false;
 /** Pocisk (albo granat przebijający szybę) dociera do trafienia: zniszczenia w polu lub ciele, odrywanie, dźwięk, ślady, głowica. */
@@ -900,7 +921,8 @@ function projectileImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo
       chunks.markBounds(bb);
       beams.damaged(bb);
       dirtyFrame = true;
-      guard("trafienie: odrywanie (releaseFloating)", () => releaseFloating(bb, e, !!ammo.warhead)); // głowica daje duży obszar: etapy w kolejnych klatkach, jak po wybuchu
+      if (ammo.caliber === "frag") queueFragRelease(bb, e);
+      else guard("trafienie: odrywanie (releaseFloating)", () => releaseFloating(bb, e, !!ammo.warhead)); // głowica daje duży obszar: etapy w kolejnych klatkach, jak po wybuchu
     }
   }
   guard("trafienie: cele", () => registerTargetHit(e));
@@ -2106,6 +2128,7 @@ function frame(now: number): void {
   const sdt = ui.paused ? 0 : debug.simDt(dt); // menu pauzy (Esc); pauza / krok / skala czasu w trybie debugowania
   guard("odłamki głowicy", processFragments);
   guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => projectileImpact(e, ammo)), flightHooks));
+  guard("odłamki: odrywanie", processFragReleases);
   guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
@@ -2486,6 +2509,12 @@ const e2eApi: E2EApi = {
     return { center: { x: ((pane.i0 + pane.i1) / 2) * c, y: ((pane.j0 + pane.j1) / 2) * c, z: pane.k0 * c }, solid: countSolid(pane) / Math.max(1, glassBase[i]!) };
   },
   airBlast(x, y, z, energyJ) { queueAirBlast(new THREE.Vector3(x, y, z), energyJ); },
+  async grenade(p, v, fuzeS) {
+    const g = grenades.spawn(p, v, { x: 0, y: 0, z: 0 }, fuzeS), live = () => grenades.live.some((l) => l.g === g), t0 = performance.now();
+    while (live() && performance.now() - t0 < fuzeS * 4000 + 4000) await sleep(50);
+    await sleep(300);
+    return { end: { ...g.p }, asleep: g.asleep, exploded: !live() && g.fuzeS <= 0 };
+  },
   surfaceZ(x, y) {
     const c = field.cell, i = Math.round(x / c), j = Math.round(y / c);
     for (let k = 0; k < field.nz; k++) if (field.density[field.idx(i, j, k)]! >= ISO && field.material[field.idx(i, j, k)] !== 0 && k * c > 0.5) return k * c;

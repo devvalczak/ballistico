@@ -27,6 +27,9 @@ Wartości [P] dotyczą tylko odbioru i nie są źródłem do modelu.
 - Nowe nagranie: wpis w skrypcie, `samples.json` i `credits.json`; test `samples` sprawdza pliki, kalibry i zdarzenia.
 - Pomiar w grze (szczyt na wyjściu): 9 mm 0,25 (potem podgłośniony 0,75 → 1,15), 5.56 0,53, 7.62 0,67, 12ga 0,67.
 
+## Granat (2026-12-25)
+Zawleczka i łyżka: nagrania zwolnienia magazynka i zamka o podniesionej wysokości z krótkim dzwonieniem; odbicie: nagranie upadku na dany materiał (`land`) i dźwięk pustego stalowego korpusu (nie na piasku i ziemi). Wybuch jak każda głowica (`explosion`). Dobrane na ucho, brzmienia nikt jeszcze nie ocenił.
+
 ## Zombie (lochy, `AudioEngine`, interfejs `ZombieAudio`)
 - `zombieVoice(at, rodzaj, wysokość, gardło)`: nagranie z zestawu (jęk 10, warknięcie 7, ból 7, śmierć 5 wersji), wysokość z cech postaci zwężona do ok. ±12%; zwraca długość (ruch żuchwy). Zapas: synteza formantowa.
 - `flesh(at, E, głowa, przestrzał)`: synteza z energii oddanej tkance + nagrane mlaśnięcie. `sever`: jak wyżej, niżej i głośniej.

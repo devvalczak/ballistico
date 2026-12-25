@@ -41,6 +41,8 @@ export interface E2EApi {
   glass(i: number): { center: { x: number; y: number; z: number }; solid: number };
   /** Wybuch w powietrzu o energii `energyJ` (J) w punkcie (fala dla szyb i paneli; bez kraterów). */
   airBlast(x: number, y: number, z: number, energyJ: number): void;
+  /** Granat M67 z punktu `p` z prędkością `v` i zapalnikiem `fuzeS`; po wybuchu (albo po `fuzeS` + 1 s) zwraca miejsce i czas gry. */
+  grenade(p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, fuzeS: number): Promise<{ end: { x: number; y: number; z: number }; asleep: boolean; exploded: boolean }>;
   /** Poziom testowy (docs/LEVELS.md): buduje scenę, startuje i zwraca teoretyczny stosunek naprężenia do wytrzymałości oraz liczbę ciał po starcie (oderwane kawałki). Przełącza grę na bazę poziomów (uruchamiaj na końcu). */
   level(levelId: string, sceneId: string, params: Record<string, number | string>): Promise<{ theoryRatio: number; bodies: number; held: boolean; /** największe zgięcie trwałe ciał na zawiasie (rad) */ bend: number; /** najgorszy stosunek naprężenia do wytrzymałości z analizy przekrojów na żywym polu gry przed startem */ liveRatio: number; /** to samo na świeżo zbudowanym polu poza grą */ headlessRatio: number; /** objętość materiału usuniętego z pola od startu poziomu (cm³): krater, panel, który wyleciał */ lostCm3: number; /** ostatnie okruszki dziennika gry (np. „pęka N” paneli) */ notes: string[]; /** trafienia strzału oddanego przy starcie poziomu (L8, L9, L10, L17) */ shot: E2EImpact[]; /** skutki udarów od startu poziomu (cut = pęknięcie, bend = zgięcie, none) */ impact: string[]; bodyList: string }>;
   errorCount(): number;
@@ -193,6 +195,21 @@ export const SCENARIOS: E2EScenario[] = [
       const t = api.targets();
       const ok = t[0]!.down && !t[1]!.down && t[2]!.down && t[3]!.down;
       return { measured: t.map((x, i) => `${i + 1}:${x.down ? "X " + x.cause : "stoi"}`).join(", "), pass: ok };
+    },
+  },
+  {
+    id: "granat M67: tłucze szybę 4 mm i leci dalej, na gruncie leży do wybuchu",
+    source: "Płyta 4 mm pod siłą skupioną (Timoshenko, `plateImpactEnergyJ`): pęknięcie poniżej 5 J, a granat 0,4 kg przy 14 m/s ma 39 J; zapalnik M213 (FM 3-23.30)",
+    expected: "szyba uszkodzona, granat za szybą; upuszczony z 1 m leży nieruchomo i wybucha",
+    async run(api) {
+      api.resetGlass();
+      await api.sleep(500);
+      const g = api.glass(2);
+      const thru = await api.grenade({ x: g.center.x, y: g.center.y, z: g.center.z - 2 }, { x: 0, y: 1, z: 14 }, 0.45);
+      const solid = api.glass(2).solid;
+      const drop = await api.grenade({ x: g.center.x, y: 1.3, z: g.center.z - 2.5 }, { x: 0, y: 0, z: 0 }, 3);
+      const past = thru.end.z - g.center.z;
+      return { measured: `granat ${past.toFixed(2)} m za szybą, zostało ${(solid * 100).toFixed(0)}% tafli; upuszczony: ${drop.asleep ? "leżał" : "w ruchu"}, ${drop.exploded ? "wybuchł" : "nie wybuchł"}`, pass: past > 0.1 && solid < 0.995 && drop.asleep && drop.exploded };
     },
   },
   {

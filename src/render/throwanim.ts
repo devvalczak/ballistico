@@ -12,13 +12,13 @@ export const THROW_MIN_S = READY_S + RELEASE_S, THROW_TAIL_S = BACK_S;
 
 const POUCH: ThrowPose = { x: -0.16, y: -0.4, z: -0.2, pitch: 0.4, yaw: -0.6, roll: 0.3 };
 const READY: ThrowPose = { x: -0.13, y: -0.085, z: -0.47, pitch: 0.15, yaw: -1.25, roll: 0.12 };
-const WIND: ThrowPose = { x: -0.21, y: 0.04, z: -0.24, pitch: 0.9, yaw: -0.7, roll: 0.35 };
-const RELEASE: ThrowPose = { x: -0.07, y: 0.075, z: -0.52, pitch: -0.55, yaw: -0.25, roll: 0 };
-const FOLLOW: ThrowPose = { x: 0.02, y: -0.2, z: -0.5, pitch: -1.3, yaw: -0.2, roll: -0.3 };
+const WIND: ThrowPose = { x: -0.2, y: 0.03, z: -0.32, pitch: 0.35, yaw: -0.75, roll: -0.65 };
+const RELEASE: ThrowPose = { x: -0.07, y: 0.075, z: -0.52, pitch: -0.3, yaw: -0.25, roll: -1.0 };
+const FOLLOW: ThrowPose = { x: 0.02, y: -0.2, z: -0.5, pitch: -0.95, yaw: -0.3, roll: -0.9 };
 // Rzut spod ręki: zamach dołem.
-const WIND_LOW: ThrowPose = { x: -0.17, y: -0.25, z: -0.24, pitch: -0.5, yaw: -0.9, roll: 0.2 };
-const RELEASE_LOW: ThrowPose = { x: -0.08, y: -0.1, z: -0.52, pitch: 0.4, yaw: -0.7, roll: 0 };
-const FOLLOW_LOW: ThrowPose = { x: -0.05, y: 0.02, z: -0.56, pitch: 0.9, yaw: -0.6, roll: 0 };
+const WIND_LOW: ThrowPose = { x: -0.17, y: -0.25, z: -0.24, pitch: 0.2, yaw: -1.3, roll: 0.0 };
+const RELEASE_LOW: ThrowPose = { x: -0.08, y: -0.1, z: -0.52, pitch: 0.9, yaw: -1.3, roll: 0.0 };
+const FOLLOW_LOW: ThrowPose = { x: -0.05, y: 0.02, z: -0.56, pitch: 1.25, yaw: -1.2, roll: 0.0 };
 
 const ease = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mixPose = (a: ThrowPose, b: ThrowPose, k: number): ThrowPose => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k, pitch: a.pitch + (b.pitch - a.pitch) * k, yaw: a.yaw + (b.yaw - a.yaw) * k, roll: a.roll + (b.roll - a.roll) * k });

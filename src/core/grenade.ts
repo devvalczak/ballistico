@@ -150,7 +150,7 @@ const PANE_RADIUS_M = 0.3;
 export function strikePane(massKg: number, radiusM: number, v: Vec3, vn: number, hit: SurfaceHit, m: Material): { result: ImpactResult; passes: boolean } | null {
   if (m.fracture !== "shatter") return null;
   const t = Math.max(m.typicalThicknessM ?? 0.004, hit.thickness > 0.03 ? hit.thickness : 0);
-  const E = 0.5 * massKg * (v.x * v.x + v.y * v.y + v.z * v.z), En = 0.5 * massKg * vn * vn, U = plateImpactEnergyJ(t, PANE_RADIUS_M, (m.flexMPa ?? m.holdMPa ?? 40) * 1e6, (m.youngGPa ?? 70) * 1e9);
+  const E = 0.5 * massKg * (v.x * v.x + v.y * v.y + v.z * v.z), En = 0.5 * massKg * vn * vn, U = plateImpactEnergyJ(t, PANE_RADIUS_M, (m.flexMPa ?? m.holdMPa ?? 40) * 1e6, (m.joint?.youngGPa ?? 70) * 1e9);
   if (En < U) return null;
   const plug = m.densityKgM3 * Math.PI * (2 * radiusM) ** 2 * t, k = m.crackCohesive ? 0 : (massKg / (massKg + plug)) * Math.sqrt(1 - U / En), after = E * k * k;
   return {

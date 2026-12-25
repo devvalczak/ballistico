@@ -90,9 +90,10 @@ export class GrenadeSystem {
       };
       const boom = g.step(dt, env);
       this.place(l, dt);
-      if (!boom) continue;
+      if (!boom && g.p.y > -5) continue; // poza krawędzią mapy spada w pustkę: znika bez wybuchu
       this.live.splice(i, 1);
       this.remove(l);
+      if (!boom) continue;
       const n = g.contact ?? (g.asleep ? { x: 0, y: 1, z: 0 } : null);
       this.d.explode({ ...g.p }, n, n ? l.materialId : undefined);
     }
