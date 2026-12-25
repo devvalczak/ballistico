@@ -81,6 +81,7 @@ const CONVERGED_DV = 1e-4;
 const WARM_START = 0.9;
 /** Limit impulsu startowego (warm start) w krokach ciężaru: (prędkość zbliżania + WARM_CAP_G·g·dt) / masa efektywna styku. */
 const WARM_CAP_G = 4;
+
 /** Prędkość (m/s) ruchomego ciała, od której budzi uśpione ciała w swoim zasięgu. */
 const WAKE_SPEED = 0.25;
 /** Składowa pionowa normalnej udaru, od której ciało uderzone z góry liczy się jako podparte (przenosi udar na podporę). */
@@ -2160,7 +2161,6 @@ export class FragmentSystem {
     }
   }
 
-
   /**
    * Pęd od fali wybuchu dla jednego ciała (ten sam wzór dla ciał, które były w pobliżu, i dla kawałków oderwanych przez wybuch).
    * Zwraca false, gdy ciało jest całkowicie osłonięte (bez pędu i bez zniszczeń).
@@ -3875,9 +3875,10 @@ export class FragmentSystem {
     next.clear();
     for (let c = 0; c < this.nContacts; c++) {
       const ct = this.contacts[c]!, o = ct.other;
-      // Styk z nieruchomą podporą (`fixA`/`fixB`) bez impulsu też liczy się do kierunku pary: przy uśpionym górnym ciele ma impuls zero
-      // (żadna strona go nie przyjmuje), a bez niego para traciła kierunek co drugi krok i podpora migała.
-      if (!o || (ct.accN <= 0 && !ct.fixA && !ct.fixB)) continue;
+      // Styk dolnego ciała z uśpionym górnym przy nieruchomej podporze (`fixA`, obie strony nieruchome: kN = ∞) ma impuls zero, a i tak trwa
+      // (wnikanie > 0): liczy się do kierunku pary, inaczej para traciła kierunek co drugi krok i podpora migała. Styk wyprzedzający (szczelina)
+      // się nie liczy: podtrzymywał kierunek pary bez dotyku, a styk boczny dostawał wtedy nieruchomą podporę (lochy: 977 N·s, 445 kg do 1,4 m/s).
+      if (!o || (ct.accN <= 0 && !(ct.kN === Infinity && ct.fixA && ct.depth > 0))) continue;
       const ny = ct.n.y;
       const lower = ny > SHOCK_UP ? o.id : ny < -SHOCK_UP ? ct.body!.id : 0;
       if (lower === 0) continue;
