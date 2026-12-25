@@ -241,6 +241,24 @@ export class DensityField {
       }
   }
 
+  /** Jeden węzeł: gęstość `v` (0–1; powierzchnia przechodzi przez ISO) i materiał; `null` = pusto. Poza polem nic. */
+  setNode(i: number, j: number, k: number, v: number, materialId: string | null, grain: Grain = 0): void {
+    if (i < 0 || j < 0 || k < 0 || i >= this.nx || j >= this.ny || k >= this.nz) return;
+    const n = this.idx(i, j, k);
+    this.density[n] = materialId ? v : 0;
+    this.material[n] = materialId ? materialIndex(materialId) : 0;
+    this.grain.set(n, materialId ? grain : 0);
+  }
+
+  /** Węzeł kształtu krzywego: dokłada materiał o gęstości `v` (nie osłabia gęstszego, `v` = 1 zastępuje), a `null` wycina o `v`. */
+  roundNode(i: number, j: number, k: number, v: number, materialId: string | null, grain: Grain = 0): void {
+    if (i < 0 || j < 0 || k < 0 || i >= this.nx || j >= this.ny || k >= this.nz) return;
+    const old = this.density[this.idx(i, j, k)]!;
+    if (materialId) { if (v >= 1 || v > old) this.setNode(i, j, k, Math.min(1, v), materialId, grain); }
+    else if (v >= 1) this.setNode(i, j, k, 0, null);
+    else this.density[this.idx(i, j, k)] = Math.min(old, 1 - v);
+  }
+
   /** Opróżnia węzły [i0, i1) × [j0, j1) × [k0, k1). */
   clearBox(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number): void {
     for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)

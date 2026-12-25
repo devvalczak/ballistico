@@ -88,6 +88,8 @@
 ## 6. Presety złożone (10) i katalog
 OKNO, BELKA ZBROJONA, ŚCIANA SZKIELETOWA, SZYBA PANCERNA, DRZWI STALOWE, MUR Z NADPROŻEM, STROP ŻELBETOWY, WORKI Z PIASKIEM, SAMOCHÓD, KOMIN: `world/presets.ts`, test `presets`. Katalog elementów edytora (domki, płoty, drzwi, okna, drzewa): `world/catalog.ts`, test `catalog`.
 
+Samochód w katalogu i w mieście to osobny model `world/vehicle.ts` (hatchback: krzywe nadwozie, szyby, silnik, koła, trzy lakiery; test `catalog`, `mapgen-town-*`); stoisko presetów nazywa się teraz KAROSERIA. Kształty okrągłe (drzewa, kosze, worki, kominy): `world/shapes.ts` (2026-12-25).
+
 ## 7. Edytor, mapy, sceny
 | Funkcja | Kod | Testy | Status |
 |---|---|---|---|
@@ -246,6 +248,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Typy zombie: opancerzone (stalowa płyta i hełm w zwykłym modelu przebijania), krzykacz (alarmuje raz), cel polowania (2026-12-25) | `core/zombie.ts` (`pickKind`, `startScream`), `render/zombies.ts`, `data/zombies.json` | `modes`, `zombie` | lochy, miasto od poziomu 2 | ✅ (balans do oceny) |
 | Cios z bliska i cichy atak (V), wabienie kamieniem (X) | `core/zombie.ts` (`unawareOf`, `takedown`), `ZombieSystem.melee`, `GrenadeSystem.throwStone` | `modes` | lochy, miasto (V); kamień wszędzie | ✅ (balans do oceny) |
 | Tryby Ucieczka (klucz, pościg) i Polowanie (wyznaczony cel) | `core/gameloop.ts` (`PursuitDirector`, `placedCount`), `render/dungeonmode.ts` | `modes` | menu → Poziom i mapa | ✅ (balans do oceny) |
+| Tryb Deathmatch: 5 uzbrojonych przeciwników strzela do gracza i do siebie prawdziwymi pociskami; do 15 zabić albo 7 min, odrodzenia, tabela, rekord (2026-12-25) | `core/shooter.ts`, `core/deathmatch.ts`, `render/deathmatch.ts`, `render/zombies.ts` (broń w rękach, mundur), `data/deathmatch.json` | `deathmatch`, `projectile` | menu → Poziom i mapa (lochy, miasto) | ✅ (balans do oceny) |
 | Nocne niebo, zabudowa w tle, świecące szyldy, barwy elewacji | `render/sky.ts`, `render/skyline.ts`, `render/ambience.ts`, `themes/town.ts` | `mapgen-town-*` (układ) | miasto | ✅ (wygląd do oceny) |
 | Śmierć: podsumowanie i rekord trybu (pamięć przeglądarki; bez rekordu przy ułatwieniach), Enter = te same lochy od początku, N = nowe | `render/dungeonmode.ts`, `core/gameloop.ts` | `gameloop` | lochy | ✅ |
 | Kucanie (C): oczy 1,05 m, 1,5 m/s, przejście pod niskimi przeszkodami, wstaje tylko, gdy jest miejsce | `core/walker.ts` (`stance`), `render/playermove.ts` | `walker` | każda scena | ✅ |

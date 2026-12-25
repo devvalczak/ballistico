@@ -101,7 +101,7 @@ export function decodeBody(b: BodyMeta, bones: readonly string[], bin: ArrayBuff
   };
 }
 
-export interface ZombieMaterial extends THREE.MeshStandardMaterial { wounds: THREE.Vector4[]; woundInfo: { value: THREE.Vector2 } }
+export interface ZombieMaterial extends THREE.MeshStandardMaterial { wounds: THREE.Vector4[]; woundInfo: { value: THREE.Vector2 }; /** Mundur: kolor (liniowy) i włącznik w `w`; 0 = zombie. */ suit: { value: THREE.Vector4 } }
 
 /** Materiał jednej postaci (własne rany, wspólny program i tekstury). `woundInfo` = (liczba ran, ziarno szumu). */
 export function zombieMaterial(b: ZombieBody, seed: number, tint: number): ZombieMaterial {
@@ -110,15 +110,22 @@ export function zombieMaterial(b: ZombieBody, seed: number, tint: number): Zombi
   m.normalScale.set(1.1, 1.1);
   m.wounds = Array.from({ length: MAX_WOUNDS }, () => new THREE.Vector4(0, -9, 0, 0));
   m.woundInfo = { value: new THREE.Vector2(0, seed) };
+  const J = b.rest;
+  m.suit = { value: new THREE.Vector4(0, 0, 0, 0) };
+  const levels = { value: new THREE.Vector4(J.neck!.y, J.head!.y, Math.abs(J.handR!.x), J.handR!.y) }, belt = { value: J.hips!.y };
   m.onBeforeCompile = (s) => {
     s.uniforms.uWound = { value: m.wounds };
     s.uniforms.uWoundInfo = m.woundInfo;
+    s.uniforms.uSuit = m.suit; s.uniforms.uSuitAt = levels; s.uniforms.uSuitBelt = belt;
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRest;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRest = position;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
 varying vec3 vRest;
 uniform vec4 uWound[${MAX_WOUNDS}];
 uniform vec2 uWoundInfo;
+uniform vec4 uSuit; // mundur: kolor i włącznik (w)
+uniform vec4 uSuitAt; // wysokość szyi i głowy, odległość i wysokość nadgarstka (poza spoczynkowa, m; przód = −z)
+uniform float uSuitBelt;
 float zh(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 float zn(vec3 p) {
   vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -128,6 +135,24 @@ float zn(vec3 p) {
 float zWet;`)
       .replace("#include <map_fragment>", `#include <map_fragment>
 zWet = 0.0;
+if (uSuit.w > 0.5) {
+  // Uzbrojony człowiek: kamuflaż, kamizelka z pasami, rękawice, kominiarka i gogle zamiast skóry zombie. Z tekstury zostaje tylko fałda i cień.
+  float lum = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) * 4.5, 0.45, 1.25);
+  vec3 q = vRest + uWoundInfo.y * 0.37;
+  vec3 c = mix(uSuit.rgb, uSuit.rgb * 0.42, smoothstep(0.47, 0.53, zn(q * vec3(9.0, 12.0, 9.0))));
+  c = mix(c, uSuit.rgb * 1.5 + 0.015, smoothstep(0.60, 0.65, zn(q * vec3(17.0, 24.0, 17.0) + 5.0)));
+  float ax = abs(vRest.x), y = vRest.y, up = y - uSuitAt.x;
+  if (y > uSuitBelt + 0.08 && up < -0.09 && ax < 0.185) c = uSuit.rgb * 0.3 * (0.75 + 0.35 * step(0.35, fract(y * 17.0))); // kamizelka
+  if (abs(y - uSuitBelt - 0.05) < 0.028 && ax < 0.25) c = vec3(0.03);
+  if (y < 0.15) c = vec3(0.045, 0.036, 0.028); // buty
+  if (ax > uSuitAt.z - 0.035 && y < uSuitAt.w + 0.05) c = vec3(0.04);
+  if (up > -0.03 && ax < 0.16) {
+    c = vec3(0.045, 0.047, 0.05);
+    float e = y - uSuitAt.y - 0.038;
+    if (abs(e) < 0.030 && vRest.z < -0.07) { c = vec3(0.004, 0.005, 0.006); lum = 1.0; zWet = 0.9; } // gogle
+  }
+  diffuseColor.rgb = c * lum;
+}
 if (uWoundInfo.x > 0.5) {
   float jag = zn(vRest * 90.0 + uWoundInfo.y) - 0.5, thin = zn(vRest * vec3(150.0, 9.0, 150.0) + uWoundInfo.y);
   float hole = 0.0, flesh = 0.0, stain = 0.0;
@@ -154,7 +179,7 @@ mapN.xy *= normalScale;
 mapN.z = sqrt(max(0.05, 1.0 - dot(mapN.xy, mapN.xy)));
 normal = normalize(tbn * mapN);`);
   };
-  m.customProgramCacheKey = () => "zombie-skin-1";
+  m.customProgramCacheKey = () => "zombie-skin-3";
   return m;
 }
 

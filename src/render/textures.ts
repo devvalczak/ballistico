@@ -8,7 +8,7 @@ import texJson from "../../data/textures.json";
  * Zanim obrazy się wczytają (albo gdy ich brak), wszystkie materiały mają warstwę −1, czyli dotychczasowy szum proceduralny.
  */
 
-export const MAX_MATERIALS = 32;
+export const MAX_MATERIALS = 48;
 export const TEX_SIZE = 512;
 
 interface TexCfg { sizeM: [number, number]; source: string; rotate?: boolean }

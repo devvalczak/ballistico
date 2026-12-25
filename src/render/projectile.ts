@@ -14,6 +14,8 @@ interface Flight {
   seg: number;
   halfLen: number;
   ammo: Ammo;
+  /** Kto strzelił (0 = gracz; numer zawodnika w deathmatchu). */
+  owner: number;
   /** Prędkość fizyczna (m/s): do przeliczenia toru, gdy w drodze stanie ruchome ciało. */
   vel: number;
   /** Leci z prawdziwą prędkością: po przebiciu lub rykoszecie zwalnia do resztkowej. */
@@ -27,7 +29,7 @@ interface Flight {
  */
 export interface FlightHooks {
   sweep(from: THREE.Vector3, to: THREE.Vector3): { distance: number; body: number } | null;
-  retrace(from: THREE.Vector3, dir: THREE.Vector3, speedMs: number, ammo: Ammo): ShotTrace | null;
+  retrace(from: THREE.Vector3, dir: THREE.Vector3, speedMs: number, ammo: Ammo, owner: number): ShotTrace | null;
 }
 const MAX_RETRACES = 4;
 
@@ -171,17 +173,17 @@ export class ProjectileSystem {
   }
 
   /** `speed` = prędkość na ekranie (m/s); 0 = prawdziwa (`muzzleMs`, po trafieniach resztkowa). */
-  spawn(trace: ShotTrace, ammo: Ammo, speed: number, muzzleMs: number = ammo.muzzleVelocityMs): void {
+  spawn(trace: ShotTrace, ammo: Ammo, speed: number, muzzleMs: number = ammo.muzzleVelocityMs, owner = 0): void {
     const u = ProjectileSystem.unpack(trace, false);
     if (!u) return;
     const { pts, cum, impacts } = u;
     const mesh = createBulletModel(ammo);
     mesh.position.copy(pts[0]!);
     this.scene.add(mesh);
-    this.flights.push({ mesh, pts, cum, impacts, s: 0, speed: speed || muzzleMs, real: speed === 0, seg: 0, halfLen: (mesh.userData.length as number) / 2, ammo, vel: muzzleMs, retraces: 0 });
+    this.flights.push({ mesh, pts, cum, impacts, s: 0, speed: speed || muzzleMs, real: speed === 0, seg: 0, halfLen: (mesh.userData.length as number) / 2, ammo, owner, vel: muzzleMs, retraces: 0 });
   }
 
-  update(dt: number, onImpact: (e: ImpactEvent, ammo: Ammo) => void, hooks?: FlightHooks): void {
+  update(dt: number, onImpact: (e: ImpactEvent, ammo: Ammo, owner: number) => void, hooks?: FlightHooks): void {
     for (let n = this.flights.length - 1; n >= 0; n--) {
       const f = this.flights[n]!;
       const prev = f.mesh.position.clone();
@@ -197,7 +199,7 @@ export class ProjectileSystem {
           const dir = to.clone().sub(prev);
           if (dir.lengthSq() < 1e-12) dir.set(f.impacts[0]?.event.dir.x ?? 0, f.impacts[0]?.event.dir.y ?? 0, f.impacts[0]?.event.dir.z ?? 1);
           dir.normalize();
-          const trace = hooks.retrace(prev, dir, f.vel, f.ammo);
+          const trace = hooks.retrace(prev, dir, f.vel, f.ammo, f.owner);
           const u = trace ? ProjectileSystem.unpack(trace, true) : null;
           if (!u) { this.removeFlight(n); continue; }
           f.pts = u.pts; f.cum = u.cum; f.impacts = u.impacts; f.s = 0; f.seg = 0; f.retraces++;
@@ -210,7 +212,7 @@ export class ProjectileSystem {
           const va = im.event.result.velAfter;
           const vAfter = Math.hypot(va.x, va.y, va.z);
           if (vAfter > 1) { f.vel = vAfter; if (f.real) f.speed = vAfter; }
-          onImpact(im.event, f.ammo);
+          onImpact(im.event, f.ammo, f.owner);
         }
       }
       const total = f.cum[f.cum.length - 1]!;

@@ -1,3 +1,4 @@
+import { PAINTS } from "../../vehicle";
 import genJson from "../../../../data/mapgen.json";
 import { GRAIN } from "../../field";
 import type { Brush } from "../brush";
@@ -125,6 +126,8 @@ const szopa: Preset = {
   },
 };
 
+const paint = (c: BuildCtx) => PAINTS[Math.floor(c.rng() * PAINTS.length)]!;
+
 // --- pod gołym niebem ---
 const podworko: Preset = {
   id: "podworko", w: 2, d: 2, role: "room", sockets: AROUND,
@@ -134,7 +137,7 @@ const podworko: Preset = {
     for (const [x, z] of [[4, 2.2], [2.4, 4.2]] as const) tree(b, x, z);
     streetlamp(c, 4.2, 4.2, 1);
     bench(b, 4.9, 2.6);
-    if (c.rng() < 0.5) car(b, 2.1, 5.3);
+    if (c.rng() < 0.5) car(b, 2.1, 5.3, paint(c));
     loot(c, 5.6, 0.45, 2.8, false); loot(c, 3.2, 0, 4.9, true);
     c.meta.spawns.push(b.point(1.2, 0, 1.2), b.point(6.8, 0, 1.2), b.point(6.8, 0, 6.8), b.point(1.2, 0, 6.8));
   },
@@ -143,7 +146,7 @@ const parking: Preset = {
   id: "parking", w: 2, d: 1, role: "room", sockets: doors([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 2], [0, 0, 3]]),
   build(c) {
     const { b } = c;
-    car(b, 3.0, 2.15); // za nim pas 1,9 m
+    car(b, 3.0, 2.15, paint(c)); // za nim pas 1,9 m
     streetlamp(c, 4, 0.4, 2);
     bin(b, 4.6, 0.5);
     loot(c, 7.2, 0, 3.2, true); loot(c, 4, 0, 1.2, false);
@@ -170,7 +173,7 @@ const warsztat: Preset = {
     b.box(0, -0.1, 0, 2 * S, 0, S, "concrete");
     roof(b, 2 * S, 0, S);
     windows(c, warsztat);
-    car(b, 3.0, 2.15); // na stanowisku; między nim a stołem przejście 1,3 m
+    car(b, 3.0, 2.15, paint(c)); // na stanowisku; między nim a stołem przejście 1,3 m
     // Stół warsztatowy ze stalowym blatem pod ścianą.
     for (const x of [4.6, 6.1]) b.box(x, 0, W + 0.05, x + 0.1, 0.8, W + 0.55, "wood", GRAIN.y);
     b.box(4.5, 0.8, W, 6.3, 0.875, W + 0.6, "wood", GRAIN.x); b.box(4.5, 0.875, W, 6.3, 0.9, W + 0.6, "steel");

@@ -545,3 +545,11 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Zgłoszenia poza czasem klatek: sterta JS (1607 MB; przyrost 643 MB przy zmianie sceny). Innych brak.
 - Nie sprawdzono: zwykłej rozgrywki, karabinu na pancerzu w samej grze (jest test modelu), wyglądu księżyca, warsztatu, placu i kiosku z bliska, dźwięku krzyku.
 - Pełne testy: 1004 z 1006 w dwóch częściach równolegle; dwa (`extremes`, `scanjob`) przekroczyły limit czasu pod obciążeniem, osobno przeszły.
+
+## Prefaby i Deathmatch (2026-12-25, Chrome, port 5199, skala 35%)
+- Przegląd wszystkich elementów katalogu. Poprawione: samochód (model od nowa), czerwona blacha na drzwiach, koszach i bramach (teraz szara), worki z piaskiem jako jedna bryła, schodkowe drzewa i kosze, karton wyglądający jak kamuflaż. Reszta bez uwag; kiosk obejrzany tylko częściowo.
+- Deathmatch w mieście (ziarno 4) i lochach (ziarno 5): przeciwnicy biegają, celują, strzelają do siebie i do gracza; działa śmierć z odliczaniem, odrodzenie, wybuch z punktem dla gracza, przełącznik Z (0 → 5 przeciwników), blokada przejść, tabela końcowa.
+- Pierwszy pomiar: gracz ginął w 0,3 s od jednej serii 5.56; obrażenia zmniejszone (`playerDamage` 0,6, limit na tułów 45). Potem 4 trafienia w lochach zabrały 45 HP i cały pancerz.
+- Klatki: miasto 60 kl./s po wczytaniu mapy, lochy 43–60. Pojedyncze klatki 80–100 ms przy trafieniach zaraz po wczytaniu, sterta JS 2181 MB przy zmianie mapy.
+- Nie sprawdzono: całego meczu rozegranego do końca (koniec wymuszony skryptem), zapisu rekordu, poziomów trudności łatwy i trudny.
+- Pełne testy po scaleniu: 1023 z 1025 w dwóch częściach równolegle; dwa (`extremes`, `scanjob`) przekroczyły limit 5 s pod obciążeniem, osobno przeszły.

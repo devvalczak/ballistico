@@ -15,10 +15,12 @@ import type { BodySolids } from "../world/bodysolids";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
 import type { ChunkPart } from "./chunks";
+import { Deathmatch, type BotShot, type PlayerState } from "./deathmatch";
+import { DM_CFG, bulletDamage } from "../core/shooter";
 import { OcclusionCuller } from "./occlusioncull";
 import { PickupSystem } from "./pickups";
 import { LOOKS, OUTDOOR_LOOK, type PostFx } from "./postfx";
-import { ZombieSystem, type ZombieAudio } from "./zombies";
+import { ZombieSystem, rayCapsule, type ZombieAudio } from "./zombies";
 
 /**
  * Tryb gry na mapach generowanych (lochy, miasto; światła, otoczenie, punkty zombie, przedmioty i start z `MapMeta` mapy, nie ze stałych). Tryby (`mode`): czyszczenie
@@ -57,6 +59,9 @@ export interface DungeonDeps {
   /** Model broni leżącej na ziemi. */
   weaponModel: (id: string) => THREE.Object3D | null;
   mapId: () => string;
+  /** Deathmatch: strzał przeciwnika (prawdziwy pocisk) i postawienie gracza na mapie z pełnymi magazynkami. */
+  botShot: (s: BotShot) => void;
+  placePlayer: (at: Vec3) => void;
   toast: (text: string) => void;
   /** Włączone ułatwienie (amunicja bez limitu, lot): wynik nie wejdzie do rekordów. */
   assisted: () => boolean;
@@ -79,6 +84,7 @@ export class DungeonMode {
   }
   /** Żywe zombie wracają do puli fali (zmiana sektora, wyłączenie). */
   private sendBack(): void {
+    this.dm?.sendBack();
     const kills = this.zombies.kills;
     if (this.gameMode === "waves") this.waves.toSpawn += this.zombies.aliveCount;
     else { this.toSpawn += this.zombies.zombies.filter((z) => alive(z) && z.kind !== "target" && !z.mind.hunter).length; this.spots = null; }
@@ -96,6 +102,16 @@ export class DungeonMode {
   private rng = createRng((Math.random() * 2 ** 32) >>> 0);
   private waves = new WaveDirector(this.rng);
   private pursuit = new PursuitDirector();
+  /** Mecz deathmatch (tylko w tym trybie) i ostatni sprawca obrażeń gracza. */
+  dm: Deathmatch | null = null;
+  private hurtBy: { id: number | null; how: string } = { id: null, how: "" };
+  /** Skąd padły trafienia w gracza (łuki wokół celownika), gasną. */
+  private hits: Array<{ x: number; z: number; t: number }> = [];
+  private supplyT = 0;
+  /** Numer zawodnika, którego strzał jest właśnie liczony (0 = gracz). */
+  private shooting = 0;
+  /** Liczy tor pocisku zawodnika: jego własne ciało nie jest celem, a gracz jest. */
+  asShooter<T>(owner: number, fn: () => T): T { const was = this.shooting; this.shooting = owner; try { return fn(); } finally { this.shooting = was; } }
   /** Polowanie: czy cel w tym sektorze już nie żyje; odległość pokazywana na HUD (m). */
   private targetDead = false;
   private hint = { t: 0, m: 0 };
@@ -206,7 +222,7 @@ export class DungeonMode {
     addEventListener("keydown", (e) => {
       if (!this.active) return;
       if (e.code === "KeyT") { this.ambience.flashlightOn = !this.ambience.flashlightOn; }
-      if (this.health.alive || e.repeat) return;
+      if ((this.dm ? !this.dm.match.over : this.health.alive) || e.repeat) return;
       if (e.code === "Enter") this.d.newRun(this.meta?.seed ?? null);
       if (e.code === "KeyN") this.d.newRun(null);
     });
@@ -270,6 +286,7 @@ export class DungeonMode {
   /** Powód, dla którego przejście jest zamknięte, albo null. */
   exitLock(kind: "next" | "prev"): string | null {
     if (!this.active || !this.zombiesOn) return null;
+    if (this.gameMode === "deathmatch") return "Deathmatch: gra toczy się na tej mapie";
     if (kind === "prev") return this.gameMode === "escape" ? "Ucieczka: nie ma odwrotu" : null;
     if (this.gameMode === "escape" && this.key) return `${this.meta!.text.locked}: znajdź klucz`;
     if (this.gameMode === "clear" && this.remaining > 0) return `${this.meta!.text.locked}: zostało zombie ${this.remaining}`;
@@ -287,7 +304,9 @@ export class DungeonMode {
   private restart(): void {
     this.zombies.clear();
     this.saved.clear();
-    this.bag.reset();
+    this.bag.reset(this.gameMode === "deathmatch" ? DM_CFG.loadout : undefined);
+    this.hits = []; this.hurtBy = { id: null, how: "" }; this.supplyT = DM_CFG.match.supplyS;
+    this.dm = this.gameMode === "deathmatch" ? this.createMatch() : null;
     this.d.choose(null);
     this.toSpawn = 0;
     this.told.clear();
@@ -297,6 +316,74 @@ export class DungeonMode {
     this.health.reset();
     this.lastWave = 0;
     this.deathEl.style.display = "none";
+  }
+
+  private createMatch(): Deathmatch {
+    return new Deathmatch({
+      zombies: this.zombies, nav: this.navApi, rng: this.rng,
+      spots: () => (this.meta ? [...this.meta.spawns, this.meta.start] : []),
+      stand: (p) => {
+        const nav = this.nav, c = nav?.nearestWalkable(p.x, p.z, 12) ?? -1;
+        if (!nav || c < 0) return null;
+        const x = ((c % nav.w) + 0.5) * nav.res, z = (Math.floor(c / nav.w) + 0.5) * nav.res, y = this.cols!.at(x, z);
+        return y === y ? { x, y, z } : null;
+      },
+      clearRay: (a, b) => this.clearRay(a, b),
+      gun: this.d.weaponModel,
+      fire: (s) => { this.d.botShot(s); this.dm?.hear(s.from, 25, s.owner); },
+      respawnPlayer: (at) => {
+        this.health.reset();
+        this.bag.reset(DM_CFG.loadout);
+        this.hurtBy = { id: null, how: "" }; this.hits = [];
+        this.deathEl.style.display = "none";
+        this.d.placePlayer(at);
+      },
+    }, this.level);
+  }
+  private get playerState(): PlayerState { return { eye: this.d.camera.position, feetY: this.d.playerFeet(), alive: this.health.alive }; }
+  /** Krok meczu: śmierć gracza, przeciwnicy, dokładanie zapasów. */
+  private stepMatch(dt: number): void {
+    const dm = this.dm!, M = DM_CFG.match, was = dm.match.over;
+    if (!this.health.alive) dm.match.kill(0, this.hurtBy.id, this.hurtBy.how);
+    dm.step(dt, this.playerState);
+    for (const h of this.hits) h.t -= dt;
+    this.hits = this.hits.filter((h) => h.t > 0);
+    if (!was && (this.supplyT -= dt) <= 0) { this.supplyT = M.supplyS; this.supply(M.supply); }
+  }
+  /** Zapasy w wolnych miejscach mapy; broń, której gracz nie ma, dokładana po jednej. */
+  private supply(n: number): void {
+    const free = (this.meta?.loot ?? []).filter((p) => !this.pickups.items.some((i) => Math.hypot(i.x - p.x, i.z - p.z) < 0.5));
+    const take = () => free.splice(Math.floor(this.rng() * free.length), 1)[0]!;
+    const gun = WEAPONS.map((w) => w.id).find((w) => !this.bag.weapons.has(w) && !this.pickups.items.some((i) => i.weapon === w));
+    if (gun && free.length) this.pickups.add(weaponItem(this.nextItem(), gun, take()));
+    for (let i = 0; i < n && free.length && this.pickups.items.length < DM_CFG.match.maxItems; i++) this.pickups.add(rollItem(this.nextItem(), take(), this.rng));
+  }
+  /** Pocisk przeciwnika trafił gracza. */
+  private playerShot(part: number, e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo, owner: number): void {
+    const dm = this.dm;
+    if (!dm || dm.isSafe(0) || !this.health.alive) return;
+    const E = e.result.energyDeposited, region = part === 2 ? "head" : part > 6 ? "leg" : "torso", dmg = bulletDamage(region, E) * DM_CFG.playerDamage * this.diff.damage;
+    const by = dm.match.fighters[owner], body = dm.bodyOf(owner);
+    this.hurtBy = { id: owner, how: WEAPONS.find((w) => w.caliber === ammo.caliber)?.name ?? "" };
+    this.hurt(dmg, region === "torso");
+    this.hurtA = Math.min(1, this.hurtA + 0.15 + dmg / 80);
+    this.d.shake(0.12 + Math.min(0.2, dmg / 200));
+    this.d.audio.flesh(e.hit.point, E, region === "head", false);
+    this.d.audio.playerHurt();
+    if (body) this.hits.push({ x: body.x, z: body.z, t: 1.2 });
+    if (!this.health.alive) this.d.note(`deathmatch: gracz zabity przez ${by?.name ?? "?"} (${region})`);
+  }
+  /** Ciało gracza jako cel pocisków przeciwników: głowa, tułów i nogi (walce z półkulami), te same numery części co postaci, id 0. */
+  private playerRay(o: Vec3, d: Vec3, maxDist: number): SurfaceHit | null {
+    if (!this.health.alive) return null;
+    const c = this.d.camera.position, f = this.d.playerFeet(), e = c.y - f, hip = f + e * 0.53;
+    let best: SurfaceHit | null = null;
+    for (const [part, y0, y1, r] of [[2, c.y - 0.03, c.y + 0.05, 0.1], [1, hip, c.y - 0.32, 0.18], [7, f + 0.1, hip, 0.13]] as const) {
+      const h = rayCapsule(o, d, c.x, y0, c.z, c.x, Math.max(y0 + 0.01, y1), c.z, r);
+      if (!h || h.t0 < 0 || h.t0 > (best?.distance ?? maxDist)) continue;
+      best = { point: { x: o.x + d.x * h.t0, y: o.y + d.y * h.t0, z: o.z + d.z * h.t0 }, normal: h.n, materialId: "tissue", distance: h.t0, thickness: Math.max(0.005, h.t1 - h.t0), actor: part };
+    }
+    return best;
   }
 
   /** Zmiana pola (każde `markBounds`): przejezdność przeliczamy zbiorczo co 0,4 s. */
@@ -343,6 +430,8 @@ export class DungeonMode {
   /** Uraz gracza (bryła, fala, odłamek): obrażenia = szansa śmierci (1 = na pewno). */
   strikePlayer(lethality: number, at: Vec3, cause = "przygnieciony gruzem", armored = true): void {
     if (!this.active || !this.health.alive || lethality < 0.005) return;
+    if (this.dm?.isSafe(0)) return;
+    this.hurtBy = { id: cause.includes("gruz") ? null : 0, how: cause };
     this.hurt(100 * lethality, armored);
     this.hurtA = Math.min(1, this.hurtA + 0.2 + lethality);
     this.d.audio.zombieHit(at);
@@ -383,7 +472,8 @@ export class DungeonMode {
       }
       // Fale.
       if (this.zombies.ready && this.zombiesOn) {
-        if (this.gameMode === "waves") {
+        if (this.dm) this.stepMatch(sdt);
+        else if (this.gameMode === "waves") {
           const was = this.waves.resting;
           if (this.waves.step(sdt, this.zombies.aliveCount) > 0) this.spawnOne();
           if (this.waves.resting && !was) this.resupply();
@@ -395,7 +485,7 @@ export class DungeonMode {
       }
       if (this.health.alive) { this.run.timeS += sdt; if (!this.zombiesOn || this.d.assisted()) this.run.clean = false; }
       this.meleeCd -= sdt;
-      const alerts = this.think(sdt);
+      const alerts = this.dm ? [] : this.think(sdt);
       for (const z of alerts) if (this.gameMode !== "waves") startScream(z);
       const player = { x: cam.position.x, y: this.d.playerFeet(), z: cam.position.z };
       for (const e of this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive }, alerts)) {
@@ -417,6 +507,7 @@ export class DungeonMode {
       this.collect();
     }
     this.hud.style.display = this.showStatus ? "" : "none";
+    if (this.dm) { this.matchHud(realDt); return; }
     if (this.waves.wave !== this.lastWave) { this.lastWave = this.waves.wave; this.bannerT = 2.5; }
     this.bannerT -= realDt;
     const waves = this.gameMode === "waves", n = this.remaining, S = (this.meta?.sector ?? 0) + 1, on = this.zombiesOn;
@@ -433,6 +524,34 @@ export class DungeonMode {
       if (!this.run.over) this.finish();
     }
   }
+
+  /** HUD meczu, śmierć z odliczaniem do odrodzenia i tabela na koniec. */
+  private matchHud(dt: number): void {
+    const m = this.dm!.match, me = m.fighters[0]!, order = m.ranking(), on = this.zombiesOn, time = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const table = `<table style="margin:12px auto 0;border-spacing:18px 3px;font-size:16px">${`<tr style="opacity:.6"><td></td><td>zabicia</td><td>śmierci</td></tr>`}${order.map((f, i) => `<tr style="color:${f.id === 0 ? "#ffd27a" : "inherit"}"><td style="text-align:left">${i + 1}. ${f.name}</td><td>${f.kills}</td><td>${f.deaths}</td></tr>`).join("")}</table>`;
+    const lead = order[0]!, feed = m.feed.map((l) => `<div style="font-size:12px;opacity:${Math.min(1, l.t / 2).toFixed(1)}">${l.killer ? `<b>${l.killer}</b> › ${l.victim}` : `${l.victim} ginie`} <span style="opacity:.6">${l.how}</span></div>`).join("");
+    const html = `<div>DEATHMATCH${this.level === "normal" ? "" : ` · ${this.diff.name.toLowerCase()}`} · ${time(m.timeLeft)} · ${on ? `Ty: <span style="color:#ffd27a">${me.kills}</span> (${m.place}. miejsce)${lead.id ? ` · prowadzi ${lead.name}: ${lead.kills}` : ""} · do ${DM_CFG.match.killLimit}` : "przeciwnicy wyłączeni"}</div>`
+      + `<div style="font-size:11px;opacity:.6;margin:4px 0">T – latarka (${this.ambience.flashlightOn ? "wł." : "wył."}) · Z – przeciwnicy (<span style="color:${on ? "#7fbf6a" : "#d94a3a"}">${on ? "wł." : "wył."}</span>)${me.safe > 0 && on ? " · ochrona po odrodzeniu" : ""}</div>${feed}`;
+    if (html !== this.hudKey) this.hud.innerHTML = this.hudKey = html;
+    this.hurtA = Math.max(0, this.hurtA - dt * 0.9);
+    this.hurtEl.style.opacity = String(Math.min(1, this.hurtA + (this.health.alive ? Math.max(0, (40 - this.health.hp) / 40) * 0.35 : 0.8)));
+    let over = "";
+    if (m.over) {
+      if (!this.run.over) {
+        const r: RunResult = { mode: "deathmatch", map: this.d.mapId(), difficulty: this.level, sector: 1, wave: m.place, kills: me.kills, timeS: Math.round(this.run.timeS) };
+        this.run.over = this.run.clean ? this.d.record(r) : { best: null, isNew: false };
+        this.d.note(`deathmatch: koniec, miejsce ${m.place}, ${me.kills} zabić, ${me.deaths} śmierci`);
+      }
+      const o = this.run.over, best = !this.run.clean ? "Włączone ułatwienia: wynik poza rekordami" : o.isNew ? "NOWY REKORD" : o.best ? `Rekord: ${o.best.kills} zabić, czas ${time(o.best.timeS)}` : "";
+      over = `<div style="font-size:44px;color:${m.place === 1 ? "#ffd27a" : "#e04a2a"};letter-spacing:.1em">${m.place === 1 ? "WYGRANA" : `KONIEC MECZU: ${m.place}. MIEJSCE`}</div>${table}<div style="margin-top:10px;color:#ffb347">${best}</div><div style="margin-top:14px;font-size:14px;opacity:.8">Enter: rewanż na tej mapie · N: nowa mapa</div>`;
+    } else if (!this.health.alive) {
+      const by = this.hurtBy.id === null || this.hurtBy.id === 0 ? this.hurtBy.how : `zabija Cię ${m.fighters[this.hurtBy.id]!.name} (${this.hurtBy.how})`;
+      over = `<div style="font-size:36px;color:#e04a2a;letter-spacing:.1em">ZGINĄŁEŚ</div><div style="margin-top:6px">${by}</div>${table}<div style="margin-top:12px;font-size:14px;opacity:.8">Powrót za ${Math.ceil(me.respawn)} s</div>`;
+    }
+    this.deathEl.style.display = over ? "flex" : "none";
+    if (over !== this.overKey) this.deathEl.innerHTML = this.overKey = over;
+  }
+  private overKey = "";
 
   /** Śmierć: podsumowanie i rekord (raz). */
   private finish(): void {
@@ -494,6 +613,7 @@ export class DungeonMode {
   private enterSector(meta: MapMeta, keepRun: boolean): void {
     const s = this.saved.get(meta.sector);
     this.noises = []; this.sight.clear(); this.spots = null;
+    if (this.dm) { this.toSpawn = 0; this.run.sector = 1; this.pickups.set([]); this.supply(8); return; }
     this.waves.extra = LOOP_CFG.depth.wavePerSector * meta.sector;
     const deeper = keepRun && meta.sector + 1 > this.run.sector;
     this.run.sector = Math.max(this.run.sector, meta.sector + 1);
@@ -581,7 +701,8 @@ export class DungeonMode {
     if (!t) return true;
     const { quiet, event } = this.zombies.melee(t.z, this.d.camera.position);
     this.noise(t.z, quiet ? MELEE_CFG.quietM : MELEE_CFG.loudM);
-    if (event) { this.died(t.z); this.d.note(`lochy: zombie ${t.z.id} zabity z bliska${quiet ? " po cichu" : ""}`); }
+    if (event) { this.died(t.z, 0, "nóż"); this.d.note(`lochy: zombie ${t.z.id} zabity z bliska${quiet ? " po cichu" : ""}`); }
+    else if (this.dm) this.dm.hit(t.z, 0, this.playerState);
     else provoke(t.z.mind, this.d.camera.position);
     return true;
   }
@@ -597,6 +718,7 @@ export class DungeonMode {
   noise(at: { x: number; z: number }, radiusM: number, flash = false): void {
     if (!this.active) return;
     if (flash) this.flashT = 0.25;
+    if (this.dm) { this.dm.hear(at, radiusM * 0.5, 0); return; }
     if (this.gameMode === "waves" || radiusM <= 0) return;
     const same = this.noises.find((n) => Math.hypot(n.x - at.x, n.z - at.z) < 2);
     if (same) { if (radiusM > same.r) Object.assign(same, { x: at.x, z: at.z, r: radiusM }); }
@@ -653,6 +775,10 @@ export class DungeonMode {
   private detectMarks(): DetectMark[] {
     if (this.gameMode === "waves" || !this.health.alive) return [];
     const cam = this.d.camera, yaw = cam.rotation.y, out: DetectMark[] = [];
+    if (this.dm) { // skąd padł strzał, który trafił gracza
+      for (const h of this.hits) { const b = yaw - Math.atan2(cam.position.x - h.x, cam.position.z - h.z); out.push({ bearing: Math.atan2(Math.sin(b), Math.cos(b)), fill: 1, chase: true, alpha: Math.min(1, h.t) }); }
+      return out;
+    }
     for (const z of this.zombies.zombies) {
       const m = z.mind, chase = m.state === "chase", alpha = chase ? Math.min(1, 1 - (m.t - 1.2) / 1.3) : Math.min(1, m.detect * 6);
       if (!alive(z) || alpha <= 0.05) continue;
@@ -698,8 +824,14 @@ export class DungeonMode {
     }
   }
   private hurt(d: number, armored: boolean): void { this.health.damage(armored ? this.bag.absorb(d) : d); }
-  private died(z: Zombie): void {
+  private died(z: Zombie, killer: number | null = null, how = "gruz"): void {
     this.sight.delete(z.id);
+    if (this.dm) {
+      const f = this.dm.fighterOf(z), w = WEAPONS.find((q) => q.id === this.dm!.weaponOf(z));
+      if (f) this.dm.match.kill(f.id, killer, how);
+      if (w && this.rng() < DM_CFG.match.dropChance) this.pickups.add({ id: this.nextItem(), kind: "ammo", caliber: w.caliber, amount: LOOP_CFG.ammo[w.caliber]!.pickup, x: z.x, y: z.y + 0.1, z: z.z });
+      return;
+    }
     if (z.kind === "target") {
       // Cel zostawia łup: następną broń, jeśli jest dostępna, i zapasy.
       this.targetDead = true;
@@ -722,12 +854,21 @@ export class DungeonMode {
   }
 
   raycast(o: Vec3, d: Vec3, maxDist: number): SurfaceHit | null {
-    return this.active ? this.zombies.raycast(o, d, maxDist) : null;
+    if (!this.active) return null;
+    const me = this.shooting, h = this.zombies.raycast(o, d, maxDist, me ? this.dm?.bodyOf(me)?.id : undefined);
+    return (me ? this.playerRay(o, d, h ? h.distance : maxDist) : null) ?? h;
   }
 
   /** Trafienie pocisku: true, gdy trafił w zombie (wtedy bez śladu w terenie i bez odłamków materiału). */
-  onImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo): boolean {
+  onImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo, owner = 0): boolean {
     if (e.hit.actor === undefined) return false;
+    if (e.hit.actor < 100) { this.playerShot(e.hit.actor, e, ammo, owner); return true; }
+    if (this.dm) {
+      const z = this.zombies.zombies.find((q) => q.id === Math.floor(e.hit.actor! / 100)), f = z && this.dm.fighterOf(z), ev = this.zombies.onImpact(e, ammo, !!f && this.dm.isSafe(f.id));
+      if (ev?.kind === "died") this.died(ev.zombie, owner, WEAPONS.find((w) => w.caliber === ammo.caliber)?.name ?? "odłamek");
+      else if (z && alive(z)) this.dm.hit(z, owner, this.playerState);
+      return true;
+    }
     if (e.hit.materialId === "steel" && e.result.outcome !== "penetrate") this.tell("armor", "Pancerz zatrzymał pocisk: celuj w twarz, nogi albo z boku");
     const ev = this.zombies.onImpact(e, ammo);
     if (ev?.kind === "died") { this.died(ev.zombie); this.d.note(`lochy: zombie ${ev.zombie.id} zabity (${ev.zombie.cause}), ${ammo.name}`); }
@@ -738,6 +879,6 @@ export class DungeonMode {
   blast(c: Vec3, energyJ: number): void {
     if (!this.active) return;
     this.noise(c, SENSES_CFG.noiseM.explosion);
-    for (const ev of this.zombies.blast(c, energyJ)) { this.died(ev.zombie); this.d.note(`lochy: zombie ${ev.zombie.id} zabity falą`); }
+    for (const ev of this.zombies.blast(c, energyJ)) { this.died(ev.zombie, 0, "wybuch"); this.d.note(`lochy: zombie ${ev.zombie.id} zabity falą`); }
   }
 }

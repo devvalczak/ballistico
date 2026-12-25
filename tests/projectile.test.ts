@@ -22,6 +22,14 @@ const plane = (zPlane: number, body?: number): World => ({
 });
 
 describe("pocisk w locie a ruchome ciała", () => {
+  it("trafienie niesie numer strzelca (domyślnie gracz, 0)", () => {
+    const sys = new ProjectileSystem(new THREE.Scene(), () => true), t = traceFrom(plane(3), 0), by: number[] = [];
+    sys.spawn(t, ammo, 900, 900, 4);
+    sys.spawn(t, ammo, 900, 900);
+    for (let i = 0; i < 60; i++) sys.update(1 / 60, (_e, _a, owner) => by.push(owner));
+    expect(new Set(by)).toEqual(new Set([4, 0]));
+  });
+
   it("ciało, które wejdzie w tor po strzale, zatrzymuje pocisk (reszta toru liczona od nowa)", () => {
     const scene = new THREE.Scene();
     const sys = new ProjectileSystem(scene, () => true);

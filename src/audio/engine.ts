@@ -585,6 +585,11 @@ export class AudioEngine {
   }
 
   /** Gracz trafiony: krótkie stęknięcie (bez kierunku, przy słuchaczu). */
+  /** Jęk trafionego człowieka w punkcie (nagrania stęknięć gracza, niżej lub wyżej). */
+  human(at: V3, death: boolean): void {
+    const rec = this.pick(SAMPLES.hurt), v = rec && this.open(at, death ? 0.6 : 0.45, rec.duration + 0.1, 0.25);
+    if (rec && v) this.play(v.input, v.t, rec, SAMPLES.hurt.gain, (death ? 0.72 : 0.86) + Math.random() * 0.14);
+  }
   playerHurt(): void {
     const v = this.open(null, 0.55, 0.5, 0.1);
     if (!v) return;

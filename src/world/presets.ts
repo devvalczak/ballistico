@@ -1,3 +1,4 @@
+import { bagDensity } from "./shapes";
 import { DensityField, GRAIN } from "./field";
 import { buildBrickWall } from "./builders";
 
@@ -197,6 +198,15 @@ export function buildSandbags(f: DensityField, ix: number, iy: number, iz: numbe
       }
     }
   }
+  // Kształt worków: szwy na odsłoniętych powierzchniach wklęsłe (`bagDensity`).
+  const W = x1 + BX / 2, H = COURSES * BY, D = ROWS * BZ;
+  for (let k = 0; k < D; k++) for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const e = Math.min(i, W - 1 - i, k, D - 1 - k, H - 1 - j) + 0.5;
+    if (e >= 3) continue;
+    const c = Math.floor(j / BY), u = (i + (c % 2 ? BX / 2 : 0)) % BX, v = j % BY;
+    const top = H - 1 - j + 0.5 === e, d = Math.min(u, BX - 1 - u, top ? Math.min(k % BZ, BZ - 1 - (k % BZ)) : Math.min(c > 0 ? v : BY, BY - 1 - v)) + 0.5;
+    f.setNode(ix + i, iy + j, iz + k, bagDensity(e, d), "fabric");
+  }
 }
 
 /**
@@ -255,6 +265,6 @@ export const PRESETS: Preset[] = [
   { id: "lintel", title: "MUR Z NADPROŻEM", detail: "cegła z tynkiem; nad lewym otworem żelbetowe nadproże, nad prawym tylko cegły", build: buildLintelWall },
   { id: "slab", title: "STROP ŻELBETOWY", detail: "płyta 15 cm ze zbrojeniem na dwóch ścianach; wysadź jedną podporę", build: buildSlab },
   { id: "sandbags", title: "WORKI Z PIASKIEM", detail: "mur z worków 40 × 20 × 20 cm: piasek w płóciennej powłoce", build: buildSandbags },
-  { id: "car", title: "SAMOCHÓD", detail: "drzwi (blacha, szyba hartowana, tapicerka) i blok silnika pod błotnikiem", build: buildCarBody },
+  { id: "car", title: "KAROSERIA", detail: "drzwi samochodu (blacha, szyba hartowana, tapicerka) i blok silnika pod błotnikiem", build: buildCarBody },
   { id: "chimney", title: "KOMIN", detail: "cegła z paleniskiem i przewodem z szamotu, stalowe nadproże", build: buildChimney },
 ];

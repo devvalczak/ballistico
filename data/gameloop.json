@@ -4,7 +4,8 @@
     "clear": { "name": "Czyszczenie", "hint": "Każdy poziom ma określoną liczbę zombie, które o Tobie nie wiedzą. Możesz się skradać. Przejście dalej otwiera się po wybiciu wszystkich." },
     "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Przejście dalej jest zawsze otwarte." },
     "escape": { "name": "Ucieczka", "hint": "Znajdź klucz i dotrzyj do wyjścia. Po krótkiej chwili rusza pościg, który nie odpuszcza i z czasem jest coraz gęstszy. Nie musisz nikogo zabijać, ale nie ma odwrotu." },
-    "hunt": { "name": "Polowanie", "hint": "Znajdź i zabij jeden cel: dużego, opancerzonego i dobrze pilnowanego. Resztę możesz ominąć. Jego śmierć otwiera przejście, a on zostawia łup." }
+    "hunt": { "name": "Polowanie", "hint": "Znajdź i zabij jeden cel: dużego, opancerzonego i dobrze pilnowanego. Resztę możesz ominąć. Jego śmierć otwiera przejście, a on zostawia łup." },
+    "deathmatch": { "name": "Deathmatch", "hint": "Każdy na każdego: uzbrojeni przeciwnicy strzelają do Ciebie i do siebie nawzajem. Po śmierci wracasz do gry. Wygrywa ten, kto pierwszy zbierze limit zabić albo ma ich najwięcej, gdy skończy się czas." }
   },
   "escape": { "first": 3, "perSector": 1, "max": 9, "headS": 12, "gapS": [7, 2.2], "rampS": 90, "maxAlive": 14, "run": 0.15 },
   "hunt": { "first": 5, "perSector": 1, "max": 12, "guards": 2, "drops": 2, "nearM": 12, "hintS": 4 },

@@ -1,5 +1,7 @@
 import { DensityField, GRAIN } from "./field";
 import { buildBrickWall } from "./builders";
+import { roundCylinder, roundTree, type RoundPut } from "./shapes";
+import { buildVehicle, type Paint } from "./vehicle";
 import {
   PRESETS, buildFrameWall, buildSandbags, clear, emptier, filler,
   type Fill, type Preset,
@@ -13,28 +15,10 @@ import {
 
 type Grain = 0 | 1 | 2 | 3 | 4;
 
-/** Walec (oś pionowa) o środku w (cx, cz) i promieniu r komórek, od y0 do y1. */
-export function fillCyl(f: DensityField, ix: number, iy: number, iz: number, cx: number, cz: number, r: number, y0: number, y1: number, mat: string, grain: Grain = 0): void {
-  for (let k = Math.floor(cz - r); k <= Math.ceil(cz + r); k++)
-    for (let i = Math.floor(cx - r); i <= Math.ceil(cx + r); i++) {
-      const dx = i + 0.5 - cx, dz = k + 0.5 - cz;
-      if (dx * dx + dz * dz <= r * r) f.fillBox(ix + i, iy + y0, iz + k, ix + i + 1, iy + y1, iz + k + 1, mat, grain);
-    }
-}
-export function clearCyl(f: DensityField, ix: number, iy: number, iz: number, cx: number, cz: number, r: number, y0: number, y1: number): void {
-  for (let k = Math.floor(cz - r); k <= Math.ceil(cz + r); k++)
-    for (let i = Math.floor(cx - r); i <= Math.ceil(cx + r); i++) {
-      const dx = i + 0.5 - cx, dz = k + 0.5 - cz;
-      if (dx * dx + dz * dz <= r * r) clear(f, ix + i, iy + y0, iz + k, ix + i + 1, iy + y1, iz + k + 1);
-    }
-}
-export function fillBall(f: DensityField, ix: number, iy: number, iz: number, cx: number, cy: number, cz: number, r: number, mat: string): void {
-  for (let j = Math.floor(cy - r); j <= Math.ceil(cy + r); j++) {
-    const dy = j + 0.5 - cy;
-    const rr = r * r - dy * dy;
-    if (rr <= 0) continue;
-    fillCyl(f, ix, iy, iz, cx, cz, Math.sqrt(rr), j, j + 1, mat);
-  }
+const rounder = (f: DensityField, ix: number, iy: number, iz: number): RoundPut => (i, j, k, v, mat, grain) => f.roundNode(ix + i, iy + j, iz + k, v, mat, grain);
+/** Walec (oś pionowa) o środku w (cx, cz) i promieniu r komórek, od y0 do y1; `mat` = null wycina. */
+export function fillCyl(f: DensityField, ix: number, iy: number, iz: number, cx: number, cz: number, r: number, y0: number, y1: number, mat: string | null, grain: Grain = 0): void {
+  roundCylinder(rounder(f, ix, iy, iz), cx, cz, r, 0, y0, y1, mat, grain);
 }
 
 // ---------------- drzwi ----------------
@@ -184,21 +168,18 @@ export function buildSheet(mm: number, mat: string) {
 export function buildMailbox(f: DensityField, ix: number, iy: number, iz: number): void {
   const fill = filler(f, ix, iy, iz);
   fill(8, 0, 4, 12, 40, 8, "wood", GRAIN.y);
-  fill(0, 40, 0, 20, 52, 14, "sheet_steel");
+  fill(0, 40, 0, 20, 52, 14, "sheet_steel_red");
   clear(f, ix + 2, iy + 42, iz + 2, ix + 18, iy + 50, iz + 14); // wnętrze, otwarte z przodu (z = 14)
-  fill(0, 52, 3, 20, 53, 11, "sheet_steel"); // uniesiona klapka dachu
+  fill(0, 52, 3, 20, 53, 11, "sheet_steel_red"); // uniesiona klapka dachu
 }
 /** Kosz uliczny: walec z blachy (średnica 45 cm, wysokość 85 cm), ścianka 5 mm zastępczo 2 komórki, wnętrze puste. */
 export function buildTrashBin(f: DensityField, ix: number, iy: number, iz: number): void {
   fillCyl(f, ix, iy, iz, 9, 9, 9, 0, 34, "sheet_steel");
-  clearCyl(f, ix, iy, iz, 9, 9, 7, 2, 34);
+  fillCyl(f, ix, iy, iz, 9, 9, 7, 2, 34, null);
 }
-/** Drzewo: pień z drewna (średnica 25 cm, słoje pionowe, 2,5 m) i korona z liści (kilka kul, razem ~ 4 m wysokości). */
+/** Drzewo liściaste (`roundTree`): pień z drewna i korona z kęp liści. */
 export function buildTree(f: DensityField, ix: number, iy: number, iz: number): void {
-  fillCyl(f, ix, iy, iz, 44, 44, 5, 0, 118, "wood", GRAIN.y);
-  fillBall(f, ix, iy, iz, 44, 124, 44, 40, "foliage");
-  fillBall(f, ix, iy, iz, 26, 112, 40, 24, "foliage");
-  fillBall(f, ix, iy, iz, 62, 114, 50, 22, "foliage");
+  roundTree(rounder(f, ix, iy, iz), 44, 44, f.cell);
 }
 
 /** Mały dom (5,2 × 4 m, ściany 20 cm: cegła z tynkiem albo bale), dach dwuspadowy z dachówki na deskowaniu, drzwi i trzy okna. Frontem do +z. */
@@ -261,6 +242,9 @@ const fam = (category: string, family: string, variants: Array<[string, Omit<Pre
   variants.map(([variant, p]) => ({ ...p, category, family, variant, title: `${titlePrefix}, ${variant}` }));
 
 const DOOR_DETAIL = (what: string) => `drzwi ${what} 90 × 200 cm na zawiasach i ryglu`;
+const CAR_DETAIL = "hatchback 3,8 × 1,6 m: karoseria z blachy 1 mm, szyby, silnik, osie, koła";
+const buildCar = (paint: Paint) => (f: DensityField, ix: number, iy: number, iz: number): void =>
+  buildVehicle((i, j, k, v, mat, grain) => f.setNode(ix + i, iy + j, iz + k, v, mat, grain), paint);
 const old = (id: string): Preset => PRESETS.find((p) => p.id === id)!;
 
 export const CATALOG: Preset[] = [
@@ -319,7 +303,12 @@ export const CATALOG: Preset[] = [
   { id: "house_brick", category: "Miasto", family: "Dom", variant: "ceglany z tynkiem", title: "DOM CEGLANY", detail: "5,2 × 4 m, ściany 20 cm z cegły z tynkiem, dach z dachówki, drzwi i trzy okna", build: buildHouse("brick"), box: [HOUSE.w, HOUSE.h, HOUSE.d] },
   { id: "house_log", category: "Miasto", family: "Dom", variant: "z bali", title: "DOM Z BALI", detail: "5,2 × 4 m, ściany z drewna 20 cm, dach z dachówki, drzwi i trzy okna", build: buildHouse("log"), box: [HOUSE.w, HOUSE.h, HOUSE.d] },
 
-  { ...old("car"), category: "Pojazdy", family: "Samochód", variant: "drzwi i silnik", title: "SAMOCHÓD" },
+  ...fam("Pojazdy", "Samochód", [
+    ["czerwony", { id: "car_red", detail: CAR_DETAIL, build: buildCar("sheet_steel_red"), box: [156, 62, 66] }],
+    ["niebieski", { id: "car_blue", detail: CAR_DETAIL, build: buildCar("sheet_steel_blue"), box: [156, 62, 66] }],
+    ["szary", { id: "car_gray", detail: CAR_DETAIL, build: buildCar("sheet_steel"), box: [156, 62, 66] }],
+  ]),
+  { ...old("car"), category: "Pojazdy", family: "Karoseria (stoisko)", variant: "drzwi i silnik", title: "KAROSERIA: drzwi i silnik" },
 ]; 
 
 export const CATEGORIES = [...new Set(CATALOG.map((p) => p.category!))];

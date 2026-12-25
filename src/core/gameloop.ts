@@ -7,7 +7,7 @@ export const clearCount = (sector: number, difficulty: Difficulty = "normal", cf
 /** Ile nieświadomych zombie stoi w sektorze na starcie w danym trybie (bez celu polowania; w falach żadne). */
 export function placedCount(mode: GameMode, sector: number, difficulty: Difficulty = "normal", cfg: LoopCfg = LOOP_CFG): number {
   if (mode === "clear") return clearCount(sector, difficulty, cfg);
-  if (mode === "waves") return 0;
+  if (mode === "waves" || mode === "deathmatch") return 0;
   const c = cfg[mode];
   return Math.max(1, Math.round(Math.min(c.max, c.first + c.perSector * sector) * cfg.difficulty[difficulty].count));
 }
@@ -42,6 +42,7 @@ export const recordKey = (r: Pick<RunResult, "mode" | "map" | "difficulty">): st
 /** Lepszy wynik: w falach fala, w pozostałych głębokość; przy remisie zabite. */
 export function better(a: RunResult, b: RunResult | undefined): boolean {
   if (!b) return true;
+  if (a.mode === "deathmatch") return a.kills !== b.kills ? a.kills > b.kills : a.timeS < b.timeS; // więcej zabić, przy remisie szybciej
   const k = (r: RunResult) => (r.mode === "waves" ? r.wave : r.sector);
   return k(a) !== k(b) ? k(a) > k(b) : a.kills > b.kills;
 }

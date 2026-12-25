@@ -65,14 +65,6 @@
       "source": "https://ambientcg.com/view?id=Fabric086",
       "rotate": false
     },
-    "Cardboard001": {
-      "sizeM": [
-        0.6,
-        0.6
-      ],
-      "source": "https://ambientcg.com/view?id=Cardboard001",
-      "rotate": false
-    },
     "Fabric034": {
       "sizeM": [
         0.5,
@@ -221,10 +213,10 @@
       "cavity": 0.7
     },
     "cardboard": {
-      "tex": "Cardboard001",
-      "detail": 0.56,
-      "normalStrength": 0.42,
-      "cavity": 0.5
+      "tex": "Plaster001",
+      "detail": 0.2,
+      "normalStrength": 0.12,
+      "cavity": 0.2
     },
     "insulation": {
       "tex": "Fabric034",
@@ -255,6 +247,24 @@
       "detail": 0.7,
       "normalStrength": 0.6,
       "cavity": 1.0
+    },
+    "rubber": {
+      "tex": "Plastic010",
+      "detail": 0.4,
+      "normalStrength": 0.3,
+      "cavity": 0.3
+    },
+    "sheet_steel_blue": {
+      "tex": "Metal049A",
+      "detail": 0.42,
+      "normalStrength": 0.35,
+      "cavity": 0.4
+    },
+    "sheet_steel_red": {
+      "tex": "Metal049A",
+      "detail": 0.42,
+      "normalStrength": 0.35,
+      "cavity": 0.4
     }
   }
 }

@@ -25,8 +25,8 @@ export const ZOMBIE_CFG = cfgJson.zombie as unknown as ZombieCfg;
 export const PLAYER_CFG = { ...WALK_CFG, ...cfgJson.player };
 export const WAVE_CFG = cfgJson.waves as unknown as WaveCfg;
 
-/** Typ zombie: zwykły, biegacz, opancerzony (blacha), krzykacz (alarmuje resztę) i cel polowania. */
-export type ZombieKind = "walker" | "runner" | "armored" | "screamer" | "target";
+/** Typ zombie: zwykły, biegacz, opancerzony (blacha), krzykacz (alarmuje resztę) i cel polowania; `soldier` = uzbrojony człowiek (`core/shooter.ts`): to samo ciało, ale punkty życia zamiast progów stref. */
+export type ZombieKind = "walker" | "runner" | "armored" | "screamer" | "target" | "soldier";
 export interface KindCfg { from: number; chance: number; perSector: number; max: number; speedMs: [number, number]; tough: number; scale: number }
 export const KIND_CFG = cfgJson.kinds as unknown as Record<"armored" | "screamer" | "target", KindCfg> & { armor: { chestMm: number; helmetMm: number }; scream: { lengthS: number; atS: number; radiusM: number } };
 export const MELEE_CFG = cfgJson.melee;
@@ -86,16 +86,18 @@ export interface Zombie {
   tough: number;
   /** Krzykacz: pozostały czas krzyku (s); `screamed` = już alarmował. */
   screamT: number; screamed: boolean;
+  /** Tylko `soldier`: punkty życia i pancerz (pochłania część obrażeń jak u gracza). */
+  hp: number; armor: number;
 }
 
-export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG, runChance = cfg.runChance, kind: "armored" | "screamer" | "target" | null = null): Zombie {
-  const run = rng() < runChance && !kind, K = kind && KIND_CFG[kind], [v0, v1] = K ? K.speedMs : cfg.walkMs;
+export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG, runChance = cfg.runChance, kind: "armored" | "screamer" | "target" | "soldier" | null = null): Zombie {
+  const run = rng() < runChance && !kind, K = kind && kind !== "soldier" ? KIND_CFG[kind] : null, [v0, v1] = K ? K.speedMs : cfg.walkMs;
   return {
     id, x, y, z, heading: rng() * Math.PI * 2,
     speed: run ? cfg.runMs : v0 + rng() * (v1 - v0),
     mode: "rise", t: 0, crawl: false, energy: new Map(), attackCd: 0, phase: rng() * Math.PI * 2,
     hitDir: { x: 0, z: 0 }, hitT: 99, cause: "", lostArms: 0, armLimp: [0, 0], limpLeg: -1, mind: createMind(),
-    kind: kind ?? (run ? "runner" : "walker"), tough: K ? K.tough : 1, screamT: 0, screamed: false,
+    kind: kind ?? (run ? "runner" : "walker"), tough: K ? K.tough : 1, screamT: 0, screamed: false, hp: 100, armor: 0,
   };
 }
 
@@ -149,7 +151,7 @@ export function strikeZombie(z: Zombie, region: BluntRegion, side: number, energ
   const hurt = roll < bluntLethality(region, energyJ);
   if (balance !== "stand" || hurt) { const l = Math.hypot(dir.x, dir.z) || 1; z.hitDir = { x: dir.x / l, z: dir.z / l }; z.hitT = 0; }
   if (hurt && region !== "limbs") return kill(z, "gruz");
-  if (hurt && !z.crawl) { z.crawl = true; z.speed = cfg.crawlMs; z.limpLeg = side; setMode(z, "down"); }
+  if (hurt && !z.crawl && z.kind !== "soldier") { z.crawl = true; z.speed = cfg.crawlMs; z.limpLeg = side; setMode(z, "down"); }
   else if (balance === "fall" && z.mode !== "down") setMode(z, "down");
   else if (balance === "stagger" && (z.mode === "walk" || z.mode === "attack")) setMode(z, "stagger");
   return null;
@@ -178,6 +180,15 @@ export function startScream(z: Zombie): boolean {
 export const PIN_KG = 50;
 export function pinZombie(z: Zombie, massKg: number, cfg: ZombieCfg = ZOMBIE_CFG): void {
   if (z.mode === "down" && massKg >= PIN_KG) z.t = Math.min(z.t, (z.crawl ? cfg.crawlDownS : cfg.knockdownS) - 0.6);
+}
+
+/** Trafienie człowieka: `damage` punktów życia (po strefie i energii, `bulletDamage`), pancerz pochłania część tak jak u gracza. */
+export function woundSoldier(z: Zombie, damage: number, region: ZombieRegion, dir: { x: number; z: number }, absorb: number): ZombieEvent | null {
+  if (z.mode === "dead") return null;
+  const l = Math.hypot(dir.x, dir.z) || 1, k = region === "torso" ? Math.min(z.armor, damage * absorb) : 0;
+  z.hitDir = { x: dir.x / l, z: dir.z / l }; z.hitT = 0;
+  z.armor -= k; z.hp -= damage - k;
+  return z.hp <= 0 ? kill(z, region === "head" ? "głowa" : "tułów") : null;
 }
 
 function kill(z: Zombie, cause: string): ZombieEvent {
@@ -221,6 +232,10 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
     return ev;
   }
   if (z.mode !== "walk" && z.mode !== "rise") z.screamT = 0;
+  if (z.kind === "soldier") { // ruch i strzelanie: `core/shooter.ts`; tu tylko dojście do siebie po zachwianiu i powaleniu
+    if ((z.mode === "stagger" && z.t >= cfg.staggerS) || (z.mode === "down" && z.t >= cfg.knockdownS)) setMode(z, "walk");
+    return ev;
+  }
   switch (z.mode) {
     case "dead": return ev;
     case "rise": if (z.mind.state === "sleep") { z.t = 0; return ev; } // śpi: leży, dopóki się nie obudzi
@@ -320,7 +335,7 @@ function unaware(z: Zombie, ctx: StepCtx, dt: number): { x: number; z: number } 
 }
 
 /** Kierunek najbliższy zadanemu, w którym 35 cm dalej jest podłoga (co 25° na obie strony do 100°); null = nigdzie. */
-function clearDirection(z: Zombie, x: number, zz: number, nav: ZombieNav, r: number): { x: number; z: number } | null {
+export function clearDirection(z: Zombie, x: number, zz: number, nav: ZombieNav, r: number): { x: number; z: number } | null {
   const l = Math.hypot(x, zz) || 1, probe = r * 0.8 + 0.12;
   x /= l; zz /= l;
   for (let i = 0; i < 9; i++) {
@@ -365,7 +380,7 @@ export function separateZombies(list: readonly Zombie[], nav: ZombieNav, player:
   }
 }
 
-function faceToward(z: Zombie, x: number, zz: number, rate: number, dt: number): void {
+export function faceToward(z: Zombie, x: number, zz: number, rate: number, dt: number): void {
   if (Math.abs(x) + Math.abs(zz) < 1e-6) return;
   const target = Math.atan2(-x, -zz);
   let d = target - z.heading;

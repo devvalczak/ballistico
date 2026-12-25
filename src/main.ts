@@ -65,6 +65,7 @@ import { Landings } from "./audio/landings";
 import { BodySolids, Recoil, strikeActor } from "./world/bodysolids";
 import { STAND_GROUPS, groupView, TARGETS, buildPresets, loadStandSeeds, buildTargets, BEAMS, GRUZ_LAUNCH, STOS_ORIGIN, rebuildGlassPanes, glassPanes, IMPACT_FENCE, buildBrickBody, PENDULUM, RANGE_LABELS, WORLD_SIZE, blastCrateSpecs, buildCrate, buildImpactPiece, buildPendulumDisc, groundY, buildRangeLab, impactDropPoints, impactFenceTop } from "./world/scene";
 import { createSky } from "./render/sky";
+import type { BotShot } from "./render/deathmatch";
 import { FsrUpscaler } from "./render/upscale";
 
 installCrashLog(); // jak najwcześniej: błędy przy starcie modułu też trafiają do logs/
@@ -128,6 +129,8 @@ function extraHits(o: Vec3, d: Vec3, m: number): SurfaceHit | null {
   const b = dungeon ? dungeon.raycast(o, d, a ? a.distance : m) : null;
   return b ?? a;
 }
+/** Tor liczony dla strzelca `owner` (0 = gracz): jego własne ciało nie jest celem. */
+const byShooter = <T,>(owner: number, fn: () => T): T => (owner && dungeon ? dungeon.asShooter(owner, fn) : fn());
 const bodiesOnly = new CompositeWorld({ raycast: () => null }, () => fragments.bodyPoses());
 const flightHooks: FlightHooks = {
   sweep: (a, b) => {
@@ -137,10 +140,10 @@ const flightHooks: FlightHooks = {
     const h = bodiesOnly.raycast({ x: a.x, y: a.y, z: a.z }, { x: d.x / len, y: d.y / len, z: d.z / len }, len);
     return h && h.body !== undefined ? { distance: h.distance, body: h.body } : null;
   },
-  retrace: (from, dir, speedMs, ammo) => {
-    const t = simulateShot(world, ammo, createBullet(ammo, { x: from.x, y: from.y, z: from.z }, { x: dir.x, y: dir.y, z: dir.z }, speedMs), {
+  retrace: (from, dir, speedMs, ammo, owner) => {
+    const t = byShooter(owner, () => simulateShot(world, ammo, createBullet(ammo, { x: from.x, y: from.y, z: from.z }, { x: dir.x, y: dir.y, z: dir.z }, speedMs), {
       rng: createRng((Math.random() * 2 ** 32) >>> 0), materials, maxTime: 0.5, maxEvents: 24,
-    });
+    }));
     return ammo.warhead ? truncateAtFirstImpact(t) : t;
   },
 };
@@ -348,6 +351,14 @@ const writeStore = (k: string, v: string): void => { try { localStorage.setItem(
     kick: kickBody,
     newRun: (seed) => newGenerated(seed),
     mapId: () => mapFile.base,
+    botShot: (s) => botShot(s),
+    placePlayer: (at) => {
+      camera.position.set(at.x, at.y + WALK_CFG.eyeM, at.z);
+      // Twarzą w najdłuższy wolny kierunek, nie w ścianę.
+      let best = -1;
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2, h = new FieldWorld(field).raycast(camera.position, { x: -Math.sin(a), y: 0, z: -Math.cos(a) }, 30), d = h ? h.distance : 30; if (d > best) { best = d; yaw = a; } }
+      pitch = 0; player.stand(); fillMagazines(); reloadLeft = 0; firing = false; checkWeapon();
+    },
     choose: (o) => { firing = false; ui.choice.show(o); },
     weaponModel: (id) => viewmodel.displayModel(id),
     openLid: (l) => {
@@ -713,6 +724,20 @@ function shoot(fixture = false): void {
   lastShot = dirs.length > 1 ? `${dirs.length} kulek; pierwsza: ${summaries[0]}` : summaries[0]!;
 }
 
+/** Strzał przeciwnika w deathmatchu: ten sam pocisk i ta sama penetracja co u gracza, z rozrzutem broni; dźwięk i błysk w miejscu strzału. */
+function botShot(s: BotShot): void {
+  const ammo = AMMO.find((a) => a.id === s.ammo)!, w = WEAPONS.find((q) => q.id === s.weapon)!, d = new THREE.Vector3(s.dir.x, s.dir.y, s.dir.z), v = ammo.muzzleVelocityMs * w.velocityFactor;
+  guard("przeciwnik: dźwięk i błysk", () => {
+    audio.gunshot(ammo, w.velocityFactor, s.muzzle);
+    fx.muzzleFlash(new THREE.Vector3(s.muzzle.x, s.muzzle.y, s.muzzle.z), d, 0.6 + 0.6 * gunshotGain(muzzleEnergyJ(ammo, w.velocityFactor)));
+  });
+  const rng = createRng((Math.random() * 2 ** 32) >>> 0), half = ammo.pellets && ammo.patternDiameterPerMeter ? patternHalfAngle(ammo.patternDiameterPerMeter) : w.spreadMoa * MOA;
+  for (const q of pelletDirections(s.dir, ammo.pellets ?? 1, half, rng)) {
+    const trace = byShooter(s.owner, () => simulateShot(world, ammo, createBullet(ammo, { ...s.from }, q, v), { rng: createRng((rng() * 2 ** 32) >>> 0), materials, maxTime: 0.5, maxEvents: 24 }));
+    projectiles.spawn(trace, ammo, VIS_SPEEDS[visIdx]!, v, s.owner);
+  }
+}
+
 /** Wystrzał: dźwięk, błysk wylotowy przy lufie (prawy dolny róg kadru) i łuska z okna wyrzutowego. */
 function shotFx(ammo: Ammo, weapon: (typeof WEAPONS)[number], dir: THREE.Vector3): void {
   audio.gunshot(ammo, weapon.velocityFactor);
@@ -746,7 +771,7 @@ function impactFx(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
   const normal = new THREE.Vector3(n.x, n.y, n.z);
   const outcome = e.result.outcome;
   if (!e.hit.entryInterface && !silent) audio.impact(p, m, e.result.energyDeposited, outcome);
-  const hard = !!m && (m.fracture === "ductile" ? m.densityKgM3 > 3000 || m.id === "sheet_steel" : m.fracture === "crumble" && m.densityKgM3 >= 1800);
+  const hard = !!m && (m.fracture === "ductile" ? m.densityKgM3 > 3000 || m.id.startsWith("sheet_steel") : m.fracture === "crumble" && m.densityKgM3 >= 1800);
   const va = e.result.velAfter;
   const vAfter = Math.hypot(va.x, va.y, va.z);
   if (outcome === "ricochet") {
@@ -984,11 +1009,11 @@ function processFragReleases(): void {
 /** Zniszczenia od trafień w tej klatce: podparcie wbitych pocisków sprawdzamy od razu. */
 let dirtyFrame = false;
 /** Pocisk (albo granat przebijający szybę) dociera do trafienia: zniszczenia w polu lub ciele, odrywanie, dźwięk, ślady, głowica. */
-function projectileImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo): void {
+function projectileImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo, owner = 0): void {
   extreme("pocisk: energia oddana materiałowi [J]", e.result.energyDeposited, 0, 1e7, () => ({ ammo: ammo.name, outcome: e.result.outcome, material: e.hit.materialId, thicknessM: e.hit.thickness }));
   if (e.hit.actor !== undefined) {
     // Postać (zombie): energia do strefy ciała, krew; bez tunelu w terenie i odłamków materiału. Głowica i tak wybucha.
-    guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo));
+    guard("trafienie: zombie", () => dungeon?.onImpact(e, ammo, owner));
     addHitMarker(e.hit.point, e.result.outcome);
     if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
     return;
@@ -2349,7 +2374,7 @@ function frame(now: number): void {
   dirtyFrame = false;
   const sdt = ui.paused ? 0 : debug.simDt(dt); // menu pauzy (Esc); pauza / krok / skala czasu w trybie debugowania
   guard("odłamki głowicy", processFragments);
-  guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => projectileImpact(e, ammo)), flightHooks));
+  guard("pociski", () => projectiles.update(sdt, (e, ammo, owner) => guard("trafienie pocisku", () => projectileImpact(e, ammo, owner)), flightHooks));
   guard("odłamki: odrywanie", processFragReleases);
   guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
   guard("granaty: podgląd toru", updateGrenadeArc);

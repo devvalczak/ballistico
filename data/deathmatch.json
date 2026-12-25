@@ -1,0 +1,25 @@
+{
+  "comment": "Deathmatch (core/deathmatch.ts, core/shooter.ts). Wszystkie wartości to balans gry [P], nie źródła. match: ilu przeciwników, limit zabić i czasu, odrodzenie, ochrona po nim, co ile sekund i ile przedmiotów się dokłada. loadout: wyposażenie gracza po każdym odrodzeniu. bot: życie, pancerz, prędkość (m/s), obrót (rad/s), pole widzenia, sightM = zasięg wzroku, loseS = jak długo szuka po utracie celu. damage: punkty życia za dżul oddany tkance w strefie i limit na jedno trafienie. playerDamage = mnożnik obrażeń gracza (dochodzi mnożnik trudności). skill: reactS = od zobaczenia do strzału, spreadDeg = błąd celowania na początku i po settleS sekundach, headChance = szansa celowania w głowę. weapons: czym i jak strzelają przeciwnicy (burst = strzałów w serii, restS = przerwa, idealM = z tej odległości przestają podchodzić, moveChance = szansa na zmianę miejsca po serii).",
+  "match": { "bots": 5, "killLimit": 15, "timeS": 420, "respawnS": 3, "protectS": 1.5, "supplyS": 15, "supply": 3, "maxItems": 14, "feed": 4, "dropChance": 0.6 },
+  "loadout": { "weapons": ["pistol", "rifle"], "ammo": { "9x19": 60, "5.56x45": 120, "7.62x51": 0, "12ga": 0, "rpg": 0 }, "grenades": 2, "medkits": 1, "armor": 50 },
+  "bot": { "hp": 100, "armor": 25, "walkMs": 1.9, "runMs": 3.1, "turnRadS": 5.5, "sightM": 40, "halfFovDeg": 65, "nearM": 3, "loseS": 6, "seeEveryS": 0.12 },
+  "playerDamage": 0.6,
+  "damage": {
+    "head": { "perJ": 0.3, "max": 130 },
+    "torso": { "perJ": 0.04, "max": 45 },
+    "arm": { "perJ": 0.025, "max": 30 },
+    "leg": { "perJ": 0.03, "max": 35 }
+  },
+  "skill": {
+    "easy": { "reactS": 0.9, "spreadDeg": [7, 3], "settleS": 1.8, "headChance": 0.05 },
+    "normal": { "reactS": 0.6, "spreadDeg": [5, 1.9], "settleS": 1.4, "headChance": 0.1 },
+    "hard": { "reactS": 0.38, "spreadDeg": [3.5, 1.1], "settleS": 1, "headChance": 0.2 }
+  },
+  "weapons": {
+    "rifle": { "ammo": "556_fmj", "weight": 4, "rpm": 650, "burst": [3, 5], "restS": [0.5, 1.1], "idealM": 16, "moveChance": 0.45 },
+    "pistol": { "ammo": "9x19_fmj", "weight": 2, "rpm": 240, "burst": [2, 4], "restS": [0.4, 0.9], "idealM": 10, "moveChance": 0.5 },
+    "shotgun": { "ammo": "12ga_00buck", "weight": 2, "rpm": 60, "burst": [1, 1], "restS": [1.0, 1.4], "idealM": 6, "moveChance": 0.5 },
+    "dmr": { "ammo": "762_fmj", "weight": 1, "rpm": 160, "burst": [1, 2], "restS": [0.9, 1.5], "idealM": 22, "moveChance": 0.35 }
+  },
+  "names": ["Bizon", "Kruk", "Żbik", "Wydra", "Borsuk", "Sokół", "Ryś", "Kuna", "Łasica"]
+}

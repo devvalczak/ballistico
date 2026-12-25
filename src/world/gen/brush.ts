@@ -1,3 +1,4 @@
+import { roundCylinder, type RoundPut } from "../shapes";
 import { buildBrickWall } from "../builders";
 import { GRAIN, type DensityField, type Grain } from "../field";
 import { CELL } from "../scene";
@@ -44,6 +45,16 @@ export class Brush {
     const [i0, k0, i1, k1] = this.map(nodes(x0), nodes(z0), nodes(x1), nodes(z1));
     this.f.fillBox(i0, this.y(y0), k0, i1, this.y(y1), k1, mat, this.grain(grain));
   }
+  /** Jeden węzeł o gęstości `v` (kształty krzywe); współrzędne w węzłach od narożnika presetu, `null` = pusto. */
+  node(i: number, j: number, k: number, v: number, mat: string | null, grain: Grain = 0): void {
+    const [a, c] = this.map(i, k, i + 1, k + 1);
+    this.f.setNode(a, j + this.y(0), c, v, mat, this.grain(grain));
+  }
+  /** Węzeł kształtu krzywego (`world/shapes.ts`) w układzie presetu. */
+  readonly round: RoundPut = (i, j, k, v, mat, grain = 0) => {
+    const [a, c] = this.map(i, k, i + 1, k + 1);
+    this.f.roundNode(a, j + this.y(0), c, v, mat, this.grain(grain));
+  };
   clear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
     const [i0, k0, i1, k1] = this.map(nodes(x0), nodes(z0), nodes(x1), nodes(z1));
     this.f.clearBox(i0, this.y(y0), k0, i1, this.y(y1), k1);
@@ -78,11 +89,7 @@ export class Brush {
   }
   /** Walec pionowy; `inner` > 0: pierścień. */
   cylinder(x: number, z: number, r: number, inner: number, y0: number, y1: number, mat: string | null, grain: Grain = 0): void {
-    for (let k = nodes(z - r); k < nodes(z + r); k++) for (let i = nodes(x - r); i < nodes(x + r); i++) {
-      const d = Math.hypot((i + 0.5) * CELL - x, (k + 0.5) * CELL - z);
-      if (d > r || d <= inner) continue;
-      if (mat) this.box(i * CELL, y0, k * CELL, (i + 1) * CELL, y1, (k + 1) * CELL, mat, grain); else this.clear(i * CELL, y0, k * CELL, (i + 1) * CELL, y1, (k + 1) * CELL);
-    }
+    roundCylinder(this.round, x / CELL, z / CELL, r / CELL, inner / CELL, nodes(y0), nodes(y1), mat, grain);
   }
   /** Środek węzłów pudełka (m, świat): punkt, w którym pole na pewno ma ten materiał. */
   center(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): XYZ {

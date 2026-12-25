@@ -27,7 +27,9 @@ export interface LoopCfg {
   armor: { plate: number; max: number; absorb: number };
   loot: { weights: Record<SupplyKind, number>; chance: number; richChance: number; scarcity: number; minScarcity: number; dropChance: number; perWave: number; pickupM: number };
 }
-export type GameMode = "clear" | "waves" | "escape" | "hunt";
+export type GameMode = "clear" | "waves" | "escape" | "hunt" | "deathmatch";
+/** Wyposażenie na start (albo po odrodzeniu). */
+export type Loadout = LoopCfg["start"];
 export const LOOP_CFG: LoopCfg = cfgJson;
 
 export class Inventory {
@@ -40,8 +42,7 @@ export class Inventory {
   readonly perks = new Perks();
   constructor(private cfg: LoopCfg = LOOP_CFG) { this.reset(); }
 
-  reset(): void {
-    const s = this.cfg.start;
+  reset(s: Loadout = this.cfg.start): void {
     this.perks.reset();
     this.weapons.clear();
     for (const w of s.weapons) this.weapons.add(w);

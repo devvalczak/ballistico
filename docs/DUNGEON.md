@@ -46,6 +46,7 @@ Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czyta
 - **Fale**: zombie od razu wiedzą, gdzie jest gracz (`Mind.hunter`); po fali dochodzą 4 przedmioty. Schody otwarte.
 - **Ucieczka**: brama wyjściowa jest zamknięta, dopóki gracz nie znajdzie klucza (leży daleko od wejścia i wyjścia, HUD podaje odległość). Po 12 s rusza pościg (`PursuitDirector`), który zna położenie gracza; odstępy między zombie maleją z 7 do 2,2 s w 90 s, naraz najwyżej 14. Nie ma powrotu do poprzedniego sektora.
 - **Polowanie**: jeden wyznaczony cel (2,5× większe progi) z dwoma strażnikami, najdalej od wejścia; HUD podaje odległość, wyjście otwiera jego śmierć, z celu wypadają 2 przedmioty.
+- **Deathmatch**: opis niżej.
 - **Wzrok**: 15 m w pełnym świetle, 30% tego w ciemności; kucanie × 0,65, bezruch × 0,8, latarka działa jak jasność 0,85, błysk strzału jak pełne światło na 0,25 s. Kąt ±62°, z bliska ±105°. Dwa promienie w polu gęstości (głowa i tułów), więc mur zasłania, a wybita dziura odsłania. Jasność z zapalonych opraw (`DungeonAmbience.lightAt`): zestrzelona lampa daje kryjówkę. Wykrycie trwa 0,35 s z bliska do 2,8 s na granicy zasięgu.
 - **Słuch**: zasięg liczony drogą po korytarzach albo prosto przez mury (2,5× dalej), co krótsze: kucanie 0,9 m, chód 5,5, bieg 13, 9 mm 18, karabiny i strzelba 28–31, wybuch 40, gruz wg √energii. Sam hałas prowadzi najwyżej do szukania w miejscu dźwięku; do pościgu potrzebny jest wzrok, dotyk albo trafienie.
 - **Stany** (`core/senses.ts`): śpi → stoi → nasłuchuje (0,25) → szuka (0,55) → goni (1). Po 4 s bez śladu gracza szuka w ostatnim znanym miejscu, po 7 s się uspokaja. Drogi szukających liczy `NavGrid.path`.
@@ -57,6 +58,16 @@ Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czyta
 - **Trudność** (menu → Poziom i mapa): łatwy, normalny, trudny; mnożniki liczby zombie, obrażeń, tempa wykrycia, łupów i biegaczy.
 - **Rekord** osobno dla trybu, mapy i trudności, w pamięci przeglądarki; bez zapisu, gdy w grze włączono nieograniczoną amunicję, B, lot albo wyłączono zombie.
 - Koszt zmysłów: ok. 0,14 ms na klatkę przy 6 zombie (Chrome, komputer obciążony).
+
+## Deathmatch (2026-12-25)
+Wartości gry [P] w `data/deathmatch.json`. Każdy przeciw każdemu: gracz i 5 przeciwników (trudność zmienia liczbę i celność), do 15 zabić albo 7 minut. Działa na każdej mapie generowanej.
+- **Reguły** (`core/deathmatch.ts`, czyste): wynik, odrodzenie po 3 s w miejscu daleko od innych i poza ich wzrokiem, 1,5 s ochrony, samobójstwo zabiera punkt, tabela i miejsce. Rekord: najwięcej zabić, przy remisie krótszy czas.
+- **Przeciwnik** (`core/shooter.ts`, czysty): widzi do 40 m w kącie ±65° (z bliska dookoła), promień w polu gęstości, więc mur zasłania. Obraca się do celu, celuje z malejącym błędem, strzela seriami, przeładowuje, zmienia miejsce, idzie do huku i tam, gdzie ostatnio widział cel. Broń: karabin 5.56, pistolet, strzelba, 7.62.
+- **Strzał** to ten sam pocisk co gracza (`simulateShot`), więc przebija drewno i kartony, robi dziury i rozbija lampy. Pocisk niesie numer strzelca (`ProjectileSystem.spawn(..., owner)`), a `byShooter` w `main.ts` wyłącza z celów jego własne ciało i włącza ciało gracza (trzy walce: głowa, tułów, nogi). Pocisk leci od oka strzelca, błysk i dźwięk są przy lufie.
+- **Obrażenia** (`bulletDamage`): z energii oddanej w ciele, mnożnik i limit dla głowy, tułowia i kończyn; pancerz chroni tułów. Gracz dostaje 60% (`playerDamage`) razy mnożnik trudności.
+- **Zapasy**: 8 rzeczy na start, co 15 s do trzech nowych i broń, której gracz nie ma; zabity zostawia amunicję. Przejścia do innych sektorów są zamknięte. Po końcu: Enter = rewanż, N = nowa mapa.
+- **Wygląd**: ciała zombie z mundurem, kamizelką, kominiarką i goglami w shaderze (`uSuit`), bieg z nagrań, dłonie na broni z `data/handposes.json` przez IK. Zabity upuszcza broń.
+- Nie ma: rzucania granatów przez przeciwników, drużyn, kucania i wychylania zza osłony.
 
 ## Nawigacja (`src/world/navgrid.ts`)
 - `WalkColumns` zapisuje dla każdej kolumny węzłów wysokość podłogi z prześwitem 1,6 m.

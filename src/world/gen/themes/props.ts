@@ -1,6 +1,8 @@
 import { GRAIN } from "../../field";
 import { nodes } from "../brush";
 import { CELL } from "../../scene";
+import { roundTree } from "../../shapes";
+import { buildVehicle, type Paint } from "../../vehicle";
 import type { Brush } from "../brush";
 import type { Side } from "../layout";
 import type { BuildCtx } from "../sector";
@@ -95,33 +97,12 @@ export function streetlamp(c: BuildCtx, x: number, z: number, n: Side): void {
   b.box(lx - 0.15, H - 0.15, lz - 0.15, lx + 0.15, H - 0.1, lz + 0.15, "sheet_steel");
   c.meta.lights.push({ kind: "lamp", ...b.point(lx, H - 0.24, lz), mount: b.center(lx - 0.05, H - 0.15, lz - 0.05, lx + 0.05, H - 0.1, lz + 0.05) });
 }
-/** Drzewo 3,3 m: pień 25 cm i korona z trzech kul liści; `slim` = jedna mała kula nad głową (ciasne miejsca). */
-export function tree(b: Brush, x: number, z: number, slim = false): void {
-  b.cylinder(x, z, 0.125, 0, 0, 2.5, "wood", GRAIN.y);
-  for (const [ax, y, az, r] of (slim ? [[0, 2.75, 0, 0.6]] : [[0, 2.45, 0, 0.8], [-0.45, 2.1, 0.2, 0.5], [0.45, 2.2, -0.25, 0.5]]) as Array<[number, number, number, number]>) {
-    for (let j = nodes(y - r); j < nodes(y + r); j++) for (let k = nodes(az - r); k < nodes(az + r); k++) {
-      const q = r * r - ((j + 0.5) * CELL - y) ** 2 - ((k + 0.5) * CELL - az) ** 2, w = q > 0 ? Math.sqrt(q) : 0;
-      if (w < CELL) continue;
-      const trunk = j * CELL < 2.5 && Math.abs((k + 0.5) * CELL) < 0.125; // pień zostaje drewniany
-      if (!trunk) b.box(x + ax - w, j * CELL, z + k * CELL, x + ax + w, (j + 1) * CELL, z + (k + 1) * CELL, "foliage");
-      else { b.box(x + ax - w, j * CELL, z + k * CELL, x - 0.125, (j + 1) * CELL, z + (k + 1) * CELL, "foliage"); b.box(x + 0.125, j * CELL, z + k * CELL, x + ax + w, (j + 1) * CELL, z + (k + 1) * CELL, "foliage"); }
-    }
-  }
-}
-/** Samochód 3,8 × 1,6 × 1,35 m wzdłuż x od narożnika: blacha 2,5 cm (najcieńsza w polu), blok silnika, szyby hartowane, koła. */
-export function car(b: Brush, x: number, z: number): void {
-  const X = (v: number) => x + v, Z = (v: number) => z + v, box = (a: number, y0: number, c: number, d: number, y1: number, e: number, m: string) => b.box(X(a), y0, Z(c), X(d), y1, Z(e), m);
-  for (const a of [0.45, 2.75]) for (const c of [0, 1.4]) { box(a, 0, c, a + 0.6, 0.6, c + 0.2, "pvc"); box(a + 0.2, 0.2, c, a + 0.4, 0.4, c + 0.2, "steel"); }
-  box(0, 0.3, 0.05, 3.8, 0.8, 1.55, "sheet_steel");
-  b.clear(X(0.05), 0.35, Z(0.1), X(3.75), 0.8, Z(1.5));
-  box(0.45, 0.3, 0.05, 1.05, 0.35, 1.55, "sheet_steel");
-  for (const [a, d] of [[0, 1.1], [3.0, 3.8]] as const) box(a, 0.775, 0.05, d, 0.825, 1.55, "sheet_steel"); // maska i klapa
-  box(0.3, 0.35, 0.45, 0.95, 0.7, 1.15, "steel"); // silnik
-  for (const c of [0.05, 1.5]) for (const a of [1.1, 2.0, 2.95]) box(a, 0.75, c, a + 0.05, 1.3, c + 0.05, "steel"); // słupki
-  box(1.1, 1.3, 0.05, 3.0, 1.35, 1.55, "sheet_steel");
-  for (const c of [0.05, 1.525]) for (const [a, d] of [[1.15, 2.0], [2.05, 2.95]] as const) b.pane(X(a), 0.8, Z(c), X(d), 1.3, Z(c + 0.025), "tempered_glass");
-  for (const a of [1.1, 2.975]) b.pane(X(a), 0.825, Z(0.1), X(a + 0.025), 1.3, Z(1.5), "tempered_glass");
-  for (const a of [1.5, 2.45]) { box(a, 0.35, 0.2, a + 0.5, 0.55, 1.4, "fabric"); box(a + 0.4, 0.55, 0.2, a + 0.5, 1.0, 1.4, "fabric"); } // siedzenia
+/** Drzewo liściaste (`world/shapes.ts`); `slim` = mała korona nad głową (ciasne miejsca). */
+export function tree(b: Brush, x: number, z: number, slim = false): void { roundTree(b.round, x / CELL, z / CELL, CELL, slim); }
+/** Samochód (`world/vehicle.ts`) wzdłuż x od narożnika, przodem w stronę −x. */
+export function car(b: Brush, x: number, z: number, paint: Paint = "sheet_steel_red"): void {
+  const i0 = nodes(x), k0 = nodes(z);
+  buildVehicle((i, j, k, v, mat, grain) => b.node(i0 + i, j, k0 + k, v, mat, grain), paint);
 }
 /** Ławka 1,5 m wzdłuż x. */
 export function bench(b: Brush, x: number, z: number): void {

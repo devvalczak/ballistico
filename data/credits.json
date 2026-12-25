@@ -106,14 +106,6 @@
       "file": "public/textures/Fabric086_{color,normal,rough,height}.jpg"
     },
     {
-      "title": "Cardboard 001",
-      "author": "ambientCG",
-      "license": "CC0 1.0",
-      "url": "https://ambientcg.com/view?id=Cardboard001",
-      "use": "faktura: karton",
-      "file": "public/textures/Cardboard001_{color,normal,rough,height}.jpg"
-    },
-    {
       "title": "Fabric 034",
       "author": "ambientCG",
       "license": "CC0 1.0",
