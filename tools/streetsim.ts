@@ -41,7 +41,7 @@ if (process.env.TRACE) {
   let last: any = null;
   sys.onStepEnd = () => {
     const S = sys as any;
-    if (S.clock < ta! || S.clock > tb!) return;
+    if (simT < ta! || simT > tb!) return; // czas symulacji narzędzia (zegar ciał startuje z pierwszym ciałem)
     const b = S.bodies.find((x: any) => x.id === tid);
     if (!b) return;
     const cs: string[] = [];
@@ -182,7 +182,10 @@ const pairWatch = (): void => {
     // Styki ciała a z terenem (polem świata): liczba, największa głębokość, normalne.
     let n = 0, maxD = 0; const ns: string[] = [];
     for (let c = 0; c < S.nContacts; c++) { const ct = S.contacts[c]; if (ct.body.id !== a || ct.other) continue; n++; if (ct.depth > maxD) { maxD = ct.depth; ns[0] = `n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) p(${ct.p.x.toFixed(2)},${ct.p.y.toFixed(2)},${ct.p.z.toFixed(2)})`; } }
-    console.log(`  [teren t=${simT.toFixed(3)}] #${a} ${A.asleep ? "śpi" : ""} styki ${n} maks ${(maxD * 1000).toFixed(1)} mm ${ns[0] ?? ""} p(${A.pos.x.toFixed(3)},${A.pos.y.toFixed(3)},${A.pos.z.toFixed(3)})`);
+    // Próbki ciała w materiale terenu (gęstość ≥ ISO) i ich podział na rzadkie (pierwsze 512) i gęste.
+    let inC = 0, inD = 0;
+    for (let q = 0; q < A.world.length; q++) { const w = A.world[q]; if (f.sample(w.x + A.pos.x, w.y + A.pos.y, w.z + A.pos.z) >= ISO) { if (q < 512) inC++; else inD++; } }
+    console.log(`  [teren t=${simT.toFixed(3)}] #${a} ${A.asleep ? "śpi" : ""} styki ${n} maks ${(maxD * 1000).toFixed(1)} mm ${ns[0] ?? ""} p(${A.pos.x.toFixed(3)},${A.pos.y.toFixed(3)},${A.pos.z.toFixed(3)}) v ${(A.v.length() * 100).toFixed(1)} cm/s | próbek ${A.world.length}, w terenie rzadkich ${inC} gęstych ${inD}`);
     return;
   }
   if (!B) {
@@ -222,6 +225,31 @@ const pairWatch = (): void => {
   }
   console.log(`  [para t=${simT.toFixed(3)}] styki ${n} (głębokie ${sat}) maks ${(maxD * 1000).toFixed(1)} mm śr. ny ${(n ? ny / n : 0).toFixed(2)} | ${fmt(A)} | ${fmt(B)} | ${ns.join(" ")}`);
 };
+// SINK=id: co 0,5 s styki ciała id z sąsiadami z obu stron pary (próbki id w sąsiedzie i próbki sąsiada w id): masa, prędkość sąsiada, liczba
+// styków, największa głębokość, impuls normalny w górę (na id), sprzężenie jednostronne; do szukania, dlaczego ciężkie ciało osiada na gruzie.
+let sinkK = 0;
+const sinkWatch = (): void => {
+  if (++sinkK % 30 !== 0) return;
+  const id = Number(process.env.SINK);
+  const S = sys as unknown as { bodies: any[]; contacts: any[]; nContacts: number };
+  const B = S.bodies.find((x) => x.id === id);
+  if (!B) return;
+  const per = new Map<number, { m: number; v: number; n: number; d: number; up: number; fix: number; own: number }>();
+  let terr = 0, terrUp = 0;
+  for (let c = 0; c < S.nContacts; c++) {
+    const ct = S.contacts[c];
+    const mine = ct.body.id === id, theirs = ct.other?.id === id;
+    if (!mine && !theirs) continue;
+    if (mine && !ct.other) { terr++; terrUp += ct.accSum * ct.n.y; continue; }
+    const o = mine ? ct.other : ct.body;
+    const e = per.get(o.id) ?? { m: o.frag.mass, v: o.v.length(), n: 0, d: 0, up: 0, fix: 0, own: 0 };
+    e.n++; e.d = Math.max(e.d, ct.depth); e.up += (mine ? 1 : -1) * ct.accSum * ct.n.y; if (ct.fixA || ct.fixB) e.fix++; if (mine) e.own++;
+    per.set(o.id, e);
+  }
+  const w = B.frag.mass * 9.81 / sys.stepHz;
+  console.log(`  [osiada t=${simT.toFixed(2)}] #${id} ${B.frag.mass.toFixed(0)} kg y ${B.pos.y.toFixed(3)} v ${(B.v.length() * 100).toFixed(1)} cm/s ${B.asleep ? "śpi" : ""} | ciężar/krok ${w.toFixed(2)} N·s, teren ${terr} styków (w górę ${terrUp.toFixed(2)}) | ` +
+    [...per].sort((a, b) => b[1].up - a[1].up).map(([k, e]) => `#${k} ${e.m.toFixed(1)} kg v${(e.v * 100).toFixed(1)} n${e.n}(${e.own} moich) d${(e.d * 1000).toFixed(1)} up${e.up.toFixed(2)}${e.fix ? " fix" + e.fix : ""}`).join("; "));
+};
 // BIRTHS=1: nowe ciała w tym kroku gry: id, masa, pozycja i ostatni wpis dziennika zmian (`mark`: np. „część z podziału ciała N”).
 const seen = new Set<number>();
 const births = (): void => {
@@ -243,6 +271,7 @@ const run = (s: number): void => {
     if (process.env.CENSUS && k % 60 === 59) { const st = sys.takePhysStats(); console.log(`  t=${simT.toFixed(0)} s: ${JSON.stringify(st)}`); }
     if (process.env.CREEP) creepWatch(k);
     if (process.env.PAIR) pairWatch();
+    if (process.env.SINK) sinkWatch();
     if (process.env.BIRTHS) births();
     if (process.env.POSDUMP && k % 6 === 5) {
       // Położenia ciał co 0,1 s do porównania dwóch wersji kodu (równoważność optymalizacji).
