@@ -16,7 +16,7 @@ export interface FieldDump {
 export interface BodyState {
   id: number;
   pos: number[]; q: number[]; v: number[]; w: number[];
-  asleep: boolean; calm: number; calmPos: number[]; calmQ: number[]; rest: number; supported: boolean; sleepTick: number; hover: number;
+  asleep: boolean; calm: number; calmPos: number[]; calmQ: number[]; rest: number; supported: boolean; lid?: boolean; sleepTick: number; hover: number;
   pressedAt: number | null; lastImpact: number; age: number; lastSpeed: number; carryScale: number | null; persistent: boolean;
   restsOn: number[];
   restOn: { pts: number[]; bodies: Array<{ id: number; x: number; y: number; z: number }> } | null;
