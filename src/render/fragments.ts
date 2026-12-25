@@ -14,6 +14,7 @@ import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
 import { copyFieldRegion, packField, packFloats, unpackField, unpackFloats, type BodyState, type ReplayDump } from "./replay";
 import { BlastJob, blastDamageRange, type BlastResult } from "../world/blast";
+import { POSE_W, applyRegion, fragFromMsg, fragToMsg, fragTransfer, type PhysCmd, type PhysEvt } from "./physproto";
 
 /** Wynik wybuchu w polu jednego ciała (`FragmentSystem.blast`, `onDone`): do gruzu, pyłu i logów po stronie gry. */
 export interface BodyBlastDone {
@@ -739,6 +740,92 @@ export class FragmentSystem {
     private onBaked: (b: Bounds) => void,
   ) {}
 
+  /** Bez siatek (worker fizyki, `physhost.ts`): ciało jest symulowane jak przy siatkach z workerów, ale siatki się nie buduje. */
+  headless = false;
+  /**
+   * Tryb „lalki” (fizyka w workerze, docs/PHYSICS-WORKER.md): ciała tu tylko rysujemy i trafiamy pociskami; położenia przychodzą z workera
+   * (`applyStep`), a dodanie, pchnięcie i usunięcie idą do niego poleceniami. Id ciał dodanych tutaj nadaje ten wątek, worker nadaje id
+   * ciałom, które sam tworzy (podział), z osobnego zakresu (`WORKER_ID_BASE`).
+   */
+  link: { send(cmd: PhysCmd, transfer?: ArrayBuffer[]): void } | null = null;
+  /** Gospodarz w workerze: zdarzenia o ciałach do odesłania (dodane, usunięte, ze zmienionym polem). */
+  hostHooks: { added(b: { id: number; frag: Fragment; persistent: boolean }): void; removed(id: number): void; reshaped(b: { id: number; frag: Fragment }): void } | null = null;
+  /** Ciała tworzone w workerze dostają id od tej wartości (pary kluczy styków mieszczą id < 2²³). */
+  static readonly WORKER_ID_BASE = 1 << 22;
+  /** Worker: pole ciała po trafieniu w wątku głównym. False, gdy ciała już nie ma. */
+  replaceField(id: number, field: DensityField): boolean {
+    const b = this.bodies.find((x) => x.id === id);
+    if (!b) return false;
+    b.frag.field = field;
+    return true;
+  }
+  /** Lalka: operacja, której F1 jeszcze nie przenosi do workera (raz na rodzaj w okruszkach). */
+  private unsupported = new Set<string>();
+  onUnsupported: ((what: string) => void) | null = null;
+  private puppetSkip(what: string): void {
+    if (this.unsupported.has(what)) return;
+    this.unsupported.add(what);
+    this.onUnsupported?.(what);
+  }
+  /** Ustawia następne id (worker: zakres `WORKER_ID_BASE`). */
+  setNextId(n: number): void { this.nextId = n; }
+  /** Lalka: trwa wpisywanie zmian pola z workera (wątek główny nie odsyła ich z powrotem). */
+  applyingRemote = false;
+
+  /** Lalka: zdarzenia z kroku workera (w kolejności) i pozy wszystkich ciał po kroku. */
+  applyStep(events: PhysEvt[], poses: Float64Array): void {
+    for (const e of events) {
+      if (e.t === "added") {
+        if (this.bodies.some((x) => x.id === e.id)) continue; // dodane tutaj (echo nie przychodzi, ale na wszelki wypadek)
+        this.addWithId(e.id, fragFromMsg(e.frag), new THREE.Vector3(), e.persistent);
+      } else if (e.t === "removed") {
+        const b = this.bodies.find((x) => x.id === e.id);
+        if (b) this.remove(b);
+      } else if (e.t === "reshaped") {
+        const b = this.bodies.find((x) => x.id === e.id);
+        if (!b) continue;
+        const f = fragFromMsg(e.frag);
+        Object.assign(b.frag, f);
+        b.invMass = 1 / f.mass;
+        b.invI.set(1 / f.inertia.x, 1 / f.inertia.y, 1 / f.inertia.z);
+        b.mats = undefined;
+        this.remesh(b.id);
+      } else if (e.t === "field") {
+        this.applyingRemote = true;
+        try { applyRegion(this.getField(), e.region); this.onBaked(e.region.b); } finally { this.applyingRemote = false; }
+      }
+    }
+    const byId = new Map<number, Body>();
+    for (const b of this.bodies) byId.set(b.id, b);
+    for (let o = 0; o + POSE_W <= poses.length; o += POSE_W) {
+      const b = byId.get(poses[o]!);
+      if (!b) continue;
+      b.pos.set(poses[o + 1]!, poses[o + 2]!, poses[o + 3]!);
+      b.q.set(poses[o + 4]!, poses[o + 5]!, poses[o + 6]!, poses[o + 7]!);
+      b.v.set(poses[o + 8]!, poses[o + 9]!, poses[o + 10]!);
+      b.w.set(poses[o + 11]!, poses[o + 12]!, poses[o + 13]!);
+      b.asleep = (poses[o + 14]! & 1) !== 0;
+      b.group.position.copy(b.pos);
+      b.group.quaternion.copy(b.q);
+    }
+  }
+
+  /** Worker: pozy wszystkich ciał (`POSE_W` liczb na ciało). */
+  posesPacked(): Float64Array {
+    const out = new Float64Array(this.bodies.length * POSE_W);
+    let o = 0;
+    for (const b of this.bodies) {
+      out[o] = b.id;
+      out[o + 1] = b.pos.x; out[o + 2] = b.pos.y; out[o + 3] = b.pos.z;
+      out[o + 4] = b.q.x; out[o + 5] = b.q.y; out[o + 6] = b.q.z; out[o + 7] = b.q.w;
+      out[o + 8] = b.v.x; out[o + 9] = b.v.y; out[o + 10] = b.v.z;
+      out[o + 11] = b.w.x; out[o + 12] = b.w.y; out[o + 13] = b.w.z;
+      out[o + 14] = b.asleep ? 1 : 0;
+      o += POSE_W;
+    }
+    return out;
+  }
+
   /**
    * Podmienia materiał siatek ciał (bez szkła i wbitych pocisków), także dla ciał tworzonych później. Diagnostyka kosztu GPU
    * (devtools „Bryły: prosty materiał”): porównanie shadera terenu z prostym materiałem przy tej samej liczbie trójkątów.
@@ -761,8 +848,27 @@ export class FragmentSystem {
   /** Dodaje oderwany kawałek; `v0` to prędkość początkowa (np. od pocisku). Zwraca false, gdy nie ma czego rysować. */
   add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3()): boolean {
     let ok = false;
-    for (const part of this.connectedFragments(frag)) if (this.addBody(part, v0.clone()) !== null) ok = true;
+    const sent: Array<{ id: number; frag: Fragment }> = [];
+    for (const part of this.connectedFragments(frag)) { const b = this.addBody(part, v0.clone()); if (b !== null) { ok = true; sent.push({ id: b.id, frag: part }); } }
+    if (this.link && sent.length > 0) this.sendAdd(sent, v0, false);
     return ok;
+  }
+
+  /** Lalka: ciała dodane tutaj idą do workera z tymi samymi id (pole w migawce: worker ma własną kopię). */
+  private sendAdd(parts: Array<{ id: number; frag: Fragment }>, v0: THREE.Vector3, persistent: boolean): void {
+    const msgs = parts.map((p) => ({ id: p.id, frag: fragToMsg(p.frag), v: [v0.x, v0.y, v0.z] as [number, number, number], persistent }));
+    const tr: ArrayBuffer[] = [];
+    for (const m of msgs) fragTransfer(m.frag, tr);
+    this.link!.send({ t: "add", parts: msgs }, tr);
+  }
+
+  /** Worker: dodaje ciało o zadanym id (polecenie z wątku głównego; kawałek już podzielony na spójne części). */
+  addWithId(id: number, frag: Fragment, v0: THREE.Vector3, persistent: boolean): void {
+    const keep = this.nextId;
+    this.nextId = id;
+    const b = this.addBody(frag, v0);
+    this.nextId = keep;
+    if (b && persistent) { b.persistent = true; b.w.set(0, 0, 0); }
   }
 
   /**
@@ -770,6 +876,7 @@ export class FragmentSystem {
    * (zniszczony wysięgnik), łańcuch odpada i ciało spada jak zwykły kawałek.
    */
   addTethered(frag: Fragment, spec: TetherSpec): boolean {
+    if (this.link) { this.puppetSkip("ciało na łańcuchu (dodane jako swobodne)"); return this.add(frag); }
     const anchor = new THREE.Vector3(spec.anchor.x, spec.anchor.y, spec.anchor.z);
     const attach = new THREE.Vector3(spec.attach.x, spec.attach.y, spec.attach.z);
     const body = this.addBody(frag, new THREE.Vector3());
@@ -801,6 +908,7 @@ export class FragmentSystem {
     if (!body) return null;
     body.persistent = true;
     body.w.set(0, 0, 0);
+    if (this.link) this.sendAdd([{ id: body.id, frag }], v0, true);
     return body.id;
   }
 
@@ -808,6 +916,7 @@ export class FragmentSystem {
   removeBody(id: number): void {
     const b = this.bodies.find((x) => x.id === id);
     if (b) this.remove(b);
+    this.link?.send({ t: "remove", id });
   }
 
   /** Czy ciało o danym id wciąż istnieje. */
@@ -823,6 +932,7 @@ export class FragmentSystem {
    * i uderzeniami; pęka, gdy naprężenie przekroczy wytrzymałość materiału, albo gdy przekrój zostanie zniszczony.
    */
   addHinged(frag: Fragment, spec: HingeSpec): boolean {
+    if (this.link) { this.puppetSkip("kawałek na zawiasie (dodany jako swobodny)"); return this.add(frag); }
     const body = this.addBody(frag, new THREE.Vector3());
     if (!body) return false;
     body.w.set(0, 0, 0);
@@ -947,9 +1057,9 @@ export class FragmentSystem {
 
   private addBody(frag: Fragment, v0: THREE.Vector3): Body | null {
     let group: THREE.Group | null;
-    const remote = this.meshRemote !== null;
-    const deferred = !remote && frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
-    if (remote) group = new THREE.Group();
+    const remote = this.meshRemote !== null && !this.headless;
+    const deferred = !remote && !this.headless && frag.field.nx * frag.field.ny * frag.field.nz > DEFER_MESH_CELLS;
+    if (remote || this.headless) group = new THREE.Group();
     else if (deferred) {
       group = new THREE.Group();
       this.meshJobs.push({ group, gen: this.buildMeshGen(frag, group), t: performance.now() });
@@ -1007,7 +1117,9 @@ export class FragmentSystem {
     this.bodies.push(body);
     this.lastAddedId = body.id;
     if (remote) this.startRemoteMesh(body);
-    this.enforceTotalLimit();
+    this.hostHooks?.added(body);
+    // Lalka: limit ciał egzekwuje worker (usunięcie przychodzi zdarzeniem).
+    if (!this.link) this.enforceTotalLimit();
     return body;
   }
 
@@ -1140,6 +1252,7 @@ export class FragmentSystem {
   }
 
   update(dt: number): void {
+    if (this.link) { this.stepMeshJobs(); this.drawChains(); return; } // lalka: kroki liczy worker, pozy przychodzą w `applyStep`
     this.stepMeshJobs();
     if (this.bodies.length === 0 && this.chains.length === 0) return;
     this.beginEnergyFrame();
@@ -1795,6 +1908,7 @@ export class FragmentSystem {
   }
 
   clear(): void {
+    this.link?.send({ t: "clear" });
     for (const b of [...this.bodies]) this.remove(b);
     for (const c of this.chains) {
       this.scene.remove(c.mesh);
@@ -1934,7 +2048,9 @@ export class FragmentSystem {
         if (child instanceof THREE.Mesh) child.geometry.dispose();
       }
     };
-    if (this.meshRemote) {
+    if (this.headless) {
+      // Worker fizyki: bez siatki.
+    } else if (this.meshRemote) {
       // Workery: stara siatka zostaje do przyjścia nowej (podmiana naraz, bez migotania).
       const gen = b.meshGen, frag = b.frag, f = frag.field;
       const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
@@ -1982,6 +2098,7 @@ export class FragmentSystem {
     if (b.joint) this.markContacts(b);
     b.asleep = false;
     b.calm = 0;
+    if (this.hostHooks && this.bodies.includes(b)) this.hostHooks.reshaped(b);
   }
 
   /**
@@ -1993,6 +2110,13 @@ export class FragmentSystem {
   split(id: number, materials: Map<string, Material>): boolean {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return false;
+    if (this.link) {
+      // Lalka: pole ciała zmienione tutaj (trafienie) idzie do workera; on dzieli ciało i odsyła części (`reshaped`, `added`).
+      const snap = snapshotField(b.frag.field);
+      const tr = [snap.density.buffer, snap.material.buffer] as ArrayBuffer[];
+      this.link.send({ t: "hit", id, field: snap }, tr);
+      return true;
+    }
     const oldCom = { ...b.frag.comLocal };
     const parts = this.looseParts(b, materials, oldCom);
     if (parts === null) return false; // nic nie zostało: `remesh` usuwa ciało
@@ -2233,6 +2357,7 @@ export class FragmentSystem {
 
   /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
   addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
+    if (this.link) { this.puppetSkip("kawałek z wybuchu bez pędu od fali"); return this.add(frag); }
     const t0 = performance.now();
     const bodies: Body[] = [];
     for (const part of this.connectedFragments(frag)) { const body = this.addBody(part, new THREE.Vector3()); if (body) bodies.push(body); }
@@ -2258,6 +2383,7 @@ export class FragmentSystem {
     center: THREE.Vector3, blastEnergyJ: number, materials: Map<string, Material>, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, defer = false,
     opts: { sourceRadiusM?: number; onDone?: (d: BodyBlastDone) => void } = {},
   ): Array<() => void | false> {
+    if (this.link) { this.puppetSkip("wybuch: pęd i zniszczenia ciał"); return []; }
     const reach = blastReach(blastEnergyJ, 30) + 1; // zasięg niszczenia najsłabszego materiału + zapas
     // Zadanie zwraca `false`, gdy marsz promieni nie skończył się w budżecie plastra: wołający wywołuje je ponownie (na początku kolejki).
     const jobs: Array<() => void | false> = [];
@@ -2865,6 +2991,7 @@ export class FragmentSystem {
 
   /** Dodatkowa masa (utknięty pocisk): pęd się zachowuje (masa rośnie po przekazaniu impulsu), bezwładność skaluje się proporcjonalnie. */
   addMass(id: number, dm: number): void {
+    if (this.link) { this.link.send({ t: "mass", id, dm }); return; }
     const b = this.bodies.find((x) => x.id === id);
     if (!b || !(dm > 0)) return;
     const k = (b.frag.mass + dm) / b.frag.mass;
@@ -2879,6 +3006,7 @@ export class FragmentSystem {
 
   /** Pęd od pocisku: impuls `j` (kg·m/s) w kierunku `dir` przyłożony w punkcie świata `at`. */
   kick(id: number, at: THREE.Vector3, dir: THREE.Vector3, j: number): void {
+    if (this.link) { this.link.send({ t: "kick", id, at: [at.x, at.y, at.z], dir: [dir.x, dir.y, dir.z], j }); return; }
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return;
     const imp = dir.clone().multiplyScalar(j);
@@ -4159,7 +4287,7 @@ export class FragmentSystem {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
     const i = this.bodies.indexOf(b);
-    if (i >= 0) this.bodies.splice(i, 1);
+    if (i >= 0) { this.bodies.splice(i, 1); this.hostHooks?.removed(b.id); }
   }
 
   private *buildMeshGen(frag: Fragment, group: THREE.Group): Generator<void, void, void> {

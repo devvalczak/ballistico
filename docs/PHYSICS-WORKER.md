@@ -1,6 +1,24 @@
 # Fizyka brył w osobnym wątku (plan, Z8)
 
-Stan 2026-12-25. To jeszcze nie jest wdrożenie: plan podziału `FragmentSystem` między główny wątek i Web Worker.
+Stan 2026-12-25: etap F1 wdrożony (włączany adresem `?physics=worker`, domyślnie fizyka zostaje w głównym wątku).
+
+**F1, co działa:** `render/physhost.ts` (gospodarz: `FragmentSystem` z `headless`, lustro pola), `render/physworker.ts` (worker), `render/physclient.ts`
+(klient: jeden krok w drodze, wynik stosowany na początku następnej klatki), `render/physproto.ts` (polecenia, zdarzenia, kawałki i wycinki pola
+w migawkach `snapshotField`). W `FragmentSystem`: `link` (tryb lalki: `update` nie liczy kroków, `applyStep` przyjmuje zdarzenia i pozy),
+`hostHooks` (zdarzenia z workera), `addWithId`, `replaceField`, `posesPacked`. Ciała dodane w wątku głównym mają jego id, ciała tworzone
+w workerze (podział) id od `WORKER_ID_BASE` = 2²². Każde `markBounds` w głównym wątku wysyła wycinek pola do workera (bez odsyłania zmian, które
+przyszły z workera: `applyingRemote`); przy zmianie sceny lustro dostaje całe pole (`init`). Trafienie pociskiem w ciało: pole zmienione w wątku
+głównym idzie do workera (`hit`), tam `split`/`remesh`, części wracają zdarzeniami. Test `tests/physworker.test.ts`: ta sama scena wprost
+i przez gospodarza (wiadomości przez `structuredClone`) daje położenia identyczne co do bitu, także z podziałem po trafieniu. W grze (Chrome):
+skrzynka 65 kg z 3 m spada i ląduje, ciała stoisk zasypiają, bez błędów z workera.
+
+**F1, czego jeszcze nie ma** (w trybie workera okruszek „jeszcze bez obsługi” raz na rodzaj): wybuch w ciałach (`blast` zwraca pustą listę),
+pęd od fali dla kawałków z wybuchu (`addFromBlast` dodaje bez pędu), zawiasy i liny (dodawane jako swobodne), łańcuchy, belki (`contactSink`),
+`onJointBreak`/`onDissolve`, ekstrema i zrzuty do odtworzenia z workera, raport `perf.physics` (liczy go worker, do wątku głównego nie wraca),
+analiza przekrojów po udarze w workerze fizyki (udar idzie tam w plastrach, bez `scanRemote`). Jednoczesna zmiana tego samego wycinka pola po obu
+stronach (wątek główny wycina krater, worker kruszy teren udarem) może nadpisać jedną z nich: rzadkie, do rozwiązania w F2.
+
+Dalej: plan podziału `FragmentSystem` między główny wątek i Web Worker (etapy F2–F7).
 
 ## Po co
 
@@ -48,7 +66,7 @@ Zasady:
 
 ## Etapy
 
-1. **F1:** gospodarz w workerze i przełącznik (`?physics=worker`, devtools), przy którym `FragmentSystem` w głównym wątku zostaje domyślny. Na początek tylko ciała swobodne, bez zawiasów i lin.
+1. **F1 (zrobione 2026-12-25):** gospodarz w workerze i przełącznik (`?physics=worker`, devtools), przy którym `FragmentSystem` w głównym wątku zostaje domyślny. Na początek tylko ciała swobodne, bez zawiasów i lin.
 2. **F2:** lustro pola świata i jego aktualizacje z `markBounds`. Test: styk z terenem po wycięciu krateru jest ten sam w obu trybach.
 3. **F3:** polecenia: `add`, `addPersistent`, `addHinged`, `addTethered`, `kick`, `blast`, `split`, `removeBody`, `clear`.
    - `blast` zwraca dziś zadania (`BlastJob`) używane od razu w `main.ts`, więc trzeba je zamienić na zdarzenie „wybuch w ciele skończony” z wynikiem.

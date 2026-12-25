@@ -1,4 +1,6 @@
 import { extreme } from "./core/extremes";
+import { PhysicsClient } from "./render/physclient";
+import { regionOf } from "./render/physproto";
 import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu, setPerfExtra } from "./render/crashlog";
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
@@ -133,7 +135,18 @@ let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => frag
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
 /** Dziennik zmian pola (każde `markBounds`): raport oderwania pokazuje, czy pole zmieniło się w trakcie analizy rozłożonej na klatki (LOG-T2). */
 const editLog = new FieldEditLog();
-function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); dungeon?.fieldChanged(b); }
+function onFieldMark(b: Bounds, low: boolean): void {
+  editLog.record(b, performance.now(), low);
+  dungeon?.fieldChanged(b);
+  // Fizyka brył w workerze: każda zmiana pola tutaj idzie do jego lustra (zmiany z workera wracają przez `applyStep` i nie są odsyłane).
+  if (physClient && physSync && !fragments.applyingRemote) physClient.send({ t: "field", region: regionOf(field, b) });
+}
+/** Fizyka brył w workerze (docs/PHYSICS-WORKER.md, F1; adres z `?physics=worker`): null = w tym wątku jak dotąd. */
+let physClient: PhysicsClient | null = null;
+/** Wyłączone na czas budowy nowej sceny: lustro dostaje wtedy całe nowe pole (`init`), a nie wycinki starego rozmiaru. */
+let physSync = true;
+/** Budżet kroków fizyki na klatkę w workerze (ms): ma własny rdzeń, więc większy niż w wątku głównym (6 ms). */
+const WORKER_STEP_BUDGET_MS = 14;
 /** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
 const onHoldExpired = (ageMs: number): void => {
   note(`blokada chunku wygasła po ${(ageMs / 1000).toFixed(1)} s: chunk przebudowany bez ciała z siatką (kolejka siatek ${fragments.meshQueue.jobs}, najstarsza ${fragments.meshQueue.oldestS} s, tworzenie ${spawnQueue.length})`);
@@ -268,6 +281,16 @@ setDetachProbe((f, idxs, b, why) => {
   postDetach(summary, rep);
 });
 fragments.stepBudgetMs = 6;
+if (new URLSearchParams(location.search).get("physics") === "worker") {
+  physClient = PhysicsClient.create();
+  if (physClient) {
+    physClient.onError = (msg, stack) => guard("fizyka brył (worker)", () => { const e = new Error(msg); if (stack) e.stack = stack; throw e; });
+    physClient.init(field, fragments, WORKER_STEP_BUDGET_MS);
+    fragments.link = physClient;
+    fragments.onUnsupported = (what) => note(`fizyka w workerze: jeszcze bez obsługi: ${what}`);
+    note("fizyka brył w workerze (F1: ciała swobodne; wybuchy w ciałach, zawiasy, liny i trafienia w ciała jeszcze nie)");
+  }
+}
 setPerfExtra(() => ({ physics: fragments.takePhysStats() })); // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
@@ -1128,8 +1151,11 @@ function resetScene(): void {
   chunks.onMark = onFieldMark;
   chunks.enableWorkers();
   scene.add(chunks.group);
+  physSync = false;
   buildAll();
   warmDetach(field);
+  physSync = true;
+  physClient?.init(field, fragments, WORKER_STEP_BUDGET_MS);
   { const ts = fire.timeScale; fire = new FireField(field, materials); fire.timeScale = ts; fireAcc = 0; fireOverloadAcc = 0; } // nowe pole: nowa mapa temperatur
   clearTrace();
   projectiles.clear();
@@ -1338,10 +1364,10 @@ syncUi(); // ekran startowy
   debug.button("Zrzut stanu bryły pod celownikiem do logu", () => guard("inspekcja bryły", inspectCrosshair), "dawniej klawisz J; wynik w logs/ (extreme „inspekcja”)");
   debug.fold("Fizyka brył", false, true);
   // Koszt fizyki rośnie proporcjonalnie do liczby kroków; niższa częstotliwość = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy.
-  debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 120)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; note(`fizyka: ${v} kroków/s`); });
-  debug.slider("Fizyka: podkroki solvera na krok (domyślnie 1; styki raz na krok)", 1, 4, 1, fragments.substeps, (v) => { fragments.substeps = v; note(`fizyka: ${v} podkroki`); });
+  debug.slider("Fizyka: kroki na sekundę [Hz] (domyślnie 120)", 60, 240, 30, fragments.stepHz, (v) => { fragments.stepHz = v; physClient?.send({ t: "set", stepHz: v }); note(`fizyka: ${v} kroków/s`); });
+  debug.slider("Fizyka: podkroki solvera na krok (domyślnie 1; styki raz na krok)", 1, 4, 1, fragments.substeps, (v) => { fragments.substeps = v; physClient?.send({ t: "set", substeps: v }); note(`fizyka: ${v} podkroki`); });
   // Budżet czasu kroków na klatkę: większy = fizyka rzadziej zwalnia przy wielu ciałach, ale klatka trwa dłużej.
-  debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; note(`fizyka: budżet ${v} ms`); });
+  debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; physClient?.send({ t: "set", stepBudgetMs: v }); note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
   debug.button("OGIEŃ: wygaś (ostygnięcie)", () => guard("ogień: gaszenie", () => { fire.extinguish(); note("OGIEŃ: wygaszono; temperatury nie spadają skokowo (stygną przez wymianę z otoczeniem)"); }));
@@ -2087,6 +2113,7 @@ function frame(now: number): void {
   guard("ciała sztywne", () => {
     const t0 = performance.now();
     fragments.update(sdt);
+    physClient?.frame(fragments, sdt, camera.position);
     const ms = performance.now() - t0;
     solverMs = solverMs * 0.9 + ms * 0.1;
     solverWorst = Math.max(ms, solverWorst * 0.995);
