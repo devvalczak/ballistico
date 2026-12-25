@@ -19,16 +19,17 @@ Stan 2026-12-26: etapy F1–F6 wdrożone (włączane adresem `?physics=worker`, 
 
 **W grze (Chrome, 2026-12-26):** e2e w trybie workera 30/31, jak bez workera (oblewa znane L11). Wcześniej L6 oblewało, bo dziennik udarów nie wracał z workera (poprawione: zdarzenie `impact`). Zrzuty do odtworzenia z workera zapisują się do `logs/`.
 
-**Pomiar (F7, niewiarygodny):** sterta 200 trwałych skrzynek, ok. 220 ciał w ruchu, po dwa przebiegi na tryb przy obciążeniu 11–15 (drugi agent miał w tym czasie grę w Chrome):
+**Pomiar (F7), 2026-12-26 w nocy:** Chrome, serwer dev, sterta 200 trwałych skrzynek (ok. 210–225 ciał w ruchu), trzy pary przebiegów na przemian (worker, bez workera), okna 10 s po osypaniu się sterty; obciążenie maszyny 3–7 (wcześniejszy pomiar przy 11–15 był niewiarygodny). Statystyki trybu workera są przesunięte o jeden raport.
 
 | | bez workera | worker |
 |---|---|---|
-| etap „ciała sztywne” w wątku głównym, ms na klatkę | 19–21 | 0,2–0,6 |
-| koszt kroku przy ok. 220 ciałach, ms | 14–26 | 13–29 |
-| tempo fizyki | 0,16–0,24 | 0,14–0,36 |
-| klatka (GPU ok. 20–29 ms) | 33–55 ms | ok. 33 ms |
+| tempo fizyki (pary 1 / 2 / 3) | 0,20–0,24 / 0,26–0,27 / 0,28–0,29 | 0,26–0,32 / 0,46–0,55 / 0,45–0,55 |
+| koszt kroku przy ok. 215 ciałach | 8,3–15 ms | 7–8,4 ms (para 1: 14–18,5) |
+| etap „ciała sztywne” w wątku głównym, na klatkę | 9–16 ms | 0,2–0,7 ms |
+| kod gry w wątku głównym, na klatkę | ok. 10–20 ms | 1,7–2 ms |
+| średnia klatka (GPU ok. 40 ms) | 28–41 ms | 30–38 ms |
 
-Pewne jest tylko odciążenie wątku głównego. Zysku tempa nie da się z tego ocenić: rozrzut między przebiegami jest większy niż różnica, a koszt kroku jest ten sam (ten sam kod). Do powtórzenia na nieobciążonej maszynie.
+Wynik: tempo ok. 1,7–1,9× (pary 2–3; plan zakładał 2,3×: budżet 14 ms w workerze, ale jeden krok w drodze i klatki po 33 ms), wątek główny odciążony o całą fizykę brył. Klatka się nie zmienia, bo w tej scenie rządzi GPU. Para 1 była zaraz po starcie i ma gorsze liczby w obu trybach. Wygładzanie ruchu w grze nieocenione wzrokowo (automat nie ocenia płynności).
 
 **Czego jeszcze nie ma:** podglądu zawiasu (naprężenie, zgięcie, punkt) w devtools lalki (`jointInfo`, nakładki), `inspect`/`debugInfo` z danymi z workera poza rodzajem i stanem snu. Jednoczesna zmiana tego samego wycinka pola po obu stronach (wątek główny wycina krater, worker kruszy teren udarem) może nadpisać jedną z nich: rzadkie.
 
