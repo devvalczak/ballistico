@@ -39,11 +39,12 @@ if (process.env.TRACE) {
     const cs: string[] = [];
     for (let c = b.cStart ?? 0; c < (b.cStart ?? 0) + (b.cCount ?? 0); c++) {
       const ct = S.contacts[c];
-      cs.push(`${ct.other ? "#" + ct.other.id : "T"} d${(ct.depth * 1000).toFixed(1)} n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) j${ct.accSum.toFixed(3)}${ct.fixA ? " fA" : ""}${ct.fixB ? " fB" : ""}${ct.pbias > 0 ? " pb" + ct.pbias.toFixed(3) : ""}`);
+      const vp = b.w.clone().cross(ct.rA).add(b.v);
+      cs.push(`${ct.other ? "#" + ct.other.id : "T"} d${(ct.depth * 1000).toFixed(1)} n(${ct.n.x.toFixed(2)},${ct.n.y.toFixed(2)},${ct.n.z.toFixed(2)}) r(${ct.rA.x.toFixed(3)},${ct.rA.y.toFixed(3)},${ct.rA.z.toFixed(3)}) vp(${(vp.x*100).toFixed(1)},${(vp.y*100).toFixed(1)},${(vp.z*100).toFixed(1)}) jt(${ct.accT1.toFixed(4)},${ct.accT2.toFixed(4)}) b${ct.bias.toFixed(3)} μ${ct.mu} j${ct.accSum.toFixed(3)}${ct.fixA ? " fA" : ""}${ct.fixB ? " fB" : ""}${ct.pbias > 0 ? " pb" + ct.pbias.toFixed(3) : ""}`);
     }
     const dp = last ? Math.hypot(b.pos.x - last.x, b.pos.y - last.y, b.pos.z - last.z) * 1000 : 0;
     last = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
-    console.log(`  [ślad t=${S.clock.toFixed(4)}] #${tid} ${b.frag.mass.toFixed(1)} kg v ${(b.v.length() * 100).toFixed(2)} cm/s ω ${b.w.length().toFixed(3)} Δ ${dp.toFixed(3)} mm calm ${b.calm.toFixed(3)} śpi ${b.asleep} | ${cs.length} styków: ${cs.slice(0, 8).join("; ")}`);
+    console.log(`  [ślad t=${S.clock.toFixed(4)}] #${tid} ${b.frag.mass.toFixed(1)} kg v ${(b.v.length() * 100).toFixed(2)} cm/s (${(b.v.x*100).toFixed(1)},${(b.v.y*100).toFixed(1)},${(b.v.z*100).toFixed(1)}) ω ${b.w.length().toFixed(3)} (${b.w.x.toFixed(2)},${b.w.y.toFixed(2)},${b.w.z.toFixed(2)}) pos(${b.pos.x.toFixed(4)},${b.pos.y.toFixed(4)},${b.pos.z.toFixed(4)}) Δ ${dp.toFixed(3)} mm calm ${b.calm.toFixed(3)} śpi ${b.asleep} budzi [${b.wokeBy ?? ""}] | ${cs.length} styków: ${cs.slice(0, process.env.TRACEALL ? 999 : 8).join("; ")}`);
   };
 }
 // IMPACTS=1: każdy udar (resolveImpact + analiza przekrojów): masa ciała i partnera, prędkość zbliżania, energia, czas, wynik (ratio, skutek).
@@ -159,7 +160,7 @@ const creepWatch = (k: number): void => {
     const dx = b.pos.x - prev.x, dy = b.pos.y - prev.y, dz = b.pos.z - prev.z;
     const e = byBody.get(b.id);
     rows.push(`#${b.id} ${b.frag.mass.toFixed(1)} kg r ${b.radius.toFixed(2)}: 1 s Δ (${(dx * 100).toFixed(1)}, ${(dy * 100).toFixed(1)}, ${(dz * 100).toFixed(1)}) cm, v ${(v * 100).toFixed(1)} cm/s ω ${b.w.length().toFixed(2)}, styki teren ${e?.nT ?? 0} ciała ${e?.nB ?? 0} [${[...(e?.others ?? [])].join(",")}] w górę ${e?.up ?? 0}, głęb. ${((e?.maxD ?? 0) * 1000).toFixed(1)} mm, ` +
-      `podparte ${b.supported}, calm ${b.calm.toFixed(2)} s, restsOn ${(b.restsOn ?? []).map((o: any) => o.id).join(",")}`);
+      `podparte ${b.supported}, calm ${b.calm.toFixed(2)} s, restsOn ${(b.restsOn ?? []).map((o: any) => o.id).join(",")}, budzi [${b.wokeBy ?? ""}]`);
   }
   if (rows.length) console.log(`  [pełzanie t=${simT.toFixed(0)} s] ${rows.length} ciał:\n    ` + rows.slice(0, Number(process.env.CREEP)).join("\n    "));
 };

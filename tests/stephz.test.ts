@@ -85,3 +85,18 @@ describe("częstotliwość kroku fizyki (Z8): ten sam wynik przy 120, 240 i 480 
     expect(a.side).toBeLessThan(0.15);
   });
 });
+
+describe("klucze styków warm startu", () => {
+  it("styk z terenem (próbki 0..4095) i styk z innym ciałem (próbki 0..511) nigdy nie dzielą klucza", async () => {
+    const { terrainContactKey, pairContactKey } = await import("../src/render/fragments");
+    const { MAX_SAMPLES_BIG } = await import("../src/world/detach");
+    expect(MAX_SAMPLES_BIG).toBeLessThanOrEqual(4096);
+    const terrain = new Set<number>();
+    for (const id of [0, 1, 2, 7]) for (let i = 0; i < MAX_SAMPLES_BIG; i++) terrain.add(terrainContactKey(id, i));
+    for (const id of [0, 1, 2, 7]) for (const o of [0, 1, 2, 3, 7, 300]) for (let i = 0; i < 512; i++) {
+      const k = pairContactKey(id, o, i);
+      expect(terrain.has(k)).toBe(false);
+      expect(Math.floor(k / 2 ** 30)).toBe(id); // klucz w obrębie swojego ciała (zrzut do odtworzenia filtruje po id)
+    }
+  });
+});

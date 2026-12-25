@@ -155,6 +155,13 @@ function jointFromData(d: JointData, pivot: THREE.Vector3, restW: Float32Array, 
   };
 }
 /** Klucz pary ciał niezależny od kolejności. */
+/**
+ * Klucze styków do warm startu (`warm`): w obrębie 2³⁰ na ciało teren zajmuje 0..4095 (indeks próbki, do 4096 próbek), a styk z innym ciałem
+ * 4096 + id sąsiada·1024 + próbka (z innymi ciałami tylko pierwsze COARSE_SAMPLES próbek). Dawniej styk z ciałem miał (id + 1)·1024 + próbka,
+ * więc próbki terenu od 1024 dzieliły klucz ze stykami z ciałami o id 0–2: styk z terenem startował od cudzego impulsu.
+ */
+export const terrainContactKey = (bodyId: number, sample: number): number => bodyId * 2 ** 30 + sample;
+export const pairContactKey = (bodyId: number, otherId: number, sample: number): number => bodyId * 2 ** 30 + 4096 + (otherId % (2 ** 20 - 5)) * 2 ** 10 + (sample % 1024);
 const pairKey = (a: { id: number }, b: { id: number }): number => (a.id < b.id ? a.id * 2 ** 26 + b.id : b.id * 2 ** 26 + a.id);
 /** Zrzut do odtworzenia: historia kroków ciała, układ migawki z początku klatki, limity zrzutu (liczba w sesji, ciała w grupie, węzły terenu). */
 const HIST_STEPS = 16;
@@ -490,6 +497,8 @@ interface Body {
   joint: Joint | null;
   /** Kawałek na zawiasie w spoczynku: nie jest liczony, dopóki go coś nie obudzi (uderzenie, zniszczenie, utrata przekroju). */
   asleep: boolean;
+  /** Powód ostatniego przebudzenia (diagnostyka: spis ciał w ruchu, `TRACE` w streetsim). */
+  wokeBy?: string;
   calm: number;
   /** Położenie i obrót z początku okna bezruchu (patrz REST_DRIFT_M). */
   calmPos: THREE.Vector3;
@@ -657,6 +666,8 @@ export class FragmentSystem {
   private activeList: Body[] = [];
   /** Uśpione ciała, w które wchodzi ruchome ciało: budzone po kroku (w tym kroku są nieruchome). */
   private toWake: Body[] = [];
+  /** Kto budzi uśpione ciało dotykiem (`wokeBy`). */
+  private touchWhy = new Map<Body, string>();
   /** Początek kontaktów bieżącego ciała w `contacts` (faza końcowa kroku: uśpienie, udar, opór toczenia). */
   private cBase = 0;
   /** Impulsy kontaktów z poprzedniego kroku (klucz `Contact.key`): normalny i dwa styczne. */
@@ -1108,7 +1119,7 @@ export class FragmentSystem {
             // Swobodny kawałek: co WAKE_EVERY_STEPS sprawdza podporę (punkty styku w polu, ciała-podpory); bez niej budzi się i spada.
             if (++b.sleepTick >= Math.max(1, Math.round((WAKE_EVERY_STEPS / BASE_STEP_HZ) / this.fixedStep))) {
               b.sleepTick = 0;
-              if (this.supportLost(b)) { this.wake(b); this.physStats.wakeSupport++; }
+              if (this.supportLost(b)) { this.wake(b, "podpora"); this.physStats.wakeSupport++; }
             }
             // D6: uśpiony kawałek nadal waży: ciężar m·g przechodzi przez zapamiętane punkty podparcia w polu (belki mierzą go jak przy kontakcie).
             // Kawałek leżący na innych ciałach oddaje ciężar im (łańcuch przez stos nie jest jeszcze liczony: TASKS D6).
@@ -1163,7 +1174,8 @@ export class FragmentSystem {
         else b.age += this.fixedStep;
       }
       this.physStats.finMs += performance.now() - tFin;
-      for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) { this.wake(o); this.physStats.wakeTouch++; }
+      for (const o of this.toWake) if (o.asleep && !o.joint && this.bodies.includes(o)) { this.wake(o, this.touchWhy.get(o) ?? "dotyk"); this.physStats.wakeTouch++; }
+      this.touchWhy.clear();
       this.toWake.length = 0;
       this.stepChains(this.fixedStep);
       this.clock += this.fixedStep;
@@ -2792,7 +2804,8 @@ export class FragmentSystem {
   }
 
   /** Budzi uśpione ciało (utrata podpory, trafienie, fala). */
-  private wake(b: Body): void {
+  private wake(b: Body, why: string): void {
+    b.wokeBy = why;
     b.asleep = false;
     b.calm = 0;
     b.rest = 0;
@@ -3005,6 +3018,7 @@ export class FragmentSystem {
         // Uderzenie budzi uśpiony kawałek (zawias w spoczynku), inaczej ciężki blok przeszedłby przez niego. Kryterium to prędkość zbliżania,
         // nie impuls: przy impulsach pamiętanych między krokami (warm start) sam ciężar leżącego ciała przekraczał dawny próg 0,5 N·s i budził podporę bez końca.
         if (ct.other.asleep && ct.closing > WAKE_SPEED) {
+          ct.other.wokeBy = `uderzenie #${b.id} ${ct.closing.toFixed(2)} m/s`;
           ct.other.asleep = false;
           ct.other.calm = 0;
         }
@@ -3271,8 +3285,12 @@ export class FragmentSystem {
       let depth: number;
       let swept = -1, sdx = 0, sdy = 0, sdz = 0;
       const nrm = this.tmpN;
-      if (d < (i < COARSE_SAMPLES ? ISO - SPECULATIVE_D : ISO + DENSE_SAMPLE_D)) {
-        if (!sweep || i >= COARSE_SAMPLES) continue;
+      // Próbka gęsta (ponad COARSE_SAMPLES), która w poprzednim kroku niosła nacisk (impuls w `warm`), trzyma styk jak rzadka: ze szczeliną wyprzedzającą,
+      // dopóki się nie oderwie. Bez tego ciało podparte tylko próbkami gęstymi (belka gruzu oparta krawędzią) traciło styk w kroku po wypchnięciu,
+      // spadało swobodnie o g·dt i wbijało się znowu: drganie z prędkością rosnącą z krokiem (lochy, 120 Hz: 15–20 cm/s, ponad CALM_SPEED, gruz nie zasypiał).
+      const dense = i >= COARSE_SAMPLES && !this.warm.has(terrainContactKey(b.id, i));
+      if (d < (dense ? ISO + DENSE_SAMPLE_D : ISO - SPECULATIVE_D)) {
+        if (!sweep || dense) continue;
         // Droga próbki w kroku (v + ω × r)·dt; trafienie w materiał = kontakt wyprzedzający ze szczeliną wzdłuż normalnej powierzchni.
         const w = b.w;
         const ddx = (b.v.x + w.y * r.z - w.z * r.y) * dt, ddy = (b.v.y + w.z * r.x - w.x * r.z) * dt, ddz = (b.v.z + w.x * r.y - w.y * r.x) * dt;
@@ -3320,7 +3338,7 @@ export class FragmentSystem {
       c.fixB = false;
       c.depth = depth;
       c.body = b;
-      c.key = b.id * 2 ** 30 + i;
+      c.key = terrainContactKey(b.id, i);
       const mi = Math.min(field.nx - 1, Math.max(0, Math.round(p.x / field.cell))), mj = Math.min(field.ny - 1, Math.max(0, Math.round(p.y / field.cell))), mk = Math.min(field.nz - 1, Math.max(0, Math.round(p.z / field.cell)));
       c.mu = this.pairFriction(b, field.material[field.idx(mi, mj, mk)]!);
       this.finishContact(b, c);
@@ -3346,7 +3364,7 @@ export class FragmentSystem {
       this.physStats.pairsNear++;
       // Ruchome ciało w zasięgu uśpionego budzi je na następny krok: uśpione nie sprawdza własnymi próbkami kontaktu, a rzadkie próbki dużego
       // ciała (co ok. 10 cm) mogły minąć cegłę, która wtedy przenikała przez płytę.
-      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b)) this.toWake.push(o);
+      if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
       const field = o.frag.field;
       const cl = o.frag.comLocal;
       const box = this.solidBox(o);
@@ -3456,7 +3474,7 @@ export class FragmentSystem {
         c.fixA = lower === b.id && this.backs(b, o);
         c.depth = depth;
         c.body = b;
-        c.key = b.id * 2 ** 30 + ((o.id + 1) % 2 ** 20) * 2 ** 10 + (i % 1024);
+        c.key = pairContactKey(b.id, o.id, i);
         c.mu = this.pairFriction(b, o.frag.materialIdx);
         this.finishContact(b, c);
       }

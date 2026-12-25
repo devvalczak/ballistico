@@ -16,7 +16,7 @@ const MAX_SAMPLES = 512;
  * przez całe 20 cm płyty (dach przenikający przez ścianę w grze). Odstęp 10 cm to mniej niż najcieńsza ściana z cegły na sztorc (12 cm).
  */
 export const SAMPLE_SPACING_M = 0.1;
-const MAX_SAMPLES_BIG = 4096;
+export const MAX_SAMPLES_BIG = 4096;
 /** Liczba próbek ciała o `n` punktach powierzchni (komórka `c`): pole ≈ n·c², odstęp ≤ `SAMPLE_SPACING_M`, od 512 do 4096. */
 export const sampleBudget = (n: number, c: number): number => Math.max(MAX_SAMPLES, Math.min(MAX_SAMPLES_BIG, Math.ceil((n * c * c) / (SAMPLE_SPACING_M * SAMPLE_SPACING_M))));
 /** Próbki kolizji pokrywają powierzchnię z rozstawem do tylu komórek (mała cegła ma ich wtedy kilkadziesiąt, a nie ponad sto). */
