@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { LightFixture } from "../world/dungeon";
+import type { LightFixture } from "../world/gen/brush";
 
 /**
  * Nastrój lochów: ciemność i mgła, migoczące pochodnie, lampy na prętach, latarka gracza (T), płomienie z cząstek, unoszący się kurz.

@@ -11,6 +11,9 @@ export interface MenuHooks {
   current: () => { sceneId: string; levelId?: string; levelSceneId?: string };
   resume: () => void;
   selectScene: (id: string) => void;
+  /** Mapa generowana: ziarno i sektor bieżącej mapy (null = zwykła mapa) i start z podanym ziarnem (null = losowe). */
+  mapSeed: () => { seed: number; sector: number } | null;
+  newMap: (seed: number | null) => void;
   selectLevel: (levelId: string, sceneId: string) => void;
   settings: () => Settings;
   changeSettings: (s: Settings) => void;
@@ -32,6 +35,10 @@ const CONTROLS: Array<[string, string]> = [
   ["R", "przeładuj"],
   ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
   ["H", "podgląd toru granatu: włącz / wyłącz (kontrolka TOR na HUD)"],
+  ["M", "minimapa: pokaż / ukryj"],
+  ["E", "przejście do sąsiedniego sektora (przy drzwiach na schodach)"],
+  ["Z", "lochy: włącz / wyłącz zombie"],
+  ["T", "lochy: latarka"],
   ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
   ["Esc", "menu pauzy"],
   ["L", "panel poziomu testowego (Enter: start, Backspace: restart)"],
@@ -93,6 +100,8 @@ export class PauseMenu {
     }
   }
 
+  refresh(): void { this.show(this.tab); }
+
   show(t: Tab): void {
     this.tab = t;
     for (const [k, b] of this.navBtns) b.classList.toggle("sel", k === t);
@@ -126,6 +135,16 @@ export class PauseMenu {
       if (s.hint) h("small", "", s.hint, b);
       b.addEventListener("click", () => { this.hooks.selectScene(s.id); this.show("level"); });
     }
+    const gen = this.hooks.mapSeed();
+    if (gen) {
+      h("h3", "", "Mapa generowana", c);
+      h("p", "", `Ziarno ${gen.seed}, sektor ${gen.sector + 1}. To samo ziarno daje zawsze tę samą mapę.`, c);
+      const row = h("div", "seed", "", c), inp = h("input", "", "", row);
+      Object.assign(inp, { type: "number", min: "0", max: "999999999", step: "1", value: String(gen.seed) });
+      const go = h("button", "btn", "Zacznij z tym ziarnem", row), rnd = h("button", "btn", "Losowa mapa", row);
+      go.addEventListener("click", () => { const v = Math.floor(Number(inp.value)); if (inp.value !== "" && v >= 0 && v <= 999999999) this.hooks.newMap(v); });
+      rnd.addEventListener("click", () => this.hooks.newMap(null));
+    }
     h("h3", "", "Poziomy testowe (jeden poziom = jeden test fizyczny)", c);
     const list = h("div", "levels", "", c);
     for (const l of this.hooks.levels) {
@@ -153,7 +172,7 @@ export class PauseMenu {
     h("h2", "", "Ustawienia", c);
     const s = this.hooks.settings();
     const set = (patch: Partial<Settings>) => this.hooks.changeSettings({ ...this.hooks.settings(), ...patch });
-    const slider = (label: string, key: "sensitivity" | "fov" | "resolutionScale" | "volume", fmt: (v: number) => string) => {
+    const slider = (label: string, key: keyof typeof SETTING_LIMITS, fmt: (v: number) => string) => {
       const row = h("label", "setting", "", c);
       h("span", "", label, row);
       const inp = h("input", "", "", row);
@@ -162,7 +181,7 @@ export class PauseMenu {
       const val = h("span", "val", fmt(s[key]), row);
       inp.addEventListener("input", () => { const v = Number(inp.value); val.textContent = fmt(v); set({ [key]: v }); });
     };
-    const check = (label: string, key: "invertY" | "showPerf" | "grenadeArc" | "effects") => {
+    const check = (label: string, key: { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]) => {
       const row = h("label", "setting", "", c);
       h("span", "", label, row);
       const inp = h("input", "", "", row);
@@ -183,9 +202,20 @@ export class PauseMenu {
     h("span", "", "", aaRow);
     aa.addEventListener("change", () => set({ antialias: aa.value as Antialias }));
     check("Efekty obrazu (AO, bloom, poświata)", "effects");
+    slider("Głośność", "volume", (v) => `${Math.round(v * 100)}%`);
+    h("h3", "", "HUD", c);
+    check("Minimapa (M)", "minimap");
+    slider("Minimapa: rozmiar", "minimapSize", (v) => `${v} px`);
+    slider("Minimapa: krycie", "minimapOpacity", (v) => `${Math.round(v * 100)}%`);
+    slider("Minimapa: zasięg", "minimapRangeM", (v) => `${v} m`);
+    check("Minimapa: obracaj z graczem", "minimapRotate");
+    check("Broń i magazynek", "showWeapon");
+    check("Celownik", "showCross");
+    check("Zdrowie i fala", "showStatus");
     check("Licznik wydajności", "showPerf");
     check("Podgląd toru granatu (H)", "grenadeArc");
-    slider("Głośność", "volume", (v) => `${Math.round(v * 100)}%`);
+    h("h3", "", "Lochy", c);
+    check("Zombie (Z)", "zombies");
     const reset = h("button", "btn", "Przywróć domyślne", c);
     reset.style.marginTop = "14px";
     reset.addEventListener("click", () => { this.hooks.changeSettings({ ...DEFAULT_SETTINGS }); this.show("settings"); });

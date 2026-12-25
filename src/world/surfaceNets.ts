@@ -51,6 +51,24 @@ export interface MeshOptions {
   mergeFlat?: boolean;
 }
 
+/**
+ * Wszystkie punkty, od których zależy chunk o początku (ox, oy, oz), są po jednej stronie progu: nie ma powierzchni (większość chunków:
+ * powietrze albo wnętrze bryły). Tanie, więc woła je też kolejka przebudowy, zanim wyśle chunk do workera.
+ */
+export function chunkIsUniform(f: DensityField, ox: number, oy: number, oz: number): boolean {
+  const { nx, ny, nz, density } = f, S = CHUNK;
+  const inside = ox > 0 && oy > 0 && oz > 0 && ox + S < nx && oy + S < ny && oz + S < nz;
+  const first = f.get(ox - 1, oy - 1, oz - 1) >= ISO;
+  for (let k = oz - 1; k <= oz + S; k++)
+    for (let j = oy - 1; j <= oy + S; j++) {
+      if (inside) {
+        const a = ox - 1 + nx * (j + ny * k);
+        for (let q = a; q <= a + S + 1; q++) if (density[q]! >= ISO !== first) return false;
+      } else for (let i = ox - 1; i <= ox + S; i++) if (f.get(i, j, k) >= ISO !== first) return false;
+    }
+  return true;
+}
+
 export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, opts: MeshOptions = {}): MeshData | null {
   const S = CHUNK;
   const N = S + 1; // komórki lokalne -1..S-1 => indeksy 0..S
@@ -76,20 +94,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
   const sol = new Uint8Array(8);
   let vcount = 0;
 
-  // Szybkie wyjście: jeśli wszystkie punkty, od których zależy chunk, są po jednej
-  // stronie progu, nie ma powierzchni (większość chunków: powietrze albo wnętrze bryły).
-  {
-    const first = f.get(ox - 1, oy - 1, oz - 1) >= ISO;
-    let mixed = false;
-    for (let k = oz - 1; k <= oz + S && !mixed; k++)
-      for (let j = oy - 1; j <= oy + S && !mixed; j++)
-        for (let i = ox - 1; i <= ox + S; i++)
-          if (f.get(i, j, k) >= ISO !== first) {
-            mixed = true;
-            break;
-          }
-    if (!mixed) return null;
-  }
+  if (chunkIsUniform(f, ox, oy, oz)) return null;
 
   const vertex = (gx: number, gy: number, gz: number): number => {
     const li = gx - ox + 1;

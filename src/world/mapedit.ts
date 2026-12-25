@@ -41,6 +41,8 @@ export interface MapFile {
   name: string;
   base: BaseId;
   ops: Op[];
+  /** Mapa generowana: ziarno i numer sektora (`world/gen`). */
+  gen?: { seed: number; sector: number };
   saved?: string;
 }
 
@@ -433,7 +435,7 @@ export function parseMapFile(text: string): MapFile | string {
     if ((op.t === "fill" || op.t === "paint") && !ids.has(op.mat)) return `nieznany materiał: ${op.mat}`;
     if (op.t === "paste" && op.prefab.palette.some((p) => !ids.has(p))) return "prefab ma nieznany materiał";
   }
-  return { format: "ballistic-map", version: 1, name: String(m.name ?? "mapa"), base: m.base as BaseId, ops: m.ops as Op[], saved: m.saved };
+  return { format: "ballistic-map", version: 1, name: String(m.name ?? "mapa"), base: m.base as BaseId, ops: m.ops as Op[], ...(m.gen && Number.isSafeInteger(m.gen.seed) && Number.isSafeInteger(m.gen.sector) && m.gen.sector >= 0 ? { gen: { seed: m.gen.seed, sector: m.gen.sector } } : {}), saved: m.saved };
 }
 
 /** Odtwarza operacje na polu (po zbudowaniu bazy). */

@@ -2,14 +2,31 @@
 
 Tryb gry na bazie `dungeon` („Lochy (zombie)” w menu scen i devtoolsach). Cały loch jest polem gęstości: każdą ścianę, filar, kratę i belkę liczy ten sam model materiałów i nośności co reszta gry. Zombie trafia się balistyką tkanki.
 
-## Scena (`src/world/dungeon.ts`)
-- Obrys 24 × 4 × 14 m; obwodowe mury ceglane 0,4 m (`buildBrickWall`), posadzka na 0,4 m.
-- Krypta (x 0,5–14, z 0,5–8,5): dwa sklepienia kolebkowe, gurt ceglany, 4 filary ceglane, przejścia łukowe.
-- Korytarz (z 8,9–10,9) pod sklepieniem; 4 cele z kratami stalowymi co 0,15 m (cela 2 otwarta), prycze z desek.
-- Magazyn (x 14,4–23,5): belki sosnowe co 1,2 m i pomost z desek (bez nasypu: naprężenie ok. 54 MPa przekroczyłoby wytrzymałość sosny), beczki, skrzynie, regał, studnia ceglana.
-- Klatka schodowa: 6 stopni po 0,15 m na podest, drzwi z desek z gruntem za nimi.
-- Oprawy: 11 pochodni (uchwyt stalowy 5 × 10 cm i kij) i 4 lampy (wieszak stalowy, blacha, szyby). Przekrój mocowań ≥ 5 × 10 cm, bo cieńsze elementy są dla analizy łączności „nitką”.
-- Budowa ok. 0,4 s, ok. 540 MB pamięci (pole 960 × 160 × 560 węzłów). Analiza przekrojów nienaruszonej krypty: 0 przeciążeń.
+## Mapa generowana z presetów (`src/world/gen/`, 2026-12-25)
+Podejście proceduralne: reguły i ziarno, więc to samo ziarno daje zawsze tę samą mapę. Moduły są wspólne dla każdej przyszłej mapy; lochy to tylko jeden motyw.
+
+| Plik | Rola |
+|---|---|
+| `layout.ts` | układ: presety jako kształty z gniazdami (strona modułu, `hall` albo `door`), wzrost od wejścia, pętle, wyjście najdalej od wejścia; czysty |
+| `brush.ts` | pędzel w układzie presetu (metry), obrót co 90° razem ze słojami i murem |
+| `sector.ts` | składa sektor w polu gęstości: ściany krawędzi, presety, przejścia; oddaje `MapMeta` (światła, zombie, start, przejścia, obrysy) |
+| `sectors.ts`, `memory.ts` | odwiedzone sektory: zapamiętane tylko bloki 16³ zmienione od budowy |
+| `themes/dungeon.ts` | motyw lochów; `data/mapgen.json`: wymiary, częstości presetów i przejść |
+
+- **Presety** (moduł 4 × 4 m): korytarz, zakręt, rozwidlenie, skrzyżowanie (gniazdo bez sąsiada zamyka się murem, więc powstają też ślepe końce), krypta, cele, magazyn, studnia, karcer, schody wejścia i wyjścia. Przejścia: otwarte, łuk, drzwi, krata z furtką; deski i krata bez furtki tylko na pętlach, bo te nie są jedyną drogą.
+- **Wysokości** od posadzki: korytarze i krypta 2,6 m przy ścianie i 3,4 m w kluczu, małe sale 2,6 / 3,0 m, magazyn 2,95 m pod belkami, łuk drzwi 2,4 m. Łuk zawsze kończy się pod wezgłowiem sklepienia (dawniej sklepienie zaczynało się na 1,8 m i zasłaniało przejścia).
+- Małe sale mają mury boczne 0,5 m i 70 cm cegły w kluczu: 30 cm przy rozpiętości 3,6 m dawało stosunek naprężeń 1,75–1,9. Prycza stoi 5 cm od ściany (przyrośnięta bokiem pękała w poprzek słojów, 2,5).
+- **Sektor**: 6 × 5 modułów (24,8 × 20,8 m, pole 992 × 168 × 832, ok. 700 MB). Drzwi na schodach (**E**) prowadzą dalej i z powrotem, bez końca. Pole poprzedniego sektora oddaje swoje tablice następnemu. Fala, zdrowie i zabite przechodzą między sektorami, żywe zombie wracają do puli fali. Śmierć i Enter: ten sam sektor od nowa, z nietkniętymi murami.
+- Po powrocie zostają zniszczenia, zgaszone światła i odkryta minimapa. **Nie wracają** leżące bryły gruzu, ciała i ślady krwi. Przełączenie na inną mapę (np. poligon) też kasuje zniszczenia bieżącego sektora.
+- **Ziarno**: menu → Poziom i mapa (wpisane albo losowe). Zapis mapy z edytora ma pole `gen` (ziarno, sektor).
+- Wejście do sektora: 3,7–4,3 s zasłony w Chrome przy mocno obciążonym komputerze (load 14–27, bez pomiaru w spokoju); zasłona schodzi, gdy gotowe są siatki 8 m od gracza, reszta dochodzi w tle przez kilka sekund.
+- **Nowa mapa generowana**: plik w `themes/` (presety i `Theme`), wpis w `data/mapgen.json`, `generated(...)` w `world/maps.ts` i `BASE_IDS`. Uwaga: dziś każda baza z `theme` włącza tryb lochów (ciemność, zombie); motyw na powierzchni wymaga rozdzielenia tego w `main.ts` (`resetScene`).
+- Narzędzia: `npx tsx tools/mapgen-check.ts <preset> | sektor <ziarno>` (czas, luźne bryły, przekroje > 50%), `npx tsx tools/mapgen-plan.ts <ziarno> [sektor]` (plan przejezdności w znakach). Testy: `mapgen`, `mapgen-presets-1..3`. Dojście do wyjścia i wszystkich zombie sprawdzone dla ziaren 1–99.
+
+## Minimapa (M) i przełącznik zombie (Z)
+- `world/mapraster.ts` (czysty) liczy rzut z pola gęstości, więc minimapa działa na każdej scenie i pokazuje wybite dziury; `ui/minimap.ts` rysuje. Odkrywa się to, co widać z miejsca gracza (12 m w lochach, 30 m na zewnątrz). Kropki: przejścia (zielone dalej, niebieskie z powrotem).
+- Ustawienia → HUD: minimapa (rozmiar, krycie, zasięg, obracanie), broń, celownik, zdrowie i fala, licznik wydajności, tor granatu.
+- **Z** wyłącza i włącza zombie (komunikat, stan na HUD, zapis w ustawieniach). Wyłączenie usuwa żywe; po włączeniu ta sama fala rusza dalej.
 
 ## Nawigacja (`src/world/navgrid.ts`)
 - `WalkColumns` zapisuje dla każdej kolumny węzłów wysokość podłogi z prześwitem 1,6 m.

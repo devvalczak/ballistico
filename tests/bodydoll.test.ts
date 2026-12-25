@@ -93,12 +93,13 @@ describe("ragdoll z brył sztywnych (XPBD)", () => {
 
 describe("ragdoll na polu gęstości lochów", () => {
   it("ciało pchnięte na filar krypty leży na posadzce i nie wchodzi w mur", async () => {
-    const { buildDungeon, DUNGEON_FLOOR } = await import("../src/world/dungeon");
+    const { buildSector, singleLayout } = await import("../src/world/gen/sector"), { DUNGEON_THEME } = await import("../src/world/gen/themes/dungeon");
+    const DUNGEON_FLOOR = DUNGEON_THEME.cfg.module.floorM;
     const { fieldCollide } = await import("../src/world/navgrid");
-    const f = buildDungeon(), col = fieldCollide(f);
+    const f = buildSector(DUNGEON_THEME, singleLayout(DUNGEON_THEME, "krypta", 0, []), 1, 1).field, col = fieldCollide(f);
     const d = humanoidDoll(REST, 1);
     for (let i = 0; i < d.n; i++) {
-      d.x[i * 3] = d.x[i * 3]! + 2.2; d.x[i * 3 + 1] = d.x[i * 3 + 1]! + DUNGEON_FLOOR; d.x[i * 3 + 2] = d.x[i * 3 + 2]! + 3;
+      d.x[i * 3] = d.x[i * 3]! + 0.4 + 4 + 2; d.x[i * 3 + 1] = d.x[i * 3 + 1]! + DUNGEON_FLOOR; d.x[i * 3 + 2] = d.x[i * 3 + 2]! + 0.4 + 4 + 2.7;
       d.v[i * 3 + 2] = 1.5;
     }
     let t = 0, ms = 0;

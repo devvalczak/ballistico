@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { note } from "./crashlog";
 import type { Bounds, DensityField } from "../world/field";
 import { snapshotChunk } from "../world/meshjob";
-import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
+import { CHUNK, meshChunk, type MeshData, chunkIsUniform } from "../world/surfaceNets";
 import { MAX_MATERIALS, TERRAIN_TEX_GLSL, TERRAIN_TEX_UNIFORMS } from "./textures";
 
 export interface RebuildStats {
@@ -288,6 +288,19 @@ export class ChunkManager {
     return out;
   }
 
+  /** Od tego miejsca (m) zaczyna się przebudowa: wczytana mapa pojawia się najpierw wokół gracza. */
+  focusAt(x: number, y: number, z: number): void { const c = this.field.cell; this.focus.set(x / c, y / c, z / c); }
+
+  /** Czy jakiś chunk bliżej niż `r` (m) od punktu czeka jeszcze na siatkę. */
+  pendingNear(x: number, y: number, z: number, r: number): boolean {
+    const s = CHUNK * this.field.cell;
+    for (const pool of [this.dirty, this.inFlight]) for (const key of pool) {
+      const [cx, cy, cz] = [key % this.ncx, Math.floor(key / this.ncx) % this.ncy, Math.floor(key / (this.ncx * this.ncy))];
+      if (Math.hypot((cx + 0.5) * s - x, (cy + 0.5) * s - y, (cz + 0.5) * s - z) < r) return true;
+    }
+    return false;
+  }
+
   markAll(): void {
     for (let cz = 0; cz < this.ncz; cz++)
       for (let cy = 0; cy < this.ncy; cy++)
@@ -492,7 +505,7 @@ export class ChunkManager {
       if (performance.now() - t0 >= budgetMs) break;
     }
     // 2. Wysłanie kolejnych chunków (najbliższych ostatniej zmianie), do limitu zadań w locie.
-    const maxInFlight = this.workers.length * 4; // kilka zadań na worker: odpowiedź wraca dopiero w kolejnej klatce, więc kolejka nie może być płytka
+    const maxInFlight = this.workers.length * (this.dirty.size > 200 ? 16 : 4); // wczytywanie sceny: długa klatka nie może zostawić workerów bez pracy // kilka zadań na worker: odpowiedź wraca dopiero w kolejnej klatce, więc kolejka nie może być płytka
     while (this.inFlight.size < maxInFlight && (this.dirty.size > 0 || this.dirtyLow.size > 0)) {
       const pool = this.dirty.size > 0 ? this.dirty : this.dirtyLow;
       let best = -1, bestD = Infinity;
@@ -515,24 +528,29 @@ export class ChunkManager {
           if (d < d2) { d2 = d; b2 = key; }
         }
         if (b2 < 0) break;
-        this.dispatch(b2);
         other.delete(b2);
+        if (this.dispatch(b2)) n++;
+        if (performance.now() - t0 >= budgetMs) break;
         continue;
       }
-      this.dispatch(best);
       pool.delete(best);
+      if (this.dispatch(best)) n++;
+      if (performance.now() - t0 >= budgetMs) break;
     }
     if (n > 0) this.version++;
     return { chunks: n, ms: performance.now() - t0 };
   }
 
-  private dispatch(key: number): void {
+  /** Wysyła chunk do workera; chunk bez powierzchni załatwia od razu (true), bez kopiowania pola i czekania klatkę na odpowiedź. */
+  private dispatch(key: number): boolean {
     const cx = key % this.ncx, cy = Math.floor(key / this.ncx) % this.ncy, cz = Math.floor(key / (this.ncx * this.ncy));
+    if (chunkIsUniform(this.field, cx * CHUNK, cy * CHUNK, cz * CHUNK)) { this.applyMesh(key, null); return true; }
     const snap = snapshotChunk(this.field, key, cx, cy, cz);
     const transfer: ArrayBuffer[] = [snap.density.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
     if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
     this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
     this.inFlight.add(key);
+    return false;
   }
 
   /**

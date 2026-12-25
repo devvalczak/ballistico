@@ -510,3 +510,10 @@ Punkty powierzchni ciała (po każdym `remesh`, kruszeniu i podziale) czytają s
 - Poligon: rzut 18,7 m/s, odbicie od skarpy, toczenie, spoczynek po ok. 2 s, wybuch po 4,4 s. Szyby (14 m/s): zwykła przebita, granat 0,98 m za nią; hartowana rozsypana (zostało 9%); klejona cała na folii.
 - Lochy: 0,6 m od zombie: jedno powalone, jedno zabite. Wybuch w dłoni zabija gracza. 0 błędów gry.
 - Wydajność w tunelu (wybuch w powietrzu, 400 odłamków): etap `pociski` najgorzej 105 → 25 ms po zakolejkowaniu odrywania; najgorsze klatki nadal 75–80 ms (panele od fali 52 ms, lochy 47 ms). Pomiar orientacyjny (bateria, limit 30 kl./s).
+
+## Lochy generowane (2026-12-25, Chrome, port 5199, komputer obciążony: load 14–27)
+- Ziarno 1: obejrzane schody, rozwidlenie, magazyn, cele, studnia i korytarz: łuki niezasłonięte, sklepienia nad głową, 30/30 świateł.
+- Klawisze M i Z, podpowiedź i przejście E w obie strony: działają; dziura po strzale jest po powrocie (liczba pustych węzłów identyczna, pamięć zmian 0,2 MB).
+- Przejście sektora: 10–12 s przed poprawką, 3,7–4,3 s po niej (3 przejścia).
+- RPG i zmiana sceny po 0,7 s: 0 błędów (dawniej `RangeError` w audycie).
+- W zgłoszeniach: sterta JS 1,5–1,8 GB przy przejściu poligon → lochy i „ciało: przenikanie w teren” (na poligonie przy starcie), bez analizy w tej sesji.

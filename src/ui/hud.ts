@@ -34,6 +34,8 @@ export class Hud {
   private arcEl: HTMLSpanElement;
   private selector: HTMLDivElement;
   private toastEl: HTMLDivElement;
+  private promptEl: HTMLDivElement;
+  private loadingEl: HTMLDivElement;
   private selectorTimer = 0;
   private toastTimer = 0;
   private lastKey = "";
@@ -65,9 +67,19 @@ export class Hud {
     this.refs = { key, wname, ammo, tags, count, pips, bar, status };
     this.selector = el("div", "ui-selector", this.root);
     this.toastEl = el("div", "ui-toast", this.root);
+    this.promptEl = el("div", "ui-prompt", this.root);
+    this.loadingEl = el("div", "ui-loading", this.root);
   }
 
   setVisible(v: boolean): void { this.root.style.display = v ? "" : "none"; }
+  setWeaponVisible(v: boolean): void { this.weaponEl.style.display = v ? "" : "none"; }
+  /** Podpowiedź przy obiekcie do użycia („[E] …”); null = ukryj. */
+  prompt(text: string | null): void {
+    if (this.promptEl.textContent !== (text ?? "")) this.promptEl.textContent = text ?? "";
+    this.promptEl.style.display = text ? "block" : "none";
+  }
+  /** Zasłona na czas budowy mapy; null = zdejmij. */
+  loading(text: string | null): void { this.loadingEl.textContent = text ?? ""; this.loadingEl.style.display = text ? "flex" : "none"; }
   setPerfVisible(v: boolean): void { this.perf.style.display = v ? "" : "none"; }
 
   /** Licznik wydajności: FPS, czas klatki, praca w głównym wątku i render, zapas lub opóźnienie względem odświeżania. */

@@ -116,3 +116,12 @@
 .ui-weapon .grenade .arc::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); vertical-align: 1px; }
 .ui-weapon .grenade .arc.on { border-color: #4fd1ff; color: #4fd1ff; }
 .ui-weapon .grenade .arc.on::before { background: #4fd1ff; box-shadow: 0 0 5px #4fd1ff; }
+
+/* --- minimapa (prawy górny róg), podpowiedź przejścia, wczytywanie sektora --- */
+.ui-minimap { position: absolute; top: 14px; right: 14px; border: 1px solid var(--ui-line); border-radius: 8px; overflow: hidden; background: rgba(8, 11, 16, 0.72); }
+.ui-minimap canvas { display: block; }
+.ui-minimap span { position: absolute; right: 6px; bottom: 4px; font-size: 10px; color: var(--ui-dim); font-family: var(--ui-mono); }
+.ui-prompt { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 6px 14px; border-radius: 6px; background: var(--ui-bg); border: 1px solid var(--ui-accent); font-size: 14px; display: none; }
+.ui-loading { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #05070a; font-size: 20px; letter-spacing: 0.08em; color: var(--ui-dim); }
+.ui-menu .seed { display: flex; gap: 8px; }
+.ui-menu .seed input { font: inherit; font-size: 13px; width: 130px; color: var(--ui-text); background: #1d2631; border: 1px solid var(--ui-line); border-radius: 4px; padding: 5px 8px; }

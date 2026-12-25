@@ -3,6 +3,7 @@ import type { Ammo, Weapon } from "../core/types";
 import { Hud, type WeaponState } from "./hud";
 import { Loadout } from "./loadout";
 import { PauseMenu, type MenuHooks } from "./menu";
+import { Minimap } from "./minimap";
 import { FrameMeter } from "./perf";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 
@@ -24,6 +25,7 @@ export class GameUi {
   readonly loadout: Loadout;
   readonly hud: Hud;
   readonly menu: PauseMenu;
+  readonly minimap: Minimap;
   readonly meter = new FrameMeter();
   settings: Settings;
   private store = (() => { try { return window.localStorage; } catch { return null; } })();
@@ -31,21 +33,29 @@ export class GameUi {
   constructor(private hooks: GameUiHooks) {
     this.loadout = new Loadout(hooks.weapons, hooks.ammo);
     this.hud = new Hud(this.loadout);
+    this.minimap = new Minimap(this.hud.root);
     this.settings = loadSettings(this.store);
     this.menu = new PauseMenu({
       ...hooks,
       settings: () => this.settings,
       changeSettings: (s) => this.setSettings(s),
     });
-    this.hud.setPerfVisible(this.settings.showPerf);
+    this.applyHud();
     hooks.applySettings(this.settings);
   }
 
   setSettings(s: Settings): void {
     this.settings = s;
     saveSettings(this.store, s);
-    this.hud.setPerfVisible(s.showPerf);
+    this.applyHud();
     this.hooks.applySettings(s);
+  }
+  private applyHud(): void { this.hud.setPerfVisible(this.settings.showPerf); this.hud.setWeaponVisible(this.settings.showWeapon); }
+  /** Przełącznik z klawiatury z komunikatem. */
+  toggleSetting(key: "minimap" | "zombies", on: string, off: string): void {
+    this.setSettings({ ...this.settings, [key]: !this.settings[key] });
+    this.hud.toast(this.settings[key] ? on : off);
+    if (this.menu.open) this.menu.refresh();
   }
 
   /** Symulacja stoi, gdy gracz otworzył menu pauzy (ekran startowy nie zatrzymuje świata: e2e i wczytywanie idą dalej). */

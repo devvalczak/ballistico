@@ -119,3 +119,10 @@ describe("UI: ustawienia", () => {
     expect(loadSettings(st)).toEqual(DEFAULT_SETTINGS);
   });
 });
+
+describe("UI: ustawienia HUD", () => {
+  it("minimapa i widoczność: braki uzupełnione, wartości przycięte do zakresów", () => {
+    const s = sanitize({ minimapSize: 9999, minimapOpacity: -1, minimapRotate: false, showCross: "tak", zombies: false });
+    expect([s.minimapSize, s.minimapOpacity, s.minimapRotate, s.showCross, s.zombies, s.minimap]).toEqual([400, 0.2, false, true, false, true]);
+  });
+});

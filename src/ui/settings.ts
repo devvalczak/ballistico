@@ -18,19 +18,34 @@ export interface Settings {
   showPerf: boolean;
   /** Podgląd toru rzutu granatu trzymanego w dłoni (H). */
   grenadeArc: boolean;
+  /** HUD: minimapa (M), jej bok (px), krycie, zasięg od gracza (m) i obracanie z graczem. */
+  minimap: boolean;
+  minimapSize: number;
+  minimapOpacity: number;
+  minimapRangeM: number;
+  minimapRotate: boolean;
+  /** HUD: broń i magazynek, celownik, stan (zdrowie, fala). */
+  showWeapon: boolean;
+  showCross: boolean;
+  showStatus: boolean;
+  /** Zombie w lochach (Z); wyłączone = spokojne zwiedzanie. */
+  zombies: boolean;
   /** Głośność dźwięku 0–1 (wzmocnienie = głośność², bliżej odczuwanej skali). */
   volume: number;
 }
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, antialias: "smaa", effects: true, showPerf: true, grenadeArc: false, volume: 0.7 };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, antialias: "smaa", effects: true, showPerf: true, grenadeArc: false, minimap: true, minimapSize: 200, minimapOpacity: 0.85, minimapRangeM: 12, minimapRotate: true, showWeapon: true, showCross: true, showStatus: true, zombies: true, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
   fov: { min: 50, max: 110, step: 1 },
   resolutionScale: { min: 0.35, max: 1, step: 0.05 },
   volume: { min: 0, max: 1, step: 0.05 },
+  minimapSize: { min: 120, max: 400, step: 10 },
+  minimapOpacity: { min: 0.2, max: 1, step: 0.05 },
+  minimapRangeM: { min: 6, max: 40, step: 1 },
 } as const;
 
 const KEY = "ballistic-fps.settings.v1";
@@ -47,16 +62,20 @@ const clamp = (v: unknown, lo: number, hi: number, def: number) =>
 export function sanitize(raw: unknown): Settings {
   const o = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
   const L = SETTING_LIMITS, D = DEFAULT_SETTINGS;
+  const bool = (k: { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings]) => (typeof o[k] === "boolean" ? (o[k] as boolean) : D[k]);
+  const num = (k: keyof typeof L) => clamp(o[k], L[k].min, L[k].max, D[k]);
   return {
-    sensitivity: clamp(o.sensitivity, L.sensitivity.min, L.sensitivity.max, D.sensitivity),
-    invertY: typeof o.invertY === "boolean" ? o.invertY : D.invertY,
-    fov: clamp(o.fov, L.fov.min, L.fov.max, D.fov),
-    resolutionScale: clamp(o.resolutionScale, L.resolutionScale.min, L.resolutionScale.max, D.resolutionScale),
+    sensitivity: num("sensitivity"),
+    invertY: bool("invertY"),
+    fov: num("fov"),
+    resolutionScale: num("resolutionScale"),
     antialias: ANTIALIAS.find(([id]) => id === o.antialias)?.[0] ?? D.antialias,
-    effects: typeof o.effects === "boolean" ? o.effects : D.effects,
-    showPerf: typeof o.showPerf === "boolean" ? o.showPerf : D.showPerf,
-    grenadeArc: typeof o.grenadeArc === "boolean" ? o.grenadeArc : D.grenadeArc,
-    volume: clamp(o.volume, L.volume.min, L.volume.max, D.volume),
+    effects: bool("effects"),
+    showPerf: bool("showPerf"),
+    grenadeArc: bool("grenadeArc"),
+    minimap: bool("minimap"), minimapSize: num("minimapSize"), minimapOpacity: num("minimapOpacity"), minimapRangeM: num("minimapRangeM"), minimapRotate: bool("minimapRotate"),
+    showWeapon: bool("showWeapon"), showCross: bool("showCross"), showStatus: bool("showStatus"), zombies: bool("zombies"),
+    volume: num("volume"),
   };
 }
 

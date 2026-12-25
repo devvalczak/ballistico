@@ -40,7 +40,11 @@ import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
 import { runScenarios, type E2EApi, type E2EImpact } from "./e2e/scenarios";
 import { MapEditor, isTyping } from "./render/editor";
-import { BASES, BASE_LIST, buildMapField } from "./world/maps";
+import { BASES, BASE_LIST, buildMapField, metaOf } from "./world/maps";
+import { SectorStore, type SectorState } from "./world/gen/sectors";
+import type { MapExit } from "./world/gen/sector";
+import { MapRaster } from "./world/mapraster";
+import { WALK_CFG } from "./core/walker";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
 import { LevelPanel } from "./render/levelpanel";
 import { GameUi, BASE_SENSITIVITY_RAD_PER_PX } from "./ui";
@@ -138,7 +142,11 @@ let world: CompositeWorld = new CompositeWorld(new FieldWorld(field), () => frag
 let chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
 /** Dziennik zmian pola (każde `markBounds`): raport oderwania pokazuje, czy pole zmieniło się w trakcie analizy rozłożonej na klatki (LOG-T2). */
 const editLog = new FieldEditLog();
-function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); dungeon?.fieldChanged(b); }
+/** Odwiedzone sektory mapy generowanej i raster minimapy bieżącej mapy (tworzony przy pierwszym pokazaniu). */
+const sectors = new SectorStore();
+let raster: MapRaster | null = null;
+let rasterSeen: Uint8Array | null = null;
+function onFieldMark(b: Bounds, low: boolean): void { editLog.record(b, performance.now(), low); dungeon?.fieldChanged(b); sectors.memory.mark(b); raster?.mark(b); }
 /** Blokada przebudowy chunku (wycięcie czekające na ciało, D4) wygasła po 10 s: zadanie tworzenia ciała zginęło albo utknęło. */
 const onHoldExpired = (ageMs: number): void => {
   note(`blokada chunku wygasła po ${(ageMs / 1000).toFixed(1)} s: chunk przebudowany bez ciała z siatką (kolejka siatek ${fragments.meshQueue.jobs}, najstarsza ${fragments.meshQueue.oldestS} s, tworzenie ${spawnQueue.length})`);
@@ -390,6 +398,8 @@ const ui = new GameUi({
   current: () => ({ sceneId: mapFile.base, levelId: mapFile.base === "levels" ? activeLevel.levelId : undefined, levelSceneId: activeLevel.sceneId }),
   resume: () => lockPointer(),
   selectScene: (id) => { switchScene(id as BaseId); lockPointer(); },
+  mapSeed: () => mapFile.gen ?? null,
+  newMap: (seed) => { newGenerated(seed); lockPointer(); },
   selectLevel: (levelId, sceneId) => {
     guard("menu: poziom", () => levelPanel?.select(levelId, sceneId));
     ui.hud.toast(`${LEVELS.find((l) => l.id === levelId)?.title ?? levelId}  ·  Enter: start  ·  Backspace: restart  ·  L: panel poziomu`, 5);
@@ -408,6 +418,7 @@ const ui = new GameUi({
     upscaler.aa = s.antialias;
     upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
+    if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; }
   },
 });
 /** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
@@ -463,6 +474,9 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyR" && !viewmodel.throwing.active) startReload();
   if (e.code === "KeyG" && !e.repeat && locked) startThrow();
   if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
+  if (e.code === "KeyM" && !e.repeat) ui.toggleSetting("minimap", "minimapa włączona (M)", "minimapa ukryta (M)");
+  if (e.code === "KeyZ" && !e.repeat && !e.ctrlKey && !e.metaKey && dungeon?.active) ui.toggleSetting("zombies", "ZOMBIE WŁĄCZONE (Z)", "ZOMBIE WYŁĄCZONE (Z)");
+  if (e.code === "KeyE" && !e.repeat && locked && nearExit) useExit(nearExit);
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
@@ -1301,19 +1315,27 @@ function fitSun(): void {
   sc.updateProjectionMatrix();
   sun.target.updateMatrixWorld();
 }
-function resetScene(): void {
+/** `state`: sektor odwiedzony wcześniej (zmiany pola i odkryta minimapa); `entry`: którym przejściem wchodzi gracz; `keepRun`: ta sama wyprawa w lochach (fala, zdrowie). */
+function resetScene(state: SectorState | null = null, keepRun = false, entry: MapExit["kind"] = "prev"): void {
+  if (BASES[mapFile.base].theme && !mapFile.gen) mapFile.gen = { seed: randomSeed(), sector: 0 };
+  sectors.bind(mapFile);
   clearImpact();
   fragJobs.length = 0;
   grenades.clear();
   scene.remove(chunks.group);
   chunks.dispose();
-  field = buildMapField(mapFile);
+  field = buildMapField(mapFile, field);
+  sectors.memory.clear();
+  if (state?.patch) sectors.memory.restore(field, state.patch);
+  raster = null;
+  rasterSeen = state?.seen ?? null;
   world = new CompositeWorld(new FieldWorld(field), () => fragments.bodyPoses(), extraHits);
   chunks = new ChunkManager(field, terrainMaterial, glassMaterial);
   chunks.onHoldExpired = onHoldExpired;
   chunks.onMark = onFieldMark;
   chunks.enableWorkers();
   scene.add(chunks.group);
+  { const s = metaOf(field), p = (entry === "next" ? s?.exits.find((e) => e.kind === "next")?.arrive : s?.start) ?? camera.position; chunks.focusAt(p.x, p.y, p.z); }
   buildAll();
   warmDetach(field);
   { const ts = fire.timeScale; fire = new FireField(field, materials); fire.timeScale = ts; fireAcc = 0; fireOverloadAcc = 0; } // nowe pole: nowa mapa temperatur
@@ -1339,6 +1361,8 @@ function resetScene(): void {
   chunks.clearHolds();
   overloadQueue.length = 0;
   activeOverload = null;
+  bodyBlasts.length = 0;
+  auditBoxes = []; // obszary ze starej mapy leżałyby poza nową (ujemny rozmiar okna)
   const range = BASES[mapFile.base].stands;
   labelsGroup.visible = range;
   if (range) {
@@ -1349,7 +1373,7 @@ function resetScene(): void {
   }
   fitSun();
   editor.bind(field, mapFile);
-  guard("lochy: scena", () => dungeon?.setScene(mapFile.base === "dungeon", field));
+  guard("lochy: scena", () => dungeon?.setScene(BASES[mapFile.base].theme ? metaOf(field) : null, field, keepRun));
 }
 
 // --- edytor mapy (Tab) ---
@@ -1380,7 +1404,7 @@ function toggleEditor(): void {
 }
 
 function placeCamera(base: BaseId): void {
-  const s = BASES[base].start;
+  const m = metaOf(field)?.start, s = m ? { ...m, y: m.y + WALK_CFG.eyeM, pitch: 0 } : BASES[base].start;
   camera.position.set(s.x, s.y, s.z);
   yaw = s.yaw;
   pitch = s.pitch;
@@ -1396,6 +1420,72 @@ function switchScene(id: BaseId): void {
     resetScene();
     placeCamera(id);
   });
+}
+
+// --- mapy generowane: ziarno, sektory i przejścia (world/gen) ---
+const randomSeed = (): number => Math.floor(Math.random() * 1e6);
+/** Nowa wyprawa na bieżącej mapie generowanej; null = losowe ziarno. */
+function newGenerated(seed: number | null): void {
+  const base = mapFile.base;
+  if (!BASES[base].theme) return;
+  mapFile = { ...newMapFile(BASES[base].name, base), gen: { seed: seed ?? randomSeed(), sector: 0 } };
+  sceneMaps.set(base, mapFile);
+  guard("nowa mapa", () => { resetScene(); placeCamera(base); });
+  ui.hud.toast(`Ziarno ${mapFile.gen!.seed}`, 4);
+}
+let nearExit: MapExit | null = null;
+let travelling = false;
+/** Szuka przejścia w zasięgu ręki i pokazuje podpowiedź. */
+function updateExits(): void {
+  const p = player.feet;
+  nearExit = travelling || editor.active || (dungeon?.active && !dungeon.health.alive) ? null
+    : metaOf(field)?.exits.find((e) => Math.hypot(e.at.x - p.x, e.at.z - p.z) < 1.3 && Math.abs(e.at.y - p.y) < 1.2) ?? null;
+  ui.hud.prompt(nearExit ? `[E] ${nearExit.label}` : null);
+}
+function useExit(e: MapExit): void {
+  if (travelling || !mapFile.gen) return;
+  const sector = mapFile.gen.sector + (e.kind === "next" ? 1 : -1);
+  travelling = true;
+  covered = true;
+  ui.hud.loading(`SEKTOR ${sector + 1}`);
+  // Budowa sektora blokuje wątek: najpierw klatka z zasłoną.
+  requestAnimationFrame(() => setTimeout(() => {
+    const t0 = performance.now();
+    guard("zmiana sektora", () => {
+      const next = sectors.travel(mapFile, field, raster?.seen ?? rasterSeen, sector);
+      mapFile = next.map;
+      sceneMaps.set(mapFile.base, mapFile);
+      resetScene(next, true, e.kind === "next" ? "prev" : "next");
+      const at = metaOf(field)?.exits.find((x) => x.kind === (e.kind === "next" ? "prev" : "next"))?.arrive;
+      if (at) { camera.position.set(at.x, at.y + WALK_CFG.eyeM, at.z); yaw = at.yaw; pitch = 0; }
+      note(`sektor ${sector + 1} (ziarno ${mapFile.gen!.seed}): ${(performance.now() - t0).toFixed(0)} ms, pamięć zmian ${(sectors.bytes / 1e6).toFixed(1)} MB`);
+    });
+    travelling = false;
+  }, 0));
+}
+/** Zasłona znika, gdy siatki w promieniu 8 m od gracza są gotowe (reszta sektora dochodzi w tle, od najbliższych). */
+const COVER_M = 8;
+let covered = false;
+function updateLoading(): void {
+  if (!covered || travelling || (bulkLoad && chunks.pendingNear(camera.position.x, camera.position.y, camera.position.z, COVER_M))) return;
+  covered = false;
+  ui.hud.loading(null);
+}
+
+// --- minimapa (M) ---
+let revealAt = 0;
+/** Poziom posadzki pod graczem z wysokości oczu (działa też, zanim ruch gracza ruszy). */
+const eyeFloor = (): number => camera.position.y - WALK_CFG.eyeM;
+function updateMinimap(): void {
+  const on = ui.settings.minimap && !editor.active, now = performance.now();
+  if (on && !raster && !travelling) { raster = new MapRaster(field, metaOf(field)?.spawns[0]?.y ?? eyeFloor(), 0.2, rasterSeen ?? undefined); rasterSeen = raster.seen; }
+  if (raster && now > revealAt) {
+    revealAt = now + 150;
+    raster.setLevel(eyeFloor());
+    raster.refresh();
+    raster.reveal(camera.position.x, camera.position.z, dungeon?.active ? 12 : 30);
+  }
+  ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, (metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })));
 }
 
 // --- poziomy testowe (L): panel, start i restart (docs/LEVELS.md) ---
@@ -2268,7 +2358,7 @@ function frame(now: number): void {
     const fov = (2 * Math.atan(Math.tan((baseFov * Math.PI) / 360) / z) * 180) / Math.PI;
     if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     const cross = document.getElementById("cross");
-    if (cross) cross.style.opacity = String(viewmodel.visible ? 1 - e : 1);
+    if (cross) cross.style.opacity = String(!ui.settings.showCross ? 0 : viewmodel.visible ? 1 - e : 1);
   });
   cooldown -= dt;
   updateRecoil(dt);
@@ -2276,7 +2366,7 @@ function frame(now: number): void {
 
 
   guard("debug", () => debug.update(dt));
-  guard("render", () => {
+  if (!covered) guard("render", () => { // pod zasłoną zmiany sektora czas idzie na siatki
     // Mapa cieni jest statyczna, a jej przerysowanie to cała mapa (miliony trójkątów): odświeżamy ją najwyżej kilka razy na sekundę.
     const now = performance.now();
     if (shadowDirty && now - lastShadowAt >= SHADOW_MIN_INTERVAL_MS) {
@@ -2303,7 +2393,10 @@ function frame(now: number): void {
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
   });
+  guard("przejścia sektorów", updateExits);
+  guard("minimapa", updateMinimap);
   guard("HUD", () => {
+    updateLoading();
     const w = currentWeapon();
     ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, grenade: { name: GRENADE_CFG.name, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
   });
@@ -2490,7 +2583,7 @@ setSnapshot(() => ({
   blasts: blasts.length, bodyBlasts: bodyBlasts.length, work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length, chunksPending: chunks.pending, chunksHeld: chunks.held, meshQueue: fragments.meshQueue,
   bodies: fragments.count, bodyKinds: fragments.debugInfo().reduce<Record<string, number>>((m, d) => { m[d.kind] = (m[d.kind] ?? 0) + 1; return m; }, {}), debris: debris.count, projectilesActive: projectiles.active, projectilesResting: projectiles.restingCount,
   camera: [camera.position.x, camera.position.y, camera.position.z].map((v) => +v.toFixed(2)), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2),
-  field: [field.nx, field.ny, field.nz], scena: mapFile.base,
+  field: [field.nx, field.ny, field.nz], scena: mapFile.base, gen: mapFile.gen,
   // Wywołania i trójkąty świata (renderer.info po drugim przebiegu liczy tylko broń w kadrze; dawniej tak trafiało do migawki).
   render: { calls: lastRender.calls, triangles: lastRender.triangles, geometrie: renderer.info.memory.geometries, tekstury: renderer.info.memory.textures, renderMs: +renderMs.toFixed(1), gpuMs: gpuTimer.ms === null ? null : +gpuTimer.ms.toFixed(1) },
   heapMB: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1048576),
@@ -2668,4 +2761,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

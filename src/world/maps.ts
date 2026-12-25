@@ -2,20 +2,42 @@ import type { DensityField } from "./field";
 import { BASE_IDS, replayOps, type BaseId, type MapFile } from "./mapedit";
 import { buildFlatLab, buildRangeLab, FLAT_SIZE } from "./scene";
 import { buildStreet, STREET_SIZE } from "./street";
-import { buildDungeon, DUNGEON_SIZE, DUNGEON_START } from "./dungeon";
+import { buildSector, sectorLayout, sectorSize, type MapMeta, type Theme } from "./gen/sector";
+import { DUNGEON_THEME } from "./gen/themes/dungeon";
+import { CELL } from "./scene";
 import { active, buildActiveLevel } from "./levels/active";
 
 /** Pozycja startowa kamery w bazie: metry, kąty (yaw = π patrzy w +z, 0 w −z). */
 export interface BaseInfo {
   id: BaseId;
   name: string;
-  build: () => DensityField;
+  /** `map`: ziarno i sektor map generowanych; `reuse`: poprzednie pole do oddania pamięci. */
+  build: (map: MapFile, reuse?: DensityField) => DensityField;
+  /** Mapa generowana z presetów (`world/gen`): menu pokazuje ziarno, a przejścia prowadzą do kolejnych sektorów. */
+  theme?: Theme;
   size: { x: number; y: number; z: number };
   start: { x: number; y: number; z: number; yaw: number; pitch: number };
   /** Stoiska poligonu (obiekty, etykiety, akcje) istnieją tylko w tej bazie. */
   stands: boolean;
   /** Domyślny ruch gracza; F przełącza w każdej scenie. Poziomy testowe: lot (kamera stoi w punkcie pomiarowym). */
   move: "walk" | "fly";
+}
+
+/** Opis map (światła, punkty postaci, start, przejścia) zapisany przy budowie pola; mapy bez opisu go nie mają. */
+const META = new WeakMap<DensityField, MapMeta>();
+export const metaOf = (f: DensityField): MapMeta | null => META.get(f) ?? null;
+
+/** Baza generowana z presetów motywu. Domyślne ziarno: 1, sektor 0. */
+function generated(id: BaseId, name: string, theme: Theme): BaseInfo {
+  const [x, y, z] = sectorSize(theme.cfg);
+  return {
+    id, name, theme, stands: false, move: "walk", size: { x: x * CELL, y: y * CELL, z: z * CELL }, start: { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 },
+    build: (map, reuse) => {
+      const { seed, sector } = map.gen ?? { seed: 1, sector: 0 }, r = buildSector(theme, sectorLayout(theme, seed, sector), seed, sector, reuse);
+      META.set(r.field, r.meta);
+      return r.field;
+    },
+  };
 }
 
 export const BASES: Record<BaseId, BaseInfo> = {
@@ -26,13 +48,13 @@ export const BASES: Record<BaseId, BaseInfo> = {
     id: "levels", name: "Poziomy testowe (L)", build: () => buildActiveLevel().field, size: { x: 0, y: 0, z: 0 }, stands: false, move: "fly",
     get start() { return (active.built ?? buildActiveLevel()).start; },
   },
-  dungeon: { id: "dungeon", name: "Lochy (zombie)", build: buildDungeon, size: DUNGEON_SIZE, start: DUNGEON_START, stands: false, move: "walk" },
+  dungeon: generated("dungeon", "Lochy (zombie)", DUNGEON_THEME),
 };
 export const BASE_LIST = BASE_IDS.map((id) => BASES[id]);
 
 /** Buduje pole mapy: baza (poligon, płaszczyzna, ulica) i odtworzone operacje edytora. */
-export function buildMapField(map: MapFile): DensityField {
-  const f = BASES[map.base].build();
+export function buildMapField(map: MapFile, reuse?: DensityField): DensityField {
+  const f = BASES[map.base].build(map, reuse);
   replayOps(f, map.ops);
   return f;
 }

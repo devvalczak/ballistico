@@ -3,7 +3,7 @@ import type { Ammo, SurfaceHit, TraceEvent, Vec3 } from "../core";
 import { createRng } from "../core";
 import { PLAYER_CFG, PlayerHealth, WaveDirector, type ZombieNav } from "../core/zombie";
 import type { Bounds, DensityField } from "../world/field";
-import { DUNGEON_LIGHTS, DUNGEON_SPAWNS, DUNGEON_START } from "../world/dungeon";
+import type { MapMeta } from "../world/gen/sector";
 import type { BodySolids } from "../world/bodysolids";
 import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
@@ -13,7 +13,7 @@ import { DUNGEON_LOOK, OUTDOOR_LOOK, type PostFx } from "./postfx";
 import { ZombieSystem, type ZombieAudio } from "./zombies";
 
 /**
- * Tryb gry w lochach (scena „Lochy”): fale zombie z nawigacją po polu gęstości (`WalkColumns`, `NavGrid`), zdrowie gracza,
+ * Tryb gry w ciemnych mapach generowanych (scena „Lochy”; światła, punkty zombie i start z `MapMeta` mapy, nie ze stałych): fale zombie z nawigacją po polu gęstości (`WalkColumns`, `NavGrid`), zdrowie gracza,
  * HUD (fala, zombie, zabite, pasek zdrowia), śmierć i restart (Enter), latarka (T). Ruch gracza jest wspólny dla wszystkich scen (`playermove.ts`). Wszystko poza tym modułem działa jak na poligonie:
  * strzały, zniszczenia, wybuchy. `main.ts` woła tylko: `setScene`, `update`, `raycast`, `onImpact`, `blast`, `fieldChanged`.
  */
@@ -44,6 +44,24 @@ export interface DungeonDeps {
 
 export class DungeonMode {
   active = false;
+  private meta: MapMeta | null = null;
+  /** HUD: zdrowie i fala (ustawienie). */
+  showStatus = true;
+  private zombiesEnabled = true;
+  /** Zombie włączone (Z). Wyłączenie usuwa żywe i zatrzymuje falę; po włączeniu ta sama fala rusza od nowa. */
+  get zombiesOn(): boolean { return this.zombiesEnabled; }
+  set zombiesOn(v: boolean) {
+    if (v === this.zombiesEnabled) return;
+    this.zombiesEnabled = v;
+    if (!v) this.sendBack();
+  }
+  /** Żywe zombie wracają do puli fali (zmiana sektora, wyłączenie). */
+  private sendBack(): void {
+    const kills = this.zombies.kills;
+    this.waves.toSpawn += this.zombies.aliveCount;
+    this.zombies.clear();
+    this.zombies.kills = kills;
+  }
   private field: DensityField | null = null;
   private collide: ReturnType<typeof fieldCollide> | null = null;
   private cols: WalkColumns | null = null;
@@ -120,11 +138,12 @@ export class DungeonMode {
     });
   }
 
-  /** Wołane po każdej zmianie sceny (po zbudowaniu pola). */
-  setScene(isDungeon: boolean, field: DensityField): void {
+  /** Wołane po każdej zmianie sceny (po zbudowaniu pola). `meta` = opis mapy ciemnej, null = inna scena; `keepRun`: kolejny sektor tej samej wyprawy (fala, zdrowie i zabite zostają). */
+  setScene(meta: MapMeta | null, field: DensityField, keepRun = false): void {
     this.field = field;
+    this.meta = meta;
     this.collide = fieldCollide(field);
-    if (!isDungeon) { this.leave(); return; }
+    if (!meta) { this.leave(); return; }
     const t0 = performance.now();
     // Modele zombie wczytują się w tle; fale czekają na nie (`zombies.ready`).
     void this.zombies.prepare().then(() => this.d.note(`lochy: modele zombie ${(performance.now() - t0).toFixed(0)} ms`), (e: unknown) => { this.d.note(`lochy: modele zombie: błąd wczytania ${String(e)}`); console.error(e); });
@@ -135,13 +154,16 @@ export class DungeonMode {
     this.d.note(`lochy: siatka przejezdności ${(performance.now() - t0).toFixed(0)} ms`);
     this.culler.enter(field);
     this.d.note(`lochy: siatka zasłaniania ${(performance.now() - t0).toFixed(0)} ms`);
-    this.ambience.enter(DUNGEON_LIGHTS);
+    this.ambience.enter(meta.lights);
     this.d.audio.setSpace("dungeon");
     this.d.post.look = DUNGEON_LOOK;
     this.d.post.lights = this.ambience.pool;
     this.zombies.group.visible = true;
     this.active = true;
-    this.restart(false);
+    this.dirty = [];
+    this.flowStale = true;
+    this.flowAt = { x: Infinity, z: Infinity };
+    if (keepRun) this.sendBack(); else this.restart(false);
   }
 
   private leave(): void {
@@ -168,10 +190,6 @@ export class DungeonMode {
     this.waves = new WaveDirector(this.rng);
     this.health.reset();
     this.lastWave = 0;
-    this.flowStale = true;
-    this.flowAt = { x: Infinity, z: Infinity };
-    const s = DUNGEON_START;
-    this.d.camera.position.set(s.x, s.y, s.z);
     this.deathEl.style.display = "none";
   }
 
@@ -258,7 +276,7 @@ export class DungeonMode {
         this.nav.flow(cam.position.x, cam.position.z);
       }
       // Fale.
-      const n = this.zombies.ready ? this.waves.step(sdt, this.zombies.aliveCount) : 0;
+      const n = this.zombies.ready && this.zombiesOn ? this.waves.step(sdt, this.zombies.aliveCount) : 0;
       for (let i = 0; i < n; i++) this.spawnOne();
       const player = { x: cam.position.x, y: this.d.playerFeet(), z: cam.position.z };
       for (const e of this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive })) {
@@ -274,16 +292,16 @@ export class DungeonMode {
       }
       this.health.step(sdt);
     }
-    this.hud.style.display = "";
+    this.hud.style.display = this.showStatus ? "" : "none";
     if (this.waves.wave !== this.lastWave) { this.lastWave = this.waves.wave; this.bannerT = 2.5; }
     this.bannerT -= realDt;
     const hp = Math.ceil(this.health.hp);
     const col = hp > 50 ? "#7fbf6a" : hp > 25 ? "#d9a441" : "#d94a3a";
-    const left = this.waves.resting ? (this.waves.wave === 0 ? "przygotuj się…" : "fala odparta") : `zombie: ${this.waves.remaining(this.zombies.aliveCount)}`;
+    const left = !this.zombiesOn ? "zombie wyłączone" : this.waves.resting ? (this.waves.wave === 0 ? "przygotuj się…" : "fala odparta") : `zombie: ${this.waves.remaining(this.zombies.aliveCount)}`;
     this.hud.innerHTML = `${this.bannerT > 0 && this.waves.wave > 0 ? `<div style="font-size:30px;color:#e04a2a;margin-bottom:6px">FALA ${this.waves.wave}</div>` : ""}`
       + `<div>FALA ${Math.max(1, this.waves.wave)} · ${left} · zabite: ${this.zombies.kills}</div>`
       + `<div style="margin:6px auto 0;width:220px;height:8px;background:rgba(0,0,0,.55);border:1px solid #0008"><div style="height:100%;width:${hp}%;background:${col}"></div></div>`
-      + `<div style="font-size:11px;opacity:.6;margin-top:4px">T – latarka (${this.ambience.flashlightOn ? "wł." : "wył."}) · światła: ${this.ambience.litCount()}/${DUNGEON_LIGHTS.length}</div>`;
+      + `<div style="font-size:11px;opacity:.6;margin-top:4px">T – latarka (${this.ambience.flashlightOn ? "wł." : "wył."}) · Z – zombie (<span style="color:${this.zombiesOn ? "#7fbf6a" : "#d94a3a"}">${this.zombiesOn ? "wł." : "wył."}</span>) · światła: ${this.ambience.litCount()}/${this.meta?.lights.length ?? 0}</div>`;
     this.hurtA = Math.max(0, this.hurtA - realDt * 0.9);
     const low = this.health.alive ? Math.max(0, (40 - this.health.hp) / 40) * 0.45 : 0.8;
     this.hurtEl.style.opacity = String(Math.min(1, this.hurtA + low * (0.75 + 0.25 * Math.sin(performance.now() / 300))));
@@ -296,9 +314,11 @@ export class DungeonMode {
   private spawnOne(): void {
     const cam = this.d.camera;
     // Najdalsze od gracza punkty (spośród trzech losowych): zombie nie wyrastają pod nosem.
-    let best: { x: number; z: number } | null = null, bd = -1;
+    const spawns = this.meta?.spawns ?? [];
+    if (spawns.length === 0) return;
+    let best: { x: number; y: number; z: number } | null = null, bd = -1;
     for (let k = 0; k < 3; k++) {
-      const s = DUNGEON_SPAWNS[Math.floor(this.rng() * DUNGEON_SPAWNS.length)]!;
+      const s = spawns[Math.floor(this.rng() * spawns.length)]!;
       const d = Math.hypot(s.x - cam.position.x, s.z - cam.position.z);
       if (d > bd) { bd = d; best = s; }
     }
@@ -308,7 +328,7 @@ export class DungeonMode {
     if (c < 0) return;
     const x = (c % this.nav.w + 0.5) * this.nav.res, z = (Math.floor(c / this.nav.w) + 0.5) * this.nav.res;
     const y = this.cols.at(x, z);
-    this.zombies.spawn(x, y === y ? y : DUNGEON_START.y - PLAYER_CFG.eyeM, z);
+    this.zombies.spawn(x, y === y ? y : best.y, z);
   }
 
   raycast(o: Vec3, d: Vec3, maxDist: number): SurfaceHit | null {

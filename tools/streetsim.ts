@@ -17,7 +17,8 @@ import { detachReport } from "../src/render/replay";
 import { ISO, materialIdFromIndex, type Bounds } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 import { buildStreet } from "../src/world/street";
-import { buildDungeon } from "../src/world/dungeon";
+import { buildMapField } from "../src/world/maps";
+import { newMapFile } from "../src/world/mapedit";
 import { buildRangeLab } from "../src/world/scene";
 
 const outDir = process.argv[2] ?? "streetsim-out";
@@ -29,7 +30,7 @@ const gapS = Number(process.argv[4] ?? 5.1), afterS = Number(process.argv[5] ?? 
 mkdirSync(outDir, { recursive: true });
 const mats = materialMap();
 const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowica
-const f = process.env.SCENE === "dungeon" ? buildDungeon() : process.env.SCENE === "range" ? buildRangeLab() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts), range: poligon
+const f = process.env.SCENE === "dungeon" ? buildMapField({ ...newMapFile("lochy", "dungeon"), gen: { seed: Number(process.env.SEED ?? 1), sector: Number(process.env.SECTOR ?? 0) } }) : process.env.SCENE === "range" ? buildRangeLab() : buildStreet(); // SCENE=dungeon: lochy z ziarna SEED i sektora SECTOR (w logach gry: okruszek „sektor …”, migawka `gen`), range: poligon
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
 if (process.env.VIEWER) { const [vx, vy, vz] = process.env.VIEWER.split(",").map(Number); sys.viewer = { x: vx!, y: vy!, z: vz! }; }
 if (process.env.CHEAPFAR) (sys as any).forceCheapFar = process.env.CHEAPFAR === "1"; // CHEAPFAR=0/1: wymuszenie połowy iteracji dla dalekich ciał

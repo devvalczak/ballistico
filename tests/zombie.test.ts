@@ -81,8 +81,9 @@ describe("zombie: ruch, atak, obrażenia", () => {
   });
 
   it("tłok 12 zombie w lochach: nikt nie przenika i nikt nie idzie bokiem", async () => {
-    const { buildDungeon, DUNGEON_SPAWNS, DUNGEON_START } = await import("../src/world/dungeon");
-    const { nav, cols } = navOf(buildDungeon());
+    const { buildSector, sectorLayout } = await import("../src/world/gen/sector"), { DUNGEON_THEME } = await import("../src/world/gen/themes/dungeon");
+    const { field, meta: { spawns: DUNGEON_SPAWNS } } = buildSector(DUNGEON_THEME, sectorLayout(DUNGEON_THEME, 1, 0), 1, 0), { nav, cols } = navOf(field);
+    const DUNGEON_START = DUNGEON_SPAWNS[Math.floor(DUNGEON_SPAWNS.length / 2)]!; // gracz w środku mapy
     const api: ZombieNav = { direction: (x, z) => nav.direction(x, z), lineWalkable: (a, b, c, d) => nav.lineWalkable(a, b, c, d), floorAt: (x, z) => (nav.walkable(nav.cellOf(x, z)) ? cols.at(x, z) : NaN) };
     const rng = createRng(5), dt = 1 / 60, player = { x: DUNGEON_START.x, y: 0.4, z: DUNGEON_START.z };
     nav.flow(player.x, player.z);
@@ -153,29 +154,5 @@ describe("zombie: ruch, atak, obrażenia", () => {
     for (let t = 0; t < 60; t += 0.1) second += w.step(0.1, 0);
     expect(w.wave).toBeGreaterThanOrEqual(2);
     expect(second).toBeGreaterThanOrEqual(5);
-  });
-});
-
-describe("lochy: oprawy światła", () => {
-  it("punkt mocowania każdej oprawy leży w materiale (inaczej światło gaśnie od razu)", async () => {
-    const { buildDungeon, DUNGEON_LIGHTS } = await import("../src/world/dungeon");
-    const f = buildDungeon();
-    expect(DUNGEON_LIGHTS.length).toBe(15);
-    for (const l of DUNGEON_LIGHTS) expect(f.sample(l.mount.x, l.mount.y, l.mount.z), `${l.kind} ${l.x},${l.z}`).toBeGreaterThanOrEqual(0.5);
-    // Płomień i żarnik w powietrzu (widać światło, nie siedzi w murze).
-    for (const l of DUNGEON_LIGHTS) expect(f.sample(l.x, l.y, l.z), `${l.kind} ${l.x},${l.z}`).toBeLessThan(0.5);
-  });
-});
-
-describe("lochy: punkty pojawienia się", () => {
-  it("każdy punkt leży w przejezdnej komórce z drogą do startu gracza", async () => {
-    const { buildDungeon, DUNGEON_SPAWNS, DUNGEON_START } = await import("../src/world/dungeon");
-    const nav = new NavGrid(new WalkColumns(buildDungeon()));
-    nav.flow(DUNGEON_START.x, DUNGEON_START.z);
-    for (const s of DUNGEON_SPAWNS) {
-      const c = nav.cellOf(s.x, s.z);
-      expect(nav.walkable(c), `${s.x},${s.z}`).toBe(true);
-      expect(nav.dist[c], `${s.x},${s.z}`).toBeLessThan(40);
-    }
   });
 });

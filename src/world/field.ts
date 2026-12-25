@@ -84,6 +84,16 @@ export class ByteStore {
     }
     p[n & ByteStore.MASK] = v;
   }
+  /** Ta sama wartość w węzłach [a, b). */
+  fill(a: number, b: number, v: number): void {
+    while (a < b) {
+      const key = a >>> ByteStore.SHIFT, end = Math.min(b, (key + 1) * (1 << ByteStore.SHIFT)), off = key * (1 << ByteStore.SHIFT);
+      const p = this.pages[key];
+      if (p) p.fill(v, a - off, end - off);
+      else if (v !== 0) for (let n = a; n < end; n++) this.set(n, v);
+      a = end;
+    }
+  }
   /** Liczba zaalokowanych stron (diagnostyka pamięci). */
   get pageCount(): number { return this.count; }
 }
@@ -117,9 +127,12 @@ export class DensityField {
     readonly ny: number,
     readonly nz: number,
     readonly cell: number,
+    /** Pole, którego nikt już nie używa: przy tym samym rozmiarze oddaje swoje tablice (setki MB mniej w chwili zmiany mapy). */
+    reuse?: DensityField,
   ) {
-    this.density = new Float32Array(nx * ny * nz);
-    this.material = new Uint8Array(nx * ny * nz);
+    const take = reuse && reuse.density.length === nx * ny * nz ? reuse : null;
+    this.density = take ? take.density.fill(0) : new Float32Array(nx * ny * nz);
+    this.material = take ? take.material.fill(0) : new Uint8Array(nx * ny * nz);
     this.grain = new ByteStore();
   }
 
@@ -219,13 +232,25 @@ export class DensityField {
   fillBox(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, materialId: string, grain: Grain = 0): void {
     const m = materialIndex(materialId);
     for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)
-      for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++)
-        for (let i = Math.max(i0, 0); i < Math.min(i1, this.nx); i++) {
-          const n = this.idx(i, j, k);
-          this.density[n] = 1;
-          this.material[n] = m;
-          this.grain.set(n, grain);
-        }
+      for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++) {
+        const a = this.idx(Math.max(i0, 0), j, k), b = this.idx(Math.min(i1, this.nx), j, k);
+        if (b <= a) return;
+        this.density.fill(1, a, b);
+        this.material.fill(m, a, b);
+        this.grain.fill(a, b, grain);
+      }
+  }
+
+  /** Opróżnia węzły [i0, i1) × [j0, j1) × [k0, k1). */
+  clearBox(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number): void {
+    for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)
+      for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++) {
+        const a = this.idx(Math.max(i0, 0), j, k), b = this.idx(Math.min(i1, this.nx), j, k);
+        if (b <= a) return;
+        this.density.fill(0, a, b);
+        this.material.fill(0, a, b);
+        this.grain.fill(a, b, 0);
+      }
   }
 
   /** Gęstość interpolowana trójliniowo; współrzędne w metrach. */
