@@ -1,3 +1,4 @@
+import { buildBrickWall } from "../src/world/builders";
 import { describe, expect, it } from "vitest";
 import { createBullet, createRng, getAmmo, materialMap, simulateShot, v3 } from "../src/core";
 import { applyImpact, applyTrace } from "../src/world/damage";
@@ -328,6 +329,29 @@ describe("scalanie płaskich czworokątów (mergeFlat)", () => {
     expect(merged.area).toBeCloseTo(plain.area, 3);
     expect(merged.wrong).toBe(plain.wrong);
     expect(merged.tris).toBeLessThan(plain.tris / 4);
+  });
+  it("mur z cegieł: rowki spoin scalone w pasy bez zmiany kształtu (to samo pole i zwrot), bez nieużywanych wierzchołków; pęknięcia zostają w pełnej siatce", () => {
+    const f = new DensityField(96, 64, 32, CELL);
+    buildBrickWall(f, 4, 0, 10, 88, 60, 10);
+    const sum = () => {
+      const plain = { area: 0, wrong: 0, tris: 0 }, merged = { area: 0, wrong: 0, tris: 0 };
+      for (let cy = 0; cy < 2; cy++) for (let cx = 0; cx < 3; cx++) for (const [o, opt] of [[plain, {}], [merged, { mergeFlat: true }]] as const) {
+        const m = meshChunk(f, cx, cy, 0, opt);
+        if (!m) continue;
+        const s = stats(m);
+        o.area += s.area; o.wrong += s.wrong; o.tris += s.tris;
+        if (o === merged) expect(new Set(m.indices).size).toBe(m.mats.length);
+      }
+      return { plain, merged };
+    };
+    const a = sum();
+    expect(a.merged.area).toBeCloseTo(a.plain.area, 4);
+    expect(a.merged.wrong).toBe(a.plain.wrong);
+    expect(a.merged.tris).toBeLessThan(a.plain.tris * 0.55); // dwa licowe boki; krawędzie i styki spoin zostają
+    f.carveSphere(48 * CELL, 30 * CELL, 10 * CELL, 0.2);
+    const b = sum();
+    expect(b.merged.area).toBeCloseTo(b.plain.area, 4);
+    expect(b.merged.wrong).toBe(b.plain.wrong);
   });
 });
 

@@ -65,7 +65,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
   const nor: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  const quads: number[] = []; // v0, v1, v2, v3, s0 (dla scalania płaskich)
+  const quads: number[] = []; // v0, v1, v2, v3, s0, klucz krawędzi (i + S·(j + S·k))·3 + oś (dla scalania)
   const isGlass: number[] = [];
   const crack: number[] = [];
   const mats: number[] = [];
@@ -188,7 +188,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
           const v2 = cellAt(1, 1);
           const v3 = cellAt(0, 1);
           if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) continue;
-          if (opts.mergeFlat) quads.push(v0, v1, v2, v3, s0 ? 1 : 0);
+          if (opts.mergeFlat) quads.push(v0, v1, v2, v3, s0 ? 1 : 0, (i + S * (j + S * k)) * 3 + a);
           else if (s0) idx.push(v0, v1, v2, v0, v2, v3);
           else idx.push(v0, v2, v1, v0, v3, v2);
         }
@@ -203,6 +203,7 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
     const dst = isGlass[a] && isGlass[b] && isGlass[c] ? glass : solid;
     dst.push(a, b, c);
   }
+  if (opts.mergeFlat) return compact(pos, nor, col, crack, mats, solid, glass);
   return {
     positions: new Float32Array(pos),
     normals: new Float32Array(nor),
@@ -222,10 +223,8 @@ export function meshChunk(f: DensityField, cx: number, cy: number, cz: number, o
  */
 function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: number[], crack: number[], isGlass: number[], mats: number[], cell: number, out: number[]): void {
   const eps = 1e-4;
-  const emit = (v0: number, v1: number, v2: number, v3: number, s0: number): void => {
-    if (s0) out.push(v0, v1, v2, v0, v2, v3);
-    else out.push(v0, v2, v1, v0, v3, v2);
-  };
+  const rest: number[] = []; // czworokąty niepłaskie: scalanie pasów o stałym profilu
+  const emit = (q: number): void => { for (let i = 0; i < 6; i++) rest.push(quads[q + i]!); };
   const L = 8192; // zakres współrzędnej siatki w półkomórkach
   const groupIds = new Map<number, number>();
   const cellsOf: Array<Map<number, number>> = []; // grupa → (u*L+w → indeks czworokąta)
@@ -235,7 +234,7 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
   const q8 = (x: number): number => Math.max(0, Math.min(255, Math.round(x * 255)));
   const us = [0, 0, 0, 0], ws = [0, 0, 0, 0];
   const uq: number[] = [], wq: number[] = [];
-  for (let q = 0; q < quads.length; q += 5) {
+  for (let q = 0; q < quads.length; q += 6) {
     const v0 = quads[q]!, v1 = quads[q + 1]!, v2 = quads[q + 2]!, v3 = quads[q + 3]!, s0 = quads[q + 4]!;
     const vs = [v0, v1, v2, v3];
     let flat = !(isGlass[v0] || isGlass[v1] || isGlass[v2] || isGlass[v3]) && !(crack[v0]! > 0 || crack[v1]! > 0 || crack[v2]! > 0 || crack[v3]! > 0);
@@ -253,7 +252,7 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
         }
       }
     }
-    if (!flat) { emit(v0, v1, v2, v3, s0); continue; }
+    if (!flat) { emit(q); continue; }
     const b = (axis + 1) % 3, c = (axis + 2) % 3;
     let u0 = Infinity, u1 = -Infinity, w0 = Infinity, w1 = -Infinity;
     for (let i = 0; i < 4; i++) {
@@ -264,7 +263,7 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
       if (ws[i]! < w0) w0 = ws[i]!;
       if (ws[i]! > w1) w1 = ws[i]!;
     }
-    if (u1 - u0 !== 2 || w1 - w0 !== 2 || u0 < 0 || w0 < 0 || u1 >= L || w1 >= L) { emit(v0, v1, v2, v3, s0); continue; }
+    if (u1 - u0 !== 2 || w1 - w0 !== 2 || u0 < 0 || w0 < 0 || u1 >= L || w1 >= L) { emit(q); continue; }
     const sign = nor[v0 * 3 + axis]! > 0 ? 1 : 0;
     const plane = Math.round((at(v0, axis) / cell) * 1000) + 2e6;
     const colorKey = (q8(col[v0 * 3]!) * 256 + q8(col[v0 * 3 + 1]!)) * 256 + q8(col[v0 * 3 + 2]!);
@@ -298,8 +297,7 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
       if (c00 === undefined || c10 === undefined || c11 === undefined || c01 === undefined) {
         // Nie powinno się zdarzyć (narożniki prostokąta to wierzchołki skrajnych czworokątów): bez scalania.
         for (let j = 0; j < ht; j++) for (let i = 0; i < wd; i++) {
-          const q = g.get((u + 2 * i) * L + w + 2 * j)!;
-          emit(quads[q]!, quads[q + 1]!, quads[q + 2]!, quads[q + 3]!, quads[q + 4]!);
+          emit(g.get((u + 2 * i) * L + w + 2 * j)!);
         }
         continue;
       }
@@ -312,4 +310,76 @@ function mergeFlatQuads(quads: number[], pos: number[], nor: number[], col: numb
     }
   }
   void groupKeyOf;
+  mergeRuns(rest, pos, nor, col, crack, isGlass, mats, cell, out);
+}
+
+/**
+ * Scala pasy o stałym profilu: powierzchnia, która wzdłuż osi siatki się nie zmienia (rowek między warstwami cegieł, sklepienie wzdłuż korytarza,
+ * pręt, listwa), nie potrzebuje podziału co komórkę. Czworokąt jest „niezmienny” wzdłuż osi, gdy oba jego boki w tym kierunku to dokładnie jedna
+ * komórka w linii prostej, a normalna, kolor, materiał i uszkodzenie na ich końcach są takie same. Kolejne takie czworokąty mają wspólny bok, więc
+ * cały ich szereg to jeden czworokąt o tym samym kształcie i cieniowaniu (bezstratnie). Lochy: większość trójkątów to właśnie takie pasy, a przy
+ * trójkątach mniejszych od piksela GPU cieniuje każdy piksel kilka razy (bloki 2×2).
+ */
+function mergeRuns(quads: number[], pos: number[], nor: number[], col: number[], crack: number[], isGlass: number[], mats: number[], cell: number, out: number[]): void {
+  const eps = 1e-3, n = quads.length / 6;
+  const step = [3, CHUNK * 3, CHUNK * CHUNK * 3], span = CHUNK;
+  /** Boki w → v (wzdłuż osi `ax`) są jedną komórką bez żadnej zmiany. */
+  const same = (v: number, w: number, ax: number): boolean => {
+    if (isGlass[v] || isGlass[w] || mats[v] !== mats[w] || Math.abs(crack[v]! - crack[w]!) > eps) return false;
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(pos[v * 3 + k]! - pos[w * 3 + k]! - (k === ax ? cell : 0)) > eps * cell) return false;
+      if (Math.abs(nor[v * 3 + k]! - nor[w * 3 + k]!) > eps || Math.abs(col[v * 3 + k]! - col[w * 3 + k]!) > eps) return false;
+    }
+    return true;
+  };
+  const at = new Map<number, number>();
+  const inv = new Uint8Array(n); // bit 0: niezmienny wzdłuż b, bit 1: wzdłuż c
+  for (let i = 0; i < n; i++) {
+    const q = i * 6, a = quads[q + 5]! % 3, b = (a + 1) % 3, c = (a + 2) % 3;
+    const v0 = quads[q]!, v1 = quads[q + 1]!, v2 = quads[q + 2]!, v3 = quads[q + 3]!;
+    inv[i] = (same(v0, v1, b) && same(v3, v2, b) ? 1 : 0) | (same(v0, v3, c) && same(v1, v2, c) ? 2 : 0);
+    at.set(quads[q + 5]!, i);
+  }
+  const done = new Uint8Array(n);
+  /** Najdalszy czworokąt szeregu z `i` w kierunku `dir` wzdłuż osi `ax` i liczba kroków. */
+  const walk = (i: number, ax: number, bit: number, dir: number): [number, number] => {
+    let key = quads[i * 6 + 5]!, len = 0;
+    const s0 = quads[i * 6 + 4]!, u = Math.floor(Math.floor(key / 3) / (step[ax]! / 3)) % span;
+    for (let w = u + dir; w >= 0 && w < span; w += dir) {
+      const j = at.get(key + dir * step[ax]!);
+      if (j === undefined || done[j] || !(inv[j]! & bit) || quads[j * 6 + 4] !== s0) break;
+      key += dir * step[ax]!; i = j; len++;
+    }
+    return [i, len];
+  };
+  for (let i = 0; i < n; i++) {
+    if (done[i]) continue;
+    const q = i * 6, a = quads[q + 5]! % 3, s0 = quads[q + 4]!;
+    let lo = i, hi = i, best = 0, bit = 0, axis = 0;
+    for (const [b, ax] of [[1, (a + 1) % 3], [2, (a + 2) % 3]] as const) {
+      if (!(inv[i]! & b)) continue;
+      const [l, nl] = walk(i, ax, b, -1), [h, nh] = walk(i, ax, b, 1);
+      if (nl + nh > best) { best = nl + nh; lo = l; hi = h; bit = b; axis = ax; }
+    }
+    // Szereg od `lo` do `hi`: przy ruchu wzdłuż b początek to bok (v1, v2), koniec (v0, v3); wzdłuż c: (v3, v2) i (v0, v1).
+    const A = lo * 6, B = hi * 6;
+    const v0 = quads[B]!, v2 = quads[A + 2]!, v1 = quads[(bit === 2 ? B : A) + 1]!, v3 = quads[(bit === 2 ? A : B) + 3]!;
+    if (bit) for (let key = quads[A + 5]!, m = 0; m <= best; m++, key += step[axis]!) done[at.get(key)!] = 1;
+    done[i] = 1;
+    if (s0) out.push(v0, v1, v2, v0, v2, v3);
+    else out.push(v0, v2, v1, v0, v3, v2);
+  }
+}
+
+/** Dane siatki bez wierzchołków, których po scalaniu nie używa żaden trójkąt. */
+function compact(pos: number[], nor: number[], col: number[], crack: number[], mats: number[], solid: number[], glass: number[]): MeshData {
+  const map = new Int32Array(mats.length).fill(-1), keep: number[] = [];
+  const remap = (src: number[]): Uint32Array => {
+    const r = new Uint32Array(src.length);
+    for (let i = 0; i < src.length; i++) { const v = src[i]!; if (map[v]! < 0) { map[v] = keep.length; keep.push(v); } r[i] = map[v]!; }
+    return r;
+  };
+  const indices = remap(solid), glassIndices = remap(glass), n = keep.length;
+  const pick3 = (src: number[]): Float32Array => { const r = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) r[i * 3 + k] = src[keep[i]! * 3 + k]!; return r; };
+  return { positions: pick3(pos), normals: pick3(nor), colors: pick3(col), indices, glassIndices, crack: Float32Array.from(keep, (v) => crack[v]!), mats: Uint8Array.from(keep, (v) => mats[v]!) };
 }

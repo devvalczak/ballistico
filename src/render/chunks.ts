@@ -60,6 +60,7 @@ bool tPlain = uGpuTest2.y > 0.5; // test GPU: bez tekstur i szumu
 if (tPlain) tLayer = -1.0;
 vec3 tN = normalize(vObjN);
 vec3 tW = triW(tN);
+tW = max(tW - 0.12, 0.0); tW /= tW.x + tW.y + tW.z; // rzuty o małej wadze odpadają (ciągle): płaska ściana ma zawsze jeden
 if (uGpuTest.y > 0.5) { float tMx = max(tW.x, max(tW.y, tW.z)); tW = step(tMx - 1e-4, tW); tW /= max(tW.x + tW.y + tW.z, 1.0); }
 vec3 tPdx = dFdx(vWPos), tPdy = dFdy(vWPos); // pochodne poza gałęziami (wymóg GLSL)
 float tDist = length(vViewPosition);
@@ -74,20 +75,11 @@ if (tLayer >= 0.0) {
   float tH = 0.0;
   vec3 tc = vec3(0.0);
   vec3 nx = vec3(0.0, 0.0, 1.0), ny = nx, nz = nx;
-  if (tW.x > 0.02) {
-    Hex h = hexTile(vWPos.zy * tS, tPdx.zy * tS, tPdy.zy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) nx = hexNormal(uNormArr, h, tLayer);
-  }
-  if (tW.y > 0.02) {
-    Hex h = hexTile(vWPos.xz * tS, tPdx.xz * tS, tPdy.xz * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) ny = hexNormal(uNormArr, h, tLayer);
-  }
-  if (tW.z > 0.02) {
-    Hex h = hexTile(vWPos.xy * tS, tPdx.xy * tS, tPdy.xy * tS, tRot);
-    vec2 rh = hexWeights(uRoughArr, h, tLayer, tHs); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * hexColor(uColorArr, h, tLayer); if (tNF > 0.0) nz = hexNormal(uNormArr, h, tLayer);
-  }
-  float tSum = (tW.x > 0.02 ? tW.x : 0.0) + (tW.y > 0.02 ? tW.y : 0.0) + (tW.z > 0.02 ? tW.z : 0.0);
-  tc /= tSum; tRough /= tSum; tH /= tSum;
+  vec2 rh; vec3 pc;
+  bool tWantN = tNF > 0.0;
+  if (tW.x > 0.0) { hexProj(vWPos.zy * tS, tPdx.zy * tS, tPdy.zy * tS, tLayer, tRot, tHs, tWantN, rh, pc, nx); tRough += tW.x * rh.x; tH += tW.x * rh.y; tc += tW.x * pc; }
+  if (tW.y > 0.0) { hexProj(vWPos.xz * tS, tPdx.xz * tS, tPdy.xz * tS, tLayer, tRot, tHs, tWantN, rh, pc, ny); tRough += tW.y * rh.x; tH += tW.y * rh.y; tc += tW.y * pc; }
+  if (tW.z > 0.0) { hexProj(vWPos.xy * tS, tPdx.xy * tS, tPdy.xy * tS, tLayer, tRot, tHs, tWantN, rh, pc, nz); tRough += tW.z * rh.x; tH += tW.z * rh.y; tc += tW.z * pc; }
   // Kontrast faktury: potęga < 1 ściska odchylenia od średniej (kształt wzoru zostaje, znikają skrajne plamy), a z odległością
   // faktura i relief słabną: drobny szczegół nie migocze i nie „żyje” przy ruchu kamery.
   float tFar = 1.0 - 0.6 * smoothstep(6.0, 30.0, length(vViewPosition));
@@ -151,7 +143,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v12";
+  mat.customProgramCacheKey = () => "terrain-tex-v13";
   return mat;
 }
 
