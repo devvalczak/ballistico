@@ -71,6 +71,21 @@ describe("szkło: dziura, pęknięcia i odpadające odłamki", () => {
     const plain = shoot("556_fmj", 1);
     expect(t.left).toBeLessThan(plain.left); // hartowane traci więcej niż zwykłe
   });
+
+  it("obszar zmian po strzale w szybę hartowaną nie wychodzi poza taflę (pęknięcia promieniste mają kilka metrów, pęka tylko szyba)", () => {
+    // Dawniej `fractureTube` zwracał obwiednię całej rury pęknięcia: 14,6 m × cała wysokość świata, a kruszenie, odrywanie i przebudowa
+    // siatki szły po tym pasie (ponad 1 s w klatce, logs/ 2026-12-25 01:22).
+    const f = buildRangeLab();
+    const g = glassPanes()[3]!;
+    const ammo = AMMO.find((a) => a.id === "556_fmj")!;
+    const x = ((g.i0 + g.i1) / 2 + 0.3) * CELL, y = ((g.j0 + g.j1) / 2) * CELL;
+    const trace = simulateShot(new FieldWorld(f), ammo, createBullet(ammo, { x, y, z: 3.0 }, { x: 0, y: 0, z: 1 }, ammo.muzzleVelocityMs), { rng: createRng(5), materials: mats, maxTime: 0.05 });
+    const e = trace.events.find((x) => x.kind === "impact" && x.hit.materialId === "tempered_glass");
+    expect(e && e.kind === "impact").toBe(true);
+    const b = applyImpact(f, e as Extract<typeof e, { kind: "impact" }>, mats)!;
+    expect(b.i0).toBeGreaterThanOrEqual(g.i0 - 2); expect(b.i1).toBeLessThanOrEqual(g.i1 + 2);
+    expect(b.j0).toBeGreaterThanOrEqual(g.j0 - 2); expect(b.j1).toBeLessThanOrEqual(g.j1 + 2);
+  });
 });
 
 describe("drobnica ze szkła hartowanego", () => {

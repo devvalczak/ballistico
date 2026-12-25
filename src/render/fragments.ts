@@ -129,6 +129,13 @@ const CALM_OMEGA = 1.0;
 const WAKE_EVERY_STEPS = 24;
 /** Podpierające ciało przesunięte o tyle (m) od chwili zaśnięcia budzi kawałek, który na nim leży. */
 const SUPPORT_MOVE_M = 0.01;
+/**
+ * Sąsiad jest podporą uśpionego kawałka, gdy w kroku zaśnięcia naciska na niego impulsem ≥ tego ułamka ciężaru (m·g·dt) i siłą nie skierowaną
+ * w dół bardziej niż NEIGHBOR_SUPPORT_DOWN (F_y > −0,5·|F|). Ruch takiej podpory budzi kawałek (`supportLost`); ciało leżące na kawałku
+ * tylko go dociska, a samo dotknięcie bez nacisku niczego nie podtrzymuje.
+ */
+const NEIGHBOR_SUPPORT_SHARE = 0.02;
+const NEIGHBOR_SUPPORT_DOWN = 0.5;
 /** Maks. odległość punktu zawieszenia od powierzchni ciała (m), powyżej której zawias jest zwalniany. */
 const HINGE_MAX_OFFSET = 0.1;
 /** Granice bezpieczeństwa solvera (rad/s, m/s): wyżej to już błąd numeryczny, nie fizyka. */
@@ -504,6 +511,8 @@ interface Body {
   asleep: boolean;
   /** Powód ostatniego przebudzenia (diagnostyka: spis ciał w ruchu, `TRACE` w streetsim). */
   wokeBy?: string;
+  /** Rozsypane w pył przez limit ciał (`enforceTotalLimit`): diagnostyka budzenia sąsiadów, którym zniknęła podpora. */
+  dissolved?: boolean;
   /** Wypadkowa impulsów startowych styków (warm start) i jej skala w bieżącym (pod)kroku (`applyWarm`). */
   warmNet?: THREE.Vector3;
   warmScale?: number;
@@ -638,6 +647,7 @@ export class FragmentSystem {
   private rotB = new Float64Array(9);
   private rotC = new Float64Array(9);
   private pairCand = new Int32Array(COARSE_SAMPLES);
+
   private tmpOwn = new THREE.Vector3();
   private tmpR = new THREE.Vector3();
   private tmpN = new THREE.Vector3();
@@ -1050,18 +1060,18 @@ export class FragmentSystem {
   }
 
   /** Czy uśpiony swobodny kawałek stracił podporę (tanio: próbki pola w zapamiętanych punktach styku, położenie ciał-podpór). */
-  private supportLost(b: Body): boolean {
+  private supportLost(b: Body): string | null {
     const r = b.restOn;
-    if (!r) return true;
+    if (!r) return "podpora: brak zapisu";
     const field = this.getField();
     // Próg jak przy wykrywaniu styku (kontakt wyprzedzający): ciało leży na samej powierzchni, nie w niej.
-    for (let i = 0; i < r.pts.length; i += 3) if (field.sample(r.pts[i]!, r.pts[i + 1]!, r.pts[i + 2]!) < ISO - SPECULATIVE_D) return true;
+    for (let i = 0; i < r.pts.length; i += 3) if (field.sample(r.pts[i]!, r.pts[i + 1]!, r.pts[i + 2]!) < ISO - SPECULATIVE_D) return "podpora: teren";
     for (const s of r.bodies) {
-      if (!this.bodies.includes(s.b)) return true;
+      if (!this.bodies.includes(s.b)) return `podpora: #${s.b.id} zniknęło${s.b.dissolved ? " (limit ciał)" : ""}`;
       const dx = s.b.pos.x - s.x, dy = s.b.pos.y - s.y, dz = s.b.pos.z - s.z;
-      if (dx * dx + dy * dy + dz * dz > SUPPORT_MOVE_M * SUPPORT_MOVE_M) return true;
+      if (dx * dx + dy * dy + dz * dz > SUPPORT_MOVE_M * SUPPORT_MOVE_M) return `podpora: #${s.b.id} przesunięte (${(100 * dx).toFixed(1)}, ${(100 * dy).toFixed(1)}, ${(100 * dz).toFixed(1)}) cm`;
     }
-    return false;
+    return null;
   }
 
   /** Zapamiętuje podporę kawałka z kontaktów bieżącego kroku (`contacts[0..nc)`) i usypia go. */
@@ -1070,10 +1080,28 @@ export class FragmentSystem {
     const bodies: Array<{ b: Body; x: number; y: number; z: number }> = [];
     for (let c = 0; c < nc; c++) {
       const ct = this.contacts[this.cBase + c]!;
-      if (ct.other) {
-        if (!bodies.some((s) => s.b === ct.other)) bodies.push({ b: ct.other, x: ct.other.pos.x, y: ct.other.pos.y, z: ct.other.pos.z });
-      } else pts.push(ct.p.x, ct.p.y, ct.p.z);
+      if (!ct.other) pts.push(ct.p.x, ct.p.y, ct.p.z);
     }
+    // Podpory-ciała: sąsiedzi, którzy w tym kroku naciskają na kawałek siłą nie skierowaną w dół (podpierają od dołu albo z boku), ze styków
+    // obu stron pary (próbki tego ciała w polu sąsiada i próbki sąsiada w polu tego ciała). Sąsiad leżący na kawałku (nacisk w dół) albo
+    // tylko go dotykający (impuls poniżej NEIGHBOR_SUPPORT_SHARE ciężaru) nie jest podporą: jego ruch nie zmienia równowagi kawałka.
+    const force = new Map<Body, THREE.Vector3>();
+    for (let c = 0; c < this.nContacts; c++) {
+      const ct = this.contacts[c]!;
+      const o = ct.body === b ? ct.other : ct.other === b ? ct.body : null;
+      if (!o || ct.accSum <= 0) continue;
+      let F = force.get(o);
+      if (!F) force.set(o, (F = new THREE.Vector3()));
+      F.addScaledVector(ct.n, ct.body === b ? ct.accSum : -ct.accSum);
+    }
+    const minJ = NEIGHBOR_SUPPORT_SHARE * b.frag.mass * GRAVITY * this.fixedStep;
+    for (const [o, F] of force) {
+      const J = F.length();
+      if (J >= minJ && F.y > -NEIGHBOR_SUPPORT_DOWN * J) bodies.push({ b: o, x: o.pos.x, y: o.pos.y, z: o.pos.z });
+    }
+    // Bez punktów w terenie i bez nacisku sąsiadów (np. impulsy z poprzedniego kroku przeniósł warm start) pilnujemy wszystkich dotykanych:
+    // kawałek bez zapisanej podpory nie obudziłby się nigdy.
+    if (pts.length === 0 && bodies.length === 0) for (const o of force.keys()) bodies.push({ b: o, x: o.pos.x, y: o.pos.y, z: o.pos.z });
     b.restOn = { pts: Float32Array.from(pts), bodies };
     b.asleep = true;
     this.physStats.slept++;
@@ -1128,7 +1156,7 @@ export class FragmentSystem {
             // Swobodny kawałek: co WAKE_EVERY_STEPS sprawdza podporę (punkty styku w polu, ciała-podpory); bez niej budzi się i spada.
             if (++b.sleepTick >= Math.max(1, Math.round((WAKE_EVERY_STEPS / BASE_STEP_HZ) / this.fixedStep))) {
               b.sleepTick = 0;
-              if (this.supportLost(b)) { this.wake(b, "podpora"); this.physStats.wakeSupport++; }
+              { const why = this.supportLost(b); if (why) { this.wake(b, why); this.physStats.wakeSupport++; } }
             }
             // D6: uśpiony kawałek nadal waży: ciężar m·g przechodzi przez zapamiętane punkty podparcia w polu (belki mierzą go jak przy kontakcie).
             // Kawałek leżący na innych ciałach oddaje ciężar im (łańcuch przez stos nie jest jeszcze liczony: TASKS D6).
@@ -1144,6 +1172,7 @@ export class FragmentSystem {
         }
         if (!b.asleep) woke.add(b);
       }
+      this.buildBroad(this.sweepDt);
       for (let n = this.bodies.length - 1; n >= 0; n--) {
         const b = this.bodies[n]!;
         if (b.meshPending) continue; // czeka na siatkę: stoi tam, gdzie był materiał (widoczny w siatce świata)
@@ -1844,7 +1873,10 @@ export class FragmentSystem {
   private stepMeshJobs(): void {
     if (this.meshJobs.length === 0) return;
     const t0 = performance.now();
-    while (this.meshJobs.length > 0 && performance.now() - t0 < MESH_SLICE_MS) {
+    // Bez budżetu kroków (testy, narzędzia) siatki powstają w całości w tej samej klatce: przebieg nie zależy od szybkości procesora
+    // (z plastrem 4 ms ciało czekające na siatkę ruszało w różnej klatce zależnie od obciążenia maszyny, a sterta gruzu szła inaczej).
+    const sliced = this.stepBudgetMs < Infinity;
+    while (this.meshJobs.length > 0 && (!sliced || performance.now() - t0 < MESH_SLICE_MS)) {
       const job = this.meshJobs[0]!;
       if (!this.bodies.some((b) => b.group === job.group)) { this.meshJobs.shift(); continue; } // ciało zniknęło, zanim dostało siatkę
       if (job.gen.next().done) {
@@ -3418,8 +3450,76 @@ export class FragmentSystem {
    * Kontakty z innymi ciałami: próbki `b` sprawdzamy w polu gęstości drugiego ciała (jego układ lokalny), więc kawałki
    * zderzają się tym samym mechanizmem co z terenem. Drugie ciało przejmuje swoją część impulsu (masa, bezwładność).
    */
+  /**
+   * Faza szeroka par (sortowanie po osi x): dla każdego ciała przedział x, poza którym żadne inne ciało nie przejdzie testu zasięgu pary
+   * w `gatherBodies` (promienie + 5 cm + droga przemiatania z ograniczeniem prędkości z góry: |v| + g·dt, |ω|·(r + największy promień)).
+   * `gatherBodies` przegląda tylko ciała z nakładającym się przedziałem, w kolejności `bodies` (ta sama kolejność styków, więc wynik solvera
+   * bez zmian), zamiast wszystkich par aktywne × wszystkie (300 ciał: połowa czasu zbierania styków szła na odrzucanie dalekich par).
+   * Zawias i lina zmieniają prędkość w przygotowaniu kroku (sprężyna, zwolnienie), więc są kandydatami zawsze.
+   */
+  private buildBroad(dt: number): void {
+    const B = this.bodies, N = B.length;
+    if (this.bpLo.length < N) { const c = Math.max(N, 2 * this.bpLo.length); this.bpLo = new Float64Array(c); this.bpHi = new Float64Array(c); this.bpOrder = new Int32Array(c); this.bpCand = new Int32Array(c); }
+    let rMax = 0;
+    for (let i = 0; i < N; i++) rMax = Math.max(rMax, B[i]!.radius);
+    this.bpRMax = rMax;
+    this.bpAlways.length = 0;
+    let n = 0;
+    for (let i = 0; i < N; i++) {
+      const o = B[i]!;
+      if (o.joint || o.tether) { this.bpAlways.push(i); continue; }
+      const mov = !o.asleep && !o.meshPending;
+      const he = o.radius + 0.025 + (mov ? (o.v.length() + GRAVITY * dt + o.w.length() * (o.radius + rMax)) * dt * 1.01 : 0);
+      this.bpLo[i] = o.pos.x - he; this.bpHi[i] = o.pos.x + he;
+      this.bpOrder[n++] = i;
+    }
+    const lo = this.bpLo;
+    const ord = this.bpOrder.subarray(0, n);
+    ord.sort((a, b) => lo[a]! - lo[b]!);
+    this.bpN = n; this.bpBodies = N; this.bpMaxHe = 0;
+    for (let k = 0; k < n; k++) { const i = ord[k]!; this.bpMaxHe = Math.max(this.bpMaxHe, this.bpHi[i]! - lo[i]!); }
+  }
+  private bpLo = new Float64Array(0);
+  private bpHi = new Float64Array(0);
+  private bpOrder = new Int32Array(0);
+  private bpCand = new Int32Array(0);
+  private bpAlways: number[] = [];
+  private bpN = 0;
+  private bpBodies = -1;
+  private bpRMax = 0;
+  private bpMaxHe = 0;
+  /** Faza szeroka par (`buildBroad`); wyłączenie do porównań (ten sam wynik, przegląd wszystkich par). */
+  broadPhase = true;
+
+  /** Kandydaci na parę z ciałem `b` (indeksy `bodies` rosnąco) albo null, gdy faza szeroka nieaktualna (przegląd wszystkich). */
+  private broadCand(b: Body): Int32Array | null {
+    const B = this.bodies;
+    if (!this.broadPhase || this.bpBodies !== B.length) return null;
+    const dt = this.sweepDt;
+    const he = b.radius + 0.025 + (b.v.length() + b.w.length() * b.radius) * dt * 1.01;
+    const xl = b.pos.x - he, xh = b.pos.x + he;
+    const lo = this.bpLo, hi = this.bpHi, ord = this.bpOrder, cand = this.bpCand;
+    // Pierwszy w kolejności z lo ≥ xl − największy przedział (wcześniejsze kończą się przed xl).
+    let a = 0, z = this.bpN;
+    const from = xl - this.bpMaxHe;
+    while (a < z) { const m = (a + z) >> 1; if (lo[ord[m]!]! < from) a = m + 1; else z = m; }
+    let n = 0;
+    for (let k = a; k < this.bpN; k++) {
+      const i = ord[k]!;
+      if (lo[i]! > xh) break;
+      if (hi[i]! >= xl) cand[n++] = i;
+    }
+    for (const i of this.bpAlways) cand[n++] = i;
+    const out = cand.subarray(0, n);
+    out.sort();
+    return out;
+  }
+
   private gatherBodies(b: Body): void {
-    for (const o of this.bodies) {
+    const bc = this.broadCand(b);
+    const nB = bc ? bc.length : this.bodies.length;
+    for (let q = 0; q < nB; q++) {
+      const o = this.bodies[bc ? bc[q]! : q]!;
       if (o === b) continue;
       const dx = b.pos.x - o.pos.x, dy = b.pos.y - o.pos.y, dz = b.pos.z - o.pos.z;
       // Przemiatanie (SWEEP_STEP_CELLS): gdy względny ruch punktów pary w kroku przekracza szczelinę wyprzedzającą, próbki sprawdzamy wzdłuż drogi
@@ -3436,10 +3536,10 @@ export class FragmentSystem {
       if (o.asleep && !o.joint && (b.v.lengthSq() > WAKE_SPEED * WAKE_SPEED || b.w.lengthSq() * b.radius * b.radius > WAKE_SPEED * WAKE_SPEED) && this.samplesTouch(o, b, WAKE_SPEED)) { this.toWake.push(o); this.touchWhy.set(o, `dotyk #${b.id} v ${b.v.length().toFixed(2)} m/s ω ${b.w.length().toFixed(2)}`); }
       const field = o.frag.field;
       const cl = o.frag.comLocal;
-      const box = this.solidBox(o);
       // Obrót świat → układ drugiego ciała (transpozycja jego macierzy obrotu), raz na parę: próbki odrzucane przez obwiednię bryły
       // (zdecydowana większość) nie przechodzą już przez obiekty Vector3 i kwaternion.
       const m = rotMat(o.q, this.rotB);
+      const box = this.solidBox(o);
       const b0 = box[0]! - cl.x, b1 = box[1]! - cl.y, b2 = box[2]! - cl.z, b3 = box[3]! - cl.x, b4 = box[4]! - cl.y, b5 = box[5]! - cl.z;
       // Bryła drugiego ciała leży w kuli o promieniu jego próbek powierzchni + 2 komórki: próbki dalej od jego środka masy odrzucamy bez obrotu do jego układu.
       const reach = o.radius + 2 * field.cell + (sweep ? swL : 0), reach2 = reach * reach;
@@ -3523,11 +3623,18 @@ export class FragmentSystem {
         }
         }
         if (depth > MAX_PAIR_DEPTH) continue;
+        this.pairContact(b, o, i, r, nrm, depth, pSwept);
+      }
+    }
+  }
+
+  /** Styk próbki `i` ciała `b` (położenie względem środka `r`, świat) z ciałem `o`: normalna od `o` do `b`, głębokość; `swept` = z przemiatania. */
+  private pairContact(b: Body, o: Body, i: number, r: THREE.Vector3, nrm: THREE.Vector3, depth: number, swept: boolean): void {
         const c = this.newContact();
-        c.p.copy(p);
+        c.p.copy(r).add(b.pos);
         c.rA.copy(r);
-        c.rB.copy(p).sub(o.pos);
-        if (pSwept) c.p.addScaledVector(this.sweepD, this.sweepT); // punkt styku na powierzchni `o` (jak przy terenie)
+        c.rB.copy(c.p).sub(o.pos);
+        if (swept) c.p.addScaledVector(this.sweepD, this.sweepT); // punkt styku na powierzchni `o` (jak przy terenie)
         c.n.copy(nrm);
         c.other = o;
         // Podpora nieruchoma tylko w spoczynku: dolne ciało, które samo się rusza (gruz po wybuchu), w styku wymienia pęd w obie strony.
@@ -3546,8 +3653,6 @@ export class FragmentSystem {
         c.key = pairContactKey(b.id, o.id, i);
         c.mu = this.pairFriction(b, o.frag.materialIdx);
         this.finishContact(b, c);
-      }
-    }
   }
 
   private sweepN = new THREE.Vector3();
@@ -3833,6 +3938,7 @@ export class FragmentSystem {
 
   /** Kawałek znika bez śladu w polu (rozsypuje się w pył); tylko uśpione drobne kawałki przy limicie ciał (`enforceTotalLimit`). */
   private dissolve(b: Body): void {
+    b.dissolved = true;
     this.onDissolve?.({ x: b.pos.x, y: b.pos.y, z: b.pos.z }, b.frag.mass, b.frag.materialIdx);
     this.remove(b);
   }

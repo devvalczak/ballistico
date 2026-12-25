@@ -1,7 +1,9 @@
 // Łańcuch następstw jak w grze (bez grafiki) na scenie „Ulica z domami”: detonacje głowicy w podanych punktach (z okruszków logu), krater,
 // kruszenie, odrywanie, panele pod falą (płyta w częściach albo cały panel przy zerwanym połączeniu), przeciążenia z zawiasami, pęd od fali
 // dla istniejących ciał, potem fizyka ciał. Ekstrema ciał zapisują zrzuty do odtworzenia (tools/replay.ts) w katalogu wyjściowym.
-//   npx tsx tools/streetsim.ts [katalog-zrzutów] [x,y,z;x,y,z ...] [sekundy-między] [sekundy-po]   (SCENE=dungeon: lochy)
+//   npx tsx tools/streetsim.ts [katalog-zrzutów] [x,y,z;x,y,z ...] [sekundy-między] [sekundy-po]   (SCENE=dungeon: lochy, SCENE=range: poligon)
+//   Punkt „x,y,z@t” detonuje w chwili t s od startu (jak czas okruszka w logu gry); bez @t co [sekundy-między]. VIEWER=x,y,z: pozycja gracza
+//   (limit 300 ciał rozsypuje najpierw dalekie uśpione kawałki, dalekie ciała liczą solver taniej).
 import { mkdirSync, writeFileSync } from "node:fs";
 import * as THREE from "three";
 import { airOverpressurePa, getWarhead, materialMap } from "../src/core";
@@ -16,15 +18,21 @@ import { ISO, materialIdFromIndex, type Bounds } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 import { buildStreet } from "../src/world/street";
 import { buildDungeon } from "../src/world/dungeon";
+import { buildRangeLab } from "../src/world/scene";
 
 const outDir = process.argv[2] ?? "streetsim-out";
-const points = (process.argv[3] ?? "16.87,1.97,4.31;18.49,0.62,0.59").split(";").map((s) => s.split(",").map(Number) as [number, number, number]);
+const points = (process.argv[3] ?? "16.87,1.97,4.31;18.49,0.62,0.59").split(";").map((s) => {
+  const [xyz, at] = s.split("@");
+  return [...(xyz!.split(",").map(Number) as [number, number, number]), at === undefined ? NaN : Number(at)] as [number, number, number, number];
+});
 const gapS = Number(process.argv[4] ?? 5.1), afterS = Number(process.argv[5] ?? 15);
 mkdirSync(outDir, { recursive: true });
 const mats = materialMap();
 const wh = getWarhead(process.env.WH ?? "pg7"); // WH=og7v | tbg7v: inna głowica
-const f = process.env.SCENE === "dungeon" ? buildDungeon() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts)
+const f = process.env.SCENE === "dungeon" ? buildDungeon() : process.env.SCENE === "range" ? buildRangeLab() : buildStreet(); // SCENE=dungeon: lochy (world/dungeon.ts), range: poligon
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
+if (process.env.VIEWER) { const [vx, vy, vz] = process.env.VIEWER.split(",").map(Number); sys.viewer = { x: vx!, y: vy!, z: vz! }; }
+if (process.env.CHEAPFAR) (sys as any).forceCheapFar = process.env.CHEAPFAR === "1"; // CHEAPFAR=0/1: wymuszenie połowy iteracji dla dalekich ciał
 if (process.env.STEP_HZ) sys.stepHz = Number(process.env.STEP_HZ); // STEP_HZ=240: porównanie z dawną częstotliwością kroku
 if (process.env.SUBSTEPS) sys.substeps = Number(process.env.SUBSTEPS); // SUBSTEPS=2: podkroki solvera (styki raz na krok)
 // TRACE=id,t0,t1: co krok fizyki stan ciała id w oknie czasu [t0, t1] s: v, ω, przesunięcie, styki (teren/ciała, głębokość, impuls, normalne).
@@ -73,8 +81,8 @@ if (process.env.IMPACTS) {
 }
 sys.materials = mats;
 let simT = 0;
-const ext = new Map<string, { n: number; worst: number; at: number; detail?: unknown }>();
-setExtremeSink((e) => { const r = ext.get(e.name) ?? { n: 0, worst: 0, at: simT }; r.n++; if (Math.abs(e.value) > Math.abs(r.worst) || !Number.isFinite(e.value)) { r.worst = e.value; r.detail = e.detail; r.at = simT; } ext.set(e.name, r); });
+const ext = new Map<string, { n: number; worst: number; at: number; detail?: unknown; ids: Set<number> }>();
+setExtremeSink((e) => { const r = ext.get(e.name) ?? { n: 0, worst: 0, at: simT, ids: new Set<number>() }; r.n++; const id = (e.detail as { id?: number } | undefined)?.id; if (typeof id === "number") r.ids.add(id); if (Math.abs(e.value) > Math.abs(r.worst) || !Number.isFinite(e.value)) { r.worst = e.value; r.detail = e.detail; r.at = simT; } ext.set(e.name, r); });
 let dumpN = 0;
 // Raport oderwania bryły ≥ 1 t (próg: zmienna DETACH_KG; ten sam co w grze: `detachReport`, plik czyta `tools/detach-report.ts`).
 let detachN = 0;
@@ -244,7 +252,11 @@ const run = (s: number): void => {
   }
 };
 
-points.forEach(([x, y, z], idx) => {
+if (Number.isFinite(points[0]![3])) run(points[0]![3]!);
+// JITTER=k: każdy punkt detonacji przesunięty o k cm w stałym wzorze (zespół przebiegów do porównań: sterta gruzu jest chaotyczna).
+const jit = Number(process.env.JITTER ?? 0) * 0.01;
+points.forEach(([x0, y0, z0], idx) => {
+  const x = x0 + jit * Math.cos(idx * 2.4), y = y0, z = z0 + jit * Math.sin(idx * 2.4);
   const E = wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1), at = new THREE.Vector3(x, y, z);
   const t0 = performance.now();
   sys.blast(at, E, mats, (a, b) => blastTransmission(f, mats, a, b, E)); // pęd i zniszczenia istniejących ciał
@@ -284,8 +296,10 @@ points.forEach(([x, y, z], idx) => {
     spawn(detachOverloaded(f, overload({ i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 }, at, R), mats), at, E, `przeciążenie (okno ±${R})`);
   }
   big(`  po następstwach strzału ${idx + 1}`);
-  run(idx < points.length - 1 ? gapS : afterS);
-  big(`  ${idx < points.length - 1 ? gapS : afterS} s później`);
+  const nextAt = points[idx + 1]?.[3];
+  const wait = idx < points.length - 1 ? (Number.isFinite(nextAt) ? Math.max(0, nextAt! - simT) : gapS) : afterS;
+  run(wait);
+  big(`  ${wait.toFixed(1)} s później`);
 });
 if (process.env.SPARSE) {
   // Ciała lekkie o dużym promieniu: ile spójnych części (6-sąsiedztwo, gęstość ≥ ISO) ma ich pole i ile węzłów w największej.
@@ -304,4 +318,5 @@ if (process.env.SPARSE) {
   }
 }
 await new Promise((r) => setTimeout(r, 200));
-console.log(ext.size === 0 ? "ekstrema: brak" : "ekstrema:\n" + [...ext].map(([k, v]) => `  ${k}: ${v.n}× (najgorsze ${typeof v.worst === "number" ? +v.worst.toPrecision(4) : v.worst} przy t=${v.at.toFixed(2)} s) ${JSON.stringify(v.detail).slice(0, 200)}`).join("\n"));
+if ((globalThis as any).__gb) console.log("gatherBodies [ms]", JSON.stringify((globalThis as any).__gb, (k, v) => (typeof v === "number" ? Math.round(v) : v)));
+console.log(ext.size === 0 ? "ekstrema: brak" : "ekstrema:\n" + [...ext].map(([k, v]) => `  ${k}: ${v.n}×${v.ids.size ? ` (${v.ids.size} ciał)` : ""} (najgorsze ${typeof v.worst === "number" ? +v.worst.toPrecision(4) : v.worst} przy t=${v.at.toFixed(2)} s) ${JSON.stringify(v.detail).slice(0, 200)}`).join("\n"));

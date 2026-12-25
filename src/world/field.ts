@@ -531,6 +531,10 @@ export class DensityField {
     const j0 = Math.max(0, Math.floor((Math.min(ay, by) - r) / c)), j1 = Math.min(this.ny - 1, Math.ceil((Math.max(ay, by) + r) / c));
     const k0 = Math.max(0, Math.floor((Math.min(az, bz) - r) / c)), k1 = Math.min(this.nz - 1, Math.ceil((Math.max(az, bz) + r) / c));
     const cracked = ISO - 0.04;
+    // Obwiednia zmienionych węzłów (nie całej rury): pęknięcie promieniste szyby hartowanej ma długość z energii (1500 J: ok. 12 m), ale pęka
+    // tylko tafla (`onlyMaterial`). Obwiednia rury szła do kruszenia, odrywania, analizy przeciążeń i przebudowy siatki: pas 14,6 m × cała
+    // wysokość świata, ponad 1 s w jednej klatce (poligon, 5,56 w szybę hartowaną, logs/ 2026-12-25 01:22).
+    let ci0 = Infinity, cj0 = Infinity, ck0 = Infinity, ci1 = -Infinity, cj1 = -Infinity, ck1 = -Infinity;
     let changed = false;
     for (let k = k0; k <= k1; k++)
       for (let j = j0; j <= j1; j++)
@@ -545,8 +549,11 @@ export class DensityField {
           if (!this.damage) this.damage = new DamageStore();
           this.damage.set(n, 255);
           changed = true;
+          if (i < ci0) ci0 = i; if (i > ci1) ci1 = i;
+          if (j < cj0) cj0 = j; if (j > cj1) cj1 = j;
+          if (k < ck0) ck0 = k; if (k > ck1) ck1 = k;
         }
-    return changed ? { i0: i0 - 1, j0: j0 - 1, k0: k0 - 1, i1: i1 + 1, j1: j1 + 1, k1: k1 + 1 } : null;
+    return changed ? { i0: ci0 - 1, j0: cj0 - 1, k0: ck0 - 1, i1: ci1 + 1, j1: cj1 + 1, k1: ck1 + 1 } : null;
   }
 
   private carve(
