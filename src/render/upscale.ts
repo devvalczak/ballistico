@@ -1,6 +1,10 @@
 import * as THREE from "three";
+import type { Antialias } from "../ui/settings";
+import { PostAntialias } from "./antialias";
 import { PostFx } from "./postfx";
 import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
+
+const MSAA_SAMPLES = 4;
 
 /**
  * Rysowanie świata w niższej rozdzielczości i powiększanie FSR 1 (AMD FidelityFX Super Resolution 1.0, licencja MIT; własne przepisanie
@@ -8,10 +12,10 @@ import { FullScreenQuad } from "three/examples/jsm/postprocessing/Pass.js";
  * więc liczba pikseli świata decyduje o klatkach; FSR zamiast rozciągnięcia płótna przez przeglądarkę zachowuje krawędzie.
  *
  * Kolejność: świat → bufor HDR z głębią w skali `scale` (suwak „Rozdzielczość renderu”) → obróbka obrazu `postfx.ts` (AO, poświata,
- * bloom, krzywa filmowa; wynik sRGB) → EASU (skalowanie kierunkowe, 12 próbek,
+ * bloom, krzywa filmowa; wynik sRGB) → wygładzanie krawędzi (`antialias.ts`) → EASU (skalowanie kierunkowe, 12 próbek,
  * jądro Lanczos-2 rozciągnięte wzdłuż krawędzi, ograniczenie do min/max 4 najbliższych przeciw obwódkom) → bufor w pełnej rozdzielczości
  * → RCAS (wyostrzenie adaptacyjne, 5 próbek) → ekran. Broń w kadrze rysuje się potem na ekranie w pełnej rozdzielczości.
- * Obliczenia w przestrzeni liniowej (bufory sRGB dekodowane sprzętowo przy odczycie). Przy `scale` ≥ 0,99 nie ma EASU, a przy wyłączonych efektach świat idzie wtedy prosto na ekran.
+ * Obliczenia w przestrzeni liniowej (bufory sRGB dekodowane sprzętowo przy odczycie). Przy `scale` ≥ 0,99 nie ma EASU, a przy wyłączonych efektach i MSAA świat idzie wtedy prosto na ekran (MSAA płótna).
  */
 export class FsrUpscaler {
   /** Skala liniowa rozdzielczości świata względem płótna (0,5–1). */
@@ -21,8 +25,11 @@ export class FsrUpscaler {
   enabled = true;
   /** Drugie przejście RCAS (wyostrzenie); bez niego EASU pisze prosto na ekran (jedno przejście mniej na pełnej rozdzielczości). */
   rcasOn = true;
-  /** Próbki MSAA bufora świata (0 = bez wygładzania krawędzi). Na M2 MSAA w osobnym buforze kosztuje ok. 6 kl./s w lochach (scalanie próbek pełnym przejściem), na płótnie prawie nic; FSR i tak wygładza krawędzie częściowo. */
-  msaa = 0;
+  /**
+   * Wygładzanie krawędzi: SMAA / FXAA to przejście po obróbce obrazu, przed EASU; MSAA to 4 próbki bufora świata (na M2 w lochach ok. 6 kl./s
+   * mniej: scalanie próbek pełnym przejściem); "off" = tylko częściowe wygładzanie przez FSR.
+   */
+  aa: Antialias = "smaa";
   /** Ostatnia rozdzielczość świata (px), diagnostyka. */
   readonly worldSize = new THREE.Vector2();
   /** Obróbka obrazu (AO, bloom, krzywa filmowa); wyłączona = świat prosto do FSR, jak dawniej. */
@@ -30,7 +37,9 @@ export class FsrUpscaler {
   postOn = true;
   private rtHdr: THREE.WebGLRenderTarget | null = null;
   private rtWorld: THREE.WebGLRenderTarget | null = null;
+  private rtAa: THREE.WebGLRenderTarget | null = null;
   private rtEasu: THREE.WebGLRenderTarget | null = null;
+  private postAa = new PostAntialias();
   private easu: THREE.ShaderMaterial;
   private rcas: THREE.ShaderMaterial;
   private quad: FullScreenQuad;
@@ -58,15 +67,15 @@ export class FsrUpscaler {
   /** Rysuje scenę (`overlay`: warstwa na świecie w tym samym buforze HDR, przed obróbką obrazu: broń w kadrze) (z powiększeniem, gdy skala < 1). Zwraca liczniki rysowania samej sceny (bez przejść FSR). */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, overlay?: () => void): { calls: number; triangles: number } {
     renderer.getDrawingBufferSize(this.full);
-    const native = !this.enabled || this.scale >= 0.99;
-    if (native && !this.postOn) {
+    const native = !this.enabled || this.scale >= 0.99, msaa = this.aa === "msaa";
+    if (native && !this.postOn && msaa) { // płótno ma własny MSAA: bez buforów pośrednich
       this.worldSize.copy(this.full);
       renderer.render(scene, camera);
       return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
     }
     const k = native ? 1 : this.scale, w = Math.max(1, Math.round(this.full.x * k)), h = Math.max(1, Math.round(this.full.y * k));
     this.worldSize.set(w, h);
-    this.ensure(w, h);
+    this.ensure(w, h, native);
     const prev = renderer.getRenderTarget();
     // Rozmiar punktów (PointsMaterial) three.js liczy z wysokości płótna, nie bufora: w buforze w skali s punkty wyszłyby 1/s razy większe.
     const pts: THREE.PointsMaterial[] = [];
@@ -80,10 +89,12 @@ export class FsrUpscaler {
     for (const m of pts) m.size /= k;
     const stats = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
     if (this.postOn) { overlay?.(); renderer.setRenderTarget(null); }
-    if (this.postOn) this.post.render(renderer, this.rtHdr!, camera, native ? this.rtEasu : this.rtWorld);
-    if (native) { this.sharpen(renderer, prev); return stats; }
+    if (this.postOn) this.post.render(renderer, this.rtHdr!, camera, this.rtWorld);
+    let img = this.rtWorld!;
+    if (this.aa === "smaa" || this.aa === "fxaa") { this.postAa.render(renderer, this.aa, img, this.rtAa!); img = this.rtAa!; }
+    if (native) { this.sharpen(renderer, img, prev); return stats; }
     // EASU: niska rozdzielczość → pełna (bufor pośredni sRGB).
-    this.easu.uniforms.tSrc!.value = this.rtWorld!.texture;
+    this.easu.uniforms.tSrc!.value = img.texture;
     (this.easu.uniforms.uSrcSize!.value as THREE.Vector2).set(w, h);
     this.quad.material = this.easu;
     if (!this.rcasOn) {
@@ -93,41 +104,40 @@ export class FsrUpscaler {
     }
     renderer.setRenderTarget(this.rtEasu);
     this.quad.render(renderer);
-    this.sharpen(renderer, prev);
+    this.sharpen(renderer, this.rtEasu!, prev);
     return stats;
   }
 
   /** RCAS: wyostrzenie na ekran. */
-  private sharpen(renderer: THREE.WebGLRenderer, prev: THREE.WebGLRenderTarget | null): void {
-    this.rcas.uniforms.tSrc!.value = this.rtEasu!.texture;
+  private sharpen(renderer: THREE.WebGLRenderer, src: THREE.WebGLRenderTarget, prev: THREE.WebGLRenderTarget | null): void {
+    this.rcas.uniforms.tSrc!.value = src.texture;
     this.rcas.uniforms.uSharp!.value = Math.pow(2, -this.sharpness);
     this.quad.material = this.rcas;
     renderer.setRenderTarget(prev);
     this.quad.render(renderer);
   }
 
-  private ensure(w: number, h: number): void {
-    const mk = (W: number, H: number, samples: number, depth: boolean) => {
+  private ensure(w: number, h: number, native: boolean): void {
+    const mk = (old: THREE.WebGLRenderTarget | null, W: number, H: number, samples: number, depth: boolean): THREE.WebGLRenderTarget => {
+      if (old && old.width === W && old.height === H && old.samples === samples && old.depthBuffer === depth) return old;
+      old?.dispose();
       const rt = new THREE.WebGLRenderTarget(W, H, { samples, depthBuffer: depth, type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace });
       rt.texture.minFilter = THREE.LinearFilter;
       rt.texture.magFilter = THREE.LinearFilter;
       rt.texture.generateMipmaps = false;
       return rt;
     };
-    if (!this.rtWorld || this.rtWorld.width !== w || this.rtWorld.height !== h || this.rtWorld.samples !== this.msaa) {
-      this.rtWorld?.dispose();
-      this.rtWorld = mk(w, h, this.msaa, true);
-    }
-    if (this.postOn && (!this.rtHdr || this.rtHdr.width !== w || this.rtHdr.height !== h || this.rtHdr.samples !== this.msaa)) {
+    const samples = this.aa === "msaa" ? MSAA_SAMPLES : 0;
+    // Z efektami świat (głębia, próbki MSAA) jest w `rtHdr`, a `rtWorld` to tylko wynik obróbki.
+    this.rtWorld = mk(this.rtWorld, w, h, this.postOn ? 0 : samples, !this.postOn);
+    if (this.postOn && (!this.rtHdr || this.rtHdr.width !== w || this.rtHdr.height !== h || this.rtHdr.samples !== samples)) {
       this.rtHdr?.depthTexture?.dispose();
       this.rtHdr?.dispose();
-      this.rtHdr = new THREE.WebGLRenderTarget(w, h, { samples: this.msaa, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
+      this.rtHdr = new THREE.WebGLRenderTarget(w, h, { samples, type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
       this.rtHdr.texture.generateMipmaps = false;
     }
-    if (!this.rtEasu || this.rtEasu.width !== this.full.x || this.rtEasu.height !== this.full.y) {
-      this.rtEasu?.dispose();
-      this.rtEasu = mk(this.full.x, this.full.y, 0, false);
-    }
+    if (this.aa === "smaa" || this.aa === "fxaa") this.rtAa = mk(this.rtAa, w, h, 0, false);
+    if (!native) this.rtEasu = mk(this.rtEasu, this.full.x, this.full.y, 0, false);
   }
 
   dispose(): void {
@@ -135,6 +145,8 @@ export class FsrUpscaler {
     this.rtHdr?.depthTexture?.dispose();
     this.rtHdr?.dispose();
     this.rtWorld?.dispose();
+    this.rtAa?.dispose();
+    this.postAa.dispose();
     this.rtEasu?.dispose();
     this.easu.dispose();
     this.rcas.dispose();

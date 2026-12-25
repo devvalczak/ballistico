@@ -1,5 +1,5 @@
 import creditsJson from "../../data/credits.json";
-import { DEFAULT_SETTINGS, SETTING_LIMITS, type Settings } from "./settings";
+import { ANTIALIAS, DEFAULT_SETTINGS, SETTING_LIMITS, type Antialias, type Settings } from "./settings";
 
 export interface MenuScene { id: string; name: string; hint?: string }
 export interface MenuLevel { id: string; title: string; what: string; scenes: Array<{ id: string; title: string }> }
@@ -175,6 +175,13 @@ export class PauseMenu {
     check("Odwróć oś Y", "invertY");
     slider("Pole widzenia (pion)", "fov", (v) => `${v.toFixed(0)}°`);
     slider("Rozdzielczość renderu", "resolutionScale", (v) => `${Math.round(v * 100)}%`);
+    const aaRow = h("label", "setting", "", c);
+    h("span", "", "Wygładzanie krawędzi", aaRow);
+    const aa = h("select", "", "", aaRow);
+    for (const [id, name] of ANTIALIAS) h("option", "", name, aa).value = id;
+    aa.value = s.antialias;
+    h("span", "", "", aaRow);
+    aa.addEventListener("change", () => set({ antialias: aa.value as Antialias }));
     check("Efekty obrazu (AO, bloom, poświata)", "effects");
     check("Licznik wydajności", "showPerf");
     check("Podgląd toru granatu (H)", "grenadeArc");

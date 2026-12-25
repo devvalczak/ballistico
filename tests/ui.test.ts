@@ -112,6 +112,8 @@ describe("UI: ustawienia", () => {
   });
   it("przycina wartości i ignoruje śmieci", () => {
     expect(sanitize({ fov: 500, sensitivity: -1, resolutionScale: "x", showPerf: 1 })).toEqual({ ...DEFAULT_SETTINGS, fov: 110, sensitivity: 0.1 });
+    expect(sanitize({ antialias: "msaa" }).antialias).toBe("msaa");
+    expect(sanitize({ antialias: "taa" }).antialias).toBe(DEFAULT_SETTINGS.antialias);
     const st = mem();
     st.setItem("ballistic-fps.settings.v1", "{nie json");
     expect(loadSettings(st)).toEqual(DEFAULT_SETTINGS);

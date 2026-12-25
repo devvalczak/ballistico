@@ -162,6 +162,14 @@
       "file": "src/render/upscale.ts"
     },
     {
+      "title": "SMAA 1x i FXAA (porty z three.js)",
+      "author": "Jorge Jimenez i in. (SMAA); NVIDIA, Jasper Flick, Dave Hoskins (FXAA); three.js authors",
+      "license": "MIT",
+      "url": "https://github.com/iryoku/smaa",
+      "use": "wygładzanie krawędzi obrazu",
+      "file": "src/render/antialias.ts"
+    },
+    {
       "title": "MakeHuman: siatka bazowa, szkielet, skóry i ubrania",
       "author": "MakeHuman Community",
       "license": "CC0 1.0",

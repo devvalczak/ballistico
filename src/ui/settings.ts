@@ -1,3 +1,7 @@
+/** Wygładzanie krawędzi (`render/upscale.ts`). */
+export const ANTIALIAS = [["smaa", "SMAA"], ["fxaa", "FXAA"], ["msaa", "MSAA 4×"], ["off", "Wyłączone"]] as const;
+export type Antialias = (typeof ANTIALIAS)[number][0];
+
 /** Ustawienia gracza (bez DOM; zapis przez wstrzyknięty magazyn, w grze `localStorage`). */
 export interface Settings {
   /** Mnożnik czułości myszy (1 = 0,0022 rad na piksel). */
@@ -7,6 +11,7 @@ export interface Settings {
   fov: number;
   /** Skala rozdzielczości renderu względem `devicePixelRatio` (≤ 2). */
   resolutionScale: number;
+  antialias: Antialias;
   /** Obróbka obrazu: AO, poświata, bloom, krzywa filmowa (`render/postfx.ts`). */
   effects: boolean;
   /** Licznik wydajności w rogu ekranu. */
@@ -19,7 +24,7 @@ export interface Settings {
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, effects: true, showPerf: true, grenadeArc: false, volume: 0.7 };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, antialias: "smaa", effects: true, showPerf: true, grenadeArc: false, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
@@ -47,6 +52,7 @@ export function sanitize(raw: unknown): Settings {
     invertY: typeof o.invertY === "boolean" ? o.invertY : D.invertY,
     fov: clamp(o.fov, L.fov.min, L.fov.max, D.fov),
     resolutionScale: clamp(o.resolutionScale, L.resolutionScale.min, L.resolutionScale.max, D.resolutionScale),
+    antialias: ANTIALIAS.find(([id]) => id === o.antialias)?.[0] ?? D.antialias,
     effects: typeof o.effects === "boolean" ? o.effects : D.effects,
     showPerf: typeof o.showPerf === "boolean" ? o.showPerf : D.showPerf,
     grenadeArc: typeof o.grenadeArc === "boolean" ? o.grenadeArc : D.grenadeArc,

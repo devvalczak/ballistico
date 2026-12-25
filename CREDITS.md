@@ -31,6 +31,8 @@ Faktury materiałów (ambientCG, licencja [CC0 1.0](https://creativecommons.org/
 
 Algorytm powiększania obrazu **AMD FidelityFX Super Resolution 1.0** (EASU i RCAS, licencja MIT, https://github.com/GPUOpen-Effects/FidelityFX-FSR), przepisany na GLSL w `src/render/upscale.ts`.
 
+Wygładzanie krawędzi: **SMAA** (Jorge Jimenez i in., https://github.com/iryoku/smaa) i **FXAA** (NVIDIA, wersja Jaspera Flicka i Dave'a Hoskinsa) w portach z three.js (MIT, https://github.com/mrdoob/three.js), ze zmianami w `src/render/antialias.ts`.
+
 Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie/`, `tools/hands/`, `tools/build_sounds.py` i `tools/build_fx_sounds.py`):
 
 | Zasób | Autor | Licencja | Użycie w grze | Źródło |
