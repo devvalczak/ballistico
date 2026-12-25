@@ -110,5 +110,9 @@
 /* Linki w menu (Autorzy) */
 .ui-menu a { color: var(--ui-accent); text-decoration: none; }
 .ui-menu a:hover { text-decoration: underline; }
-.ui-weapon .grenade { font-size: 11px; color: var(--ui-dim); margin-top: 2px; }
-.ui-weapon .grenade.live { color: var(--ui-bad); }
+.ui-weapon .grenade { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--ui-dim); margin-top: 2px; }
+.ui-weapon .grenade .live { color: var(--ui-bad); }
+.ui-weapon .grenade .arc { flex: none; padding: 1px 6px; border: 1px solid var(--ui-line); border-radius: 3px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+.ui-weapon .grenade .arc::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); vertical-align: 1px; }
+.ui-weapon .grenade .arc.on { border-color: #4fd1ff; color: #4fd1ff; }
+.ui-weapon .grenade .arc.on::before { background: #4fd1ff; box-shadow: 0 0 5px #4fd1ff; }

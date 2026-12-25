@@ -15,7 +15,7 @@ Poziom = jeden test fizyczny w osobnej scenie. Wszystkie dzielą szkielet: panel
 - `src/world/levels/elements.ts`: wspólne klocki: profil (pełny, rura, I, deska, płyta), materiał, długość, mocowanie, ściana/podpora.
 - `src/world/maps.ts`: nowa baza `levels` (płaszczyzna ze ścianą/podporami, bez stoisk).
 - `src/render/levelpanel.ts`: panel (lista poziomów, scen, formularz z `ParamSpec`, przyciski Start/Restart, tekst „co testujemy”); `src/render/levelchart.ts`: canvas wykresu (krzywa teoretyczna cienka, pomiar gruby, znacznik progu zniszczenia).
-- Skróty: **Enter** start, **R** restart (w poziomie; poza nim bez zmian), **L** otwiera panel poziomów. Devtools F3 dostaje przycisk „POZIOMY”.
+- Skróty: **Enter** start, **Backspace** restart (w poziomie; **R** to wszędzie przeładowanie broni), **L** otwiera panel poziomów. Devtools F3 dostaje przycisk „POZIOMY”.
 - Pomiary tylko z wielkości, które liczy gra (`Neck.load`, `scanSections`, pozycje ciał); żadnych osobnych obliczeń pod poziom.
 - `window.__e2e` dostaje scenariusz na poziom (`level-<id>`), porównanie z teorią w tolerancji.
 

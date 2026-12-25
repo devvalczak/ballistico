@@ -24,6 +24,7 @@ import { gunshotGain, muzzleEnergyJ } from "./audio/acoustics";
 import { applyImpact } from "./world/damage";
 import { BlastJob, airRoute, blastTransmission, bodiesTransmission } from "./world/blast";
 import { GrenadeSystem } from "./render/grenades";
+import { GrenadeArc } from "./render/grenadearc";
 import { grenadeCollide } from "./world/grenadeworld";
 import type { Collide } from "./core/ragdoll";
 import type { TraceEvent, Warhead } from "./core/types";
@@ -391,7 +392,7 @@ const ui = new GameUi({
   selectScene: (id) => { switchScene(id as BaseId); lockPointer(); },
   selectLevel: (levelId, sceneId) => {
     guard("menu: poziom", () => levelPanel?.select(levelId, sceneId));
-    ui.hud.toast(`${LEVELS.find((l) => l.id === levelId)?.title ?? levelId}  ·  Enter: start  ·  R: restart  ·  L: panel poziomu`, 5);
+    ui.hud.toast(`${LEVELS.find((l) => l.id === levelId)?.title ?? levelId}  ·  Enter: start  ·  Backspace: restart  ·  L: panel poziomu`, 5);
     lockPointer();
   },
   openLevelPanel: () => levelPanel?.setOpen(true),
@@ -455,11 +456,12 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyL") { e.preventDefault(); levelPanel?.toggle(); return; }
   if (mapFile.base === "levels" && !e.repeat) {
     if (e.code === "Enter") { guard("poziom: start", startLevel); return; }
-    if (e.code === "KeyR") { guard("poziom: restart", restartLevel); return; }
+    if (e.code === "Backspace") { e.preventDefault(); guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyF" && !e.repeat) note(`ruch: ${player.toggle() === "walk" ? "chodzenie" : "lot"}`);
-  if (e.code === "KeyV" && !viewmodel.throwing.active) startReload();
+  if (e.code === "KeyR" && !viewmodel.throwing.active) startReload();
   if (e.code === "KeyG" && !e.repeat && locked) startThrow();
+  if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
@@ -493,7 +495,7 @@ let firing = false;
 /** Konsola i e2e: granat trzymany bez klawisza G. */
 let holdThrow = false;
 let cooldown = 0;
-// Magazynki i przeładowanie (V): każda broń ma własny magazynek (`weapons.json`), zapas amunicji bez limitu.
+// Magazynki i przeładowanie (R): każda broń ma własny magazynek (`weapons.json`), zapas amunicji bez limitu.
 const magazines = new Map<string, number>(WEAPONS.map((w) => [w.id, w.magazine]));
 let reloadLeft = 0;
 let recoilOffset = 0; // uniesienie lufy od odrzutu, które jeszcze wraca (rad)
@@ -1043,15 +1045,17 @@ const grenades = new GrenadeSystem({
     const R = GRENADE_CFG.radiusM, h = world.raycast({ x: at.x + n.x * R, y: at.y + n.y * R, z: at.z + n.z * R }, { x: -n.x, y: -n.y, z: -n.z }, 3 * R);
     return { s: surfaceFor(materials.get(h?.materialId ?? "")?.fracture), materialId: h?.materialId };
   },
-  strike: (g, at, n, vn) => {
+  strike: (g, at, n, vn, dry) => {
     const sp = Math.hypot(g.v.x, g.v.y, g.v.z);
     if (vn < 1) return null;
     const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = GRENADE_CFG.radiusM;
     const hit = world.raycast({ x: at.x + n.x * R - dir.x * R, y: at.y + n.y * R - dir.y * R, z: at.z + n.z * R - dir.z * R }, dir, 4 * R), m = materials.get(hit?.materialId ?? "");
     const q = hit && m && hit.actor === undefined ? strikePane(GRENADE_CFG.massKg, R, g.v, vn, hit, m) : null;
     if (!hit || !q) return null;
-    note(`granat ${q.passes ? "przebija" : "stłukł"} ${hit.materialId} przy ${sp.toFixed(1)} m/s`);
-    projectileImpact({ kind: "impact", hit, result: q.result, dir }, GRENADE_AMMO);
+    if (!dry) {
+      note(`granat ${q.passes ? "przebija" : "stłukł"} ${hit.materialId} przy ${sp.toFixed(1)} m/s`);
+      projectileImpact({ kind: "impact", hit, result: q.result, dir }, GRENADE_AMMO);
+    }
     if (!q.passes) return null;
     const d = hit.thickness + 1.5 * R;
     return { pos: { x: hit.point.x + dir.x * d, y: hit.point.y + dir.y * d, z: hit.point.z + dir.z * d }, vel: q.result.velAfter };
@@ -1083,11 +1087,39 @@ function releaseSpoon(): void {
   grenades.handFuzeS = grenades.fuze();
   audio.grenade("spoon");
 }
+/** Prędkość własna rzucającego, dodawana do granatu. */
+const throwerVel = (): Vec3 => (player.mode === "fly" ? { x: 0, y: 0, z: 0 } : player.vel);
+/** Podgląd toru (H): widoczny, gdy granat jest gotowy w dłoni; z PPM pokazuje rzut spod ręki. */
+const grenadeArc = new GrenadeArc(scene);
+function toggleGrenadeArc(): void {
+  const on = !ui.settings.grenadeArc;
+  ui.setSettings({ ...ui.settings, grenadeArc: on });
+  ui.hud.toast(`Tor granatu: ${on ? "WŁĄCZONY" : "wyłączony"}  ·  H`, 2);
+}
+/** Budżet liczenia toru na klatkę (ms); dłuższy tor dochodzi w następnych klatkach, do tego czasu widać poprzedni. */
+const ARC_STEP_MS = 0.7;
+let arcJob: ReturnType<GrenadeSystem["predictGen"]> | null = null, arcKey = "", arcAt = 0;
+function updateGrenadeArc(): void {
+  const t = viewmodel.throwing;
+  if (!ui.settings.grenadeArc || !t.armed) { grenadeArc.hide(); arcJob = null; arcKey = ""; return; }
+  const now = performance.now();
+  if (!arcJob) {
+    // Bez ruchu gracza tor się nie zmienia: odświeżamy go tylko co 0,25 s (świat mógł się zmienić).
+    const p = handPoint(), d = forward(), own = throwerVel(), low = t.underhand ?? rmb;
+    const key = [p.x, p.y, p.z, d.x, d.y, d.z, own.x, own.y, own.z].map((v) => v.toFixed(3)).join() + low + (grenades.handFuzeS !== null);
+    if (key === arcKey && now - arcAt < 250) return;
+    arcKey = key; arcAt = now;
+    arcJob = grenades.predictGen(p, d, own, low);
+  }
+  do {
+    const q = arcJob.next();
+    if (q.done) { arcJob = null; grenadeArc.show(q.value, camera.position); return; }
+  } while (performance.now() - now < ARC_STEP_MS);
+}
 viewmodel.throwing.onPin = () => audio.grenade("pin");
 viewmodel.throwing.onRelease = (underhand) => guard("rzut granatem", () => {
   if (grenades.handFuzeS === null) audio.grenade("spoon");
-  const d = forward(), own = player.mode === "fly" ? { x: 0, y: 0, z: 0 } : player.vel;
-  const g = grenades.throw(handPoint(), { x: d.x, y: d.y, z: d.z }, own, underhand);
+  const g = grenades.throw(handPoint(), forward(), throwerVel(), underhand);
   note(`rzut granatem ${underhand ? "spod ręki " : ""}(${Math.hypot(g.v.x, g.v.y, g.v.z).toFixed(1)} m/s, zapalnik ${g.fuzeS.toFixed(1)} s)`);
 });
 interface BlastRun {
@@ -1442,7 +1474,7 @@ syncUi(); // ekran startowy
   debug.button("Przeładuj scenę (baza + operacje edytora)", () => guard("reset sceny", resetScene), "dawniej klawisz R");
   debug.button("Bez przeładowania: włącz / wyłącz (B)", () => guard("bez przeładowania", toggleNoReload), "magazynek się nie opróżnia (debug); na HUD ikona ∞");
   debug.button("Edytor mapy (Tab)", () => guard("edytor: przycisk", toggleEditor));
-  debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (R), wykresy teoria vs pomiar");
+  debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (Backspace), wykresy teoria vs pomiar");
   debug.fold("Stoiska i akcje (poligon)", true, true);
   debug.button("STOS: 40 cegieł", onRange("STOS", () => { pileLeft = PILE_BRICKS; }));
   debug.button("GRUZ: wyrzut cegieł", onRange("GRUZ: wyrzut cegieł", throwBricks));
@@ -2130,6 +2162,7 @@ function frame(now: number): void {
   guard("pociski", () => projectiles.update(sdt, (e, ammo) => guard("trafienie pocisku", () => projectileImpact(e, ammo)), flightHooks));
   guard("odłamki: odrywanie", processFragReleases);
   guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
+  guard("granaty: podgląd toru", updateGrenadeArc);
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
@@ -2271,7 +2304,7 @@ function frame(now: number): void {
   });
   guard("HUD", () => {
     const w = currentWeapon();
-    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, grenade: { name: GRENADE_CFG.name, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS } });
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, grenade: { name: GRENADE_CFG.name, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
   });
 }
 let lastRender = { calls: 0, triangles: 0, shadow: false } as { calls: number; triangles: number; shadow: boolean };
@@ -2634,4 +2667,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, grenades, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, grenades, updateGrenadeArc, grenadeArc, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

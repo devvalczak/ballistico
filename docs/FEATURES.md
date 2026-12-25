@@ -7,7 +7,7 @@
 |---|---|---|---|---|
 | Lot pocisku: opór, grawitacja, sweep bez tunelowania | `core/ballistics.ts`, `core/simulate.ts` | `ballistics`, `projectile` | strzał | ✅ |
 | Penetracja, rykoszet, ściany warstwowe | `core/impact.ts` | `impact`, `walls`, `calibration` | `npm run lab`, `tools/lab.ts` | ✅ |
-| Odrzut, magazynki, rate of fire | `core/weapon.ts` | `weapon` | HUD (magazynek, pasek przeładowania), klawisz V | ✅ |
+| Odrzut, magazynki, rate of fire | `core/weapon.ts` | `weapon` | HUD (magazynek, pasek przeładowania), klawisz R | ✅ |
 | Śrut (wiele kulek) | `core/pellets.ts` | `pellets` | amunicja `12ga_00buck` | ✅ |
 | Pęd pocisku przekazywany ciałom | `core/collision.ts` (`projectileImpulse`) | `bulletmomentum` | stoisko GRUZ | ✅ |
 | Szyba pancerna wg EN 1063 / UL 752 | `data/materials.json`, `world/damage.ts` | `glass` | stoisko SZYBA PANCERNA | ✅ |
@@ -171,6 +171,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Rykoszet (świst z miejsca odbicia), suchy spust, przeładowanie (magazynek; strzelba nabój po naboju), łuski na podłożu | `audio/engine.ts` | | V, pusty magazynek | ✅ |
 | Upadek bryły: dźwięk wg materiału, masy i energii (2026-12-25) | `audio/landings.ts`, `audio/engine.ts` (`land`) | `landings` | spadający gruz | ✅ (brzmienie do oceny) |
 | Granat ręczny M67 (2026-12-25): rzut z łukiem, odbicia i toczenie wg podłoża, zapalnik 4–5,5 s, tłucze szyby, odbija się od postaci, wybuch wspólną drogą głowic (400 odłamków), fala odrzuca inne granaty; każda scena | `core/grenade.ts`, `world/grenadeworld.ts`, `render/grenades.ts`, `data/grenades.json`, `data/warheads.json` (`m67`), `plateImpactEnergyJ` w `core/collision.ts` | `grenade`; e2e „granat M67…” | **G** (przytrzymaj, puść = rzut; PPM = spod ręki; LPM = puść łyżkę wcześniej); konsola `__game.throwGrenade()` | ✅ (liczba odłamków [P]) |
+| Podgląd toru granatu (2026-12-25): kropki toru (po pierwszym odbiciu pomarańczowe), pierścień upadku, czerwony znacznik końca; ta sama fizyka co rzut, bez skutków dla świata; z PPM tor rzutu spod ręki; kontrolka TOR na HUD; domyślnie wyłączony, zapamiętywany | `GrenadeSystem.predict` w `render/grenades.ts`, `render/grenadearc.ts`, `ui/settings.ts` (`grenadeArc`), `ui/hud.ts` | `grenade` („podgląd toru”) | **H**, Ustawienia; widoczny przy granacie w dłoni (G) | ✅ |
 | Granat w kadrze: lewa ręka sięga po granat, zawleczka, zamach, wyrzut; model M67; dźwięki zawleczki, łyżki, odbić (2026-12-25) | `render/throwanim.ts`, `render/grenademesh.ts`, `render/hands.ts`, `audio/engine.ts` (`grenade`, `grenadeBounce`) | `grenade` (animacja) | G | ✅ (wygląd i brzmienie do oceny) |
 | Wybuch rani gracza: fala (69–193 kPa) i odłamki, także z RPG (2026-12-25) | `blastPlayer`, `processFragments` w `main.ts`, `blastLethality`, `fragmentHitJ` w `core/grenade.ts` | `grenade` | lochy (tam jest zdrowie) | ✅ |
 | Wybuch: trzask, huk z zanikiem rosnącym z energią, gruz; chwilowe przytłumienie przy poziomie > 165 dB szczytowo (bez tonu szumu w uszach, usunięty na prośbę użytkownika); odłamki i strumień kumulacyjny bez własnych dźwięków trafień i rykoszetów | `audio/engine.ts` (`explosion`), `audio/acoustics.ts` (`blastAtListener`) | `acoustics` | RPG, poziomy z wybuchem | ✅ |

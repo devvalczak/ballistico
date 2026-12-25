@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { GRENADE_CFG, Grenade, throwVelocity, type GrenadeEnv, type Surface, type SurfaceHit, type Vec3 } from "../core";
 import { grenadeMesh } from "./grenademesh";
+import type { ThrowPath } from "./grenadearc";
 
 export interface GrenadeDeps {
   scene: THREE.Scene;
   collide: GrenadeEnv["collide"];
   surface: (at: Vec3, n: Vec3) => { s: Surface; materialId?: string };
-  /** Uderzenie w materiał: ruch po przebiciu cienkiej przeszkody (szyba) albo null = odbicie. */
-  strike: (g: Grenade, at: Vec3, n: Vec3, vn: number) => { pos: Vec3; vel: Vec3 } | null;
+  /** Uderzenie w materiał: ruch po przebiciu cienkiej przeszkody (szyba) albo null = odbicie. `dry` = podgląd toru: bez zniszczeń i dźwięku. */
+  strike: (g: Grenade, at: Vec3, n: Vec3, vn: number, dry: boolean) => { pos: Vec3; vel: Vec3 } | null;
   /** Najbliższa postać na drodze (promień), jak dla pocisków. */
   actor: (o: Vec3, d: Vec3, maxM: number) => SurfaceHit | null;
   bounced: (at: Vec3, materialId: string | undefined, energyJ: number) => void;
@@ -20,6 +21,8 @@ interface Live { g: Grenade; mesh: THREE.Group; q: THREE.Quaternion; lastSound: 
 
 /** Przerwa między dźwiękami odbić tego samego granatu (s). */
 const SOUND_GAP_S = 0.05;
+/** Podgląd toru: co ile drogi (m) sprawdzać materiał podłoża. */
+const SURFACE_M = 0.25;
 const AX = new THREE.Vector3(), DQ = new THREE.Quaternion();
 
 /** Rzucone granaty we wszystkich scenach: ruch (`core/grenade.ts`), rysowanie i wybuch. Głowica, fala i odłamki są wspólne z granatnikiem. */
@@ -34,12 +37,49 @@ export class GrenadeSystem {
   /** Losowy czas zapalnika (s) z zakresu z instrukcji. */
   fuze(): number { const [a, b] = GRENADE_CFG.fuzeS; return a + (b - a) * this.d.rng(); }
 
+  /** Prędkość i obrót w chwili wyrzutu; `twist` = przypadkowy obrót wokół pionu (rad/s). */
+  private launch(dir: Vec3, own: Vec3, underhand: boolean, twist: number): { v: Vec3; w: Vec3 } {
+    const C = GRENADE_CFG, l = Math.hypot(dir.x, dir.z) || 1, s = C.spinRadS * (underhand ? -0.6 : 1); // koziołkuje wokół osi poprzecznej do rzutu
+    return { v: throwVelocity(dir, underhand ? C.tossMs : C.throwMs, underhand ? C.tossLiftDeg : C.liftDeg, own), w: { x: (dir.z / l) * s, y: twist, z: (-dir.x / l) * s } };
+  }
+
   throw(pos: Vec3, dir: Vec3, own: Vec3, underhand: boolean): Grenade {
-    const C = GRENADE_CFG, v = throwVelocity(dir, underhand ? C.tossMs : C.throwMs, underhand ? C.tossLiftDeg : C.liftDeg, own);
-    const l = Math.hypot(dir.x, dir.z) || 1, s = C.spinRadS * (underhand ? -0.6 : 1); // koziołkuje wokół osi poprzecznej do rzutu
-    const g = this.spawn(pos, v, { x: (dir.z / l) * s, y: (this.d.rng() - 0.5) * 4, z: (-dir.x / l) * s }, this.handFuzeS ?? this.fuze());
+    const { v, w } = this.launch(dir, own, underhand, (this.d.rng() - 0.5) * 4), g = this.spawn(pos, v, w, this.handFuzeS ?? this.fuze());
     this.handFuzeS = null;
     return g;
+  }
+
+  /**
+   * Tor rzutu, gdyby granat wyleciał teraz: ta sama fizyka co po rzucie, bez skutków dla świata. Zapalnik: pozostały czas po puszczeniu łyżki,
+   * inaczej najdłuższy z zakresu (prawdziwy jest losowy, więc przy długim toczeniu wybuch może nastąpić wcześniej na torze).
+   */
+  predict(pos: Vec3, dir: Vec3, own: Vec3, underhand: boolean): ThrowPath {
+    const it = this.predictGen(pos, dir, own, underhand);
+    for (;;) { const q = it.next(); if (q.done) return q.value; }
+  }
+  /** To samo po kawałku (przerwa co 1/60 s toru), do liczenia w budżecie klatki. */
+  *predictGen(pos: Vec3, dir: Vec3, own: Vec3, underhand: boolean): Generator<void, ThrowPath> {
+    const { v, w } = this.launch(dir, own, underhand, 0), g = new Grenade(GRENADE_CFG, pos, v, w, this.handFuzeS ?? GRENADE_CFG.fuzeS[1]), dt = 1 / 60;
+    let last: { at: Vec3; n: Vec3; s: Surface } | null = null;
+    const env: GrenadeEnv = {
+      collide: this.d.collide,
+      surface: (at, n) => {
+        // Przy toczeniu styk jest w każdym podkroku: materiał sprawdzamy ponownie dopiero po SURFACE_M drogi albo na innej ścianie.
+        if (!last || Math.hypot(at.x - last.at.x, at.y - last.at.y, at.z - last.at.z) > SURFACE_M || n.x * last.n.x + n.y * last.n.y + n.z * last.n.z < 0.9) last = { at, n, s: this.d.surface(at, n).s };
+        return last.s;
+      },
+      onHit: (at, n, vn) => this.d.strike(g, at, n, vn, true),
+    };
+    const points: Vec3[] = [{ ...g.p }];
+    let land: ThrowPath["land"] = null;
+    for (let boom = false; !boom && !g.asleep && g.p.y > -5; ) {
+      this.hitActor(g, dt);
+      boom = g.step(dt, env);
+      points.push({ ...g.p });
+      if (!land && g.contact) land = { p: { x: g.p.x - g.contact.x * g.spec.radiusM, y: g.p.y - g.contact.y * g.spec.radiusM, z: g.p.z - g.contact.z * g.spec.radiusM }, n: { ...g.contact }, index: points.length - 1 };
+      yield;
+    }
+    return { points, land, end: g.p.y > -5 ? { ...g.p } : null };
   }
 
   spawn(pos: Vec3, vel: Vec3, spin: Vec3, fuzeS: number): Grenade {
@@ -83,7 +123,7 @@ export class GrenadeSystem {
         collide: this.d.collide,
         surface: (at, n) => { const q = this.d.surface(at, n); l.materialId = q.materialId; return q.s; },
         onHit: (at, n, vn) => {
-          const thru = this.d.strike(g, at, n, vn);
+          const thru = this.d.strike(g, at, n, vn, false);
           if (!thru && this.time - l.lastSound > SOUND_GAP_S) { l.lastSound = this.time; this.d.bounced(at, this.d.surface(at, n).materialId, 0.5 * g.spec.massKg * vn * vn); }
           return thru;
         },

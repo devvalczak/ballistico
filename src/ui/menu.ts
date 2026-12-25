@@ -29,11 +29,12 @@ const CONTROLS: Array<[string, string]> = [
   ["PPM", "celowanie przez przyrządy (przytrzymaj)"],
   ["1 – 4", "grupa broni; ponownie: następna amunicja w grupie"],
   ["Kółko myszy", "poprzednia / następna amunicja"],
-  ["V", "przeładuj"],
+  ["R", "przeładuj"],
   ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
+  ["H", "podgląd toru granatu: włącz / wyłącz (kontrolka TOR na HUD)"],
   ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
   ["Esc", "menu pauzy"],
-  ["L", "panel poziomu testowego (Enter: start, R: restart)"],
+  ["L", "panel poziomu testowego (Enter: start, Backspace: restart)"],
   ["Tab", "edytor mapy"],
   ["F3", "devtools: statystyki, stoiska, diagnostyka"],
   ["J", "zrzut stanu bryły pod celownikiem do logu"],
@@ -161,7 +162,7 @@ export class PauseMenu {
       const val = h("span", "val", fmt(s[key]), row);
       inp.addEventListener("input", () => { const v = Number(inp.value); val.textContent = fmt(v); set({ [key]: v }); });
     };
-    const check = (label: string, key: "invertY" | "showPerf" | "effects") => {
+    const check = (label: string, key: "invertY" | "showPerf" | "grenadeArc" | "effects") => {
       const row = h("label", "setting", "", c);
       h("span", "", label, row);
       const inp = h("input", "", "", row);
@@ -176,6 +177,7 @@ export class PauseMenu {
     slider("Rozdzielczość renderu", "resolutionScale", (v) => `${Math.round(v * 100)}%`);
     check("Efekty obrazu (AO, bloom, poświata)", "effects");
     check("Licznik wydajności", "showPerf");
+    check("Podgląd toru granatu (H)", "grenadeArc");
     slider("Głośność", "volume", (v) => `${Math.round(v * 100)}%`);
     const reset = h("button", "btn", "Przywróć domyślne", c);
     reset.style.marginTop = "14px";

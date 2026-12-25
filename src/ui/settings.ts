@@ -11,13 +11,15 @@ export interface Settings {
   effects: boolean;
   /** Licznik wydajności w rogu ekranu. */
   showPerf: boolean;
+  /** Podgląd toru rzutu granatu trzymanego w dłoni (H). */
+  grenadeArc: boolean;
   /** Głośność dźwięku 0–1 (wzmocnienie = głośność², bliżej odczuwanej skali). */
   volume: number;
 }
 
 export const BASE_SENSITIVITY_RAD_PER_PX = 0.0022;
 
-export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, effects: true, showPerf: true, volume: 0.7 };
+export const DEFAULT_SETTINGS: Settings = { sensitivity: 1, invertY: false, fov: 75, resolutionScale: 0.75, effects: true, showPerf: true, grenadeArc: false, volume: 0.7 };
 
 export const SETTING_LIMITS = {
   sensitivity: { min: 0.1, max: 4, step: 0.05 },
@@ -47,6 +49,7 @@ export function sanitize(raw: unknown): Settings {
     resolutionScale: clamp(o.resolutionScale, L.resolutionScale.min, L.resolutionScale.max, D.resolutionScale),
     effects: typeof o.effects === "boolean" ? o.effects : D.effects,
     showPerf: typeof o.showPerf === "boolean" ? o.showPerf : D.showPerf,
+    grenadeArc: typeof o.grenadeArc === "boolean" ? o.grenadeArc : D.grenadeArc,
     volume: clamp(o.volume, L.volume.min, L.volume.max, D.volume),
   };
 }

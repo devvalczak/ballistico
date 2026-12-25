@@ -13,7 +13,7 @@ export interface WeaponState {
   /** Tryb debugowania bez przeładowania (B): ikona ∞ na HUD. */
   noReload?: boolean;
   /** Granat: nazwa i stan w dłoni; `fuzeS` = czas do wybuchu, gdy łyżka już odskoczyła. */
-  grenade?: { name: string; inHand: boolean; fuzeS: number | null };
+  grenade?: { name: string; inHand: boolean; fuzeS: number | null; /** Podgląd toru rzutu włączony (H): kontrolka TOR. */ arc: boolean };
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
@@ -30,7 +30,8 @@ export class Hud {
   readonly root: HTMLDivElement;
   private perf: HTMLDivElement;
   private weaponEl: HTMLDivElement;
-  private grenadeEl: HTMLDivElement;
+  private grenadeEl: HTMLSpanElement;
+  private arcEl: HTMLSpanElement;
   private selector: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private selectorTimer = 0;
@@ -56,7 +57,11 @@ export class Hud {
     const pips = el("div", "pips", mag);
     const bar = el("i", "", el("div", "reload", this.weaponEl));
     const status = el("div", "status", this.weaponEl);
-    this.grenadeEl = el("div", "grenade", this.weaponEl);
+    const gr = el("div", "grenade", this.weaponEl);
+    this.grenadeEl = el("span", "", gr);
+    this.arcEl = el("span", "arc", gr);
+    this.arcEl.textContent = "[H] TOR";
+    this.arcEl.title = "Podgląd toru granatu (H)";
     this.refs = { key, wname, ammo, tags, count, pips, bar, status };
     this.selector = el("div", "ui-selector", this.root);
     this.toastEl = el("div", "ui-toast", this.root);
@@ -100,6 +105,7 @@ export class Hud {
     }
     const g = s.grenade;
     this.grenadeEl.textContent = !g ? "" : !g.inHand ? `[G] granat ${g.name}` : g.fuzeS !== null ? `${g.name}: zapalnik ${Math.max(0, g.fuzeS).toFixed(1)} s` : `${g.name}: puść G = rzut · PPM = spod ręki · LPM = zwolnij łyżkę`;
+    this.arcEl.classList.toggle("on", !!g?.arc);
     this.grenadeEl.classList.toggle("live", !!g?.inHand && g.fuzeS !== null);
     const cap = s.weapon.magazine;
     R.count.innerHTML = s.noReload ? `∞<small>/${cap}</small>` : `${s.rounds}<small>/${cap}</small>`;
@@ -110,7 +116,7 @@ export class Hud {
     this.weaponEl.classList.toggle("empty", !reloading && s.rounds === 0);
     this.weaponEl.classList.toggle("low", !reloading && s.rounds > 0 && s.rounds <= Math.max(1, Math.floor(cap * 0.25)) && cap > 1);
     R.bar.style.width = reloading ? `${(100 * (1 - s.reloadLeft / s.weapon.reloadS)).toFixed(1)}%` : "0";
-    R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 ? "pusty magazynek  [V] przeładuj" : s.rounds < cap ? "[V] przeładuj" : "";
+    R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 ? "pusty magazynek  [R] przeładuj" : s.rounds < cap ? "[R] przeładuj" : "";
   }
 
   /** Pokazuje grupy broni z zaznaczoną bieżącą amunicją przez chwilę po zmianie. */

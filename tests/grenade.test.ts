@@ -112,3 +112,28 @@ describe("rzut w kadrze", () => {
     expect(n).toBe(0); expect(a.active).toBe(false);
   });
 });
+
+describe("podgląd toru", () => {
+  it("pokrywa się z prawdziwym rzutem i nie zmienia świata", async () => {
+    const { GrenadeSystem } = await import("../src/render/grenades");
+    const THREE = await import("three");
+    let damage = 0;
+    const sys = new GrenadeSystem({
+      scene: new THREE.Scene(), collide: floor().collide, surface: () => ({ s: surfaceFor("crumble") }), actor: () => null, rng: () => 0.5,
+      strike: (_g, _at, _n, _vn, dry) => { if (!dry) damage++; return null; }, bounced: () => {}, explode: () => {},
+    });
+    for (const low of [false, true]) {
+      const from = { x: 0, y: 1.6, z: 0 }, dir = { x: 0.6, y: 0.2, z: -0.77 }, own = { x: 1, y: 0, z: 0 };
+      damage = 0;
+      const path = sys.predict(from, dir, own, low);
+      expect(damage).toBe(0); expect(sys.live.length).toBe(0); expect(path.land).not.toBeNull();
+      const g = sys.throw(from, dir, own, low);
+      let land: number | null = null;
+      for (let i = 0; i < 200 && !g.asleep; i++) { sys.update(1 / 60, () => from); if (land === null && g.contact) land = g.p.x; }
+      expect(damage).toBeGreaterThan(0);
+      expect(path.land!.p.x).toBeCloseTo(land!, 2);
+      expect(Math.hypot(path.end!.x - g.p.x, path.end!.z - g.p.z)).toBeLessThan(0.05);
+      sys.clear();
+    }
+  });
+});

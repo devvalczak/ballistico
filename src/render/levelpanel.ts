@@ -2,7 +2,7 @@ import type { ChartSpec, LevelEval, Params } from "../core/levels/types";
 import type { LevelDef } from "../world/levels/types";
 
 /**
- * Panel poziomów testowych (L): wybór poziomu i sceny, formularz parametrów, start (Enter) i restart (R), opis „co testujemy”,
+ * Panel poziomów testowych (L): wybór poziomu i sceny, formularz parametrów, start (Enter) i restart (Backspace), opis „co testujemy”,
  * porównanie teoria–pomiar i wykresy. Logika poziomów jest w `world/levels` (bez DOM); tu tylko widok.
  */
 export interface LevelPanelHooks {
@@ -102,7 +102,7 @@ export class LevelPanel {
     const b = this.body;
     const scroll = this.el.scrollTop;
     b.replaceChildren();
-    const h = this.el$("div", "POZIOMY TESTOWE  (L: panel, Enter: start, R: restart)", "font-weight:bold;margin-bottom:6px");
+    const h = this.el$("div", "POZIOMY TESTOWE  (L: panel, Enter: start, Backspace: restart)", "font-weight:bold;margin-bottom:6px");
     b.appendChild(h);
     b.appendChild(this.select$("poziom", this.hooks.levels.map((l) => [l.id, l.title] as [string, string]), this.level.id, (v) => this.select(v)));
     b.appendChild(this.select$("scena", this.level.scenes.map((s) => [s.id, s.title] as [string, string]), this.sceneId, (v) => {

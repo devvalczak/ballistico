@@ -38,6 +38,9 @@ export class ThrowAnim {
   /** Granat gotowy w dłoni (zawleczka wyciągnięta, jeszcze nie rzucony). */
   get armed(): boolean { return this.t !== null && this.t >= PIN_S && (this.go === null || this.go < RELEASE_S) && !this.lost; }
 
+  /** Rzut spod ręki wybrany przy puszczeniu klawisza; null = klawisz jeszcze trzymany. */
+  get underhand(): boolean | null { return this.want || this.go !== null ? this.low : null; }
+
   /** Naciśnięcie klawisza; false, gdy ręka jest zajęta poprzednim rzutem. */
   begin(): boolean {
     if (this.t !== null) return false;
