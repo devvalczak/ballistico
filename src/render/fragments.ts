@@ -175,6 +175,9 @@ function jointFromData(d: JointData, pivot: THREE.Vector3, restW: Float32Array, 
  */
 export const terrainContactKey = (bodyId: number, sample: number): number => bodyId * 2 ** 30 + sample;
 export const pairContactKey = (bodyId: number, otherId: number, sample: number): number => bodyId * 2 ** 30 + 4096 + (otherId % (2 ** 20 - 5)) * 2 ** 10 + (sample % 1024);
+/** Pamięć styku między krokami: impuls normalny, tarcie (wektor w świecie), normalna styku od strony ciała próbki (`n` dla styku własnego, −`n` dla `rev`). */
+type WarmEntry = [number, number, number, number, number, number, number];
+const WARM_W = 7;
 const pairKey = (a: { id: number }, b: { id: number }): number => (a.id < b.id ? a.id * 2 ** 26 + b.id : b.id * 2 ** 26 + a.id);
 /** Zrzut do odtworzenia: historia kroków ciała, układ migawki z początku klatki, limity zrzutu (liczba w sesji, ciała w grupie, węzły terenu). */
 const HIST_STEPS = 16;
@@ -710,11 +713,11 @@ export class FragmentSystem {
   /** Początek kontaktów bieżącego ciała w `contacts` (faza końcowa kroku: uśpienie, udar, opór toczenia). */
   private cBase = 0;
   /** Impulsy kontaktów z poprzedniego kroku (klucz `Contact.key`): normalny i dwa styczne. */
-  private warm = new Map<number, [number, number, number, number]>();
+  private warm = new Map<number, WarmEntry>();
   /** Dolne ciało pary w poprzednim kroku (`updatePairLower`); −1 = para zazębiona. */
   private pairLower = new Map<number, number>();
   private pairLowerNext = new Map<number, number>();
-  private warmNext = new Map<number, [number, number, number, number]>();
+  private warmNext = new Map<number, WarmEntry>();
   private tmpM = new THREE.Matrix4();
   private acc = 0;
   private nextId = 1;
@@ -1343,9 +1346,9 @@ export class FragmentSystem {
       if (b.restsOn) for (const o of b.restsOn) ro.push(o.id);
     }
     const n = this.warm.size;
-    if (this.fsWarmK.length < n) { this.fsWarmK = new Float64Array(n * 2); this.fsWarmV = new Float64Array(n * 8); }
+    if (this.fsWarmK.length < n) { this.fsWarmK = new Float64Array(n * 2); this.fsWarmV = new Float64Array(n * 2 * WARM_W); }
     let i = 0;
-    for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV.set(v, i * 4); i++; }
+    for (const [k, v] of this.warm) { this.fsWarmK[i] = k; this.fsWarmV.set(v, i * WARM_W); i++; }
     this.fsWarmN = i;
     this.fsImpacts = this.impacts.slice();
     this.fsPairs = [...this.pairLower];
@@ -1439,7 +1442,7 @@ export class FragmentSystem {
     });
     const ids = new Set(group.map((b) => b.id));
     const warm: number[][] = [];
-    for (let i = 0; i < this.fsWarmN; i++) { const k = this.fsWarmK[i]!; if (ids.has(Math.floor(k / 2 ** 30))) warm.push([k, this.fsWarmV[i * 4]!, this.fsWarmV[i * 4 + 1]!, this.fsWarmV[i * 4 + 2]!, this.fsWarmV[i * 4 + 3]!]); }
+    for (let i = 0; i < this.fsWarmN; i++) { const k = this.fsWarmK[i]!; if (ids.has(Math.floor(k / 2 ** 30))) warm.push([k, ...Array.from(this.fsWarmV.subarray(i * WARM_W, (i + 1) * WARM_W))]); }
     const impacts = this.fsImpacts.filter((e) => ids.has(e.id)).map((e) => ({ id: e.id, otherId: e.otherId, closing: e.closing, due: e.due, points: e.points.flatMap((p) => [p.x, p.y, p.z]), normal: [e.normal.x, e.normal.y, e.normal.z] }));
     const head = {
       extreme: { name: want.name, value: want.value, bodyId: want.id },
@@ -1504,7 +1507,7 @@ export class FragmentSystem {
     }
     this.warm.clear();
     // Zrzuty sprzed 2026-12-24 mają tarcie w osiach styku (3 liczby): bez normalnej nie da się go przeliczyć, startuje od zera.
-    for (const w of d.warm) this.warm.set(w[0]!, w.length >= 5 ? [w[1]!, w[2]!, w[3]!, w[4]!] : [w[1]!, 0, 0, 0]);
+    for (const w of d.warm) this.warm.set(w[0]!, w.length >= 8 ? [w[1]!, w[2]!, w[3]!, w[4]!, w[5]!, w[6]!, w[7]!] : w.length >= 5 ? [w[1]!, w[2]!, w[3]!, w[4]!, 0, 0, 0] : [w[1]!, 0, 0, 0, 0, 0, 0]);
     this.pairLower.clear();
     for (const [k, v] of d.pairLower ?? []) this.pairLower.set(k!, v!);
     this.impacts = d.impacts.map((e) => {
@@ -2361,14 +2364,14 @@ export class FragmentSystem {
   }
 
   /** Bilans czasu symulacji od ostatniego `takePhysStats` (raport `perf`): utrata przez limit kroków na klatkę i przez budżet czasu. */
-  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0 };
+  private physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0, moveV: 0, movePair: 0, moveTerr: 0, moveSleep: 0 };
   /**
    * Podsumowanie fizyki od poprzedniego wywołania: tempo (czas symulacji / czas gry), część czasu utracona przez limit `MAX_STEPS_PER_FRAME`
    * (klatka dłuższa niż 33 ms) i przez budżet `stepBudgetMs`, kroki na klatkę, koszt kroku, średnio ciał aktywnych (w ruchu) i wszystkich.
    */
   takePhysStats(): Record<string, number> | null {
     const s = this.physStats;
-    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0 };
+    this.physStats = { realS: 0, lostClampS: 0, lostBudgetS: 0, frames: 0, steps: 0, stepLoopMs: 0, activeSum: 0, bodiesSum: 0, slept: 0, wakeSupport: 0, wakeTouch: 0, pairsNear: 0, pairSamples: 0, wakeTests: 0, contacts: 0, impacts: 0, impactMs: 0, impactChip: 0, impactFail: 0, prepMs: 0, solveMs: 0, finMs: 0, moveV: 0, movePair: 0, moveTerr: 0, moveSleep: 0 };
     if (s.frames === 0 || s.realS <= 0) return null;
     const r = (v: number, d = 2) => +v.toFixed(d);
     return {
@@ -2382,6 +2385,9 @@ export class FragmentSystem {
       // Udar (`processImpacts`): liczba rozstrzygniętych, czas (kruszenie + analiza przekrojów), ile dało odprysk, ile przekrój ponad nośność.
       impacts: s.impacts, impactMs: r(s.impactMs, 1), impactChip: s.impactChip, impactFail: s.impactFail,
       // Fazy kroku (ms na krok): zbieranie styków (`prepare`: grawitacja, zawias, próbki, teren, pary), solver ze wszystkimi podkrokami, zakończenie (`finish`).
+      // Droga ciał (suma |Δ| po ciałach i krokach, m): z prędkości, z korekty wnikania par (pseudo-prędkość), z korekty położenia (teren, uśpione).
+      // Korekta wielokrotnie większa niż droga z prędkości przy spoczywającej stercie = pełzanie z korekty (Z8).
+      moveV: r(s.moveV, 3), movePair: r(s.movePair, 3), moveTerr: r(s.moveTerr, 3), moveSleep: r(s.moveSleep, 3),
       prepMsPerStep: s.steps > 0 ? r(s.prepMs / s.steps, 3) : 0, solveMsPerStep: s.steps > 0 ? r(s.solveMs / s.steps, 3) : 0, finMsPerStep: s.steps > 0 ? r(s.finMs / s.steps, 3) : 0,
       ...this.activeCensus(),
     };
@@ -3002,9 +3008,10 @@ export class FragmentSystem {
       // Tarcie jako wektor w świecie (warm start rzutuje go na osie styczne następnego kroku).
       const sg = ct.rev ? -1 : 1;
       const tx = sg * (ct.accT1 * ct.t1.x + ct.accT2 * ct.t2.x), ty = sg * (ct.accT1 * ct.t1.y + ct.accT2 * ct.t2.y), tz = sg * (ct.accT1 * ct.t1.z + ct.accT2 * ct.t2.z);
+      const nx = sg * ct.n.x, ny = sg * ct.n.y, nz = sg * ct.n.z;
       const old = this.warm.get(ct.key);
-      if (old) { old[0] = ct.accN; old[1] = tx; old[2] = ty; old[3] = tz; next.set(ct.key, old); }
-      else next.set(ct.key, [ct.accN, tx, ty, tz]);
+      if (old) { old[0] = ct.accN; old[1] = tx; old[2] = ty; old[3] = tz; old[4] = nx; old[5] = ny; old[6] = nz; next.set(ct.key, old); }
+      else next.set(ct.key, [ct.accN, tx, ty, tz, nx, ny, nz]);
     }
     this.warmNext = this.warm;
     this.warm = next;
@@ -3065,7 +3072,7 @@ export class FragmentSystem {
     let supN = 0, sx0 = Infinity, sx1 = -Infinity, sz0 = Infinity, sz1 = -Infinity;
     const restsOn = b.restsOn ??= [];
     restsOn.length = 0;
-    let dMax = 0, aMax = 0, lid = false;
+    let dMax = 0, aMax = 0, lid = false, sleepC = 0, terrC = 0;
     for (let c = 0; c < nc; c++) {
       const ct = contacts[base + c]!;
       if (ct.depth > dMax) dMax = ct.depth;
@@ -3075,6 +3082,7 @@ export class FragmentSystem {
         // podparcie przechodzi przez cały stos (cegła oparta o grunt wypycha ciężką ścianę, zamiast sama wchodzić w grunt).
         const share = 1;
         this.tmpC.addScaledVector(ct.n, (ct.depth - PENETRATION_SLOP) * share);
+        if (ct.other) sleepC += ct.depth - PENETRATION_SLOP; else terrC += ct.depth - PENETRATION_SLOP;
         cnt++;
       }
       if (ct.n.y < -0.5 && ct.accSum > 0 && !ct.oLive) lid = true;
@@ -3099,6 +3107,9 @@ export class FragmentSystem {
       this.tmpC.divideScalar(cnt).multiplyScalar(CORRECTION);
       if (this.tmpC.length() > MAX_CORRECTION) this.tmpC.setLength(MAX_CORRECTION);
       b.pos.add(this.tmpC);
+      const cl = this.tmpC.length(), fs = sleepC / Math.max(1e-12, sleepC + terrC);
+      this.physStats.moveTerr += cl * (1 - fs);
+      this.physStats.moveSleep += cl * fs;
       if (this.tmpC.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * this.tmpC.y; // podniesienie z korekty: energia potencjalna spoza dynamiki
     }
     this.integrate(b, h);
@@ -3223,6 +3234,7 @@ export class FragmentSystem {
     if (b.w.lengthSq() > MAX_OMEGA * MAX_OMEGA) b.w.setLength(MAX_OMEGA);
     if (b.v.lengthSq() > MAX_SPEED * MAX_SPEED) b.v.setLength(MAX_SPEED);
     b.pos.addScaledVector(b.v, dt);
+    this.physStats.moveV += b.v.length() * dt;
     // Całkowanie obrotu: q += ½ dt (w ⊗ q); pseudo-prędkości korekty wnikania (split impulse) dochodzą tylko tutaj i znikają po kroku.
     // Prędkość korekty całego ciała ograniczona jak pojedynczego styku (MAX_PAIR_BIAS, także na obwodzie przy obrocie): ciało zakleszczone między
     // stykami o przeciwnych normalnych (szczelina węższa niż ono) zbierało pseudo-impulsy bez końca (znoszące się w pędzie, ale nie w momencie),
@@ -3231,7 +3243,7 @@ export class FragmentSystem {
     if (b.pv && b.pv.lengthSq() > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pv.setLength(MAX_PAIR_BIAS);
     if (b.pw && b.pw.lengthSq() * b.radius * b.radius > MAX_PAIR_BIAS * MAX_PAIR_BIAS) b.pw.setLength(MAX_PAIR_BIAS / Math.max(b.radius, 1e-3));
     const pw = b.pw && b.pw.lengthSq() > 0 ? this.tmpB.copy(b.w).add(b.pw) : b.w;
-    if (b.pv && b.pv.lengthSq() > 0) { if (b.pv.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * b.pv.y * dt; b.pos.addScaledVector(b.pv, dt); b.pv.set(0, 0, 0); }
+    if (b.pv && b.pv.lengthSq() > 0) { if (b.pv.y > 0) b.corrJ = (b.corrJ ?? 0) + b.frag.mass * GRAVITY * b.pv.y * dt; b.pos.addScaledVector(b.pv, dt); this.physStats.movePair += b.pv.length() * dt; b.pv.set(0, 0, 0); }
     this.tmpQ.set(pw.x, pw.y, pw.z, 0).multiply(b.q);
     if (b.pw) b.pw.set(0, 0, 0);
     b.q.set(b.q.x + 0.5 * dt * this.tmpQ.x, b.q.y + 0.5 * dt * this.tmpQ.y, b.q.z + 0.5 * dt * this.tmpQ.z, b.q.w + 0.5 * dt * this.tmpQ.w).normalize();
@@ -3560,7 +3572,9 @@ export class FragmentSystem {
       // Uśpione (albo czekające na siatkę) drugie ciało nie zbiera styków własnymi próbkami, więc jego próbki w polu `b` sprawdzamy tutaj
       // (styk należy do `b`, normalna odwrócona). Bez tego podpora z narożnika sąsiada wbitego w ścianę ciała znikała w chwili, gdy sąsiad
       // zasypiał: ciało opadało, budziło sąsiada dotykiem, a sterta gruzu pełzła i nie zasypiała (Z8, `tools/settle.ts`).
-      if (o.asleep || o.meshPending) {
+      // Także ciało obudzone w tym kroku: rusza od następnego, więc teraz nie zbiera styków własnymi próbkami (bez tego leżące na nim ciało
+      // traciło podporę na jeden krok i spadało o g·dt, co budziło kolejnych sąsiadów).
+      if (o.asleep || o.meshPending || this.wokeNow.has(o)) {
         // Próbki w świecie uśpionego ciała pochodzą z jego ostatniego kroku; ciało nigdy nie liczone (albo obrócone poza krokiem) liczymy teraz.
         if (o.worldFor !== o.world || !o.worldQ!.equals(o.q)) this.worldSamples(o);
         this.pairSamples(o, b, true);
@@ -3708,7 +3722,17 @@ export class FragmentSystem {
         // za jej środkiem tę po przeciwnej stronie (przez płytę). Rozstrzyga strona wejścia próbki: normalna zgodna z własną normalną
         // powierzchni (w stronę drugiego ciała) jest odwracana. Dawniej rozstrzygał kierunek do środka masy drugiego ciała, a to odwraca
         // poprawną normalną przy krawędzi otworu i we wnęce (styk wskazuje wtedy do środka masy): próbkę wpychało głębiej.
-        if (own) { if (nrm.dot(own) > 0.3) nrm.negate(); }
+        if (own) {
+          const od = nrm.dot(own);
+          if (od > 0.3) nrm.negate();
+          else if (od >= -0.3) {
+            // Własna normalna prawie prostopadła do gradientu (krawędź próbki wsunięta w cienką część sąsiada, przy jej płaszczyźnie środkowej):
+            // strony nie rozstrzyga. Wtedy strona z poprzedniego kroku tego styku (próbka weszła z jednej strony i z niej wraca); bez tego
+            // gradient zmieniał zwrot co krok, a dwa kawałki pchały się na przemian w obie strony (`tools/settle.ts`, ziarno 11).
+            const w = this.warm.get(pairContactKey(b.id, o.id, i));
+            if (w && w[4]! * nrm.x + w[5]! * nrm.y + w[6]! * nrm.z < 0) nrm.negate();
+          }
+        }
         else if (nrm.dot(this.tmpP2.copy(lp).applyQuaternion(o.q)) < -0.3 * lp.length()) nrm.negate();
       }
       }

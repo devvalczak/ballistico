@@ -51,7 +51,9 @@ for (let k = 0; k < T * 60; k++) {
       ke += 0.5 * b.frag.mass * b.v.lengthSq() + 0.5 * (b.w.x * b.w.x / b.invI.x + b.w.y * b.w.y / b.invI.y + b.w.z * b.w.z / b.invI.z);
       cj += b.corrJ ?? 0; b.corrJ = 0;
     }
-    line.push(`${((k + 1) / 60).toFixed(1)}:${act}${process.env.KE ? `(${ke.toFixed(2)} J, korekta ${cj.toFixed(2)} J)` : ""}`);
+    let mv = "";
+    if (process.env.MOVE) { const st = (sys as unknown as { physStats: { moveV: number; movePair: number; moveTerr: number; moveSleep: number } }).physStats; mv = `[v ${(st.moveV * 100).toFixed(0)} p ${(st.movePair * 100).toFixed(0)} t ${(st.moveTerr * 100).toFixed(0)} s ${(st.moveSleep * 100).toFixed(0)} cm]`; st.moveV = st.movePair = st.moveTerr = st.moveSleep = 0; }
+    line.push(`${((k + 1) / 60).toFixed(1)}:${act}${mv}${process.env.KE ? `(${ke.toFixed(2)} J, korekta ${cj.toFixed(2)} J)` : ""}`);
   }
 }
 const minY = Math.min(...bodies().map((b) => b.pos.y));
