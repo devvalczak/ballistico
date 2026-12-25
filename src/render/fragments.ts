@@ -33,8 +33,12 @@ import { IMPACT_MIN_SPEED, collisionEnergy, crushedVolume, plasticBendAngle, pla
 import { CHUNK, meshChunk, type MeshData } from "../world/surfaceNets";
 import { addChunkMeshes } from "./chunks";
 
-/** Domyślna częstotliwość kroku fizyki (Hz); w grze regulowana w devtools (`FragmentSystem.stepHz`). */
-const DEFAULT_STEP_HZ = 240;
+/**
+ * Domyślna częstotliwość kroku fizyki (Hz); w grze regulowana w devtools (`FragmentSystem.stepHz`). 120 od 2026-12-25 (Z8): po usunięciu luk zależnych
+ * od kroku (CCD, przegub plastyczny, trwały styk gęstych próbek, limit wypadkowej warm startu, budzenie w punkcie dotyku) gruz zasypia jak przy 240,
+ * a sam solver kosztuje ok. 0,6 czasu przy 240 Hz (`tools/streetsim.ts`, 3 sceny: 19,1 zamiast 31,5 s); wszystkie testy przechodzą przy obu.
+ */
+const DEFAULT_STEP_HZ = 120;
 /** Częstotliwość, w której wyrażone są stałe liczone w krokach (WAKE_EVERY_STEPS, JOINT_HELD_EVERY, MAX_STEPS_PER_FRAME): czas = kroki / 240 Hz. */
 const BASE_STEP_HZ = 240;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
@@ -614,7 +618,7 @@ export class FragmentSystem {
   /** Długość kroku fizyki (s) = 1 / `stepHz`. */
   private fixedStep = 1 / DEFAULT_STEP_HZ;
   /**
-   * Częstotliwość kroku fizyki (Hz; domyślnie 240). Koszt fizyki rośnie z nią proporcjonalnie (każdy krok zbiera styki od nowa).
+   * Częstotliwość kroku fizyki (Hz; domyślnie 120). Koszt fizyki rośnie z nią proporcjonalnie (każdy krok zbiera styki od nowa).
    * Niższa = taniej, ale większe wnikanie przy szybkim ruchu i mniej stabilne stosy (do sprawdzenia na stoiskach); devtools „Fizyka: kroki na sekundę”.
    */
   /**
@@ -669,6 +673,7 @@ export class FragmentSystem {
   private activeList: Body[] = [];
   /** Uśpione ciała, w które wchodzi ruchome ciało: budzone po kroku (w tym kroku są nieruchome). */
   private toWake: Body[] = [];
+  private tmpZero = new THREE.Vector3();
   /** Kto budzi uśpione ciało dotykiem (`wokeBy`). */
   private touchWhy = new Map<Body, string>();
   /** Początek kontaktów bieżącego ciała w `contacts` (faza końcowa kroku: uśpienie, udar, opór toczenia). */
@@ -3085,12 +3090,18 @@ export class FragmentSystem {
    * Odbicie i korekta wnikania par (`pbias`) tylko w pierwszym podkroku (odbicie liczy się z prędkości zbliżania sprzed kroku).
    */
   private substep(active: Body[], h: number): void {
-    for (const b of active) this.integrate(b, h);
     const nc = this.nContacts;
+    // Głębokość po poprzednim podkroku: droga względna punktów wzdłuż normalnej, z prędkości i z pseudo-prędkości korekty wnikania
+    // (całkowane w `integrate` razem; bez nich korekta z poprzedniego podkroku nie zmniejszała głębokości i następny korygował ją drugi raz).
     for (let c = 0; c < nc; c++) {
       const ct = this.contacts[c]!;
-      ct.depth -= this.relVel(ct.body!, ct.oLive, ct).dot(ct.n) * h;
+      const b = ct.body!, o = ct.oLive;
+      let rel = this.relVel(b, o, ct).dot(ct.n);
+      if (b.pv) rel += this.tmpU.copy(b.pw ?? this.tmpZero).cross(ct.rA).add(b.pv).dot(ct.n);
+      if (o && o.pv) rel -= this.tmpU.copy(o.pw ?? this.tmpZero).cross(ct.rB).add(o.pv).dot(ct.n);
+      ct.depth -= rel * h;
     }
+    for (const b of active) this.integrate(b, h);
     for (const b of active) {
       b.v.y -= GRAVITY * h;
       if (b.joint) b.springAngle = this.jointSpring(b, b.joint, h);
@@ -3100,7 +3111,9 @@ export class FragmentSystem {
       const ct = this.contacts[c]!;
       const b = ct.body!;
       ct.bounce = 0;
-      ct.pbias = 0;
+      // Korekta wnikania pary w każdym podkroku (Baumgarte na podkrok): przy 120 Hz × 2 tyle samo przebiegów na sekundę co przy 240 Hz × 1.
+      // Dawniej tylko w pierwszym podkroku, więc przy 120 Hz para rozsuwała się o połowę wolniej (przenikanie ciało–ciało, Z8).
+      ct.pbias = ct.oLive && ct.depth > PENETRATION_SLOP ? Math.min(MAX_PAIR_BIAS, (PAIR_BAUMGARTE * (ct.depth - PENETRATION_SLOP)) / h) : 0;
       ct.accP = 0;
       ct.bias = ct.depth < 0 ? ct.depth / h : 0;
       const n = ct.n;
