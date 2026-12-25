@@ -2,7 +2,7 @@ import genJson from "../../../../data/mapgen.json";
 import { GRAIN } from "../../field";
 import type { Brush } from "../brush";
 import type { Side } from "../layout";
-import type { BuildCtx, ModuleCfg, Preset, Theme, ThemeCfg } from "../sector";
+import type { BuildCtx, MapMeta, ModuleCfg, Preset, Theme, ThemeCfg } from "../sector";
 import { bars, bench, bin, car, chest, crate, lamp, loot, streetlamp, torch, tree } from "./props";
 
 /**
@@ -12,7 +12,7 @@ import { bars, bench, bin, car, chest, crate, lamp, loot, streetlamp, torch, tre
  */
 export const TOWN_CFG = genJson.themes.town as unknown as ThemeCfg;
 const W = 0.2, S = TOWN_CFG.module.sizeM, ROOF = 2.75;
-const HOUSES = new Set(["dom", "sklep", "szopa"]), GATES = new Set(["wjazd", "wyjazd"]);
+const HOUSES = new Set(["dom", "sklep", "szopa", "warsztat"]), GATES = new Set(["wjazd", "wyjazd"]);
 const wallH = (a: string, b: string | null): number => (HOUSES.has(a) || (b !== null && HOUSES.has(b)) ? 3.4 : GATES.has(a) || (b !== null && GATES.has(b)) ? 2.8 : 2.2);
 
 const doors = (list: ReadonlyArray<readonly [number, number, number]>) => list.map(([x, z, side]) => ({ x, z, side: side as Side, kind: "door" as const }));
@@ -35,6 +35,15 @@ function windows(c: BuildCtx, q: Preset): void {
     for (const y of [1.0, 1.95]) at((x0, z0, x1, z1) => b.box(x0, y, z0, x1, y + 0.05, z1, "wood", along ? GRAIN.x : GRAIN.z), -0.6, 0.6, -0.05, 0.05);
     for (const [a0, a1] of [[-0.55, -0.025], [0.025, 0.55]] as const) at((x0, z0, x1, z1) => b.pane(x0, 1.05, z0, x1, 1.95, z1, "glass"), a0, a1, 0, 0.025);
   });
+}
+
+const SIGNS = genJson.themes.town.signs as Record<string, string[] | undefined>;
+/** Szyld z deski 5 cm na ścianie: środek (x, y) na licu `z`, wystaje w stronę `n` (0 = −z, 2 = +z). */
+function sign(b: Brush, meta: MapMeta, id: string, x: number, y: number, z: number, n: 0 | 2, w: number, h: number, rng: () => number): void {
+  const d = n === 2 ? 1 : -1, list = SIGNS[id]!, colors = ["#ffb45a", "#7fd8ff", "#ff6a5a", "#9dff9a"];
+  b.box(x - w / 2, y - h / 2, Math.min(z, z + d * 0.05), x + w / 2, y + h / 2, Math.max(z, z + d * 0.05), "wood", GRAIN.x);
+  const text = list[Math.floor(rng() * list.length)]!, color = colors[Math.floor(rng() * colors.length)]!;
+  meta.signs.push({ ...b.point(x, y, z + d * 0.056), yaw: b.yaw(n), w: w - 0.08, h: h - 0.06, text, color, mount: b.point(x, y, z + d * 0.0375) });
 }
 
 // --- ulice ---
@@ -95,11 +104,11 @@ const sklep: Preset = {
     roof(b, 2 * S, 0, S);
     windows(c, sklep);
     // Lada na środku i regał przy ścianie między drzwiami.
-    b.box(3.4, 0, 1.5, 4.6, 0.95, 1.9, "wood", GRAIN.y); b.clear(3.45, 0, 1.55, 4.55, 0.9, 1.9);
+    b.box(3.6, 0, 1.35, 4.4, 0.95, 1.75, "wood", GRAIN.y); b.clear(3.65, 0, 1.4, 4.35, 0.9, 1.75);
     for (const h of [0.4, 1.1, 1.8]) b.box(3.2, h, S - W - 0.4, 4.8, h + 0.05, S - W, "wood", GRAIN.x);
     for (const x of [3.2, 3.95, 4.7]) b.box(x, 0, S - W - 0.4, x + 0.1, 1.95, S - W, "wood", GRAIN.y);
     lamp(c, 2.6, S / 2, ROOF + 0.25, 0.85); lamp(c, 5.4, S / 2, ROOF + 0.25, 0.85);
-    loot(c, 3.6, 1.15, S - W - 0.2, true); loot(c, 4.4, 0.45, S - W - 0.2, true); loot(c, 4, 0.95, 1.7, true);
+    loot(c, 3.6, 1.15, S - W - 0.2, true); loot(c, 4.4, 0.45, S - W - 0.2, true); loot(c, 4, 0.95, 1.55, true);
     if (c.rng() < 0.6) chest(c, S - 0.6, W + 0.05);
     c.meta.spawns.push(b.point(1.4, 0, 2), b.point(6.6, 0, 2.2));
   },
@@ -154,6 +163,55 @@ const skwer: Preset = {
   },
 };
 
+const warsztat: Preset = {
+  id: "warsztat", w: 2, d: 1, role: "room", sockets: doors([[0, 0, 0], [1, 0, 1], [0, 0, 2], [0, 0, 3]]),
+  build(c) {
+    const { b } = c;
+    b.box(0, -0.1, 0, 2 * S, 0, S, "concrete");
+    roof(b, 2 * S, 0, S);
+    windows(c, warsztat);
+    car(b, 3.0, 2.15); // na stanowisku; między nim a stołem przejście 1,3 m
+    // Stół warsztatowy ze stalowym blatem pod ścianą.
+    for (const x of [4.6, 6.1]) b.box(x, 0, W + 0.05, x + 0.1, 0.8, W + 0.55, "wood", GRAIN.y);
+    b.box(4.5, 0.8, W, 6.3, 0.875, W + 0.6, "wood", GRAIN.x); b.box(4.5, 0.875, W, 6.3, 0.9, W + 0.6, "steel");
+    lamp(c, 2.6, 1.2, ROOF + 0.25, 0.85); lamp(c, 5.4, 1.5, ROOF + 0.25, 0.85);
+    loot(c, 4.9, 0.9, W + 0.3, true); loot(c, 5.8, 0.9, W + 0.3, true); loot(c, 7.3, 0, 2.6, false);
+    if (c.rng() < 0.6) chest(c, 2.9, W + 0.05);
+    c.meta.spawns.push(b.point(1.5, 0, 2), b.point(7.4, 0, 1.4));
+  },
+};
+/** Plac z fontanną: niecka z betonu, słup na środku, ławki. */
+const plac: Preset = {
+  id: "plac", w: 2, d: 2, role: "room", sockets: AROUND,
+  build(c) {
+    const { b } = c, m = S;
+    b.box(1.3, -0.05, 1.3, 2 * S - 1.3, 0, 2 * S - 1.3, "concrete");
+    b.cylinder(m, m, 1.3, 0, 0, 0.5, "concrete"); b.cylinder(m, m, 1.1, 0, 0.1, 0.5, null);
+    b.cylinder(m, m, 0.2, 0, 0.1, 1.3, "concrete"); b.cylinder(m, m, 0.5, 0, 1.3, 1.45, "concrete"); b.cylinder(m, m, 0.15, 0, 1.45, 1.9, "concrete");
+    bench(b, 1.5, 3.6); bench(b, 5.0, 4.0);
+    for (const [x, z] of [[2.3, 2.3], [5.7, 5.7]] as const) tree(b, x, z, true);
+    streetlamp(c, 5.7, 2.3, 3); streetlamp(c, 2.3, 5.7, 1);
+    loot(c, 2.2, 0.45, 3.8, false); loot(c, m, 0, m - 1.7, true);
+    c.meta.spawns.push(b.point(1, 0, 1), b.point(7, 0, 1), b.point(7, 0, 7), b.point(1, 0, 7));
+  },
+};
+/** Kiosk z desek w rogu małego placu, z ladą od frontu. */
+const kiosk: Preset = {
+  id: "kiosk", w: 1, d: 1, role: "room", sockets: doors([[0, 0, 1], [0, 0, 2]]),
+  build(c) {
+    const { b } = c, x0 = 0.35, z0 = 0.35, x1 = 1.75, z1 = 1.35, t = 0.05, H = 2.3;
+    b.box(x0, 0, z0, x1, H, z1, "wood", GRAIN.y);
+    b.clear(x0 + t, 0, z0 + t, x1 - t, H - t, z1 - t);
+    b.box(x0 - 0.1, H - t, z0 - 0.1, x1 + 0.1, H, z1 + 0.3, "wood", GRAIN.z);
+    b.clear(x0 + 0.2, 1.0, z1 - t, x1 - 0.2, 1.8, z1); // okienko
+    b.box(x0 + 0.1, 0.95, z1 - t, x1 - 0.1, 1.0, z1 + 0.2, "wood", GRAIN.x); // lada
+    sign(c.b, c.meta, "kiosk", (x0 + x1) / 2, 2.05, z1, 2, 1.1, 0.25, c.rng);
+    streetlamp(c, S - 0.45, 0.5, 3);
+    loot(c, 0.8, 1.0, z1 + 0.05, true); loot(c, 3, 0, 1.2, false);
+    c.meta.spawns.push(b.point(S / 2 + 0.5, 0, S / 2 + 0.3));
+  },
+};
+
 /** Brama w murze między kwartałami: za graczem z powrotem, przed nim dalej. */
 const gate = (role: "start" | "exit"): Preset => ({
   id: role === "start" ? "wjazd" : "wyjazd", w: 1, d: 1, role, sockets: [{ x: 0, z: 0, side: 2, kind: "door" }],
@@ -173,7 +231,7 @@ const gate = (role: "start" | "exit"): Preset => ({
 
 export const TOWN_THEME: Theme = {
   cfg: TOWN_CFG,
-  presets: [gate("start"), gate("exit"), street("ulica", [0, 2]), street("zakret", [1, 2]), street("rozwidlenie", [1, 2, 3]), street("skrzyzowanie", [0, 1, 2, 3]), dom, sklep, szopa, podworko, parking, skwer],
+  presets: [gate("start"), gate("exit"), street("ulica", [0, 2]), street("zakret", [1, 2]), street("rozwidlenie", [1, 2, 3]), street("skrzyzowanie", [0, 1, 2, 3]), dom, sklep, szopa, podworko, parking, skwer, warsztat, plac, kiosk],
   base(b, size) {
     b.box(0.025, -0.375, 0.025, size.x - 0.025, -0.1, size.z - 0.025, "soil");
     b.box(0.025, -0.1, 0.025, size.x - 0.025, 0, size.z - 0.025, "asphalt");
@@ -183,21 +241,28 @@ export const TOWN_THEME: Theme = {
   },
   /** Niedostępna działka: trawnik z drzewem za murem. */
   solid(b) { b.box(0, -0.1, 0, S, 0, S, "soil"); tree(b, S / 2, S / 2); },
-  edge(b, m, a, to) {
+  edge(b, m, a, to, style) {
     const t = m.wallM / 2, H = wallH(a, to);
     if (H < 3) { b.box(-t, 0, -t, S + t, H, t, "concrete"); return; } // mur ulicy z betonu, domy z cegły
     b.wall(-t, -t, S + t, t, "x", 0, H - 0.1);
     b.box(-t, H - 0.1, -t, S + t, H, t, "concrete"); // wieniec
+    // Elewacja od strony ulicy: tynk zamiast zewnętrznych 2,5 cm muru; barwa stała dla domu, co czwarty dom zostaje z cegły.
+    const home = (id: string | null) => id !== null && HOUSES.has(id), coat = (k: number) => ["", "plaster", "plaster_ochre", "plaster_blue"][Math.floor(k * 4)]!;
+    if (home(a) && !home(to) && coat(style.from)) b.box(-t, 0, t - 0.025, S + t, H - 0.1, t, coat(style.from));
+    if (home(to) && !home(a) && coat(style.to)) b.box(-t, 0, -t, S + t, H - 0.1, -t + 0.025, coat(style.to));
   },
-  link(b, l, m: ModuleCfg, rng, a, to) {
+  link(b, l, m: ModuleCfg, rng, a, to, meta) {
     const t = m.wallM / 2, c = S / 2, h = m.hallM / 2, side = m.doorM / 2, H = wallH(a, to);
     if (l.kind === "hall" && l.style !== "door") {
       b.clear(c - h, 0, -t, c + h, b.top, t);
-      if (l.style === "grate") bars(b, c - h, c + h, 0, () => 2.3, rng() < 0.5 ? [c - 1.3, c] : [c, c + 1.3]);
+      if (l.style === "grate") bars(b, c - h, c + h, 0, () => 2.3, [c - 0.65, c + 0.65]); // na środku: furty dwóch sąsiednich krat się nie stykają
       return;
     }
     if (H > 3) { b.clear(c - side, 0, -t, c + side, m.doorHeightM, t); b.box(c - side - 0.2, m.doorHeightM, -t, c + side + 0.2, m.doorHeightM + 0.2, t, "concrete"); }
     else b.clear(c - side, 0, -t, c + side, H, t); // przerwa w murze
+    // Szyld nad drzwiami po stronie ulicy.
+    if (SIGNS[a] && HOUSES.has(a) && !HOUSES.has(to ?? "")) sign(b, meta, a, c, 2.625, t, 2, 1.5, 0.35, rng);
+    else if (to && SIGNS[to] && HOUSES.has(to) && !HOUSES.has(a)) sign(b, meta, to, c, 2.625, -t, 0, 1.5, 0.35, rng);
     if (l.style === "bars") bars(b, c - side, c + side, 0, () => (H > 3 ? m.doorHeightM : 2.2));
     else if (l.style === "boards") for (const y of [0.15, 0.6, 1.05, 1.5]) b.box(c - side - 0.075, y, -0.025, c + side + 0.075, y + 0.25, 0.025, "wood", GRAIN.x);
     else if (l.style === "door") { // skrzydło otwarte na oścież

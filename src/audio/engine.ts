@@ -16,10 +16,10 @@ import samplesJson from "../../data/samples.json";
 /** Zestaw nagrań jednego zdarzenia (wersje losowane bez powtórzeń). */
 interface SampleSet { files: string[]; gain: number }
 type Kinds<K extends string> = Partial<Record<K, SampleSet>>;
-export type ZombieVoiceKind = "groan" | "snarl" | "pain" | "death";
+export type ZombieVoiceKind = "groan" | "snarl" | "pain" | "death" | "scream";
 export const SAMPLES = samplesJson as unknown as {
   shots: Record<string, SampleSet | undefined>; reload: Kinds<ReloadEventKind>; pistolReload: Kinds<ReloadEventKind>; dry: SampleSet;
-  zombie: Kinds<ZombieVoiceKind>; gore: SampleSet; hurt: SampleSet;
+  zombie: Partial<Kinds<ZombieVoiceKind>>; gore: SampleSet; hurt: SampleSet;
   /** Trafienia wg głosu z `data/sounds.json`, upadki brył wg grupy (`fallGroup`), wybuch z bliska i z daleka, odpalenie granatnika. */
   impacts: Kinds<string>; falls: Kinds<FallGroup>; explosion: Record<"near" | "far", SampleSet>; launch: SampleSet;
 };
@@ -513,6 +513,8 @@ export class AudioEngine {
       case "snarl": o = { len: 0.55 + Math.random() * 0.2, f0: [140 * pitch, 185 * pitch * r(), 120 * pitch], from: E, to: A, rough: 0.85, breath: 0.6, peak: 0.85 }; break;
       case "pain": o = { len: 0.3 + Math.random() * 0.15, f0: [170 * pitch, 210 * pitch * r(), 120 * pitch], from: A, to: E, rough: 0.6, breath: 0.4, peak: 0.8 }; break;
       case "death": o = { len: 1.3 + Math.random() * 0.4, f0: [120 * pitch, 95 * pitch, 50 * pitch], from: O, to: U, rough: 0.95, breath: 0.5, peak: 0.7, tremoloHz: 7 + Math.random() * 4 }; break;
+      // Krzyk krzykacza: wysoki, chrapliwy, opadający na końcu; bez nagrania, z syntezy.
+      case "scream": o = { len: 1.7, f0: [420 * pitch, 640 * pitch * r(), 330 * pitch], from: E, to: A, rough: 0.9, breath: 0.5, peak: 1, tremoloHz: 11 }; break;
     }
     const v = this.open(at, 0.75, o.len + 0.3, 0.4);
     if (!v) return 0;
@@ -567,6 +569,9 @@ export class AudioEngine {
     this.noiseHit(input, t + 0.01, "bandpass", 1400, 1.2, 0.35, 0.1, 0.004, 700);
   }
 
+  /** Pocisk w pancerz zombie: jak trafienie w stal. */
+  plate(at: V3, energyJ: number): void { this.impact(at, { id: "steel", fracture: "ductile" }, energyJ, "stop"); }
+
   /** Odcięcie kończyny: rozdarcie (szum opadający), trzask kości, mlaśnięcie. */
   sever(at: V3): void {
     const v = this.open(at, 0.9, 0.6, 0.3);
@@ -589,14 +594,14 @@ export class AudioEngine {
   }
 
   /** Podniesienie przedmiotu: krótki szelest i stuk zależny od rodzaju; `heal` = rozpakowanie apteczki. */
-  pickup(kind: "ammo" | "medkit" | "grenade" | "armor" | "weapon" | "heal" | "chest"): void {
+  pickup(kind: "ammo" | "medkit" | "grenade" | "armor" | "weapon" | "key" | "heal" | "chest"): void {
     const v = this.open(null, 0.45, kind === "heal" ? 0.9 : 0.4, 0.05);
     if (!v) return;
     this.noiseHit(v.input, v.t, "bandpass", kind === "heal" ? 3200 : 1900, 0.8, 0.35, kind === "heal" ? 0.5 : 0.12, 0.02);
     if (kind === "chest") { // skrzyp zawiasu i stuk deski
       this.tone(v.input, v.t, 210, 0.25, 0.3, "sawtooth", 330);
       this.noiseHit(v.input, v.t + 0.3, "lowpass", 420, 0.8, 0.9, 0.12);
-    } else if (kind === "ammo" || kind === "grenade" || kind === "weapon") BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.04, (kind === "ammo" ? 2600 : 1500) * r, 0.14 / (i + 1), 0.08));
+    } else if (kind === "ammo" || kind === "grenade" || kind === "weapon" || kind === "key") BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.04, (kind === "ammo" ? 2600 : 1500) * r, 0.14 / (i + 1), 0.08));
     else this.noiseHit(v.input, v.t + 0.06, "lowpass", kind === "armor" ? 500 : 900, 0.8, 0.6, 0.09);
   }
 

@@ -57,11 +57,16 @@ export class PickupSystem {
       g.add(m);
       this.part(g, [0.018, 0.03, 0.018], [0, 0.08, 0], 0x8a8a80, 0.7);
       this.part(g, [0.014, 0.045, 0.006], [0.014, 0.068, 0], 0x8a8a80, 0.7);
+    } else if (kind === "key") {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.008, 8, 20), this.mat(0xe0b040, 0.8)); ring.rotation.x = Math.PI / 2; ring.position.y = 0.01; ring.castShadow = true;
+      g.add(ring);
+      this.part(g, [0.12, 0.012, 0.014], [0.095, 0.01, 0], 0xe0b040, 0.8);
+      this.part(g, [0.012, 0.012, 0.03], [0.14, 0.01, 0.018], 0xe0b040, 0.8); this.part(g, [0.012, 0.012, 0.024], [0.115, 0.01, 0.016], 0xe0b040, 0.8);
     } else {
       this.part(g, [0.26, 0.03, 0.32], [0, 0.015, 0], 0x39424a);
       this.part(g, [0.22, 0.012, 0.27], [0, 0.036, 0], 0x5b6873);
     }
-    const h = new THREE.Sprite(this.halo); h.position.y = 0.1; h.scale.setScalar(0.5);
+    const h = new THREE.Sprite(this.halo); h.position.y = 0.1; h.scale.setScalar(kind === "key" ? 1.1 : 0.5);
     g.add(h);
     return g;
   }
@@ -69,7 +74,7 @@ export class PickupSystem {
   /** Po jednym z każdego rodzaju: do skompilowania shaderów pod zasłoną. */
   samples(): THREE.Group {
     const g = new THREE.Group();
-    for (const k of ["ammo", "medkit", "grenade", "armor"] as const) g.add(this.build(k));
+    for (const k of ["ammo", "medkit", "grenade", "armor", "key"] as const) g.add(this.build(k));
     return g;
   }
 

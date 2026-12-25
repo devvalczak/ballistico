@@ -153,6 +153,18 @@
       "normalStrength": 0.49,
       "cavity": 0.6
     },
+    "plaster_ochre": {
+      "tex": "Plaster001",
+      "detail": 0.42,
+      "normalStrength": 0.49,
+      "cavity": 0.6
+    },
+    "plaster_blue": {
+      "tex": "Plaster001",
+      "detail": 0.42,
+      "normalStrength": 0.49,
+      "cavity": 0.6
+    },
     "gypsum": {
       "tex": "Plaster001",
       "detail": 0.35,

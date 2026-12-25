@@ -27,6 +27,8 @@ export interface MapMeta {
   areas: Array<{ preset: string; x0: number; z0: number; x1: number; z1: number }>;
   seed: number; sector: number;
   env: EnvCfg; text: TextCfg;
+  /** Podświetlone szyldy: środek lica, kierunek (yaw kamery patrzącej na zewnątrz), wymiary (m) i mocowanie jak w oprawach. */
+  signs: Array<XYZ & { yaw: number; w: number; h: number; text: string; color: string; mount: XYZ }>;
 }
 
 export interface ModuleCfg { sizeM: number; marginM: number; wallM: number; floorM: number; topM: number; springM: number; riseM: number; hallM: number; doorM: number; doorHeightM: number }
@@ -42,6 +44,8 @@ export interface EnvCfg {
   look: "dungeon" | "dusk"; space: "open" | "dungeon";
   /** Jak daleko odkrywa się minimapa (m) i czy gracz zaczyna z zapaloną latarką. */
   revealM: number; flashlight: boolean;
+  /** Gwiaździste niebo (0–1, brak = jednolita barwa) i zarys zabudowy za granicą mapy. */
+  stars?: number; skyline?: boolean;
 }
 /** Nazwy w komunikatach: miejsce, jednostka mapy, przejście. */
 export interface TextCfg { level: string; locked: string; clear: string }
@@ -62,10 +66,12 @@ export interface Theme {
   base(b: Brush, size: { x: number; z: number }, m: ModuleCfg): void;
   solid(b: Brush, m: ModuleCfg): void;
   /** Ściana na krawędzi modułów między presetami `from` i `to` (null = nic za nią): x od 0 do `sizeM`, z w poprzek, środek w z = 0. */
-  edge(b: Brush, m: ModuleCfg, from: string, to: string | null): void;
+  edge(b: Brush, m: ModuleCfg, from: string, to: string | null, style: EdgeStyle): void;
   /** Przejście w tej ścianie (ten sam układ, strona +z = element `b`). */
-  link(b: Brush, l: Link, m: ModuleCfg, rng: () => number, from: string, to: string | null): void;
+  link(b: Brush, l: Link, m: ModuleCfg, rng: () => number, from: string, to: string | null, meta: MapMeta): void;
 }
+/** Losowa liczba 0–1 stała dla elementu po każdej stronie ściany (wygląd elewacji). */
+export interface EdgeStyle { from: number; to: number }
 
 /** Ziarno sektora z ziarna mapy: kolejne sektory są niezależne, a wracając, dostajemy ten sam. */
 export const sectorSeed = (seed: number, sector: number): number => (Math.imul(seed + 1, 73856093) ^ Math.imul(sector + 1, 19349663)) >>> 0;
@@ -81,7 +87,7 @@ export function sectorSize(cfg: ThemeCfg, cells = cfg.cells): [number, number, n
 export function buildSector(t: Theme, layout: Layout, seed: number, sector: number, reuse?: DensityField): { field: DensityField; meta: MapMeta } {
   const m = t.cfg.module, M = m.sizeM, O = m.marginM, top = m.topM - m.floorM;
   const f = new DensityField(...sectorSize(t.cfg, [layout.w, layout.d]), CELL, reuse);
-  const meta: MapMeta = { lights: [], spawns: [], loot: [], chests: [], start: { x: 0, y: 0, z: 0, yaw: 0 }, exits: [], areas: [], seed, sector, env: t.cfg.env, text: t.cfg.text };
+  const meta: MapMeta = { lights: [], spawns: [], loot: [], chests: [], start: { x: 0, y: 0, z: 0, yaw: 0 }, exits: [], areas: [], signs: [], seed, sector, env: t.cfg.env, text: t.cfg.text };
   const rngAt = (i: number) => createRng((layout.seed ^ Math.imul(i + 1, 83492791)) >>> 0);
   const name = (i: number): string | null => (i < 0 ? null : layout.placements[i]!.preset);
   const at = (x: number, z: number) => (x >= 0 && z >= 0 && x < layout.w && z < layout.d ? layout.cells[x + layout.w * z]! : -1);
@@ -103,7 +109,7 @@ export function buildSector(t: Theme, layout: Layout, seed: number, sector: numb
     for (let s = 0 as Side; s < 4; s = (s + 1) as Side) {
       const b = at(x + SIDE_DX[s], z + SIDE_DZ[s]);
       if (b === a || (b >= 0 && s !== 1 && s !== 2)) continue; // wnętrze elementu albo krawędź już narysowana
-      t.edge(edge(x, z, s), m, name(a)!, name(b));
+      t.edge(edge(x, z, s), m, name(a)!, name(b), { from: rngAt(5000 + a)(), to: b < 0 ? 0 : rngAt(5000 + b)() });
     }
   }
   const byId = new Map(t.presets.map((p) => [p.id, p]));
@@ -112,7 +118,7 @@ export function buildSector(t: Theme, layout: Layout, seed: number, sector: numb
     meta.areas.push({ preset: q.id, x0, z0, x1: x0 + (r ? d : w), z1: z0 + (r ? w : d) });
     q.build({ b: new Brush(f, w, d, p.rot, x0, z0, m.floorM, top), m, rng: rngAt(p.index), used: p.used, sector, meta });
   }
-  layout.links.forEach((l, i) => t.link(edge(l.x, l.z, l.side), l, m, rngAt(1000 + i), name(l.a)!, name(l.b)));
+  layout.links.forEach((l, i) => t.link(edge(l.x, l.z, l.side), l, m, rngAt(1000 + i), name(l.a)!, name(l.b), meta));
   return { field: f, meta };
 }
 

@@ -108,6 +108,8 @@ export const PUMP_START_S = 0.16, PUMP_BACK_S = 0.34, PUMP_HOLD_S = 0.4, PUMP_HO
 /** Część drogi pocisku w odrzucie, którą widać jako cofnięcie broni (bark i ręce hamują broń w ok. 12 ms) [P]. */
 export const KICK_TIME_S = 0.012;
 const SWITCH_DOWN_S = 0.2;
+/** Pchnięcie bronią z bliska (s) [P]. */
+const JAB_S = 0.42;
 const SWITCH_UP_S = 0.28;
 
 export class ViewAnim {
@@ -155,6 +157,12 @@ export class ViewAnim {
     // Ostatni nabój: czółenko rusza dopiero na końcu przeładowania.
     if (action === "pump") { this.spent = true; this.pumpT = lastRound ? null : 0; }
   }
+
+  /** Atak z bliska: pchnięcie kolbą / lufą; rzut kamieniem to słabsze machnięcie. */
+  jab(strength = 1): void { this.jabT = 0; this.jabK = strength; }
+  get jabbing(): boolean { return this.jabT !== null; }
+  private jabT: number | null = null;
+  private jabK = 1;
 
   startReload(durationS: number, shotgun: boolean): void {
     this.reload = { t: 0, dur: durationS, shotgun };
@@ -248,6 +256,7 @@ export class ViewAnim {
     this.trigger = Math.max(0, this.trigger - dt / 0.14);
     if (this.fresh) this.fresh = false;
     else if (!this.slideHold) this.slide = Math.max(0, this.slide - dt / 0.06);
+    if (this.jabT !== null && (this.jabT += dt) >= JAB_S) this.jabT = null;
     if (this.pumpT !== null) {
       const a = this.pumpT, b = (this.pumpT += dt);
       if (a < PUMP_BACK_S && b >= PUMP_BACK_S) { this.onPump?.("back", this.spent, true); this.spent = false; }
@@ -307,6 +316,10 @@ export class ViewAnim {
     p.x += -this.swayYaw * 0.05 * free;
     // Czółenko: ręka ciągnie broń do siebie i oddaje ją w przód.
     if (this.pumpT !== null) { const b = this.pumpBack; p.z += 0.018 * b * free; p.pitch += 0.035 * b * free; p.roll -= 0.05 * b * free; }
+    if (this.jabT !== null) {
+      const back = bump(this.jabT, 0.07, 0.07), hit = bump(this.jabT, 0.19, 0.12) * this.jabK;
+      p.z += 0.05 * back * this.jabK - 0.24 * hit; p.y += 0.05 * hit; p.x -= 0.08 * hit; p.yaw += 0.5 * hit; p.roll -= 0.35 * hit; p.pitch -= 0.12 * hit;
+    }
     if (this.reload) this.reloadPose(p);
     if (this.sw) {
       const t = this.sw.t;

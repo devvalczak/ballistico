@@ -27,6 +27,8 @@
     "concrete": "concrete",
     "asphalt": "concrete",
     "plaster": "plaster",
+    "plaster_ochre": "plaster",
+    "plaster_blue": "plaster",
     "gypsum": "plaster",
     "steel": "steel",
     "sheet_steel": "sheet",

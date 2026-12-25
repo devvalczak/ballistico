@@ -535,3 +535,13 @@ Kursor przejęty podstawiony skryptem, gracz przenoszony skryptem, zombie w teś
 - Zgłoszenia fizyki z samego miasta: 0. Dwa trafienia OG-7V (dom, podwórko; `SCENE=town tools/streetsim.ts`, bez gry): dach wytrzymuje, deska odpada, ekstrema: brak.
 - Pełne testy: 988 z 991 w dwóch częściach równolegle; trzy (`extremes`, `scanjob`, `detach`) przekroczyły limit czasu pod obciążeniem, osobno przeszły.
 - Nie sprawdzono: zwykłej rozgrywki od początku do końca, strzelania w mieście w samej grze, e2e.
+
+## Różnorodność walki, nowe tryby i miasto (2026-12-25, Chrome, port 5199, skala 35%, load 14–30)
+Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
+- Pancerz: 9 mm w pierś daje zachwianie, 0 J w ciele i komunikat; V od tyłu na opancerzonym: śmierć „cichy atak”. Krzykacz krzyczy i alarmuje.
+- Kamień: zombie z „stoi” przechodzi w „szuka” z celem w miejscu upadku (3,4 m od gracza). Rzut wprost przed ścianę wraca pod nogi gracza i prowadzi do niego.
+- Ucieczka: brama zamknięta bez klucza, otwarta po podniesieniu; pościg rusza. Polowanie: brama zamknięta, po śmierci celu otwarta, wypadają przedmioty.
+- Szyld, gwiazdy i zabudowa w tle widoczne; lochy bez nich, na poligonie wraca dzienne niebo. Miasto 54 kl./s przy 5 zombie, lochy 50, poligon 56.
+- Zgłoszenia poza czasem klatek: sterta JS (1607 MB; przyrost 643 MB przy zmianie sceny). Innych brak.
+- Nie sprawdzono: zwykłej rozgrywki, karabinu na pancerzu w samej grze (jest test modelu), wyglądu księżyca, warsztatu, placu i kiosku z bliska, dźwięku krzyku.
+- Pełne testy: 1004 z 1006 w dwóch częściach równolegle; dwa (`extremes`, `scanjob`) przekroczyły limit czasu pod obciążeniem, osobno przeszły.

@@ -119,7 +119,43 @@
       "source": "przyczepność tynku do podłoża ok. 0,1–0,3 MPa (PN-EN 998-1)"
     },
     {
+      "a": "plaster_ochre",
+      "b": "brick",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.1,
+      "shearMPa": 0.15,
+      "slipM": 0.001,
+      "source": "przyczepność tynku do podłoża ok. 0,1–0,3 MPa (PN-EN 998-1)"
+    },
+    {
+      "a": "plaster_blue",
+      "b": "brick",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.1,
+      "shearMPa": 0.15,
+      "slipM": 0.001,
+      "source": "przyczepność tynku do podłoża ok. 0,1–0,3 MPa (PN-EN 998-1)"
+    },
+    {
       "a": "plaster",
+      "b": "concrete",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.15,
+      "shearMPa": 0.2,
+      "slipM": 0.001,
+      "source": "jak tynk–cegła"
+    },
+    {
+      "a": "plaster_ochre",
+      "b": "concrete",
+      "kind": "przyczepność tynku",
+      "tensionMPa": 0.15,
+      "shearMPa": 0.2,
+      "slipM": 0.001,
+      "source": "jak tynk–cegła"
+    },
+    {
+      "a": "plaster_blue",
       "b": "concrete",
       "kind": "przyczepność tynku",
       "tensionMPa": 0.15,

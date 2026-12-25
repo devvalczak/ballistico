@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import type { LightFixture } from "../world/gen/brush";
-import type { EnvCfg } from "../world/gen/sector";
+import type { EnvCfg, MapMeta } from "../world/gen/sector";
+import { createNightSky } from "./sky";
+import { createSkyline } from "./skyline";
 
 /**
  * Otoczenie map generowanych (`EnvCfg` w `data/mapgen.json`): niebo, mgła, światło rozproszone i księżyc, migoczące pochodnie, lampy na prętach, latarka gracza (T), płomienie z cząstek, unoszący się kurz.
@@ -84,8 +86,13 @@ export class DungeonAmbience {
     this.group.add(this.embers);
   }
 
-  enter(fixtures: readonly LightFixture[], env: EnvCfg): void {
+  private night: ReturnType<typeof createNightSky> | null = null;
+  private skyline: THREE.Mesh | null = null;
+  private signs: Array<{ mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; mount: { x: number; y: number; z: number } }> = [];
+
+  enter(meta: Pick<MapMeta, "lights" | "env" | "signs" | "seed" | "sector" | "start">, size: { x: number; z: number }): void {
     if (this.active) this.exit();
+    const fixtures = meta.lights, env = meta.env;
     const { scene, sun } = this.d;
     this.hemi = scene.children.find((o): o is THREE.HemisphereLight => o instanceof THREE.HemisphereLight) ?? null;
     this.saved = { bg: scene.background as THREE.Color, fog: scene.fog as THREE.Fog, hemi: this.hemi?.intensity ?? 0, sun: sun.visible, sunShadow: sun.castShadow, sunK: sun.intensity, sunColor: sun.color.clone() };
@@ -107,6 +114,19 @@ export class DungeonAmbience {
     sun.shadow.autoUpdate = false;
     sun.shadow.needsUpdate = true;
     this.sunT = 0;
+    if (env.stars) {
+      this.night ??= createNightSky();
+      const u = this.night.material.uniforms;
+      u.uMoon!.value.copy(sun.position).sub(sun.target.position).normalize(); u.uHorizon!.value.set(env.fog); u.uStars!.value = env.stars;
+      this.group.add(this.night);
+    }
+    if (env.skyline) this.group.add((this.skyline = createSkyline(size, meta.seed * 31 + meta.sector + 1, meta.start.y)));
+    this.signs = meta.signs.map((s) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.h), new THREE.MeshBasicMaterial({ map: signTexture(s.text, s.color, s.w / s.h), color: new THREE.Color(1.5, 1.5, 1.5) }));
+      mesh.position.set(s.x, s.y, s.z); mesh.rotation.y = s.yaw + Math.PI; // lico w stronę, w którą patrzy kamera o tym obrocie
+      this.group.add(mesh);
+      return { mesh, mount: s.mount };
+    });
     const flameTex = flameTexture(), glowTex = glowTexture();
     this.fixtures = fixtures.map((f, i) => {
       const torch = f.kind === "torch";
@@ -133,6 +153,12 @@ export class DungeonAmbience {
     const { scene, sun } = this.d;
     for (const s of this.fixtures) { for (const fl of s.flame) { this.group.remove(fl); fl.material.dispose(); } this.group.remove(s.glow); s.glow.material.dispose(); }
     this.fixtures = [];
+    if (this.night) this.group.remove(this.night);
+    for (const m of [...this.signs.map((s) => s.mesh), ...(this.skyline ? [this.skyline] : [])]) {
+      const mat = m.material as THREE.MeshBasicMaterial;
+      this.group.remove(m); m.geometry.dispose(); mat.map?.dispose(); mat.dispose();
+    }
+    this.signs = []; this.skyline = null;
     scene.remove(this.group);
     const sky = scene.getObjectByName("niebo");
     if (sky) sky.visible = true;
@@ -183,6 +209,8 @@ export class DungeonAmbience {
         }
       }
     }
+    if (this.checkT === 0.25) for (const s of this.signs) if (s.mesh.visible && !this.d.solidAt(s.mount.x, s.mount.y, s.mount.z)) s.mesh.visible = false;
+    if (this.night) this.night.material.uniforms.uTime!.value = this.t;
     // Pula świateł: najbliższe zapalone oprawy (co 0,15 s); migotanie co klatkę.
     this.assignT -= dt;
     if (this.assignT <= 0) {
@@ -271,6 +299,21 @@ function dist2(a: { x: number; y: number; z: number }, b: THREE.Vector3): number
 /** Migotanie 0..1: suma kilku sinusów o niewspółmiernych częstotliwościach (bez losowania co klatkę: płynnie). */
 function flicker(t: number, seed: number): number {
   return 0.5 + 0.25 * Math.sin(t + seed) + 0.15 * Math.sin(t * 2.31 + seed * 1.7) + 0.1 * Math.sin(t * 5.17 + seed * 0.3);
+}
+
+/** Szyld: litery w barwie neonu na ciemnej tablicy z ramką. */
+function signTexture(text: string, color: string, aspect: number): THREE.Texture {
+  const c = document.createElement("canvas"), H = 96;
+  c.height = H; c.width = Math.round(H * aspect);
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#14161b"; g.fillRect(0, 0, c.width, H);
+  g.strokeStyle = color; g.lineWidth = 4; g.strokeRect(6, 6, c.width - 12, H - 12);
+  g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "700 54px system-ui, sans-serif";
+  g.fillText(text, c.width / 2, H / 2 + 3, c.width - 36);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
 }
 
 function flameTexture(): THREE.Texture {

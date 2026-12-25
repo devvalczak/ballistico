@@ -527,6 +527,8 @@ addEventListener("keydown", (e) => {
   if (e.code === "KeyQ" && !e.repeat && locked && dungeon?.useMedkit() && reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
   if (e.code === "KeyR" && !viewmodel.throwing.active) startReload();
   if (e.code === "KeyG" && !e.repeat && locked) startThrow();
+  if (e.code === "KeyV" && !e.repeat && locked && !e.ctrlKey && !e.metaKey) guard("atak z bliska", meleeAttack);
+  if (e.code === "KeyX" && !e.repeat && locked && !e.ctrlKey && !e.metaKey) guard("rzut kamieniem", throwStone);
   if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
   if (e.code === "KeyM" && !e.repeat) ui.toggleSetting("minimap", "minimapa włączona (M)", "minimapa ukryta (M)");
   if (e.code === "KeyZ" && !e.repeat && !e.ctrlKey && !e.metaKey && dungeon?.active) ui.toggleSetting("zombies", "ZOMBIE WŁĄCZONE (Z)", "ZOMBIE WYŁĄCZONE (Z)");
@@ -602,7 +604,7 @@ function toggleNoReload(): void {
 }
 function pullTrigger(): void {
   const w = currentWeapon();
-  if (reloadLeft > 0 || viewmodel.anim.switching || viewmodel.throwing.active || (dungeon?.active && (dungeon.bag.healLeft > 0 || !dungeon.health.alive))) return; // w trakcie zmiany broni nie da się strzelić
+  if (reloadLeft > 0 || viewmodel.anim.switching || viewmodel.anim.jabbing || viewmodel.throwing.active || (dungeon?.active && (dungeon.bag.healLeft > 0 || !dungeon.health.alive))) return; // w trakcie zmiany broni nie da się strzelić
   const left = magazines.get(w.id) ?? 0;
   if (left <= 0) { audio.dryFire(); startReload(); return; }
   if (!noReload) magazines.set(w.id, left - 1);
@@ -1130,12 +1132,12 @@ const grenades = new GrenadeSystem({
   strike: (g, at, n, vn, dry) => {
     const sp = Math.hypot(g.v.x, g.v.y, g.v.z);
     if (vn < 1) return null;
-    const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = GRENADE_CFG.radiusM;
+    const dir = { x: g.v.x / sp, y: g.v.y / sp, z: g.v.z / sp }, R = g.spec.radiusM;
     const hit = world.raycast({ x: at.x + n.x * R - dir.x * R, y: at.y + n.y * R - dir.y * R, z: at.z + n.z * R - dir.z * R }, dir, 4 * R), m = materials.get(hit?.materialId ?? "");
-    const q = hit && m && hit.actor === undefined ? strikePane(GRENADE_CFG.massKg, R, g.v, vn, hit, m) : null;
+    const q = hit && m && hit.actor === undefined ? strikePane(g.spec.massKg, R, g.v, vn, hit, m) : null;
     if (!hit || !q) return null;
     if (!dry) {
-      note(`granat ${q.passes ? "przebija" : "stłukł"} ${hit.materialId} przy ${sp.toFixed(1)} m/s`);
+      note(`rzut: ${q.passes ? "przebija" : "stłukł"} ${hit.materialId} przy ${sp.toFixed(1)} m/s`);
       projectileImpact({ kind: "impact", hit, result: q.result, dir }, GRENADE_AMMO);
     }
     if (!q.passes) return null;
@@ -1143,7 +1145,7 @@ const grenades = new GrenadeSystem({
     return { pos: { x: hit.point.x + dir.x * d, y: hit.point.y + dir.y * d, z: hit.point.z + dir.z * d }, vel: q.result.velAfter };
   },
   actor: (o, d, m) => dungeon?.raycast(o, d, m) ?? null,
-  bounced: (at, id, energyJ) => guard("granat: dźwięk odbicia", () => { audio.grenadeBounce(at, materials.get(id ?? ""), energyJ); dungeon?.noise(at, SENSES_CFG.noiseM.grenadeBounce); }),
+  bounced: (at, id, energyJ, stone) => guard("granat: dźwięk odbicia", () => { audio.grenadeBounce(at, materials.get(id ?? ""), energyJ); dungeon?.noise(at, SENSES_CFG.noiseM[stone ? "stone" : "grenadeBounce"] * Math.min(1, energyJ / 1.5)); }),
   explode: (c, n, materialId) => {
     const R = GRENADE_CFG.radiusM;
     note(`granat ${GRENADE_CFG.name} wybucha w (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}), ${n ? `na ${materialId ?? "bryle"}` : "w powietrzu"}`);
@@ -1164,6 +1166,22 @@ function startThrow(): void {
   if (bag()?.grenades === 0) { ui.hud.toast("Brak granatów"); return; }
   if (!viewmodel.throwing.begin()) return;
   if (reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
+}
+/** Kamień (X): hałas w miejscu upadku odciąga zombie. */
+let stoneAt = 0;
+function throwStone(): void {
+  const now = performance.now();
+  if (editor.active || ui.paused || now - stoneAt < 1200 || viewmodel.throwing.active || viewmodel.anim.jabbing || (dungeon?.active && (!dungeon.health.alive || dungeon.bag.healLeft > 0))) return;
+  stoneAt = now;
+  viewmodel.anim.jab(0.35);
+  grenades.throwStone(handPoint(), forward(), throwerVel());
+}
+/** Atak z bliska (V): w trybie gry rani albo po cichu zabija, w innych scenach samo pchnięcie bronią. */
+function meleeAttack(): void {
+  if (editor.active || ui.paused || viewmodel.throwing.active || viewmodel.anim.switching || viewmodel.anim.jabbing) return;
+  if (dungeon?.active && !dungeon.melee()) return;
+  if (reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
+  viewmodel.anim.jab();
 }
 /** Łyżka puszczona jeszcze w dłoni (LPM): zapalnik biegnie, granat wybuchnie wcześniej po rzucie. */
 function releaseSpoon(): void {
@@ -1520,7 +1538,7 @@ function updateExits(): void {
   nearExit = travelling || editor.active || (dungeon?.active && !dungeon.health.alive) ? null
     : metaOf(field)?.exits.find((e) => Math.hypot(e.at.x - p.x, e.at.z - p.z) < 1.3 && Math.abs(e.at.y - p.y) < 1.2) ?? null;
   nearChest = nearExit || travelling || editor.active ? null : dungeon?.nearChest() ?? null;
-  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : nearChest ? "[E] Otwórz skrzynię" : null);
+  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : nearChest ? "[E] Otwórz skrzynię" : !travelling && !editor.active && dungeon?.meleeTarget()?.quiet ? "[V] Cichy atak" : null);
 }
 function useExit(e: MapExit): void {
   if (travelling || !mapFile.gen) return;

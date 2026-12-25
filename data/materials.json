@@ -1078,5 +1078,59 @@
     "crossCompMPa": 0.3,
     "friction": 0.5,
     "tumbles": true
+  },
+  {
+    "id": "plaster_ochre",
+    "name": "Tynk wapienno-cementowy, barwiony ochrą",
+    "densityKgM3": 1500,
+    "strengthJPerCm3": 45,
+    "penResistMPa": 0.5,
+    "hardness": 0.25,
+    "brittleness": 0.95,
+    "ricochetAngleDeg": 6,
+    "ricochetRetention": 0.15,
+    "deflectionDeg": 8,
+    "debris": "dust_chunks",
+    "fracture": "crumble",
+    "holdMPa": 0.1,
+    "joint": {
+      "damping": 0.25,
+      "youngGPa": 6,
+      "mode": "brittle",
+      "omega": 40
+    },
+    "flexMPa": 0.5,
+    "crossFlexMPa": 0.5,
+    "compMPa": 5,
+    "crossCompMPa": 5,
+    "friction": 0.6,
+    "bondEnergyJPerM2": 40000
+  },
+  {
+    "id": "plaster_blue",
+    "name": "Tynk wapienno-cementowy, barwiony na niebiesko",
+    "densityKgM3": 1500,
+    "strengthJPerCm3": 45,
+    "penResistMPa": 0.5,
+    "hardness": 0.25,
+    "brittleness": 0.95,
+    "ricochetAngleDeg": 6,
+    "ricochetRetention": 0.15,
+    "deflectionDeg": 8,
+    "debris": "dust_chunks",
+    "fracture": "crumble",
+    "holdMPa": 0.1,
+    "joint": {
+      "damping": 0.25,
+      "youngGPa": 6,
+      "mode": "brittle",
+      "omega": 40
+    },
+    "flexMPa": 0.5,
+    "crossFlexMPa": 0.5,
+    "compMPa": 5,
+    "crossCompMPa": 5,
+    "friction": 0.6,
+    "bondEnergyJPerM2": 40000
   }
 ]

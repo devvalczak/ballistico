@@ -36,6 +36,8 @@ const CONTROLS: Array<[string, string]> = [
   ["Kółko myszy", "poprzednia / następna amunicja"],
   ["R", "przeładuj"],
   ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
+  ["V", "atak z bliska; zombie, które Cię nie widzi, ginie po cichu"],
+  ["X", "rzuć kamieniem: hałas odciąga zombie"],
   ["H", "podgląd toru granatu: włącz / wyłącz (kontrolka TOR na HUD)"],
   ["M", "minimapa: pokaż / ukryj"],
   ["Q", "tryb gry: użyj apteczki"],

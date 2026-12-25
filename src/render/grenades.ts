@@ -11,18 +11,22 @@ export interface GrenadeDeps {
   strike: (g: Grenade, at: Vec3, n: Vec3, vn: number, dry: boolean) => { pos: Vec3; vel: Vec3 } | null;
   /** Najbliższa postać na drodze (promień), jak dla pocisków. */
   actor: (o: Vec3, d: Vec3, maxM: number) => SurfaceHit | null;
-  bounced: (at: Vec3, materialId: string | undefined, energyJ: number) => void;
+  bounced: (at: Vec3, materialId: string | undefined, energyJ: number, stone: boolean) => void;
   /** Wybuch: środek granatu, normalna podłoża (null = w powietrzu albo w dłoni). */
   explode: (c: Vec3, n: Vec3 | null, materialId: string | undefined) => void;
   rng: () => number;
 }
 
-interface Live { g: Grenade; mesh: THREE.Group; q: THREE.Quaternion; lastSound: number; materialId?: string }
+/** Kamień do wabienia: ta sama fizyka co granat, bez zapalnika. */
+const STONE = { massKg: 0.12, radiusM: 0.025, dragCoefficient: 0.5, throwMs: 13, liftDeg: 12, lifeS: 12 };
+
+interface Live { g: Grenade; stone: boolean; ageS: number; mesh: THREE.Group; q: THREE.Quaternion; lastSound: number; materialId?: string }
 
 /** Przerwa między dźwiękami odbić tego samego granatu (s). */
 const SOUND_GAP_S = 0.05;
 /** Podgląd toru: co ile drogi (m) sprawdzać materiał podłoża. */
 const SURFACE_M = 0.25;
+const STONE_GEO = new THREE.IcosahedronGeometry(STONE.radiusM, 1), STONE_MAT = new THREE.MeshStandardMaterial({ color: 0x77736b, roughness: 0.95 });
 const AX = new THREE.Vector3(), DQ = new THREE.Quaternion();
 
 /** Rzucone granaty we wszystkich scenach: ruch (`core/grenade.ts`), rysowanie i wybuch. Głowica, fala i odłamki są wspólne z granatnikiem. */
@@ -48,6 +52,22 @@ export class GrenadeSystem {
     this.handFuzeS = null;
     return g;
   }
+
+  throwStone(pos: Vec3, dir: Vec3, own: Vec3): void {
+    const r = this.d.rng, g = new Grenade(STONE, pos, throwVelocity(dir, STONE.throwMs, STONE.liftDeg, own), { x: (r() - 0.5) * 20, y: (r() - 0.5) * 20, z: (r() - 0.5) * 20 }, Infinity);
+    let mesh = this.stones.pop();
+    if (!mesh) {
+      mesh = new THREE.Group();
+      const m = new THREE.Mesh(STONE_GEO, STONE_MAT);
+      m.scale.set(1.15, 0.8, 1);
+      mesh.add(m);
+    }
+    this.d.scene.add(mesh);
+    const l: Live = { g, stone: true, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
+    this.live.push(l);
+    this.place(l, 0);
+  }
+  private stones: THREE.Group[] = [];
 
   /**
    * Tor rzutu, gdyby granat wyleciał teraz: ta sama fizyka co po rzucie, bez skutków dla świata. Zapalnik: pozostały czas po puszczeniu łyżki,
@@ -92,7 +112,7 @@ export class GrenadeSystem {
       mesh = m.group;
     }
     this.d.scene.add(mesh);
-    const l: Live = { g, mesh, q: new THREE.Quaternion(), lastSound: -1 };
+    const l: Live = { g, stone: false, ageS: 0, mesh, q: new THREE.Quaternion(), lastSound: -1 };
     this.live.push(l);
     this.place(l, 0);
     return g;
@@ -124,13 +144,14 @@ export class GrenadeSystem {
         surface: (at, n) => { const q = this.d.surface(at, n); l.materialId = q.materialId; return q.s; },
         onHit: (at, n, vn) => {
           const thru = this.d.strike(g, at, n, vn, false);
-          if (!thru && this.time - l.lastSound > SOUND_GAP_S) { l.lastSound = this.time; this.d.bounced(at, this.d.surface(at, n).materialId, 0.5 * g.spec.massKg * vn * vn); }
+          if (!thru && this.time - l.lastSound > SOUND_GAP_S) { l.lastSound = this.time; this.d.bounced(at, this.d.surface(at, n).materialId, 0.5 * g.spec.massKg * vn * vn, l.stone); }
           return thru;
         },
       };
       const boom = g.step(dt, env);
       this.place(l, dt);
-      if (!boom && g.p.y > -5) continue; // poza krawędzią mapy spada w pustkę: znika bez wybuchu
+      l.ageS += dt;
+      if (!boom && g.p.y > -5 && !(l.stone && l.ageS > STONE.lifeS)) continue; // poza krawędzią mapy spada w pustkę: znika bez wybuchu
       this.live.splice(i, 1);
       this.remove(l);
       if (!boom) continue;
@@ -156,5 +177,5 @@ export class GrenadeSystem {
     l.mesh.position.set(p.x, p.y, p.z);
     l.mesh.quaternion.copy(l.q);
   }
-  private remove(l: Live): void { l.mesh.removeFromParent(); this.pool.push(l.mesh); }
+  private remove(l: Live): void { l.mesh.removeFromParent(); (l.stone ? this.stones : this.pool).push(l.mesh); }
 }

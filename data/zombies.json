@@ -30,6 +30,15 @@
     "blastKnockPa": 69000,
     "blastKillPa": 193000
   },
+  "kinds": {
+    "comment": "Typy zombie [P]. from: od którego sektora (od 0); chance + perSector·sektor, najwyżej max; speedMs: zakres prędkości; tough: mnożnik progów stref ciała; scale: wzrost. Biegacza losuje runChance. Pancerz to blacha stalowa liczona zwykłym modelem przebijania: chestMm z przodu i z tyłu tułowia, helmetMm na górnej połowie głowy (boki tułowia, twarz i kończyny odsłonięte). scream: ile trwa krzyk (s), kiedy go słychać (s od początku), zasięg (m).",
+    "armored": { "from": 1, "chance": 0.1, "perSector": 0.03, "max": 0.3, "speedMs": [0.55, 0.85], "tough": 1, "scale": 1.04 },
+    "screamer": { "from": 1, "chance": 0.1, "perSector": 0.015, "max": 0.18, "speedMs": [0.9, 1.2], "tough": 1, "scale": 0.93 },
+    "target": { "from": 0, "chance": 0, "perSector": 0, "max": 0, "speedMs": [0.8, 1.0], "tough": 2.5, "scale": 1.12 },
+    "armor": { "chestMm": 3, "helmetMm": 2 },
+    "scream": { "lengthS": 1.6, "atS": 0.45, "radiusM": 24 }
+  },
+  "melee": { "comment": "Atak z bliska (V) [P]: zasięg od osi gracza (m), półkąt (°), energia uderzenia kolbą (J), przerwa (s), hałas cichego ataku i uderzenia (m).", "reachM": 1.35, "halfAngleDeg": 40, "energyJ": 70, "cooldownS": 0.8, "quietM": 2, "loudM": 6 },
   "player": {
     "hp": 100,
     "regenDelayS": 5,

@@ -1,9 +1,13 @@
 {
-  "comment": "Pętla gry na mapach generowanych (core/gameloop.ts, core/inventory.ts): tryby, zapasy, przedmioty. Wartości gry [P]. ammo: ile sztuk w znalezisku i najwięcej w zapasie. loot: szansa na przedmiot w punkcie zwykłym i bogatym (magazyn, cele, karcer), maleje z głębokością (scarcity^sektor, nie niżej niż minScarcity). weaponFrom: od którego sektora (od 0) pojawia się broń i jej amunicja; w falach co wavesPerTier fal liczy się jak kolejny sektor. chest: ile rzeczy w skrzyni, zasięg otwarcia, hałas (m). difficulty: mnożniki liczby zombie, obrażeń, tempa wykrycia i szans na przedmiot; run dodaje do szansy na biegacza.",
+  "comment": "Pętla gry na mapach generowanych (core/gameloop.ts, core/inventory.ts): tryby, zapasy, przedmioty. Wartości gry [P]. escape: headS = przewaga gracza (s), gapS = odstęp między ścigającymi na początku i po rampS sekundach, run = dodatkowa szansa na biegacza. hunt: guards = ilu zombie stoi przy celu, nearM = z tej odległości cel widać na minimapie, hintS = co ile sekund odświeża się odległość na HUD. ammo: ile sztuk w znalezisku i najwięcej w zapasie. loot: szansa na przedmiot w punkcie zwykłym i bogatym (magazyn, cele, karcer), maleje z głębokością (scarcity^sektor, nie niżej niż minScarcity). weaponFrom: od którego sektora (od 0) pojawia się broń i jej amunicja; w falach co wavesPerTier fal liczy się jak kolejny sektor. chest: ile rzeczy w skrzyni, zasięg otwarcia, hałas (m). difficulty: mnożniki liczby zombie, obrażeń, tempa wykrycia i szans na przedmiot; run dodaje do szansy na biegacza.",
   "modes": {
     "clear": { "name": "Czyszczenie", "hint": "Każdy poziom ma określoną liczbę zombie, które o Tobie nie wiedzą. Możesz się skradać. Przejście dalej otwiera się po wybiciu wszystkich." },
-    "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Przejście dalej jest zawsze otwarte." }
+    "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Przejście dalej jest zawsze otwarte." },
+    "escape": { "name": "Ucieczka", "hint": "Znajdź klucz i dotrzyj do wyjścia. Po krótkiej chwili rusza pościg, który nie odpuszcza i z czasem jest coraz gęstszy. Nie musisz nikogo zabijać, ale nie ma odwrotu." },
+    "hunt": { "name": "Polowanie", "hint": "Znajdź i zabij jeden cel: dużego, opancerzonego i dobrze pilnowanego. Resztę możesz ominąć. Jego śmierć otwiera przejście, a on zostawia łup." }
   },
+  "escape": { "first": 3, "perSector": 1, "max": 9, "headS": 12, "gapS": [7, 2.2], "rampS": 90, "maxAlive": 14, "run": 0.15 },
+  "hunt": { "first": 5, "perSector": 1, "max": 12, "guards": 2, "drops": 2, "nearM": 12, "hintS": 4 },
   "clear": { "first": 6, "perSector": 2, "max": 16, "asleep": 0.4, "awayM": 9 },
   "depth": { "runChance": 0.04, "runChanceMax": 0.5, "wavePerSector": 1 },
   "difficulty": {

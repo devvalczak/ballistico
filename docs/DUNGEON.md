@@ -25,12 +25,14 @@ Podejście proceduralne: reguły i ziarno, więc to samo ziarno daje zawsze tę 
 
 ## Miasto o zmierzchu (baza `town`, `themes/town.ts`, 2026-12-25)
 Druga mapa generowana, pierwsza na powierzchni. Ten sam generator, tryby, skradanie, przedmioty i nośność co w lochach.
-- Presety: ulica, zakręt, rozwidlenie, skrzyżowanie (bez stropu, latarnie, ślepe zaułki), dom 8 × 8 m z dwoma pokojami, sklep, szopa, podwórko, parking, skwer, brama wjazdowa i wyjazdowa. Niezajęte moduły to działki z drzewem za murem.
+- Presety: ulica, zakręt, rozwidlenie, skrzyżowanie (bez stropu, latarnie, ślepe zaułki), dom 8 × 8 m z dwoma pokojami, sklep, szopa, podwórko, parking, skwer, brama wjazdowa i wyjazdowa. Niezajęte moduły to działki z drzewem za murem. Dalej doszły: warsztat (samochód, narzędzia), plac z fontanną i kiosk.
+- Elewacje losowane na dom: cegła albo tynk na murze (jasny, ochra, niebieski; barwione tynki to osobne materiały o liczbach zwykłego tynku). Szyldy nad drzwiami (`MapMeta.signs`, teksty w `data/mapgen.json`) świecą i znikają, gdy zniszczy się mur, na którym wiszą.
+- Niebo nocne z gwiazdami i księżycem (`env.stars`, `render/sky.ts` `createNightSky`) i zabudowa w tle (`env.skyline`, `render/skyline.ts`): tylko obraz, bez pola i kolizji.
 - Domy: cegła 3,4 m, dach z desek na belkach, okna z szybą tam, gdzie nie ma drzwi. Mury ulic: beton 2,2 m. Granica mapy: mur 2,9 m. Największy przekrój: nadproże okna, 62% nośności.
 - Otwarte niebo daje jasność 0,3 dla wzroku zombie, pod dachem jej nie ma. Latarka na starcie zgaszona.
-- Dojście z wejścia do wyjścia, zombie, skrzyń i przedmiotów sprawdzone dla ziaren 1–42 (`THEME=town npx tsx tools/mapgen-reach.ts <od> <do>`), ok. 2 skrzynie na kwartał.
+- Dojście z wejścia do wyjścia, zombie, skrzyń i przedmiotów sprawdzone dla ziaren 1–56 (`THEME=town npx tsx tools/mapgen-reach.ts <od> <do>`), ok. 2 skrzynie na kwartał.
 - Klatki (Chrome, skala 35%, komputer obciążony, load ok. 15): ulica do 60, podwórko 45, z 16 zombie 41 kl./s; ogranicza GPU.
-- Ograniczenia: niebo to jednolita barwa, domy są parterowe, kwartał ma 24,8 × 20,8 m.
+- Ograniczenia: domy są parterowe (nawigacja zna jeden poziom podłogi na kolumnę), kwartał ma 24,8 × 20,8 m (pole ok. 700 MB, większy mnoży pamięć).
 
 ## Minimapa (M) i przełącznik zombie (Z)
 - `world/mapraster.ts` (czysty) liczy rzut z pola gęstości, więc minimapa działa na każdej scenie i pokazuje wybite dziury; `ui/minimap.ts` rysuje. Odkrywa się to, co widać z miejsca gracza (12 m w lochach, 30 m na zewnątrz). Kropki: przejścia (zielone dalej, niebieskie z powrotem).
@@ -42,6 +44,8 @@ Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czyta
 
 - **Czyszczenie** (domyślny): 6 zombie na pierwszym poziomie, +2 na każdy następny, najwyżej 16; ok. 40% śpi, reszta stoi albo się przechadza. Rozstawione ≥ 9 m od wejścia i poza wzrokiem gracza. Schody w dół otwierają się po wybiciu wszystkich (albo po wyłączeniu zombie); w górę są zawsze otwarte. Liczba pozostałych i przedmioty są pamiętane na każdym odwiedzonym poziomie. Dwa ostatnie zombie widać na minimapie.
 - **Fale**: zombie od razu wiedzą, gdzie jest gracz (`Mind.hunter`); po fali dochodzą 4 przedmioty. Schody otwarte.
+- **Ucieczka**: brama wyjściowa jest zamknięta, dopóki gracz nie znajdzie klucza (leży daleko od wejścia i wyjścia, HUD podaje odległość). Po 12 s rusza pościg (`PursuitDirector`), który zna położenie gracza; odstępy między zombie maleją z 7 do 2,2 s w 90 s, naraz najwyżej 14. Nie ma powrotu do poprzedniego sektora.
+- **Polowanie**: jeden wyznaczony cel (2,5× większe progi) z dwoma strażnikami, najdalej od wejścia; HUD podaje odległość, wyjście otwiera jego śmierć, z celu wypadają 2 przedmioty.
 - **Wzrok**: 15 m w pełnym świetle, 30% tego w ciemności; kucanie × 0,65, bezruch × 0,8, latarka działa jak jasność 0,85, błysk strzału jak pełne światło na 0,25 s. Kąt ±62°, z bliska ±105°. Dwa promienie w polu gęstości (głowa i tułów), więc mur zasłania, a wybita dziura odsłania. Jasność z zapalonych opraw (`DungeonAmbience.lightAt`): zestrzelona lampa daje kryjówkę. Wykrycie trwa 0,35 s z bliska do 2,8 s na granicy zasięgu.
 - **Słuch**: zasięg liczony drogą po korytarzach albo prosto przez mury (2,5× dalej), co krótsze: kucanie 0,9 m, chód 5,5, bieg 13, 9 mm 18, karabiny i strzelba 28–31, wybuch 40, gruz wg √energii. Sam hałas prowadzi najwyżej do szukania w miejscu dźwięku; do pościgu potrzebny jest wzrok, dotyk albo trafienie.
 - **Stany** (`core/senses.ts`): śpi → stoi → nasłuchuje (0,25) → szuka (0,55) → goni (1). Po 4 s bez śladu gracza szuka w ostatnim znanym miejscu, po 7 s się uspokaja. Drogi szukających liczy `NavGrid.path`.
@@ -76,6 +80,13 @@ Fala w powietrzu: 69 kPa powala, 193 kPa zabija; to progi uszkodzenia płuc i ś
 W grze 9 mm FMJ oddaje głowie 100–470 J, czyli jedno trafienie w głowę zabija, a w tułów zachwiewa (ok. 450 J).
 
 Fale: pierwsza ma 3 zombie, każda następna o 2 więcej, i jeszcze o 1 na każdy poziom głębokości; naraz żyje najwyżej 12; przerwa między falami 8 s. Gracz ma 100 HP, które nie odnawia się samo (apteczki, niżej); atak zombie zadaje 18 HP po zamachu 0,45 s.
+
+### Typy zombie, cichy atak i kamień (2026-12-25)
+Liczby w `data/zombies.json` (`kinds`, `melee`) i `data/senses.json` to wartości gry [P].
+- **Opancerzone** (od poziomu 2): płyta stalowa 3 mm na piersi i plecach oraz hełm 2 mm. To materiał `steel` liczony zwykłym modelem przebijania, bez osobnej reguły: w modelu 9 mm przebija 1,3 mm, a karabiny 8,7–9,3 mm. Boki tułowia, twarz i kończyny są odkryte. Trafienie w blachę ma `SurfaceHit.actor` = id·100 + 50 + część.
+- **Krzykacz** (blady, od poziomu 2, nie w falach): gdy zauważy gracza, krzyczy 1,6 s i po 0,45 s alarmuje zombie w zasięgu 24 m, raz. Zabity wcześniej nie zaalarmuje.
+- **V**: cios bronią (70 J, zasięg 1,35 m). Zombie, które śpi albo jest odwrócone i nie wie o graczu, ginie po cichu (słychać na 2 m); podpowiedź „[V] Cichy atak”. Zwykły cios słychać na 6 m.
+- **X**: rzut kamieniem. Hałas (do 12 m, wg energii odbicia) prowadzi zombie do miejsca upadku, nie do gracza. Szybę może wybić.
 
 ## Tłok i reakcje na trafienia (2026-12-24)
 - Zombie idą tylko w kierunku, w który patrzą, omijają sąsiadów i leżące ciała; `separateZombies` trzyma odstęp 0,62 m. W symulacji 12 postaci par bliżej niż 50 cm: 33% → 0; w grze przy 7 postaciach najmniej 0,69 m.

@@ -11,7 +11,7 @@ import {
 } from "../core/skeletal";
 import type { Mind } from "../core/senses";
 import {
-  PLAYER_CFG, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, moveOnNav, pinZombie, separateZombies, stepZombie, strikeZombie,
+  KIND_CFG, MELEE_CFG, PLAYER_CFG, ZOMBIE_CFG, takedown, unawareOf, blastZombie, createZombie, hitZombie, moveOnNav, pinZombie, separateZombies, stepZombie, strikeZombie,
   type StepCtx, type Zombie, type ZombieEvent, type ZombieRegion,
 } from "../core/zombie";
 import { ALL_SEGMENTS, MAX_WOUNDS, SEGMENTS, ZombieAssets, gibGeometry, stumpGeometry, zombieMaterial, type SegmentId, type ZombieBody, type ZombieMaterial } from "./zombiemodel";
@@ -70,10 +70,12 @@ const FREE = ["jaw", "fingL", "fingR"]; // bez klucza w klipach
 const LOOSE = ["jaw", "handL", "handR", "fingL", "fingR", "footL", "footR", "toeL", "toeR"];
 
 export interface ZombieAudio {
-  zombieVoice(at: Vec3, kind: "groan" | "snarl" | "pain" | "death", pitch?: number, tract?: number): number;
+  zombieVoice(at: Vec3, kind: "groan" | "snarl" | "pain" | "death" | "scream", pitch?: number, tract?: number): number;
   flesh(at: Vec3, energyJ: number, head: boolean, through: boolean): void;
   zombieStep(at: Vec3, crawl: boolean, heavy?: number): void;
   bodyFall(at: Vec3, speedMs: number): void;
+  /** Pocisk w blachę pancerza. */
+  plate(at: Vec3, energyJ: number): void;
   sever(at: Vec3): void;
 }
 
@@ -152,8 +154,21 @@ interface View {
   prevRoot: THREE.Vector3;
   balance: Balance;
   recoil: Recoil;
+  /** Blachy opancerzonego: pierś, plecy, hełm. */
+  armor: THREE.Mesh[];
 }
 
+/** Numer części w `SurfaceHit.actor` powiększony o tyle = trafienie w blachę tej części. */
+const PLATE = 50;
+const ARMORED = (z: Zombie): boolean => z.kind === "armored" || z.kind === "target";
+/** Blacha 1 cm przed ciałem (ubranie, wyściółka). */
+const PLATE_GAP = 0.01;
+/** Oś pudełka trafień najbliższa osi `axis` pozy spoczynkowej (0 = x, 1 = góra, 2 = przód) i jej zwrot. */
+const boxAxis = (basis: readonly number[], axis: number): [number, number] => {
+  let q = 0;
+  for (let i = 1; i < 3; i++) if (Math.abs(basis[i * 3 + axis]!) > Math.abs(basis[q * 3 + axis]!)) q = i;
+  return [q, Math.sign(basis[q * 3 + axis]!) || 1];
+};
 const MAX_BLOOD = 900;
 const MAX_GIBS = 40;
 const BLOOD: [number, number, number] = [0.13, 0.008, 0.006];
@@ -187,6 +202,10 @@ export class ZombieSystem {
   private tmpPose!: Pose;
   private dummyBones: THREE.Bone[] = [];
   private stumpMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0 });
+  private armorMat = new THREE.MeshStandardMaterial({ color: 0x3b3f42, roughness: 0.55, metalness: 0.75 });
+  private targetMat = new THREE.MeshStandardMaterial({ color: 0x5a1712, roughness: 0.5, metalness: 0.7 });
+  private plateGeo = plateGeometry();
+  private helmetGeo = new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2);
   private stumpGeo = new Map<number, THREE.BufferGeometry>();
   // Krew: pula cząstek (pozycja, prędkość, życie) narysowana jednym `Points`.
   private bloodPos = new Float32Array(MAX_BLOOD * 3);
@@ -255,9 +274,9 @@ export class ZombieSystem {
   }
 
   /** `mind`: świadomość na starcie (domyślnie od razu goni); śpiące leży, a czuwające stoi bez wstawania z ziemi. */
-  spawn(x: number, y: number, z: number, o: { mind?: Mind; runChance?: number } = {}): Zombie | null {
+  spawn(x: number, y: number, z: number, o: { mind?: Mind; runChance?: number; kind?: "armored" | "screamer" | "target" | null } = {}): Zombie | null {
     if (!this.assets) return null;
-    const zb = createZombie(this.nextId++, x, y, z, this.deps.rng, undefined, o.runChance);
+    const zb = createZombie(this.nextId++, x, y, z, this.deps.rng, undefined, o.runChance, o.kind ?? null);
     if (o.mind) zb.mind = o.mind;
     if (zb.mind.state !== "sleep" && zb.mind.state !== "chase") zb.mode = "walk";
     this.zombies.push(zb);
@@ -279,6 +298,7 @@ export class ZombieSystem {
     const skin = (s: Skin) => { this.group.remove(s.mesh); s.mesh.skeleton.dispose(); };
     skin(v.skin);
     for (const s of v.stumps) this.group.remove(s.mesh);
+    for (const m of v.armor) this.group.remove(m);
     for (const p of v.pieces) { skin(p.skin); this.group.remove(p.stump); }
     v.mat.dispose();
   }
@@ -301,10 +321,18 @@ export class ZombieSystem {
   private build(zb: Zombie, a: ZombieAssets): View {
     const rng = this.deps.rng, n = a.rig.bones.length;
     const body = a.bodies[Math.floor(rng() * a.bodies.length)]!;
-    const s = 0.94 + rng() * 0.12;
+    const K = zb.kind === "armored" || zb.kind === "screamer" || zb.kind === "target" ? KIND_CFG[zb.kind] : null;
+    const s = K ? K.scale * (0.98 + rng() * 0.04) : 0.94 + rng() * 0.12;
     const mat = zombieMaterial(body, rng() * 40, 0.82 + rng() * 0.3);
+    if (zb.kind === "screamer") mat.color.setRGB(1.5, 1.42, 1.3); // blady: widać go z daleka
     const skin = this.makeSkin(a, body, mat);
     this.group.add(skin.mesh);
+    const armor = ARMORED(zb) ? [this.plateGeo, this.plateGeo, this.helmetGeo].map((g) => {
+      const m = new THREE.Mesh(g, zb.kind === "target" ? this.targetMat : this.armorMat);
+      m.matrixAutoUpdate = false; m.castShadow = true; m.frustumCulled = false; m.visible = false;
+      this.group.add(m);
+      return m;
+    }) : [];
     const pick = zb.speed > 2 ? ["run"] : zb.speed > 0.95 ? ["hurry"] : zb.speed > 0.75 ? ["drunk", "hurry"] : ["shamble", "shamble2", "limp"];
     const gait = a.clips.get(pick[Math.floor(rng() * pick.length)]!)!;
     const style = rng(), side = rng() < 0.5 ? 0 : 1;
@@ -320,7 +348,7 @@ export class ZombieSystem {
       motion: "getup", clip: getup, clipT: 0, clipRate: getup.duration / ZOMBIE_CFG.riseS, walk: 0, idleT: rng() * 5,
       pose: createPose(n), from: createPose(n), fromW: 0, fromS: 0.3, doll: null, flinch, push: { x: 0, v: 0 }, look: 0, reachW: 0, limp: [0, 0], room: 1,
       fallSoundT: 0, pooled: false, sink: 0, voiceT: 1 + rng() * 4, mouthT: 0, mouthLen: 1, twitchT: 1 + rng() * 3, lastMode: zb.mode, bleed: [], wound: 0,
-      ready: false, radius: 1.25 * s, center: new THREE.Vector3(), balance: new Balance(STAND), recoil: new Recoil(), prevRoot: new THREE.Vector3(zb.x, zb.y, zb.z),
+      ready: false, radius: 1.25 * s, center: new THREE.Vector3(), balance: new Balance(STAND), recoil: new Recoil(), armor, prevRoot: new THREE.Vector3(zb.x, zb.y, zb.z),
     };
   }
 
@@ -333,7 +361,8 @@ export class ZombieSystem {
     for (const e of events) {
       const v = this.views.get(e.zombie.id);
       if (v && e.kind === "groan") this.say(v, "groan");
-      if (v && e.kind === "alert") this.say(v, "snarl");
+      if (v && e.kind === "alert" && !e.zombie.screamT) this.say(v, "snarl");
+      if (v && e.kind === "scream") this.say(v, "scream");
     }
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i]!, v = this.views.get(z.id)!;
@@ -426,7 +455,7 @@ export class ZombieSystem {
     return this.deps.bodies?.list.length ? this.deps.bodies.collide(env) : env;
   }
 
-  private say(v: View, kind: "groan" | "snarl" | "pain" | "death"): void {
+  private say(v: View, kind: "groan" | "snarl" | "pain" | "death" | "scream"): void {
     if (!(v.mask & bit("head"))) return;
     const len = this.deps.audio?.zombieVoice(this.bonePos(v, "head"), kind, v.persona.pitch, v.persona.tract) ?? 0.8;
     v.mouthT = len || 0.8;
@@ -654,12 +683,38 @@ export class ZombieSystem {
     v.ready = true;
     const L = this.deps.listener(), d = Math.hypot(L.x - hips.x, L.y - hips.y, L.z - hips.z), lod = d < LOD_M[0]! ? 0 : d < LOD_M[1]! ? 1 : 2;
     this.upload(v, v.skin, v.mask, lod, v.center);
+    if (v.armor.length) this.placeArmor(v);
     for (const s of v.stumps) this.placeStump(v, v.skin.world, s.mesh, s.cut, s.cut.host, 1);
     for (const p of v.pieces) {
       const c = p.doll.center(p.root);
       this.upload(v, p.skin, segMask(p.cut.segs.filter((q) => p.doll.index(q as PartName) >= 0)), lod, this.tmp.set(c.x, c.y - v.sink, c.z));
       this.placeStump(v, p.skin.world, p.stump, p.cut, p.cut.joint, -1);
     }
+  }
+
+  /** Blachy na tułowiu i hełm na głowie: w układzie pudełek trafień, więc widać dokładnie to, co zatrzymuje pocisk. */
+  private placeArmor(v: View): void {
+    const W = v.skin.world, set = (m: THREE.Mesh, id: "torso" | "head", make: (B: readonly number[], c: readonly number[], h: number[]) => { at: number[]; x: number[]; y: number[]; z: number[]; s: number[] }): void => {
+      const b = v.body.boxes[id]!, i = b.bone * 3, q = make(b.basis, b.center, [b.size[0]! / 2, b.size[1]! / 2, b.size[2]! / 2]), k = v.scale;
+      QB.set(W.r[b.bone * 4]!, W.r[b.bone * 4 + 1]!, W.r[b.bone * 4 + 2]!, W.r[b.bone * 4 + 3]!);
+      const col = (a: number[], s: number) => new THREE.Vector3(a[0]!, a[1]!, a[2]!).applyQuaternion(QB).multiplyScalar(s * k);
+      const at = col(q.at, 1);
+      m.matrix.makeBasis(col(q.x, q.s[0]!), col(q.y, q.s[1]!), col(q.z, q.s[2]!)).setPosition(W.p[i]! + at.x, W.p[i + 1]! + at.y - v.sink, W.p[i + 2]! + at.z);
+      m.matrixWorld.copy(m.matrix);
+      m.visible = (v.mask & bit(id)) !== 0;
+    };
+    const row = (B: readonly number[], q: number, s = 1) => [B[q * 3]! * s, B[q * 3 + 1]! * s, B[q * 3 + 2]! * s];
+    const pos = (B: readonly number[], c: readonly number[]) => [0, 1, 2].map((a) => B[a]! * c[0]! + B[3 + a]! * c[1]! + B[6 + a]! * c[2]!);
+    v.armor.forEach((m, n) => {
+      if (n === 2) set(m, "head", (B, c, h) => {
+        const [u, us] = boxAxis(B, 1), [f, fs] = boxAxis(B, 2), w = 3 - u - f, g = PLATE_GAP + 0.008;
+        const x = row(B, w), z = row(B, f, fs), y = row(B, u, us);
+        return { at: pos(B, c), x, y, z, s: [h[w]! + g, h[u]! + g, h[f]! + g] };
+      }); else set(m, "torso", (B, c, h) => {
+        const [u, us] = boxAxis(B, 1), [f, fs] = boxAxis(B, 2), w = 3 - u - f, side = n === 0 ? 1 : -1, z = row(B, f, fs * side), p = pos(B, c), d = h[f]! + PLATE_GAP;
+        return { at: p.map((v0, a) => v0 + z[a]! * d), x: row(B, w), y: row(B, u, us), z, s: [h[w]! * 2, h[u]! * 2, 1] };
+      });
+    });
   }
 
   private upload(v: View, s: Skin, mask: number, lod: number, c: THREE.Vector3): void {
@@ -916,6 +971,21 @@ export class ZombieSystem {
         const ax = (q: number, r: number[]) => (B[q * 3]! * r[0]! + B[q * 3 + 1]! * r[1]! + B[q * 3 + 2]! * r[2]!) / v.scale;
         lo.set((ax(0, v3) - b.center[0]!) / b.size[0]!, (ax(1, v3) - b.center[1]!) / b.size[1]!, (ax(2, v3) - b.center[2]!) / b.size[2]!);
         ld.set(ax(0, v3b) / b.size[0]!, ax(1, v3b) / b.size[1]!, ax(2, v3b) / b.size[2]!);
+        if (v.armor.length && (PARTS[k]!.id === "torso" || PARTS[k]!.id === "head")) {
+          // Blacha przed ciałem: osobne trafienie w stal; po jej przebiciu ten sam pocisk trafia dalej w tkankę. Boki tułowia i twarz są odsłonięte.
+          const torso = PARTS[k]!.id === "torso", [f] = boxAxis(B, 2), [u, us] = boxAxis(B, 1), g = [0, 1, 2].map((q) => 1 + (torso && q !== f ? 0 : (2 * PLATE_GAP) / b.size[q]!));
+          for (let q = 0; q < 3; q++) { PO.setComponent(q, lo.getComponent(q) / g[q]!); PD.setComponent(q, ld.getComponent(q) / g[q]!); }
+          const p = slab(PO, PD), hit = p && p[0] >= 0 && p[0] <= (best ? best.distance : maxDist) && (torso ? p[2] === f : (PO.getComponent(u) + PD.getComponent(u) * p[0]) * us > 0);
+          if (p && hit) {
+            rotQ(W.r, b.bone * 4, B[p[2] * 3]! * p[3], B[p[2] * 3 + 1]! * p[3], B[p[2] * 3 + 2]! * p[3], v3);
+            const mm = torso ? KIND_CFG.armor.chestMm : KIND_CFG.armor.helmetMm, cos = Math.abs(v3[0]! * d.x + v3[1]! * d.y + v3[2]! * d.z);
+            best = {
+              point: { x: o.x + d.x * p[0], y: o.y + d.y * p[0], z: o.z + d.z * p[0] }, normal: { x: v3[0]!, y: v3[1]!, z: v3[2]! },
+              materialId: "steel", distance: p[0], thickness: mm / 1000 / Math.max(0.2, cos), actor: z.id * 100 + PLATE + k,
+            };
+            continue;
+          }
+        }
         const r = slab(lo, ld);
         if (!r) continue;
         const [t0, t1, axis, sign] = r;
@@ -961,8 +1031,21 @@ export class ZombieSystem {
   onImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo): ZombieEvent | null {
     const code = e.hit.actor;
     if (code === undefined) return null;
-    const z = this.zombies.find((q) => q.id === Math.floor(code / 100)), k = code % 100, def = PARTS[k];
+    const z = this.zombies.find((q) => q.id === Math.floor(code / 100)), plate = code % 100 >= PLATE, k = (code % 100) - (plate ? PLATE : 0), def = PARTS[k];
     const p = e.hit.point, dir = e.dir, E = e.result.energyDeposited, through = e.result.outcome === "penetrate";
+    if (plate) {
+      // Blacha: energia zostaje w stali, ciało dostaje tylko popęd (zachwianie); przebita przepuszcza pocisk do następnego trafienia, już w tkankę.
+      this.deps.audio?.plate(p, E);
+      const v = z && this.views.get(z.id);
+      if (!z || !v || !def) return null;
+      const J = projectileImpulse(ammo.massKg, E, dir, e.result.velAfter);
+      if (v.doll) { const i = v.doll.index(PART_NAMES[k]!); v.doll.impulse(i < 0 ? v.doll.index("chest") : i, p, J.x, J.y, J.z); return null; }
+      z.hitDir = { x: dir.x, z: dir.z }; z.hitT = 0;
+      const f = v.flinch[def.region === "head" ? "neck" : "spineB"].v, m = Math.min(1.7, 0.55 + Math.sqrt(E / 400)) * 4;
+      f[0] += dir.z * m; f[2] -= dir.x * m; v.push.v += 0.3 * m / 4;
+      if (E >= ZOMBIE_CFG.staggerJ && (z.mode === "walk" || z.mode === "attack")) { z.mode = "stagger"; z.t = 0; }
+      return null;
+    }
     this.deps.audio?.flesh(p, E, def?.region === "head", through);
     // Krew: rozprysk wstecz z wlotu, a przy przestrzale w przód z wylotu i ślad na murze za postacią.
     this.spray(p, { x: -dir.x * 0.6 + e.hit.normal.x, y: 0.3, z: -dir.z * 0.6 + e.hit.normal.z }, 6 + Math.min(20, E / 40), 1.5);
@@ -1012,6 +1095,43 @@ export class ZombieSystem {
     if (v.doll) { const i = v.doll.index(PART_NAMES[k]!); v.doll.impulse(i < 0 ? v.doll.index("chest") : i, p, J.x, J.y, J.z); }
     return ev;
   }
+
+  /** Zombie w zasięgu ręki przed graczem (oczy `eye`, kierunek patrzenia `dir`): najbliższe osi patrzenia. */
+  meleeTarget(eye: Vec3, feetY: number, dir: Vec3): Zombie | null {
+    const l = Math.hypot(dir.x, dir.z) || 1, cos = Math.cos((MELEE_CFG.halfAngleDeg * Math.PI) / 180);
+    let best: Zombie | null = null, bc = cos;
+    for (const z of this.zombies) {
+      if (z.mode === "dead" || Math.abs(z.y - feetY) > 1.2) continue;
+      // Leżące ciało ma prawie 2 m długości: liczy się najbliższa z trzech części.
+      const v = this.views.get(z.id)!, pts = v.ready ? ["head", "chest", "hips"].map((b) => this.bonePos(v, b)) : [z];
+      for (const p of pts) {
+        const dx = p.x - eye.x, dz = p.z - eye.z, r = Math.hypot(dx, dz);
+        if (r > MELEE_CFG.reachM) continue;
+        const c = r < 0.35 ? 1 : (dx * dir.x + dz * dir.z) / (r * l);
+        if (c > bc) { bc = c; best = z; }
+      }
+    }
+    return best;
+  }
+  /** Atak z bliska: nieświadome ginie po cichu, inne dostaje kolbą (uderzenie tępe jak bryłą) i się zatacza. */
+  melee(z: Zombie, from: Vec3): { quiet: boolean; event: ZombieEvent | null } {
+    const v = this.views.get(z.id)!, dir = { x: z.x - from.x, z: z.z - from.z }, quiet = unawareOf(z, from), at = v.ready ? this.bonePos(v, "head") : { x: z.x, y: z.y + 1.5, z: z.z };
+    const armored = ARMORED(z), event = quiet ? takedown(z, dir) : strikeZombie(z, armored ? "thorax" : "head", 0, MELEE_CFG.energyJ, armored ? 1 : this.deps.rng(), "stagger", dir);
+    if (event) {
+      this.kills++;
+      this.spray(at, { x: dir.x, y: 0.4, z: dir.z }, 14, 1.4);
+      if (!quiet) this.say(v, "death");
+      if (v.ready) this.startDoll(z, v, 1 / 60);
+    } else {
+      const l = Math.hypot(dir.x, dir.z) || 1, f = v.flinch.neck.v;
+      f[0] += (dir.z / l) * 9; f[2] -= (dir.x / l) * 9; v.push.v += 0.8;
+      this.say(v, "pain");
+    }
+    this.deps.audio?.flesh(at, 120, true, false);
+    return { quiet, event };
+  }
+  /** Czy atak z bliska byłby teraz cichy. */
+  isUnaware(z: Zombie, from: Vec3): boolean { return unawareOf(z, from); }
 
   /** Wybuch: nadciśnienie w odległości tułowia (Kinney–Graham), za przeszkodą połowa; pęd ciała z `blastBodyVelocity`. */
   blast(c: Vec3, energyJ: number): ZombieEvent[] {
@@ -1134,6 +1254,17 @@ export function rayCapsule(o: Vec3, d: Vec3, ax: number, ay: number, az: number,
   return { t0, t1, n: { x: (wx + d.x * t0 - ux * q) / r, y: (wy + d.y * t0 - uy * q) / r, z: (wz + d.z * t0 - uz * q) / r } };
 }
 
+const PO = new THREE.Vector3(), PD = new THREE.Vector3();
+/** Blacha 1 × 1 (skalowana do pudełka tułowia), 1,2 cm grubości w rysunku, wygięta wokół ciała i zwężona przy szyi. */
+function plateGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(0.96, 0.94, 0.012, 10, 8, 1), p = g.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i);
+    p.setXYZ(i, x * (y > 0.3 ? 0.72 : 1), y, p.getZ(i) - 0.16 * x * x);
+  }
+  g.computeVertexNormals();
+  return g;
+}
 function slab(o: THREE.Vector3, d: THREE.Vector3): [number, number, number, number] | null {
   let t0 = -Infinity, t1 = Infinity, axis = 0, sign = 1;
   const oa = [o.x, o.y, o.z], da = [d.x, d.y, d.z];

@@ -3,6 +3,7 @@
   "sight": { "rangeM": 15, "halfAngleDeg": 62, "nearM": 2.2, "nearHalfAngleDeg": 105, "dark": 0.3, "crouch": 0.65, "still": 0.8, "flashlight": 0.85, "nearS": 0.35, "farS": 2.8 },
   "hearing": { "wallFactor": 2.5, "asleep": 0.55, "stepGainPerS": 0.75, "burstGain": 1.1, "cap": 0.8 },
   "noiseM": {
+    "stone": 12,
     "crouch": 0.9, "walk": 5.5, "sprint": 13, "land": 8,
     "shot": { "9x19": 18, "5.56x45": 28, "7.62x51": 31, "12ga": 28, "rpg": 31 },
     "reload": 5, "explosion": 40, "grenadeBounce": 8, "rubblePerSqrtJ": 0.7, "rubbleMinJ": 40, "heal": 2.5

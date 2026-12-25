@@ -3,8 +3,8 @@ import cfgJson from "../../data/gameloop.json";
 import { WEAPONS } from "./data";
 import { Perks } from "./upgrades";
 
-export type ItemKind = "ammo" | "medkit" | "grenade" | "armor" | "weapon";
-type SupplyKind = Exclude<ItemKind, "weapon">;
+export type ItemKind = "ammo" | "medkit" | "grenade" | "armor" | "weapon" | "key";
+type SupplyKind = Exclude<ItemKind, "weapon" | "key">;
 export type Difficulty = "easy" | "normal" | "hard";
 export interface DifficultyCfg { name: string; hint: string; count: number; damage: number; detect: number; loot: number; run: number }
 /** `caliber`: amunicja albo kaliber leżącej broni; `weapon`: jej id z `weapons.json`. */
@@ -13,6 +13,8 @@ export interface AmmoItemCfg { pickup: number; max: number; weight: number }
 export interface LoopCfg {
   modes: Record<GameMode, { name: string; hint: string }>;
   clear: { first: number; perSector: number; max: number; asleep: number; awayM: number };
+  escape: { first: number; perSector: number; max: number; headS: number; gapS: number[]; rampS: number; maxAlive: number; run: number };
+  hunt: { first: number; perSector: number; max: number; guards: number; drops: number; nearM: number; hintS: number };
   depth: { runChance: number; runChanceMax: number; wavePerSector: number };
   difficulty: Record<Difficulty, DifficultyCfg>;
   weaponFrom: Record<string, number>;
@@ -25,7 +27,7 @@ export interface LoopCfg {
   armor: { plate: number; max: number; absorb: number };
   loot: { weights: Record<SupplyKind, number>; chance: number; richChance: number; scarcity: number; minScarcity: number; dropChance: number; perWave: number; pickupM: number };
 }
-export type GameMode = "clear" | "waves";
+export type GameMode = "clear" | "waves" | "escape" | "hunt";
 export const LOOP_CFG: LoopCfg = cfgJson;
 
 export class Inventory {
@@ -62,6 +64,7 @@ export class Inventory {
   /** Podnosi, ile się zmieści; zwraca liczbę zabranych sztuk (0 = pełno, przedmiot zostaje). Reszta zostaje w `it.amount`. */
   pick(it: Item): number {
     if (it.kind === "weapon" && !this.weapons.has(it.weapon!)) { this.weapons.add(it.weapon!); it.amount = 0; return 1; }
+    if (it.kind === "key") { it.amount = 0; return 1; }
     const c = this.cfg, fit = (have: number, max: number): number => Math.max(0, Math.min(it.amount, max - have));
     let n = 0;
     // Druga taka sama broń to tylko naboje z jej magazynka (`amount`).

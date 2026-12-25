@@ -15,6 +15,8 @@ const COLORS: Record<string, [number, number, number]> = {
   mortar: [0.72, 0.7, 0.64],
   masonry_mortar: [0.76, 0.74, 0.68],
   plaster: [0.86, 0.83, 0.75],
+  plaster_ochre: [0.8, 0.6, 0.32],
+  plaster_blue: [0.42, 0.55, 0.62],
   pvc: [0.93, 0.93, 0.9],
   polycarbonate: [0.7, 0.85, 0.9],
   sheet_steel: [0.6, 0.15, 0.15],

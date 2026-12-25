@@ -7,7 +7,7 @@ export interface Point { x: number; z: number }
 export interface SensesCfg {
   sight: { rangeM: number; halfAngleDeg: number; nearM: number; nearHalfAngleDeg: number; dark: number; crouch: number; still: number; flashlight: number; nearS: number; farS: number };
   hearing: { wallFactor: number; asleep: number; stepGainPerS: number; burstGain: number; cap: number };
-  noiseM: { crouch: number; walk: number; sprint: number; land: number; shot: Record<string, number>; reload: number; explosion: number; grenadeBounce: number; rubblePerSqrtJ: number; rubbleMinJ: number; heal: number };
+  noiseM: { stone: number; crouch: number; walk: number; sprint: number; land: number; shot: Record<string, number>; reload: number; explosion: number; grenadeBounce: number; rubblePerSqrtJ: number; rubbleMinJ: number; heal: number };
   mind: { suspicious: number; search: number; wake: number; holdS: number; decayPerS: number; loseS: number; searchS: number; touchM: number; idlePace: number; searchPace: number; roamS: number[]; roamM: number };
 }
 export const SENSES_CFG: SensesCfg = cfgJson;

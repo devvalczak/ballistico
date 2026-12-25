@@ -1,4 +1,4 @@
-import type { Difficulty, GameMode } from "../core/inventory";
+import { LOOP_CFG, type Difficulty, type GameMode } from "../core/inventory";
 
 /** Wygładzanie krawędzi (`render/upscale.ts`). */
 export const ANTIALIAS = [["smaa", "SMAA"], ["fxaa", "FXAA"], ["msaa", "MSAA 4×"], ["off", "Wyłączone"]] as const;
@@ -83,7 +83,7 @@ export function sanitize(raw: unknown): Settings {
     minimap: bool("minimap"), minimapSize: num("minimapSize"), minimapOpacity: num("minimapOpacity"), minimapRangeM: num("minimapRangeM"), minimapRotate: bool("minimapRotate"),
     showWeapon: bool("showWeapon"), showCross: bool("showCross"), showStatus: bool("showStatus"), zombies: bool("zombies"),
     volume: num("volume"),
-    gameMode: o.gameMode === "waves" || o.gameMode === "clear" ? o.gameMode : D.gameMode, difficulty: o.difficulty === "easy" || o.difficulty === "normal" || o.difficulty === "hard" ? o.difficulty : D.difficulty, limitedAmmo: bool("limitedAmmo"), showDetect: bool("showDetect"),
+    gameMode: typeof o.gameMode === "string" && Object.hasOwn(LOOP_CFG.modes, o.gameMode) ? (o.gameMode as GameMode) : D.gameMode, difficulty: o.difficulty === "easy" || o.difficulty === "normal" || o.difficulty === "hard" ? o.difficulty : D.difficulty, limitedAmmo: bool("limitedAmmo"), showDetect: bool("showDetect"),
   };
 }
 

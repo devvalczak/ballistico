@@ -3,7 +3,7 @@
 import cfgJson from "../../data/zombies.json";
 import { WALK_CFG, type WalkCfg } from "./walker";
 import { bluntLethality, type BluntRegion } from "./bodyimpact";
-import { SENSES_CFG, createMind, type Mind, type Point } from "./senses";
+import { SENSES_CFG, createMind, inView, type Mind, type Point } from "./senses";
 
 export interface ZombieCfg {
   heightM: number; radiusM: number; massKg: number;
@@ -24,6 +24,24 @@ export interface WaveCfg { first: number; perWave: number; maxAlive: number; spa
 export const ZOMBIE_CFG = cfgJson.zombie as unknown as ZombieCfg;
 export const PLAYER_CFG = { ...WALK_CFG, ...cfgJson.player };
 export const WAVE_CFG = cfgJson.waves as unknown as WaveCfg;
+
+/** Typ zombie: zwykły, biegacz, opancerzony (blacha), krzykacz (alarmuje resztę) i cel polowania. */
+export type ZombieKind = "walker" | "runner" | "armored" | "screamer" | "target";
+export interface KindCfg { from: number; chance: number; perSector: number; max: number; speedMs: [number, number]; tough: number; scale: number }
+export const KIND_CFG = cfgJson.kinds as unknown as Record<"armored" | "screamer" | "target", KindCfg> & { armor: { chestMm: number; helmetMm: number }; scream: { lengthS: number; atS: number; radiusM: number } };
+export const MELEE_CFG = cfgJson.melee;
+/** Losuje typ wg głębokości; null = zwykły albo biegacz (rozstrzyga `runChance`). `alarm`: czy krzyk ma sens (w falach wszystkie i tak gonią). */
+export function pickKind(sector: number, rng: () => number, alarm = true): "armored" | "screamer" | null {
+  let r = rng();
+  for (const k of ["armored", "screamer"] as const) {
+    const c = KIND_CFG[k];
+    if (sector < c.from || (k === "screamer" && !alarm)) continue;
+    const p = Math.min(c.max, c.chance + c.perSector * (sector - c.from));
+    if (r < p) return k;
+    r -= p;
+  }
+  return null;
+}
 
 export type ZombieRegion = "head" | "torso" | "leg" | "arm";
 export type ZombieMode = "rise" | "walk" | "attack" | "stagger" | "down" | "dead";
@@ -63,19 +81,25 @@ export interface Zombie {
   limpLeg: number;
   /** Świadomość (`core/senses.ts`): śpi, stoi, nasłuchuje, szuka, goni. */
   mind: Mind;
+  kind: ZombieKind;
+  /** Mnożnik progów stref ciała. */
+  tough: number;
+  /** Krzykacz: pozostały czas krzyku (s); `screamed` = już alarmował. */
+  screamT: number; screamed: boolean;
 }
 
-export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG, runChance = cfg.runChance): Zombie {
-  const run = rng() < runChance;
+export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG, runChance = cfg.runChance, kind: "armored" | "screamer" | "target" | null = null): Zombie {
+  const run = rng() < runChance && !kind, K = kind && KIND_CFG[kind], [v0, v1] = K ? K.speedMs : cfg.walkMs;
   return {
     id, x, y, z, heading: rng() * Math.PI * 2,
-    speed: run ? cfg.runMs : cfg.walkMs[0] + rng() * (cfg.walkMs[1] - cfg.walkMs[0]),
+    speed: run ? cfg.runMs : v0 + rng() * (v1 - v0),
     mode: "rise", t: 0, crawl: false, energy: new Map(), attackCd: 0, phase: rng() * Math.PI * 2,
     hitDir: { x: 0, z: 0 }, hitT: 99, cause: "", lostArms: 0, armLimp: [0, 0], limpLeg: -1, mind: createMind(),
+    kind: kind ?? (run ? "runner" : "walker"), tough: K ? K.tough : 1, screamT: 0, screamed: false,
   };
 }
 
-export interface ZombieEvent { kind: "attack" | "swing" | "died" | "groan" | "alert"; zombie: Zombie; damage?: number }
+export interface ZombieEvent { kind: "attack" | "swing" | "died" | "groan" | "alert" | "scream" | "alarm"; zombie: Zombie; damage?: number }
 
 export function alive(z: Zombie): boolean { return z.mode !== "dead"; }
 
@@ -85,21 +109,22 @@ export function alive(z: Zombie): boolean { return z.mode !== "dead"; }
  */
 export function hitZombie(z: Zombie, region: ZombieRegion, side: number, energyJ: number, dir: { x: number; z: number }, cfg: ZombieCfg = ZOMBIE_CFG): ZombieEvent | null {
   if (z.mode === "dead") return null;
+  const J = z.tough === 1 ? cfg.regionJ : { head: cfg.regionJ.head * z.tough, torso: cfg.regionJ.torso * z.tough, leg: cfg.regionJ.leg * z.tough, arm: cfg.regionJ.arm * z.tough };
   const key = region === "leg" || region === "arm" ? `${region}${side}` : region;
   const e = (z.energy.get(key) ?? 0) + Math.max(0, energyJ);
   z.energy.set(key, e);
   const l = Math.hypot(dir.x, dir.z) || 1;
   z.hitDir = { x: dir.x / l, z: dir.z / l };
   z.hitT = 0;
-  if ((region === "head" || region === "torso") && e >= cfg.regionJ[region]) return kill(z, region === "head" ? "głowa" : "tułów");
-  if (region === "leg" && e >= cfg.regionJ.leg && !z.crawl) { z.crawl = true; z.speed = cfg.crawlMs; setMode(z, "down"); return null; }
-  if (region === "arm" && e >= cfg.regionJ.arm && e - energyJ < cfg.regionJ.arm) z.lostArms++;
+  if ((region === "head" || region === "torso") && e >= J[region]) return kill(z, region === "head" ? "głowa" : "tułów");
+  if (region === "leg" && e >= J.leg && !z.crawl) { z.crawl = true; z.speed = cfg.crawlMs; setMode(z, "down"); return null; }
+  if (region === "arm" && e >= J.arm && e - energyJ < J.arm) z.lostArms++;
   // Reakcja bez odcięcia: ręka opada bezwładnie (dłużej po mocnym trafieniu), ciężko ranna już się nie podnosi; ranna noga utyka.
   if (region === "arm") {
     const s = side === 0 ? 0 : 1, t = cfg.armLimpS[0] + cfg.armLimpS[1] * Math.min(1, energyJ / cfg.staggerJ);
-    z.armLimp[s] = e >= cfg.crippleAt * cfg.regionJ.arm ? Infinity : Math.max(z.armLimp[s], t);
+    z.armLimp[s] = e >= cfg.crippleAt * J.arm ? Infinity : Math.max(z.armLimp[s], t);
   }
-  if (region === "leg" && !z.crawl && e >= cfg.crippleAt * cfg.regionJ.leg) z.limpLeg = side;
+  if (region === "leg" && !z.crawl && e >= cfg.crippleAt * J.leg) z.limpLeg = side;
   if (energyJ >= cfg.staggerJ && (z.mode === "walk" || z.mode === "attack")) setMode(z, "stagger");
   return null;
 }
@@ -128,6 +153,25 @@ export function strikeZombie(z: Zombie, region: BluntRegion, side: number, energ
   else if (balance === "fall" && z.mode !== "down") setMode(z, "down");
   else if (balance === "stagger" && (z.mode === "walk" || z.mode === "attack")) setMode(z, "stagger");
   return null;
+}
+
+/** Czy zombie da się po cichu zabić z bliska: śpi albo nie goni i patrzy gdzie indziej. */
+export function unawareOf(z: Zombie, player: Point): boolean {
+  if (z.mode === "dead" || z.mind.state === "chase") return false;
+  return z.mind.state === "sleep" || !inView(z, player, Math.hypot(z.x - player.x, z.z - player.z));
+}
+/** Cichy atak: natychmiastowa śmierć. */
+export function takedown(z: Zombie, dir: { x: number; z: number }): ZombieEvent | null {
+  if (z.mode === "dead") return null;
+  const l = Math.hypot(dir.x, dir.z) || 1;
+  z.hitDir = { x: dir.x / l, z: dir.z / l }; z.hitT = 0;
+  return kill(z, "cichy atak");
+}
+/** Krzykacz właśnie wykrył gracza: staje i krzyczy (raz). */
+export function startScream(z: Zombie): boolean {
+  if (z.kind !== "screamer" || z.screamed || !alive(z)) return false;
+  z.screamed = true; z.screamT = KIND_CFG.scream.lengthS;
+  return true;
 }
 
 /** Bryła tej masy (kg) na leżącym nie pozwala mu wstać: ok. siły wyciskania z klatki piersiowej [P]. */
@@ -167,6 +211,16 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
   for (const s of [0, 1] as const) z.armLimp[s] = Math.max(0, z.armLimp[s] - dt);
   const dx = player.x - z.x, dz = player.z - z.z, dist = Math.hypot(dx, dz);
   const dy = Math.abs(player.y - z.y);
+  if (z.screamT > 0 && z.mode === "walk") {
+    // Krzyk: stoi twarzą do gracza; w `atS` słyszy go reszta. Trafienie z zachwianiem, powalenie i śmierć go przerywają.
+    const S = KIND_CFG.scream, a = S.lengthS - z.screamT;
+    z.screamT -= dt;
+    faceToward(z, dx, dz, cfg.turnRadS * 1.5, dt);
+    if (a <= 0) ev.push({ kind: "scream", zombie: z });
+    if (a < S.atS && a + dt >= S.atS) ev.push({ kind: "alarm", zombie: z });
+    return ev;
+  }
+  if (z.mode !== "walk" && z.mode !== "rise") z.screamT = 0;
   switch (z.mode) {
     case "dead": return ev;
     case "rise": if (z.mind.state === "sleep") { z.t = 0; return ev; } // śpi: leży, dopóki się nie obudzi
