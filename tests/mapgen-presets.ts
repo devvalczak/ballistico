@@ -26,6 +26,10 @@ export const presetSuite = (part: number, parts: number) => describe(`presety lo
         expect(solid(s.x, s.y - 0.05, s.z)).toBe(true);
         for (let y = 0.05; y < 2.3; y += 0.05) expect(solid(s.x, s.y + y, s.z), `${q.id}: zombie ${y}`).toBe(false);
       }
+      for (const p of meta.loot) { // przedmiot leży na czymś i ma 25 cm miejsca nad sobą
+        expect(solid(p.x, p.y - 0.015, p.z), `${q.id}: przedmiot (${p.x}, ${p.y}, ${p.z}) bez podłoża`).toBe(true);
+        for (let y = 0.05; y < 0.25; y += 0.05) expect(solid(p.x, p.y + y, p.z), `${q.id}: przedmiot zasłonięty`).toBe(false);
+      }
       for (const t of meta.lights) { expect(solid(t.mount.x, t.mount.y, t.mount.z), `${t.kind} mocowanie`).toBe(true); expect(solid(t.x, t.y, t.z), `${t.kind} płomień`).toBe(false); }
       const a = meta.areas[0]!, n = (v: number) => Math.round(v / c); // okno presetu ze ścianami; grunt dookoła jest oparciem
       const all = { i0: n(a.x0) - 14, j0: 12, k0: n(a.z0) - 14, i1: n(a.x1) + 14, j1: f.ny - 1, k1: n(a.z1) + 14 };

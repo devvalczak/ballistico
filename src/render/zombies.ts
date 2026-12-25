@@ -9,6 +9,7 @@ import {
   addWorldRotation, blendPose, clipLag, clipStepped, copyPose, createPose, createWorld, localFromWorld, mirrorMap, mirrorPose, reachIk, rotQ, sampleClip, solveFk,
   type Clip, type Pose, type World,
 } from "../core/skeletal";
+import type { Mind } from "../core/senses";
 import {
   PLAYER_CFG, ZOMBIE_CFG, blastZombie, createZombie, hitZombie, moveOnNav, pinZombie, separateZombies, stepZombie, strikeZombie,
   type StepCtx, type Zombie, type ZombieEvent, type ZombieRegion,
@@ -253,9 +254,12 @@ export class ZombieSystem {
     return n;
   }
 
-  spawn(x: number, y: number, z: number): Zombie | null {
+  /** `mind`: świadomość na starcie (domyślnie od razu goni); śpiące leży, a czuwające stoi bez wstawania z ziemi. */
+  spawn(x: number, y: number, z: number, o: { mind?: Mind; runChance?: number } = {}): Zombie | null {
     if (!this.assets) return null;
-    const zb = createZombie(this.nextId++, x, y, z, this.deps.rng);
+    const zb = createZombie(this.nextId++, x, y, z, this.deps.rng, undefined, o.runChance);
+    if (o.mind) zb.mind = o.mind;
+    if (zb.mind.state !== "sleep" && zb.mind.state !== "chase") zb.mode = "walk";
     this.zombies.push(zb);
     this.views.set(zb.id, this.build(zb, this.assets));
     return zb;
@@ -321,18 +325,21 @@ export class ZombieSystem {
   }
 
   /** Krok logiki, animacja, ragdolle, dźwięki; zwraca zdarzenia (atak na gracza, śmierć). */
-  update(dt: number, ctx: Omit<StepCtx, "dt" | "others">): ZombieEvent[] {
-    const events: ZombieEvent[] = [];
+  update(dt: number, ctx: Omit<StepCtx, "dt" | "others">, alerts: readonly Zombie[] = []): ZombieEvent[] {
+    const events: ZombieEvent[] = alerts.map((zombie) => ({ kind: "alert", zombie }));
     for (const z of this.zombies) events.push(...stepZombie(z, { ...ctx, dt, others: this.zombies }));
     if (dt > 0) this.strikes(dt, events, ctx.nav);
     if (dt > 0) { separateZombies(this.zombies, ctx.nav, ctx.playerAlive ? ctx.player : null, dt); this.collectCapsules(); }
     for (const e of events) {
       const v = this.views.get(e.zombie.id);
       if (v && e.kind === "groan") this.say(v, "groan");
+      if (v && e.kind === "alert") this.say(v, "snarl");
     }
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i]!, v = this.views.get(z.id)!;
-      if (dt > 0) this.animate(z, v, dt, ctx);
+      // Śpiące leży bez ruchu: po ułożeniu pozy nie liczymy jej co klatkę.
+      const asleep = z.mode === "rise" && z.mind.state === "sleep";
+      if (dt > 0 && !(asleep && v.ready && z.hitT > 1.5)) this.animate(z, v, dt, ctx);
       this.present(v);
       if (z.mode === "dead" && z.t > ZOMBIE_CFG.corpseS + 4) {
         this.drop(v);
@@ -493,7 +500,7 @@ export class ZombieSystem {
     let lag = 0;
     for (const b of FREE) v.pose.q.set([0, 0, 0, 1], this.bone[b]! * 4);
     if (v.motion === "getup") {
-      v.clipT += dt * v.clipRate;
+      if (z.mind.state !== "sleep") v.clipT += dt * v.clipRate;
       sampleClip(v.clip, v.clipT, v.pose);
       if (v.clipT >= v.clip.duration || (z.mode !== "rise" && z.mode !== "down")) this.startGait(z, v, 0.35);
     }
@@ -553,7 +560,7 @@ export class ZombieSystem {
     for (const b of FLINCH) if (!b.includes("arm")) rot(b, ...v.flinch[b].x);
     // Głowa: patrzy na gracza (ograniczony zakres), z przechyłem charakteru.
     const head = this.bonePos(v, "head"), pl = ctx.player, tx = pl.x - head.x, ty = pl.y + PLAYER_CFG.eyeM - head.y, tz = pl.z - head.z, dist = Math.hypot(tx, tz);
-    const wantLook = v.motion === "gait" && ctx.playerAlive && dist < 14 ? 1 : 0;
+    const aware = z.mind.state === "chase", wantLook = v.motion === "gait" && aware && ctx.playerAlive && dist < 14 ? 1 : 0;
     v.look += (wantLook - v.look) * Math.min(1, dt * 3);
     if (v.look > 0.01) {
       rotQ(W.r, this.bone.head! * 4, 0, 0, -1, v3);
@@ -563,7 +570,7 @@ export class ZombieSystem {
       rot("head", rx * p + fx * P.tilt * 0.3, y, rz * p + fz * P.tilt * 0.3);
     }
     // Ręce: sięganie do gracza i zamach (odwrotna kinematyka).
-    const near = v.motion === "gait" && ctx.playerAlive && !z.crawl ? 1 - smoothstep(3.5, 7, dist) : 0;
+    const near = v.motion === "gait" && aware && ctx.playerAlive && !z.crawl ? 1 - smoothstep(3.5, 7, dist) : 0;
     v.reachW += ((z.mode === "stagger" ? 0 : near) - v.reachW) * Math.min(1, dt * 4);
     v.room += (this.armRoom(z, fx, fz) - v.room) * Math.min(1, dt * 5);
     for (const s of [0, 1] as const) {

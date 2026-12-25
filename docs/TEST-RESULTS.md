@@ -517,3 +517,11 @@ Punkty powierzchni ciała (po każdym `remesh`, kruszeniu i podziale) czytają s
 - Przejście sektora: 10–12 s przed poprawką, 3,7–4,3 s po niej (3 przejścia).
 - RPG i zmiana sceny po 0,7 s: 0 błędów (dawniej `RangeError` w audycie).
 - W zgłoszeniach: sterta JS 1,5–1,8 GB przy przejściu poligon → lochy i „ciało: przenikanie w teren” (na poligonie przy starcie), bez analizy w tej sesji.
+
+## Pętla gry i skradanie (2026-12-25, Chrome, port 5199, komputer obciążony: load 10–13)
+Kursor przejęty podstawiony skryptem, klawisze i mysz jako zwykłe zdarzenia; ziarno 1.
+- Czyszczenie: 6 zombie (część śpi na ziemi), zejście zamknięte z licznikiem; po wybiciu wszystkich E prowadzi na poziom 2 (8 zombie), a po powrocie poziom 1 jest czysty i ma te same przedmioty.
+- Skradanie 1,8 m od śpiącego przez 2,5 s: nie budzi. Strzał budzi: przy pierwszych wartościach (45 m) cały poziom naraz, zasięgi skrócone.
+- Magazynek 30 → 27/60, po R 30/57; cios 50 przy pancerzu 50: życie 80, pancerz 20; Q leczy po 2 s i blokuje strzał; granat 2 → 1.
+- Śmierć: podsumowanie, Enter zaczyna od poziomu 1. Fale: 3 zombie w pościgu, po fali przedmioty 12 → 17 (w tym upuszczony).
+- 0 błędów gry. Nie sprawdzono: dłuższej zwykłej rozgrywki (trudność, liczba łupów), scenariuszy e2e, 16 zombie naraz.

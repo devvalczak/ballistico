@@ -2,7 +2,7 @@
 // (pole gęstości: world/walkworld.ts), więc działa w każdej scenie i po każdym zniszczeniu. Klawisze i kamera: render/playermove.ts.
 import cfgJson from "../../data/player.json";
 
-export interface WalkCfg { radiusM: number; eyeM: number; stepM: number; walkMs: number; sprintMs: number; jumpMs: number; gravity: number; flyMs: number; flyFastMs: number }
+export interface WalkCfg { radiusM: number; eyeM: number; /** Kucanie: wysokość oczu (m), prędkość (m/s) i czas zmiany postawy (s). */ crouchEyeM: number; crouchMs: number; crouchS: number; stepM: number; walkMs: number; sprintMs: number; jumpMs: number; gravity: number; flyMs: number; flyFastMs: number }
 export const WALK_CFG: WalkCfg = cfgJson;
 
 export interface WalkWorld {
@@ -18,9 +18,22 @@ export interface Feet { x: number; y: number; z: number }
 export class Walker {
   vy = 0;
   grounded = false;
-  constructor(readonly cfg: WalkCfg = WALK_CFG) {}
+  /** Obecna wysokość oczu nad stopami (m); kucając, postać mieści się niżej. */
+  eye: number;
+  constructor(readonly cfg: WalkCfg = WALK_CFG) { this.eye = cfg.eyeM; }
 
   reset(): void { this.vy = 0; this.grounded = false; }
+
+  /** Zmienia postawę o krok; wstaje tylko tam, gdzie nad głową jest miejsce. Zwraca wysokość oczu. */
+  stance(p: Feet, crouch: boolean, dt: number, w: WalkWorld): number {
+    const c = this.cfg, d = ((c.eyeM - c.crouchEyeM) / c.crouchS) * dt;
+    if (crouch) this.eye = Math.max(c.crouchEyeM, this.eye - d);
+    else if (this.eye < c.eyeM) {
+      const next = Math.min(c.eyeM, this.eye + d);
+      if (w.solid(p.x, p.z, c.radiusM * 0.6, p.y + this.eye, p.y + next + 0.08) === 0) this.eye = next;
+    }
+    return this.eye;
+  }
 
   /** Jeden krok: `vx`, `vz` = zadana prędkość pozioma (m/s). Zmienia `p`; zwraca skok wysokości od stopnia (m), do wygładzenia kamery. */
   step(p: Feet, vx: number, vz: number, jump: boolean, dt: number, w: WalkWorld): number {
@@ -37,14 +50,14 @@ export class Walker {
     this.grounded = false;
     this.vy -= c.gravity * dt;
     let y = p.y + this.vy * dt;
-    if (this.vy > 0 && w.solid(p.x, p.z, c.radiusM * 0.6, p.y + c.eyeM, y + c.eyeM + 0.08) > 0) { y = p.y; this.vy = 0; } // głowa w stropie
+    if (this.vy > 0 && w.solid(p.x, p.z, c.radiusM * 0.6, p.y + this.eye, y + this.eye + 0.08) > 0) { y = p.y; this.vy = 0; } // głowa w stropie
     if (y <= floor) { y = floor; this.vy = 0; this.grounded = true; }
     p.y = y;
     return 0;
   }
 
   private slide(p: Feet, mx: number, mz: number, w: WalkWorld): void {
-    const c = this.cfg, hit = (x: number, z: number) => w.solid(x, z, c.radiusM, p.y + c.stepM, p.y + c.eyeM - 0.02);
+    const c = this.cfg, hit = (x: number, z: number) => w.solid(x, z, c.radiusM, p.y + c.stepM, p.y + this.eye - 0.02);
     // Postać już dotykająca materiału (gruz, zeskok przy krawędzi) może się ruszyć tam, gdzie jest go mniej.
     let now = -1;
     const free = (x: number, z: number): boolean => { const h = hit(x, z); return h === 0 || h < (now < 0 ? (now = hit(p.x, p.z)) : now); };

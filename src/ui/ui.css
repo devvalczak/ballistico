@@ -66,6 +66,23 @@
 .ui-selector .entry { padding: 2px 6px; border-radius: 3px; white-space: nowrap; }
 .ui-selector .entry.current { background: var(--ui-accent); color: #1b1206; font-weight: 600; }
 
+/* --- życie, pancerz, apteczki (lewy dolny róg) i łuki wykrycia --- */
+.ui-vitals { position: absolute; left: 18px; bottom: 18px; width: 250px; display: none; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 8px; padding: 10px 14px; }
+.ui-vitals .bar { display: grid; grid-template-columns: 62px 1fr 34px; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 10px; letter-spacing: 0.06em; color: var(--ui-dim); }
+.ui-vitals .bar i { height: 10px; background: rgba(255, 255, 255, 0.1); border-radius: 2px; overflow: hidden; }
+.ui-vitals .bar b { display: block; height: 100%; background: var(--ui-good); }
+.ui-vitals .bar.warn b { background: var(--ui-warn); }
+.ui-vitals .bar.bad b { background: var(--ui-bad); }
+.ui-vitals .bar.armor b { background: #6fa8dc; }
+.ui-vitals .bar em { font-style: normal; font-size: 16px; font-weight: 700; color: var(--ui-text); text-align: right; }
+.ui-vitals .row { display: flex; justify-content: space-between; font-size: 12px; color: var(--ui-dim); }
+.ui-vitals .row b { color: var(--ui-text); }
+.ui-vitals .row .none { opacity: 0.45; }
+.ui-vitals .crouch { color: var(--ui-accent); font-weight: 700; font-size: 11px; }
+.ui-vitals .heal { height: 4px; margin-top: 6px; background: rgba(255, 255, 255, 0.1); }
+.ui-vitals .heal b { display: block; height: 100%; background: var(--ui-good); }
+.ui-detect { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+
 /* --- komunikat (nad środkiem dołu) --- */
 .ui-toast { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 6px; padding: 6px 14px; font-size: 13px; opacity: 0; transition: opacity 0.3s; white-space: nowrap; }
 .ui-toast.show { opacity: 1; transition: opacity 0.08s; }

@@ -3,6 +3,7 @@
 import cfgJson from "../../data/zombies.json";
 import { WALK_CFG, type WalkCfg } from "./walker";
 import { bluntLethality, type BluntRegion } from "./bodyimpact";
+import { SENSES_CFG, createMind, type Mind, type Point } from "./senses";
 
 export interface ZombieCfg {
   heightM: number; radiusM: number; massKg: number;
@@ -14,7 +15,7 @@ export interface ZombieCfg {
   spacingM: number; pushMs: number;
   /** Zawahanie po każdym trafieniu (s); bezwład ręki: krótki i wydłużany energią (s); ułamek progu strefy, od którego ręka zwisa na stałe, a noga utyka. */
   hitPauseS: number; armLimpS: [number, number]; crippleAt: number; limpSpeed: number;
-  blastKnockPa: number; blastKillPa: number; hearM: number;
+  blastKnockPa: number; blastKillPa: number;
 }
 /** Zdrowie gracza (data/zombies.json) i jego wymiary ze wspólnego ruchu (data/player.json). */
 export interface PlayerCfg extends WalkCfg { hp: number; regenDelayS: number; regenPerS: number }
@@ -33,6 +34,8 @@ export interface ZombieNav {
   lineWalkable(x0: number, z0: number, x1: number, z1: number): boolean;
   /** Podłoga pod punktem dla postaci (m), NaN = nie da się tu stać. */
   floorAt(x: number, z: number): number;
+  /** Droga do dowolnego punktu (szukanie, spacer); null = brak drogi. */
+  path?(x0: number, z0: number, x1: number, z1: number): Point[] | null;
 }
 
 export interface Zombie {
@@ -58,19 +61,21 @@ export interface Zombie {
   armLimp: [number, number];
   /** Utykanie na nogę: −1 = zdrowe nogi, 0 = lewa, 1 = prawa. */
   limpLeg: number;
+  /** Świadomość (`core/senses.ts`): śpi, stoi, nasłuchuje, szuka, goni. */
+  mind: Mind;
 }
 
-export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG): Zombie {
-  const run = rng() < cfg.runChance;
+export function createZombie(id: number, x: number, y: number, z: number, rng: () => number, cfg: ZombieCfg = ZOMBIE_CFG, runChance = cfg.runChance): Zombie {
+  const run = rng() < runChance;
   return {
     id, x, y, z, heading: rng() * Math.PI * 2,
     speed: run ? cfg.runMs : cfg.walkMs[0] + rng() * (cfg.walkMs[1] - cfg.walkMs[0]),
     mode: "rise", t: 0, crawl: false, energy: new Map(), attackCd: 0, phase: rng() * Math.PI * 2,
-    hitDir: { x: 0, z: 0 }, hitT: 99, cause: "", lostArms: 0, armLimp: [0, 0], limpLeg: -1,
+    hitDir: { x: 0, z: 0 }, hitT: 99, cause: "", lostArms: 0, armLimp: [0, 0], limpLeg: -1, mind: createMind(),
   };
 }
 
-export interface ZombieEvent { kind: "attack" | "swing" | "died" | "groan"; zombie: Zombie; damage?: number }
+export interface ZombieEvent { kind: "attack" | "swing" | "died" | "groan" | "alert"; zombie: Zombie; damage?: number }
 
 export function alive(z: Zombie): boolean { return z.mode !== "dead"; }
 
@@ -164,7 +169,8 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
   const dy = Math.abs(player.y - z.y);
   switch (z.mode) {
     case "dead": return ev;
-    case "rise": if (z.t >= cfg.riseS) { setMode(z, "walk"); ev.push({ kind: "groan", zombie: z }); } return ev;
+    case "rise": if (z.mind.state === "sleep") { z.t = 0; return ev; } // śpi: leży, dopóki się nie obudzi
+      if (z.t >= cfg.riseS) { setMode(z, "walk"); ev.push({ kind: "groan", zombie: z }); } return ev;
     case "stagger": if (z.t >= cfg.staggerS) setMode(z, "walk"); return ev;
     case "down": if (z.t >= (z.crawl ? cfg.crawlDownS : cfg.knockdownS)) setMode(z, "walk"); return ev;
     case "attack": {
@@ -186,15 +192,20 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
   }
   // Ruch: wprost do gracza, gdy linia jest przejezdna i blisko; inaczej po polu kierunków; martwy gracz = błądzenie.
   let wx = 0, wz = 0;
-  if (ctx.playerAlive && dist < 7 && nav.lineWalkable(z.x, z.z, player.x, player.z)) { wx = dx / (dist || 1); wz = dz / (dist || 1); }
+  const hunt = z.mind.state === "chase";
+  if (!hunt) {
+    const w = unaware(z, ctx, dt);
+    if (!w) return ev;
+    wx = w.x; wz = w.z;
+  } else if (ctx.playerAlive && dist < 7 && nav.lineWalkable(z.x, z.z, player.x, player.z)) { wx = dx / (dist || 1); wz = dz / (dist || 1); }
   else if (ctx.playerAlive) { const d = nav.direction(z.x, z.z); if (d) { wx = d.x; wz = d.z; } }
-  if (!ctx.playerAlive || (wx === 0 && wz === 0)) {
+  if (hunt && (!ctx.playerAlive || (wx === 0 && wz === 0))) {
     if (ctx.rng() < dt * 0.5) z.heading += (ctx.rng() - 0.5) * 2;
     wx = -Math.sin(z.heading) * 0.4; wz = -Math.cos(z.heading) * 0.4;
   }
   const r = cfg.radiusM;
   const reach = (z.crawl ? 0.6 : cfg.reachM) + pr;
-  if (ctx.playerAlive && dist <= reach && dy < 1.3) {
+  if (hunt && ctx.playerAlive && dist <= reach && dy < 1.3) {
     if (z.attackCd <= 0) setMode(z, "attack");
     faceToward(z, dx, dz, cfg.turnRadS, dt);
     return ev;
@@ -225,6 +236,33 @@ export function stepZombie(z: Zombie, ctx: StepCtx, cfg: ZombieCfg = ZOMBIE_CFG,
     z.phase += step / (z.crawl ? 0.35 : 0.55) * Math.PI;
   }
   return ev;
+}
+
+/** Ruch zombie, które nie goni: idzie drogą do celu (hałas, ostatnie miejsce gracza, spacer), rozgląda się albo stoi (null). */
+function unaware(z: Zombie, ctx: StepCtx, dt: number): { x: number; z: number } | null {
+  const m = z.mind, M = SENSES_CFG.mind;
+  if (m.state === "suspicious") { if (m.target) faceToward(z, m.target.x - z.x, m.target.z - z.z, ZOMBIE_CFG.turnRadS * 0.6, dt); return null; }
+  m.pathCd -= dt;
+  if (m.state === "idle" && !m.target && m.roam <= 0 && ctx.nav.path) {
+    const a = ctx.rng() * Math.PI * 2, r = M.roamM * (0.4 + 0.6 * ctx.rng());
+    m.target = { x: z.x + Math.cos(a) * r, z: z.z + Math.sin(a) * r }; m.stale = true;
+    m.roam = M.roamS[0]! + ctx.rng() * (M.roamS[1]! - M.roamS[0]!);
+  }
+  if (m.target && m.stale && m.pathCd <= 0) {
+    m.stale = false; m.pathCd = 0.6; m.t = 0;
+    m.path = ctx.nav.path?.(z.x, z.z, m.target.x, m.target.z) ?? [];
+    if (m.state === "idle") { let l = 0, p: Point = z; for (const q of m.path) { l += Math.hypot(q.x - p.x, q.z - p.z); p = q; } if (l > 2.5 * M.roamM) m.path = []; } // spacer blisko, nie dookoła mapy
+  }
+  while (m.path.length && Math.hypot(m.path[0]!.x - z.x, m.path[0]!.z - z.z) < 0.4) { m.path.shift(); m.t = 0; }
+  if (m.path.length && m.t > 8) m.path = []; // nie dochodzi do następnego punktu (tłok, gruz)
+  const q = m.path[0];
+  if (!q) {
+    if (m.state === "idle") { if (!m.stale) m.target = null; }
+    else z.heading += Math.sin(m.t * 1.3 + z.id) * 1.1 * dt; // szuka: rozgląda się na miejscu
+    return null;
+  }
+  const l = Math.hypot(q.x - z.x, q.z - z.z) || 1, k = m.state === "idle" ? M.idlePace : M.searchPace;
+  return { x: ((q.x - z.x) / l) * k, z: ((q.z - z.z) / l) * k };
 }
 
 /** Kierunek najbliższy zadanemu, w którym 35 cm dalej jest podłoga (co 25° na obie strony do 100°); null = nigdzie. */
@@ -311,6 +349,8 @@ export class WaveDirector {
   spawned = 0;
   private cd: number;
   resting = true;
+  /** Dodatkowe zombie w każdej fali (głębokość). */
+  extra = 0;
   constructor(private rng: () => number, private cfg: WaveCfg = WAVE_CFG) {
     this.cd = cfg.firstDelayS;
   }
@@ -320,7 +360,7 @@ export class WaveDirector {
     if (this.resting) {
       if (this.cd > 0) return 0;
       this.wave++;
-      this.toSpawn = this.cfg.first + this.cfg.perWave * (this.wave - 1);
+      this.toSpawn = this.cfg.first + this.cfg.perWave * (this.wave - 1) + this.extra;
       this.spawned = 0;
       this.resting = false;
       this.cd = 0;
@@ -340,7 +380,7 @@ export class WaveDirector {
   remaining(aliveCount: number): number { return this.toSpawn + aliveCount; }
 }
 
-/** Zdrowie gracza z odnawianiem po przerwie. */
+/** Zdrowie gracza; odnawia się po przerwie, gdy `regenPerS` > 0 (w grze 0: leczą apteczki). */
 export class PlayerHealth {
   hp: number;
   sinceHit = 99;
@@ -355,5 +395,7 @@ export class PlayerHealth {
     this.sinceHit += dt;
     if (this.hp > 0 && this.sinceHit >= this.cfg.regenDelayS) this.hp = Math.min(this.cfg.hp, this.hp + this.cfg.regenPerS * dt);
   }
+  heal(d: number): void { if (this.hp > 0) this.hp = Math.min(this.cfg.hp, this.hp + d); }
+  get max(): number { return this.cfg.hp; }
   reset(): void { this.hp = this.cfg.hp; this.sinceHit = 99; }
 }

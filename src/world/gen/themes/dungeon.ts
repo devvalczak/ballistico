@@ -98,6 +98,8 @@ function hallLight(c: BuildCtx, arm: readonly boolean[], x0 = 0, z0 = 0): void {
   const s = closed[Math.floor(c.rng() * closed.length)]!;
   torch(c, x0 + mid + [0, h, 0, -h][s]!, z0 + mid + [-h, 0, h, 0][s]!, ((s + 2) % 4) as Side);
 }
+/** Miejsce na przedmiot; `rich` = warto tu zajrzeć (magazyn, cela, ślepy koniec). */
+const loot = (c: BuildCtx, x: number, y: number, z: number, rich: boolean): void => { c.meta.loot.push({ ...c.b.point(x, y, z), rich }); };
 const hallPreset = (id: string, sides: Side[]): Preset => ({
   id, w: 1, d: 1, sockets: sides.map((side) => ({ x: 0, z: 0, side, kind: "hall" as const })),
   build(c) {
@@ -109,7 +111,8 @@ const hallPreset = (id: string, sides: Side[]): Preset => ({
       const s = arm.findIndex(Boolean) as Side, far = 0.75, dx = [0, -1, 0, 1][s]!, dz = [1, 0, -1, 0][s]!, tx = [1, 0, 1, 0][s]!, tz = 1 - tx;
       cask(c.b, S / 2 + dx * far + tx * 0.8, S / 2 + dz * far + tz * 0.8);
       crate(c.b, S / 2 + dx * far - tx * 0.8 - 0.3, S / 2 + dz * far - tz * 0.8 - 0.3, 0.6);
-    }
+      loot(c, S / 2 + dx * far - tx * 0.8, 0.6, S / 2 + dz * far - tz * 0.8, true);
+    } else loot(c, S / 2 + 0.7, 0, S / 2 + 0.7, false);
     c.meta.spawns.push(c.b.point(S / 2, 0, S / 2));
   },
 });
@@ -139,7 +142,7 @@ const krypta: Preset = {
     lamp(c, S, W + half, m.springM + m.riseM, 0.9);
     lamp(c, S, e - half, m.springM + m.riseM, 0.9);
     // Dwa sarkofagi (mur i kamienna płyta).
-    for (const z of [2, 2 * S - 2]) { b.wall(3.1, z - 0.4, 4.9, z + 0.4, "x", 0, 0.7); b.clear(3.2, 0, z - 0.3, 4.8, 0.7, z + 0.3); b.box(3.05, 0.7, z - 0.45, 4.95, 0.8, z + 0.45, "concrete"); }
+    for (const z of [2, 2 * S - 2]) { b.wall(3.1, z - 0.4, 4.9, z + 0.4, "x", 0, 0.7); b.clear(3.2, 0, z - 0.3, 4.8, 0.7, z + 0.3); b.box(3.05, 0.7, z - 0.45, 4.95, 0.8, z + 0.45, "concrete"); loot(c, 4, 0.8, z, true); }
     for (const [x, z] of [[1, 1], [7, 1], [1, 7], [7, 7]] as const) c.meta.spawns.push(b.point(x, 0, z));
   },
 };
@@ -163,6 +166,7 @@ const cele: Preset = {
       torch(c, cx, e, 0);
     }
     for (const x of [S / 2, 1.5 * S]) torch(c, x, lo, 2);
+    loot(c, 0.8, 0, 6.5, true); loot(c, S + 0.9, 0, 6.5, true); // druga cela nie ma furtki: trzeba się do niej przebić
     c.meta.spawns.push(b.point(S / 2, 0, 6), b.point(S, 0, S / 2));
   },
 };
@@ -182,6 +186,7 @@ const magazyn: Preset = {
     for (const x of [3.2, 3.95, 4.7]) b.box(x, 0, S - W - 0.4, x + 0.1, 1.95, S - W, "wood", GRAIN.y);
     torch(c, S, W, 2);
     lamp(c, 2.6, S / 2, y + 0.25, 0.85); lamp(c, 5.4, S / 2, y + 0.25, 0.85);
+    loot(c, 3.6, 1.15, S - W - 0.2, true); loot(c, 4.4, 0.45, S - W - 0.2, true); loot(c, 1.4, 0, 0.7, true);
     c.meta.spawns.push(b.point(1.4, 0, 2), b.point(6.6, 0, 2.2));
   },
 };
@@ -198,6 +203,7 @@ const studnia: Preset = {
     b.cylinder(1.0, 0.9, 0.45, 0.25, 0, 0.8, "brick");
     b.cylinder(1.0, 0.9, 0.25, 0, -0.35, 0, null); // cembrowina aż do gruntu
     for (const [x, z, n] of [[0.75, W, 2], [S - 0.75, S - W, 0]] as Array<[number, number, Side]>) torch(c, x, z, n);
+    loot(c, S - 0.9, 0, S - 0.9, false);
     c.meta.spawns.push(b.point(0.9, 0, S / 2), b.point(S - 0.9, 0, S / 2));
   },
 };
@@ -209,6 +215,7 @@ const karcer: Preset = {
     smallRoom(c);
     bunk(b, TW + 0.05, 0.4); bunk(b, S - TW - 0.85, 0.4);
     torch(c, S / 2, W, 2);
+    loot(c, S / 2, 0, 0.7, true);
     c.meta.spawns.push(b.point(S / 2, 0, S / 2));
   },
 };
@@ -228,7 +235,7 @@ const stairs = (role: "start" | "exit"): Preset => ({
     torch(c, 0.95, W, 2, 2.2); torch(c, S - 0.95, W, 2, 2.2);
     const arrive = { ...b.point(S / 2, land, 1.0), yaw: b.yaw(2) };
     if (role === "start") c.meta.start = arrive;
-    if (!dead) c.meta.exits.push({ kind: role === "start" ? "prev" : "next", at: b.point(S / 2, land, 0.7), arrive, label: role === "start" ? `Wróć do sektora ${sector}` : `Zejdź do sektora ${sector + 2}` });
+    if (!dead) c.meta.exits.push({ kind: role === "start" ? "prev" : "next", at: b.point(S / 2, land, 0.7), arrive, label: role === "start" ? `Wróć na poziom ${sector}` : `Zejdź na poziom ${sector + 2}` });
   },
 });
 

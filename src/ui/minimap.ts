@@ -1,7 +1,7 @@
 import { RASTER, type MapRaster } from "../world/mapraster";
 import type { Settings } from "./settings";
 
-export interface MapMarker { x: number; z: number; kind: "next" | "prev" }
+export interface MapMarker { x: number; z: number; kind: "next" | "prev" | "foe" }
 const COLORS: Record<number, [number, number, number, number]> = { [RASTER.none]: [0, 0, 0, 0], [RASTER.floor]: [92, 104, 118, 150], [RASTER.wall]: [226, 214, 190, 255], [RASTER.thin]: [208, 140, 70, 235] };
 
 /** Minimapa (M): odkryta część rastra mapy wokół gracza. Działa na każdej scenie; wygląd z ustawień HUD. */
@@ -40,8 +40,8 @@ export class Minimap {
     g.imageSmoothingEnabled = false;
     g.drawImage(this.image, 0, 0, r.w * r.res, r.h * r.res);
     for (const m of markers) {
-      if (!r.isSeen(m.x, m.z)) continue;
-      g.fillStyle = m.kind === "next" ? "#6ee7a8" : "#4fd1ff";
+      if (m.kind !== "foe" && !r.isSeen(m.x, m.z)) continue;
+      g.fillStyle = m.kind === "foe" ? "#ff4a3a" : m.kind === "next" ? "#6ee7a8" : "#4fd1ff";
       g.beginPath(); g.arc(m.x, m.z, 0.55, 0, 7); g.fill();
     }
     // Gracz: strzałka w stronę patrzenia.

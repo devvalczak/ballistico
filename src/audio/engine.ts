@@ -588,6 +588,15 @@ export class AudioEngine {
     this.voice(v.input, v.t, { len: 0.26, f0: [125, 150, 100], from: [600, 1000, 2400], to: [500, 900, 2300], rough: 0.25, breath: 0.35, peak: 0.6 });
   }
 
+  /** Podniesienie przedmiotu: krótki szelest i stuk zależny od rodzaju; `heal` = rozpakowanie apteczki. */
+  pickup(kind: "ammo" | "medkit" | "grenade" | "armor" | "heal"): void {
+    const v = this.open(null, 0.45, kind === "heal" ? 0.9 : 0.4, 0.05);
+    if (!v) return;
+    this.noiseHit(v.input, v.t, "bandpass", kind === "heal" ? 3200 : 1900, 0.8, 0.35, kind === "heal" ? 0.5 : 0.12, 0.02);
+    if (kind === "ammo" || kind === "grenade") BAR_MODES.slice(0, 2).forEach((r, i) => this.tone(v.input, v.t + 0.04, (kind === "ammo" ? 2600 : 1500) * r, 0.14 / (i + 1), 0.08));
+    else this.noiseHit(v.input, v.t + 0.06, "lowpass", kind === "armor" ? 500 : 900, 0.8, 0.6, 0.09);
+  }
+
   /** Cios zombie w gracza: głuche uderzenie blisko słuchacza. */
   zombieHit(at: V3): void {
     const v = this.open(at, 0.8, 0.4, 0.15);

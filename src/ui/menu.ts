@@ -1,4 +1,5 @@
 import creditsJson from "../../data/credits.json";
+import { LOOP_CFG, type GameMode } from "../core/inventory";
 import { ANTIALIAS, DEFAULT_SETTINGS, SETTING_LIMITS, type Antialias, type Settings } from "./settings";
 
 export interface MenuScene { id: string; name: string; hint?: string }
@@ -27,6 +28,7 @@ const CONTROLS: Array<[string, string]> = [
   ["W A S D", "ruch"],
   ["Shift", "bieg"],
   ["Spacja", "skok (w locie: w górę, C: w dół)"],
+  ["C", "kucnij / wstań (ciszej, wolniej, trudniej Cię zauważyć)"],
   ["F", "chodzenie / lot bez kolizji"],
   ["LPM", "strzał (przytrzymaj: ogień ciągły)"],
   ["PPM", "celowanie przez przyrządy (przytrzymaj)"],
@@ -36,7 +38,8 @@ const CONTROLS: Array<[string, string]> = [
   ["G", "granat: przytrzymaj, puść = rzut; PPM = spod ręki, LPM = puść łyżkę wcześniej"],
   ["H", "podgląd toru granatu: włącz / wyłącz (kontrolka TOR na HUD)"],
   ["M", "minimapa: pokaż / ukryj"],
-  ["E", "przejście do sąsiedniego sektora (przy drzwiach na schodach)"],
+  ["Q", "lochy: użyj apteczki"],
+  ["E", "przejście na sąsiedni poziom (przy drzwiach na schodach)"],
   ["Z", "lochy: włącz / wyłącz zombie"],
   ["T", "lochy: latarka"],
   ["B", "debug: bez przeładowania (ikona ∞ na HUD)"],
@@ -137,8 +140,15 @@ export class PauseMenu {
     }
     const gen = this.hooks.mapSeed();
     if (gen) {
+      h("h3", "", "Tryb gry (zmiana zaczyna grę od nowa)", c);
+      const modes = h("div", "cards", "", c), now = this.hooks.settings();
+      for (const [id, m] of Object.entries(LOOP_CFG.modes) as Array<[GameMode, { name: string; hint: string }]>) {
+        const b = h("button", "card" + (now.gameMode === id ? " current" : ""), m.name, modes);
+        h("small", "", m.hint, b);
+        b.addEventListener("click", () => { this.hooks.changeSettings({ ...this.hooks.settings(), gameMode: id }); this.show("level"); });
+      }
       h("h3", "", "Mapa generowana", c);
-      h("p", "", `Ziarno ${gen.seed}, sektor ${gen.sector + 1}. To samo ziarno daje zawsze tę samą mapę.`, c);
+      h("p", "", `Ziarno ${gen.seed}, poziom ${gen.sector + 1}. To samo ziarno daje zawsze tę samą mapę.`, c);
       const row = h("div", "seed", "", c), inp = h("input", "", "", row);
       Object.assign(inp, { type: "number", min: "0", max: "999999999", step: "1", value: String(gen.seed) });
       const go = h("button", "btn", "Zacznij z tym ziarnem", row), rnd = h("button", "btn", "Losowa mapa", row);
@@ -211,11 +221,13 @@ export class PauseMenu {
     check("Minimapa: obracaj z graczem", "minimapRotate");
     check("Broń i magazynek", "showWeapon");
     check("Celownik", "showCross");
-    check("Zdrowie i fala", "showStatus");
+    check("Życie, pancerz i stan gry", "showStatus");
+    check("Wskaźnik wykrycia przez zombie", "showDetect");
     check("Licznik wydajności", "showPerf");
     check("Podgląd toru granatu (H)", "grenadeArc");
     h("h3", "", "Lochy", c);
     check("Zombie (Z)", "zombies");
+    check("Ograniczona amunicja i granaty", "limitedAmmo");
     const reset = h("button", "btn", "Przywróć domyślne", c);
     reset.style.marginTop = "14px";
     reset.addEventListener("click", () => { this.hooks.changeSettings({ ...DEFAULT_SETTINGS }); this.show("settings"); });

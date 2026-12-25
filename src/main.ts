@@ -54,6 +54,9 @@ import { active as activeLevel, setActive as setActiveLevel } from "./world/leve
 import { FieldWorld } from "./world/raycast";
 import { PlayerMove } from "./render/playermove";
 import { DungeonMode } from "./render/dungeonmode";
+import { better, parseRecords } from "./core/gameloop";
+import type { Inventory } from "./core/inventory";
+import { SENSES_CFG } from "./core/senses";
 import { Balance, bluntLethality, standingBody } from "./core/bodyimpact";
 import { Landings } from "./audio/landings";
 import { BodySolids, Recoil, strikeActor } from "./world/bodysolids";
@@ -296,12 +299,17 @@ addEventListener("pointerdown", () => audio.unlock(), { capture: true });
 /** Oderwane bryły widziane przez postaci (gracz, zombie) i popęd oddany bryle. */
 const bodySolids = new BodySolids(), landings = new Landings();
 const kickBody = (id: number, at: Vec3, d: Vec3, j: number): void => fragments.kick(id, new THREE.Vector3(at.x, at.y, at.z), new THREE.Vector3(d.x, d.y, d.z), j);
+/** Rekordy trybów gry w pamięci przeglądarki (bez niej tylko na tę sesję). */
+const RECORDS_KEY = "ballistic-fps.records.v1";
+const readStore = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+const writeStore = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* tryb prywatny */ } };
 // Lochy: zombie, światła, fale (render/dungeonmode.ts); aktywne tylko w scenie „Lochy”.
 {
   let fw: FieldWorld | null = null;
   dungeon = new DungeonMode({
     scene, camera, renderer, sun,
     playerFeet: () => player.feet.y,
+    playerMotion: () => ({ speedMs: Math.hypot(player.vel.x, player.vel.z), crouched: player.crouched, grounded: player.mode === "walk" && player.grounded }),
     raycastField: (o, d, m) => { if (!fw || fw.field !== field) fw = new FieldWorld(field); return fw.raycast(o, d, m); },
     decal: (at, n, r, c) => fx.decal(at, n, r, c, "blood"),
     post: upscaler.post,
@@ -311,7 +319,14 @@ const kickBody = (id: number, at: Vec3, d: Vec3, j: number): void => fragments.k
     chunkParts: () => chunks.parts,
     bodies: bodySolids,
     kick: kickBody,
-    resetMap: () => { resetScene(); placeCamera(mapFile.base); },
+    newRun: (seed) => newGenerated(seed),
+    toast: (text) => ui.hud.toast(text),
+    assisted: () => !ui.settings.limitedAmmo || noReload || player.mode === "fly",
+    record: (res) => {
+      const all = parseRecords(readStore(RECORDS_KEY)), best = all[res.mode] ?? null, isNew = better(res, all[res.mode]);
+      if (isNew) writeStore(RECORDS_KEY, JSON.stringify({ ...all, [res.mode]: res }));
+      return { best, isNew };
+    },
   });
 }
 // Broń w kadrze (modele GLB z public/models/weapons/, zastępcze z brył) i celowanie PPM.
@@ -368,6 +383,7 @@ const player = new PlayerMove(camera);
 player.solids = bodySolids;
 const playerBody = standingBody(80, 1.8), playerBalance = new Balance(playerBody), playerRecoil = new Recoil();
 /** Kule ciała gracza: wysokość (m), promień, strefa. Węższe niż promień chodzenia, więc stojąca bryła blokuje, a nie jest popychana. */
+// Kucając, kule są niżej w tej samej proporcji co oczy.
 const PLAYER_SPHERES = [[1.64, 0.11, "head"], [1.3, 0.18, "thorax"], [0.98, 0.17, "abdomen"], [0.45, 0.12, "limbs"], [0.2, 0.12, "limbs"]] as const;
 /** Gruz i belki uderzają w gracza, a gracz kopie drobny gruz: ten sam styk co dla zombie. */
 function strikePlayer(dt: number): void {
@@ -376,7 +392,7 @@ function strikePlayer(dt: number): void {
   playerRecoil.step(dt);
   playerRecoil.x = playerRecoil.z = 0; // poziomy ruch po uderzeniu jest już w prędkości gracza (`player.push`)
   const f = player.feet;
-  for (const q of strikeActor(bodySolids, PLAYER_SPHERES.map(([h, r, region]) => ({ p: { x: f.x, y: f.y + h, z: f.z }, r, region, side: 0 })), f.y, playerBody, player.vel, playerRecoil, dt, kickBody)) {
+  for (const q of strikeActor(bodySolids, PLAYER_SPHERES.map(([h, r, region]) => ({ p: { x: f.x, y: f.y + h * (1 - player.lowered / WALK_CFG.eyeM), z: f.z }, r, region, side: 0 })), f.y, playerBody, player.vel, playerRecoil, dt, kickBody)) {
     if (q.massKg < 0.2) continue;
     const bal = playerBalance.hit(q.impulse * Math.hypot(q.dir.x, q.dir.z), q.heightM);
     if (q.energyJ > 5) fx.shake(Math.min(0.6, 0.05 + q.energyJ / 400) + (bal === "fall" ? 0.3 : 0));
@@ -418,7 +434,7 @@ const ui = new GameUi({
     upscaler.aa = s.antialias;
     upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
-    if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; }
+    if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; dungeon.mode = s.gameMode; }
   },
 });
 /** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
@@ -471,12 +487,14 @@ addEventListener("keydown", (e) => {
     if (e.code === "Backspace") { e.preventDefault(); guard("poziom: restart", restartLevel); return; }
   }
   if (e.code === "KeyF" && !e.repeat) note(`ruch: ${player.toggle() === "walk" ? "chodzenie" : "lot"}`);
+  if (e.code === "KeyC" && !e.repeat && !editor.active) player.toggleCrouch();
+  if (e.code === "KeyQ" && !e.repeat && locked && dungeon?.useMedkit() && reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
   if (e.code === "KeyR" && !viewmodel.throwing.active) startReload();
   if (e.code === "KeyG" && !e.repeat && locked) startThrow();
   if (e.code === "KeyH" && !e.repeat) toggleGrenadeArc();
   if (e.code === "KeyM" && !e.repeat) ui.toggleSetting("minimap", "minimapa włączona (M)", "minimapa ukryta (M)");
   if (e.code === "KeyZ" && !e.repeat && !e.ctrlKey && !e.metaKey && dungeon?.active) ui.toggleSetting("zombies", "ZOMBIE WŁĄCZONE (Z)", "ZOMBIE WYŁĄCZONE (Z)");
-  if (e.code === "KeyE" && !e.repeat && locked && nearExit) useExit(nearExit);
+  if (e.code === "KeyE" && !e.repeat && locked && nearExit) { const lock = dungeon?.exitLock(nearExit.kind); if (lock) ui.hud.toast(lock); else useExit(nearExit); }
   if (e.code === "KeyB" && !e.repeat) toggleNoReload();
   if (e.code === "KeyJ") guard("inspekcja bryły (J)", inspectCrosshair); // diagnostyka „lewitujących” brył: zostaje też jako skrót
   const m = /^Digit([1-9])$/.exec(e.code);
@@ -510,7 +528,10 @@ let firing = false;
 /** Konsola i e2e: granat trzymany bez klawisza G. */
 let holdThrow = false;
 let cooldown = 0;
-// Magazynki i przeładowanie (R): każda broń ma własny magazynek (`weapons.json`), zapas amunicji bez limitu.
+// Magazynki i przeładowanie (R): każda broń ma własny magazynek (`weapons.json`); zapas bez limitu, a w trybie walki z ekwipunku (`bag`).
+/** Skończone zapasy gracza albo null (inne sceny, wyłączone w ustawieniach, tryb B). */
+const bag = (): Inventory | null => (dungeon?.active && ui.settings.limitedAmmo && !noReload ? dungeon.bag : null);
+const fillMagazines = (): void => { for (const w of WEAPONS) magazines.set(w.id, w.magazine); };
 const magazines = new Map<string, number>(WEAPONS.map((w) => [w.id, w.magazine]));
 let reloadLeft = 0;
 let recoilOffset = 0; // uniesienie lufy od odrzutu, które jeszcze wraca (rad)
@@ -519,7 +540,8 @@ const currentWeapon = () => WEAPONS.find((x) => x.caliber === AMMO[ammoIdx]!.cal
 function startReload(): void {
   if (noReload) return;
   const w = currentWeapon();
-  if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine) return;
+  if (reloadLeft > 0 || (magazines.get(w.id) ?? 0) >= w.magazine || bag()?.reserve(w.caliber) === 0 || (dungeon?.active && dungeon.bag.healLeft > 0)) return;
+  dungeon?.noise(camera.position, SENSES_CFG.noiseM.reload);
   reloadLeft = w.reloadS;
   audio.reload(w.reloadS, w.id === "shotgun", w.id === "pistol");
   viewmodel.anim.startReload(w.reloadS, w.id === "shotgun");
@@ -530,18 +552,19 @@ function startReload(): void {
 let noReload = false;
 function toggleNoReload(): void {
   noReload = !noReload;
-  if (noReload) { reloadLeft = 0; for (const w of WEAPONS) magazines.set(w.id, w.magazine); }
+  if (noReload) { reloadLeft = 0; fillMagazines(); }
   note(`tryb bez przeładowania: ${noReload ? "włączony" : "wyłączony"}`);
   ui.hud.toast(`Bez przeładowania: ${noReload ? "WŁĄCZONE" : "wyłączone"}  ·  B`, 2);
 }
 function pullTrigger(): void {
   const w = currentWeapon();
-  if (reloadLeft > 0 || viewmodel.anim.switching || viewmodel.throwing.active) return; // w trakcie zmiany broni nie da się strzelić
+  if (reloadLeft > 0 || viewmodel.anim.switching || viewmodel.throwing.active || (dungeon?.active && (dungeon.bag.healLeft > 0 || !dungeon.health.alive))) return; // w trakcie zmiany broni nie da się strzelić
   const left = magazines.get(w.id) ?? 0;
   if (left <= 0) { audio.dryFire(); startReload(); return; }
   if (!noReload) magazines.set(w.id, left - 1);
   cooldown = 60 / w.rpm;
   guard("strzał", () => shoot());
+  dungeon?.noise(camera.position, SENSES_CFG.noiseM.shot[w.caliber] ?? 40, true);
   const kick = muzzleRise(AMMO[ammoIdx]!, w);
   recoilPending += kick;
   viewmodel.anim.fire(recoilVelocity(AMMO[ammoIdx]!, w), kick, magazines.get(w.id) === 0 && !noReload, viewmodel.action);
@@ -550,7 +573,7 @@ function pullTrigger(): void {
 function updateRecoil(dt: number): void {
   if (reloadLeft > 0) {
     reloadLeft -= dt;
-    if (reloadLeft <= 0) { reloadLeft = 0; const w = currentWeapon(); magazines.set(w.id, w.magazine); }
+    if (reloadLeft <= 0) { reloadLeft = 0; const w = currentWeapon(), have = magazines.get(w.id) ?? 0, b = bag(); magazines.set(w.id, b ? have + b.take(w.caliber, w.magazine - have) : w.magazine); }
   }
   if (recoilPending > 1e-6) {
     const up = recoilPending * (1 - Math.exp(-dt / RECOIL_RISE_S));
@@ -1040,7 +1063,7 @@ function blastPlayer(c: THREE.Vector3, energyJ: number): void {
   const d = { x: chest.x - c.x, y: chest.y - c.y, z: chest.z - c.z }, r = Math.max(0.2, Math.hypot(d.x, d.y, d.z));
   if (r > 30) return;
   const h = new FieldWorld(field).raycast({ x: c.x, y: c.y, z: c.z }, { x: d.x / r, y: d.y / r, z: d.z / r }, r), k = h && h.distance < r - 0.3 ? 0.5 : 1;
-  dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu");
+  dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu", false);
   const v = blastBodyVelocity(energyJ, r, 0.7, playerBody.massKg) * k;
   if (v > 0.05) player.push((d.x / r) * v, (d.z / r) * v);
 }
@@ -1076,7 +1099,7 @@ const grenades = new GrenadeSystem({
     return { pos: { x: hit.point.x + dir.x * d, y: hit.point.y + dir.y * d, z: hit.point.z + dir.z * d }, vel: q.result.velAfter };
   },
   actor: (o, d, m) => dungeon?.raycast(o, d, m) ?? null,
-  bounced: (at, id, energyJ) => guard("granat: dźwięk odbicia", () => audio.grenadeBounce(at, materials.get(id ?? ""), energyJ)),
+  bounced: (at, id, energyJ) => guard("granat: dźwięk odbicia", () => { audio.grenadeBounce(at, materials.get(id ?? ""), energyJ); dungeon?.noise(at, SENSES_CFG.noiseM.grenadeBounce); }),
   explode: (c, n, materialId) => {
     const R = GRENADE_CFG.radiusM;
     note(`granat ${GRENADE_CFG.name} wybucha w (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}), ${n ? `na ${materialId ?? "bryle"}` : "w powietrzu"}`);
@@ -1093,7 +1116,9 @@ function handPoint(): Vec3 {
   return { x: p.x, y: p.y, z: p.z };
 }
 function startThrow(): void {
-  if (editor.active || ui.paused || (dungeon?.active && !dungeon.health.alive) || !viewmodel.throwing.begin()) return;
+  if (editor.active || ui.paused || (dungeon?.active && (!dungeon.health.alive || dungeon.bag.healLeft > 0))) return;
+  if (bag()?.grenades === 0) { ui.hud.toast("Brak granatów"); return; }
+  if (!viewmodel.throwing.begin()) return;
   if (reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
 }
 /** Łyżka puszczona jeszcze w dłoni (LPM): zapalnik biegnie, granat wybuchnie wcześniej po rzucie. */
@@ -1134,6 +1159,8 @@ function updateGrenadeArc(): void {
 viewmodel.throwing.onPin = () => audio.grenade("pin");
 viewmodel.throwing.onRelease = (underhand) => guard("rzut granatem", () => {
   if (grenades.handFuzeS === null) audio.grenade("spoon");
+  const b = bag();
+  if (b) b.grenades = Math.max(0, b.grenades - 1);
   const g = grenades.throw(handPoint(), forward(), throwerVel(), underhand);
   note(`rzut granatem ${underhand ? "spod ręki " : ""}(${Math.hypot(g.v.x, g.v.y, g.v.z).toFixed(1)} m/s, zapalnik ${g.fuzeS.toFixed(1)} s)`);
 });
@@ -1409,6 +1436,7 @@ function placeCamera(base: BaseId): void {
   yaw = s.yaw;
   pitch = s.pitch;
   player.mode = BASES[base].move;
+  player.stand();
 }
 function switchScene(id: BaseId): void {
   if (id === mapFile.base) return;
@@ -1417,6 +1445,7 @@ function switchScene(id: BaseId): void {
   guard("zmiana sceny", () => {
     mapFile = m;
     sceneMaps.set(id, m);
+    fillMagazines(); reloadLeft = 0;
     resetScene();
     placeCamera(id);
   });
@@ -1428,6 +1457,8 @@ const randomSeed = (): number => Math.floor(Math.random() * 1e6);
 function newGenerated(seed: number | null): void {
   const base = mapFile.base;
   if (!BASES[base].theme) return;
+  sectors.reset();
+  fillMagazines(); reloadLeft = 0;
   mapFile = { ...newMapFile(BASES[base].name, base), gen: { seed: seed ?? randomSeed(), sector: 0 } };
   sceneMaps.set(base, mapFile);
   guard("nowa mapa", () => { resetScene(); placeCamera(base); });
@@ -1440,14 +1471,14 @@ function updateExits(): void {
   const p = player.feet;
   nearExit = travelling || editor.active || (dungeon?.active && !dungeon.health.alive) ? null
     : metaOf(field)?.exits.find((e) => Math.hypot(e.at.x - p.x, e.at.z - p.z) < 1.3 && Math.abs(e.at.y - p.y) < 1.2) ?? null;
-  ui.hud.prompt(nearExit ? `[E] ${nearExit.label}` : null);
+  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : null);
 }
 function useExit(e: MapExit): void {
   if (travelling || !mapFile.gen) return;
   const sector = mapFile.gen.sector + (e.kind === "next" ? 1 : -1);
   travelling = true;
   covered = true;
-  ui.hud.loading(`SEKTOR ${sector + 1}`);
+  ui.hud.loading(`POZIOM ${sector + 1}`);
   // Budowa sektora blokuje wątek: najpierw klatka z zasłoną.
   requestAnimationFrame(() => setTimeout(() => {
     const t0 = performance.now();
@@ -1457,7 +1488,7 @@ function useExit(e: MapExit): void {
       sceneMaps.set(mapFile.base, mapFile);
       resetScene(next, true, e.kind === "next" ? "prev" : "next");
       const at = metaOf(field)?.exits.find((x) => x.kind === (e.kind === "next" ? "prev" : "next"))?.arrive;
-      if (at) { camera.position.set(at.x, at.y + WALK_CFG.eyeM, at.z); yaw = at.yaw; pitch = 0; }
+      if (at) { player.stand(); camera.position.set(at.x, at.y + WALK_CFG.eyeM, at.z); yaw = at.yaw; pitch = 0; }
       note(`sektor ${sector + 1} (ziarno ${mapFile.gen!.seed}): ${(performance.now() - t0).toFixed(0)} ms, pamięć zmian ${(sectors.bytes / 1e6).toFixed(1)} MB`);
     });
     travelling = false;
@@ -1475,7 +1506,7 @@ function updateLoading(): void {
 // --- minimapa (M) ---
 let revealAt = 0;
 /** Poziom posadzki pod graczem z wysokości oczu (działa też, zanim ruch gracza ruszy). */
-const eyeFloor = (): number => camera.position.y - WALK_CFG.eyeM;
+const eyeFloor = (): number => camera.position.y - WALK_CFG.eyeM + (player.mode === "walk" ? player.lowered : 0);
 function updateMinimap(): void {
   const on = ui.settings.minimap && !editor.active, now = performance.now();
   if (on && !raster && !travelling) { raster = new MapRaster(field, metaOf(field)?.spawns[0]?.y ?? eyeFloor(), 0.2, rasterSeen ?? undefined); rasterSeen = raster.seen; }
@@ -1485,7 +1516,7 @@ function updateMinimap(): void {
     raster.refresh();
     raster.reveal(camera.position.x, camera.position.z, dungeon?.active ? 12 : 30);
   }
-  ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, (metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })));
+  ui.minimap.draw(on ? raster : null, ui.settings, { x: camera.position.x, z: camera.position.z, yaw }, [...(metaOf(field)?.exits ?? []).map((e) => ({ x: e.at.x, z: e.at.z, kind: e.kind })), ...(dungeon?.foes() ?? []).map((z) => ({ x: z.x, z: z.z, kind: "foe" as const }))]);
 }
 
 // --- poziomy testowe (L): panel, start i restart (docs/LEVELS.md) ---
@@ -2235,10 +2266,11 @@ function frame(now: number): void {
   }
 
   guard("bryły dla postaci", () => bodySolids.set(fragments.solids()));
-  guard("dźwięk: upadki brył", () => { for (const l of landings.update(bodySolids.list, dt)) audio.land(l.at, matByIdx(l.materialIdx), l.massKg, l.energyJ); });
+  guard("dźwięk: upadki brył", () => { for (const l of landings.update(bodySolids.list, dt)) { audio.land(l.at, matByIdx(l.materialIdx), l.massKg, l.energyJ); if (l.energyJ > SENSES_CFG.noiseM.rubbleMinJ) dungeon?.noise(l.at, Math.min(SENSES_CFG.noiseM.explosion, SENSES_CFG.noiseM.rubblePerSqrtJ * Math.sqrt(l.energyJ))); } });
   if (!ui.paused && !ui.menu.open) guard("ruch gracza", () => {
     const dead = !!dungeon?.active && !dungeon.health.alive;
-    player.crouch = dead ? 1.3 : 0;
+    if (dead) player.stand();
+    player.lie = dead ? 1.3 : 0;
     player.update(field, keys, yaw, dt, { fly: editor.active, frozen: dead });
   });
   camera.rotation.set(pitch, yaw, 0, "YXZ");
@@ -2397,8 +2429,9 @@ function frame(now: number): void {
   guard("minimapa", updateMinimap);
   guard("HUD", () => {
     updateLoading();
-    const w = currentWeapon();
-    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, grenade: { name: GRENADE_CFG.name, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
+    const w = currentWeapon(), b = bag();
+    ui.hud.updateVitals(editor.active ? null : dungeon?.vitals(ui.settings.showDetect) ?? null, ui.settings.showStatus);
+    ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, noReload, reserve: b?.reserve(w.caliber), grenade: { name: GRENADE_CFG.name, count: b?.grenades, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
   });
 }
 let lastRender = { calls: 0, triangles: 0, shadow: false } as { calls: number; triangles: number; shadow: boolean };

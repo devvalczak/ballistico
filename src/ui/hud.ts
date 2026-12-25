@@ -1,5 +1,6 @@
 import type { Ammo, Weapon } from "../core/types";
 import type { Loadout } from "./loadout";
+import { DetectRing, type DetectMark } from "./detect";
 import type { PerfReading } from "./perf";
 
 /** Stan broni do HUD (odczyt z gry co klatkę). */
@@ -12,9 +13,14 @@ export interface WeaponState {
   reloadLeft: number;
   /** Tryb debugowania bez przeładowania (B): ikona ∞ na HUD. */
   noReload?: boolean;
+  /** Zapas amunicji bieżącego kalibru; brak = bez limitu. */
+  reserve?: number;
   /** Granat: nazwa i stan w dłoni; `fuzeS` = czas do wybuchu, gdy łyżka już odskoczyła. */
-  grenade?: { name: string; inHand: boolean; fuzeS: number | null; /** Podgląd toru rzutu włączony (H): kontrolka TOR. */ arc: boolean };
+  grenade?: { name: string; /** Liczba w zapasie; brak = bez limitu. */ count?: number; inHand: boolean; fuzeS: number | null; /** Podgląd toru rzutu włączony (H): kontrolka TOR. */ arc: boolean };
 }
+
+/** Stan gracza w trybie walki (lewy dolny róg) i wykrycie przez zombie. */
+export interface VitalsState { hp: number; maxHp: number; armor: number; maxArmor: number; medkits: number; /** Postęp leczenia 0–1; null = nie leczy się. */ healing: number | null; crouched: boolean; detect: readonly DetectMark[] | null }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", parent?: HTMLElement): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -36,6 +42,9 @@ export class Hud {
   private toastEl: HTMLDivElement;
   private promptEl: HTMLDivElement;
   private loadingEl: HTMLDivElement;
+  private vitalsEl: HTMLDivElement;
+  private vitalsKey = "";
+  private ring: DetectRing;
   private selectorTimer = 0;
   private toastTimer = 0;
   private lastKey = "";
@@ -65,6 +74,8 @@ export class Hud {
     this.arcEl.textContent = "[H] TOR";
     this.arcEl.title = "Podgląd toru granatu (H)";
     this.refs = { key, wname, ammo, tags, count, pips, bar, status };
+    this.vitalsEl = el("div", "ui-vitals", this.root);
+    this.ring = new DetectRing(this.root);
     this.selector = el("div", "ui-selector", this.root);
     this.toastEl = el("div", "ui-toast", this.root);
     this.promptEl = el("div", "ui-prompt", this.root);
@@ -80,6 +91,20 @@ export class Hud {
   }
   /** Zasłona na czas budowy mapy; null = zdejmij. */
   loading(text: string | null): void { this.loadingEl.textContent = text ?? ""; this.loadingEl.style.display = text ? "flex" : "none"; }
+  /** Życie, pancerz i apteczki (null = ukryj) oraz łuki wykrycia. */
+  updateVitals(s: VitalsState | null, show: boolean): void {
+    this.ring.draw(s?.detect ?? []);
+    const on = !!s && show, hp = s ? Math.ceil(s.hp) : 0, ar = s ? Math.ceil(s.armor) : 0;
+    const key = !on ? "" : [hp, ar, s.medkits, s.healing?.toFixed(2), s.crouched].join();
+    if (key === this.vitalsKey) return;
+    this.vitalsKey = key;
+    this.vitalsEl.style.display = on ? "block" : "none";
+    if (!on) return;
+    const bar = (cls: string, icon: string, v: number, max: number) => `<div class="bar ${cls}"><span>${icon}</span><i><b style="width:${(100 * v) / max}%"></b></i><em class="num">${v}</em></div>`;
+    this.vitalsEl.innerHTML = bar(hp > 50 ? "hp" : hp > 25 ? "hp warn" : "hp bad", "ŻYCIE", hp, s.maxHp) + bar("armor", "PANCERZ", ar, s.maxArmor)
+      + `<div class="row"><span class="${s.medkits ? "" : "none"}">[Q] apteczki <b class="num">${s.medkits}</b></span>${s.crouched ? "<span class=\"crouch\">KUCASZ</span>" : ""}</div>`
+      + (s.healing !== null ? `<div class="heal"><b style="width:${(100 * s.healing).toFixed(0)}%"></b></div>` : "");
+  }
   setPerfVisible(v: boolean): void { this.perf.style.display = v ? "" : "none"; }
 
   /** Licznik wydajności: FPS, czas klatki, praca w głównym wątku i render, zapas lub opóźnienie względem odświeżania. */
@@ -116,11 +141,11 @@ export class Hud {
       this.pips = Array.from({ length: cap }, () => el("i", "pip", R.pips));
     }
     const g = s.grenade;
-    this.grenadeEl.textContent = !g ? "" : !g.inHand ? `[G] granat ${g.name}` : g.fuzeS !== null ? `${g.name}: zapalnik ${Math.max(0, g.fuzeS).toFixed(1)} s` : `${g.name}: puść G = rzut · PPM = spod ręki · LPM = zwolnij łyżkę`;
+    this.grenadeEl.textContent = !g ? "" : !g.inHand ? `[G] granat ${g.name}${g.count === undefined ? "" : ` × ${g.count}`}` : g.fuzeS !== null ? `${g.name}: zapalnik ${Math.max(0, g.fuzeS).toFixed(1)} s` : `${g.name}: puść G = rzut · PPM = spod ręki · LPM = zwolnij łyżkę`;
     this.arcEl.classList.toggle("on", !!g?.arc);
     this.grenadeEl.classList.toggle("live", !!g?.inHand && g.fuzeS !== null);
     const cap = s.weapon.magazine;
-    R.count.innerHTML = s.noReload ? `∞<small>/${cap}</small>` : `${s.rounds}<small>/${cap}</small>`;
+    R.count.innerHTML = s.noReload ? `∞<small>/${cap}</small>` : `${s.rounds}<small>/${s.reserve ?? cap}</small>`;
     for (let i = 0; i < this.pips.length; i++) this.pips[i]!.classList.toggle("spent", i >= s.rounds);
     this.weaponEl.classList.toggle("noreload", !!s.noReload);
     const reloading = s.reloadLeft > 0;
@@ -128,7 +153,7 @@ export class Hud {
     this.weaponEl.classList.toggle("empty", !reloading && s.rounds === 0);
     this.weaponEl.classList.toggle("low", !reloading && s.rounds > 0 && s.rounds <= Math.max(1, Math.floor(cap * 0.25)) && cap > 1);
     R.bar.style.width = reloading ? `${(100 * (1 - s.reloadLeft / s.weapon.reloadS)).toFixed(1)}%` : "0";
-    R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 ? "pusty magazynek  [R] przeładuj" : s.rounds < cap ? "[R] przeładuj" : "";
+    R.status.textContent = reloading ? `przeładowanie ${s.reloadLeft.toFixed(1)} s` : s.rounds === 0 && s.reserve === 0 ? "brak amunicji: szukaj zapasów albo zmień broń" : s.rounds === 0 ? "pusty magazynek  [R] przeładuj" : s.rounds < cap && s.reserve !== 0 ? "[R] przeładuj" : "";
   }
 
   /** Pokazuje grupy broni z zaznaczoną bieżącą amunicją przez chwilę po zmianie. */

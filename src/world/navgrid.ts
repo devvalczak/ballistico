@@ -148,11 +148,53 @@ export class NavGrid {
     return this.walkable(b) && Math.abs(this.floor[a]! - this.floor[b]!) <= this.stepM;
   }
 
-  /** Pole odległości od celu (Dijkstra z kopcem binarnym). */
+  /** Pole odległości od gracza (cel ruchu goniących zombie). */
   flow(goalX: number, goalZ: number): void {
-    const goal = this.nearestWalkable(goalX, goalZ);
-    this.goal = goal;
-    const dist = this.dist;
+    this.goal = this.nearestWalkable(goalX, goalZ);
+    this.spread(this.goal, this.dist);
+  }
+
+  private aux: Float32Array | null = null;
+  /** Odległości po drodze od punktu do `maxM` (Infinity dalej) w buforze pomocniczym, ważnym do następnego wywołania `reach` lub `path`. */
+  reach(x: number, z: number, maxM: number): Float32Array {
+    const d = (this.aux ??= new Float32Array(this.dist.length));
+    this.spread(this.nearestWalkable(x, z), d, maxM);
+    return d;
+  }
+
+  /** Droga z (x0, z0) do (x1, z1) jako punkty załamania (bez startu); null = brak drogi. */
+  path(x0: number, z0: number, x1: number, z1: number): Array<{ x: number; z: number }> | null {
+    const from = this.nearestWalkable(x0, z0, 3), to = this.nearestWalkable(x1, z1), d = (this.aux ??= new Float32Array(this.dist.length));
+    if (from < 0 || to < 0) return null;
+    this.spread(to, d, Infinity, from);
+    if (d[from] === Infinity) return null;
+    const w = this.w, at = (c: number) => ({ x: ((c % w) + 0.5) * this.res, z: (Math.floor(c / w) + 0.5) * this.res }), cells: number[] = [];
+    for (let c = from; c !== to && cells.length < 4096;) {
+      const cx = c % w, cz = (c - cx) / w;
+      let best = c;
+      for (const [dx, dz] of N8) {
+        const x2 = cx + dx, z2 = cz + dz, n2 = x2 + w * z2;
+        if (x2 < 0 || z2 < 0 || x2 >= w || z2 >= this.h || !this.canStep(c, n2) || d[n2]! >= d[best]!) continue;
+        if (dx !== 0 && dz !== 0 && (!this.canStep(c, cx + dx + w * cz) || !this.canStep(c, cx + w * (cz + dz)))) continue;
+        best = n2;
+      }
+      if (best === c) return null;
+      cells.push(c = best);
+    }
+    // Wyprostowanie: z każdego punktu najdalsza komórka w przejezdnej linii prostej.
+    const out: Array<{ x: number; z: number }> = [];
+    let p = { x: x0, z: z0 };
+    for (let i = 0; i < cells.length;) {
+      let j = i;
+      while (j + 1 < cells.length) { const q = at(cells[j + 1]!); if (!this.lineWalkable(p.x, p.z, q.x, q.z)) break; j++; }
+      out.push(p = at(cells[j]!));
+      i = j + 1;
+    }
+    return out;
+  }
+
+  /** Dijkstra z kopcem binarnym od `goal`; dalej niż `maxM` nie idzie, a po dojściu do `until` kończy. */
+  private spread(goal: number, dist: Float32Array, maxM = Infinity, until = -1): void {
     dist.fill(Infinity);
     if (goal < 0) return;
     const heap = this.heap;
@@ -186,6 +228,7 @@ export class NavGrid {
     const w = this.w;
     while (size > 0) {
       const c = pop();
+      if (c === until) return;
       const cx = c % w, cz = (c - cx) / w, dc = dist[c]!;
       for (const [dx, dz, cost] of N8) {
         const x2 = cx + dx, z2 = cz + dz;
@@ -194,7 +237,7 @@ export class NavGrid {
         if (!this.canStep(c, n2)) continue;
         if (dx !== 0 && dz !== 0 && (!this.canStep(c, cx + dx + w * cz) || !this.canStep(c, cx + w * (cz + dz)))) continue; // bez ścinania narożników
         const nd = dc + cost * this.res;
-        if (nd < dist[n2]!) {
+        if (nd < dist[n2]! && nd <= maxM) {
           dist[n2] = nd;
           if (size < heap.length) push(n2);
         }

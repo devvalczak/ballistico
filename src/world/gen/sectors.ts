@@ -25,5 +25,7 @@ export class SectorStore {
     const k = m.gen ? `${m.base}:${m.gen.seed}` : "";
     if (k !== this.key) { this.key = k; this.states.clear(); }
   }
+  /** Nowa gra: także z tym samym ziarnem sektory zaczynają od zera. */
+  reset(): void { this.key = ""; this.states.clear(); }
   get bytes(): number { let n = 0; for (const s of this.states.values()) n += s.patch?.bytes ?? 0; return n; }
 }

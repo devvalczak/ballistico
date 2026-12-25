@@ -28,6 +28,19 @@ Podejście proceduralne: reguły i ziarno, więc to samo ziarno daje zawsze tę 
 - Ustawienia → HUD: minimapa (rozmiar, krycie, zasięg, obracanie), broń, celownik, zdrowie i fala, licznik wydajności, tor granatu.
 - **Z** wyłącza i włącza zombie (komunikat, stan na HUD, zapis w ustawieniach). Wyłączenie usuwa żywe; po włączeniu ta sama fala rusza dalej.
 
+## Tryby gry, skradanie i zapasy (2026-12-25)
+Wartości gry [P] są w `data/gameloop.json` i `data/senses.json`. Moduły czytają tylko `MapMeta`, więc działają na każdej mapie generowanej; poligon i ulica nie mają trybów ani limitu amunicji.
+
+- **Czyszczenie** (domyślny): 6 zombie na pierwszym poziomie, +2 na każdy następny, najwyżej 16; ok. 40% śpi, reszta stoi albo się przechadza. Rozstawione ≥ 9 m od wejścia i poza wzrokiem gracza. Schody w dół otwierają się po wybiciu wszystkich (albo po wyłączeniu zombie); w górę są zawsze otwarte. Liczba pozostałych i przedmioty są pamiętane na każdym odwiedzonym poziomie. Dwa ostatnie zombie widać na minimapie.
+- **Fale**: zombie od razu wiedzą, gdzie jest gracz (`Mind.hunter`); po fali dochodzą 4 przedmioty. Schody otwarte.
+- **Wzrok**: 15 m w pełnym świetle, 30% tego w ciemności; kucanie × 0,65, bezruch × 0,8, latarka działa jak jasność 0,85, błysk strzału jak pełne światło na 0,25 s. Kąt ±62°, z bliska ±105°. Dwa promienie w polu gęstości (głowa i tułów), więc mur zasłania, a wybita dziura odsłania. Jasność z zapalonych opraw (`DungeonAmbience.lightAt`): zestrzelona lampa daje kryjówkę. Wykrycie trwa 0,35 s z bliska do 2,8 s na granicy zasięgu.
+- **Słuch**: zasięg liczony drogą po korytarzach albo prosto przez mury (2,5× dalej), co krótsze: kucanie 0,9 m, chód 5,5, bieg 13, 9 mm 18, karabiny i strzelba 28–31, wybuch 40, gruz wg √energii. Sam hałas prowadzi najwyżej do szukania w miejscu dźwięku; do pościgu potrzebny jest wzrok, dotyk albo trafienie.
+- **Stany** (`core/senses.ts`): śpi → stoi → nasłuchuje (0,25) → szuka (0,55) → goni (1). Po 4 s bez śladu gracza szuka w ostatnim znanym miejscu, po 7 s się uspokaja. Drogi szukających liczy `NavGrid.path`.
+- **Wskaźnik wykrycia** (`ui/detect.ts`): łuk w stronę zombie, biały → pomarańczowy → czerwony.
+- **Zapasy** (`core/inventory.ts`): amunicja według kalibru, granaty, apteczki (Q: 50 HP po 2 s, bez strzelania), pancerz (pochłania 60% ciosu i tyle samo się zużywa; na falę wybuchu nie działa). Miejsca przedmiotów są w presetach (`MapMeta.loot`; bogatsze: magazyn, cele, karcer, sarkofagi, ślepe końce), 25% zabitych zombie coś zostawia. Ten sam poziom z tym samym ziarnem ma te same przedmioty na starcie.
+- **Rekord** osobno dla trybu, w pamięci przeglądarki; bez zapisu, gdy w grze włączono nieograniczoną amunicję, B, lot albo wyłączono zombie.
+- Koszt zmysłów: ok. 0,14 ms na klatkę przy 6 zombie (Chrome, komputer obciążony).
+
 ## Nawigacja (`src/world/navgrid.ts`)
 - `WalkColumns` zapisuje dla każdej kolumny węzłów wysokość podłogi z prześwitem 1,6 m.
 - `NavGrid` (komórka 0,25 m, stopień ≤ 0,42 m, erozja o 1 komórkę) liczy pole przepływu algorytmem Dijkstry w 8 kierunkach, bez ścinania narożników.
@@ -49,7 +62,7 @@ Fala w powietrzu: 69 kPa powala, 193 kPa zabija; to progi uszkodzenia płuc i ś
 
 W grze 9 mm FMJ oddaje głowie 100–470 J, czyli jedno trafienie w głowę zabija, a w tułów zachwiewa (ok. 450 J).
 
-Fale: pierwsza ma 3 zombie, każda następna o 2 więcej; naraz żyje najwyżej 12; przerwa między falami 8 s. Gracz ma 100 HP i regeneruje 4 HP/s po 5 s bez obrażeń; atak zombie zadaje 18 HP po zamachu 0,45 s.
+Fale: pierwsza ma 3 zombie, każda następna o 2 więcej, i jeszcze o 1 na każdy poziom głębokości; naraz żyje najwyżej 12; przerwa między falami 8 s. Gracz ma 100 HP, które nie odnawia się samo (apteczki, niżej); atak zombie zadaje 18 HP po zamachu 0,45 s.
 
 ## Tłok i reakcje na trafienia (2026-12-24)
 - Zombie idą tylko w kierunku, w który patrzą, omijają sąsiadów i leżące ciała; `separateZombies` trzyma odstęp 0,62 m. W symulacji 12 postaci par bliżej niż 50 cm: 33% → 0; w grze przy 7 postaciach najmniej 0,69 m.

@@ -71,4 +71,21 @@ describe("chodzenie gracza w dowolnym polu gęstości", () => {
     run(p, w, 0, 0, 1.5, f);
     expect(p.y).toBeLessThan(0.3);
   });
+  it("kucając mieści się pod belką 1,3 m nad posadzką i nie wstaje, dopóki jest pod nią", () => {
+    const f = new DensityField(n(6), n(3), n(3), C);
+    f.fillBox(0, 0, 0, f.nx, n(0.2), f.nz, "concrete");
+    f.fillBox(n(2), n(1.5), 0, n(4), n(1.8), f.nz, "wood");
+    const ww = fieldWalk(f), p = { x: 1, y: 0.2, z: 1.5 }, w = new Walker();
+    run(p, w, 1.5, 0, 2, f);
+    expect(p.x).toBeLessThan(2);
+    for (let t = 0; t < 0.4; t += dt) w.stance(p, true, dt, ww);
+    expect(w.eye).toBe(WALK_CFG.crouchEyeM);
+    run(p, w, 1.5, 0, 1, f);
+    expect(p.x).toBeGreaterThan(2.4);
+    for (let t = 0; t < 1; t += dt) w.stance(p, false, dt, ww);
+    expect(w.eye).toBeLessThan(1.3);
+    run(p, w, 1.5, 0, 1.5, f);
+    for (let t = 0; t < 1; t += dt) w.stance(p, false, dt, ww);
+    expect(w.eye).toBe(WALK_CFG.eyeM);
+  });
 });

@@ -138,6 +138,18 @@ export class DungeonAmbience {
     this.active = false;
   }
 
+  /** Jasność miejsca 0–1 od zapalonych opraw (`clear`: czy nic nie zasłania oprawy); do wzroku zombie, nie do rysowania. */
+  lightAt(p: { x: number; y: number; z: number }, clear: (from: { x: number; y: number; z: number }) => boolean): number {
+    let sum = 0;
+    for (const s of this.fixtures) {
+      if (!s.lit) continue;
+      const R = s.f.kind === "torch" ? 9.5 : 11, d = Math.hypot(s.f.x - p.x, s.f.y - p.y, s.f.z - p.z);
+      if (d < R && clear(s.f)) sum += (1 - d / R) ** 4; // stromo, jak naprawdę gaśnie światło oprawy: między pochodniami zostaje półmrok
+      if (sum >= 1) return 1;
+    }
+    return sum;
+  }
+
   /** Zapalone / zgaszone oprawy (do HUD i testów). */
   litCount(): number { return this.fixtures.filter((s) => s.lit).length; }
 

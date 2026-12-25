@@ -28,13 +28,12 @@
     "crippleAt": 0.2,
     "limpSpeed": 0.6,
     "blastKnockPa": 69000,
-    "blastKillPa": 193000,
-    "hearM": 30
+    "blastKillPa": 193000
   },
   "player": {
     "hp": 100,
     "regenDelayS": 5,
-    "regenPerS": 4
+    "regenPerS": 0
   },
   "waves": {
     "first": 3,

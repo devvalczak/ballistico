@@ -1,0 +1,25 @@
+{
+  "comment": "Pętla gry na mapach generowanych (core/gameloop.ts, core/inventory.ts): tryby, zapasy, przedmioty. Wartości gry [P]. ammo: ile sztuk w znalezisku i najwięcej w zapasie. loot: szansa na przedmiot w punkcie zwykłym i bogatym (magazyn, cele, karcer), maleje z głębokością (scarcity^sektor, nie niżej niż minScarcity).",
+  "modes": {
+    "clear": { "name": "Czyszczenie", "hint": "Każdy poziom ma określoną liczbę zombie, które o Tobie nie wiedzą. Możesz się skradać. Schody w dół otwierają się po wybiciu wszystkich." },
+    "waves": { "name": "Fale", "hint": "Coraz większe fale, które od razu wiedzą, gdzie jesteś. Po każdej fali pojawiają się nowe zapasy. Schody są zawsze otwarte." }
+  },
+  "clear": { "first": 6, "perSector": 2, "max": 16, "asleep": 0.4, "awayM": 9 },
+  "depth": { "runChance": 0.04, "runChanceMax": 0.5, "wavePerSector": 1 },
+  "start": { "ammo": { "9x19": 45, "5.56x45": 60, "7.62x51": 20, "12ga": 12, "rpg": 1 }, "grenades": 2, "medkits": 1, "armor": 0 },
+  "ammo": {
+    "9x19": { "pickup": 20, "max": 150, "weight": 4 },
+    "5.56x45": { "pickup": 30, "max": 210, "weight": 4 },
+    "7.62x51": { "pickup": 12, "max": 80, "weight": 2 },
+    "12ga": { "pickup": 8, "max": 48, "weight": 3 },
+    "rpg": { "pickup": 1, "max": 3, "weight": 0.5 }
+  },
+  "medkit": { "hp": 50, "max": 4, "useS": 2 },
+  "grenade": { "pickup": 1, "max": 6 },
+  "armor": { "plate": 50, "max": 100, "absorb": 0.6 },
+  "loot": {
+    "weights": { "ammo": 6, "medkit": 2, "grenade": 1.5, "armor": 1.2 },
+    "chance": 0.3, "richChance": 0.75, "scarcity": 0.92, "minScarcity": 0.5, "dropChance": 0.25, "perWave": 4,
+    "pickupM": 0.9
+  }
+}
