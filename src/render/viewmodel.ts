@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import viewJson from "../../data/viewmodels.json";
-import { ViewAnim, type ActionKind, type ViewInput, type V3t } from "./viewanim";
+import { Hands } from "./hands";
+import { ViewAnim, type HandPoseName, type ActionKind, type ViewInput, type V3t } from "./viewanim";
 
 /**
  * Broń w kadrze: osobna scena w układzie kamery ze stałym polem widzenia (nie rozciąga się przy szerokim FOV gracza). Rysuje się do bufora HDR
@@ -69,6 +70,7 @@ export class ViewModel {
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(VM_FOV, 1, 0.01, 10);
   private root = new THREE.Group();
+  readonly hands = new Hands((m) => this.onNote?.(m));
   private models = new Map<string, Loaded>();
   private current = "";
   private pending = "";
@@ -91,6 +93,7 @@ export class ViewModel {
   onNote: ((msg: string) => void) | null = null;
 
   constructor(renderer: THREE.WebGLRenderer) {
+    this.root.add(this.hands.group);
     this.scene.add(this.root, this.hemi, this.sun, this.sun.target, ...this.lamps);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
@@ -173,9 +176,30 @@ export class ViewModel {
       const d = part.role === "mag" ? this.anim.magOut * 0.25 : (part.role === "handle" ? this.anim.handleBack : this.anim.boltBack) * v.lengthM * 0.08;
       part.bone.position.copy(part.base).addScaledVector(part.perM, d);
     }
+    this.updateHands(v, m);
     if (m) for (const r of m.rigid) this.moveRigid(r, v.action ?? "auto");
     this.root.updateMatrixWorld(true);
   }
+
+  /** Przesunięcie (m, układ broni) części, którą trzyma lewa ręka w danej pozie. */
+  private handOffset(pose: HandPoseName, v: WeaponView): [number, number, number] {
+    const a = this.anim, part = (role: PartRole) => v.parts?.find((p) => p.role === role)?.move;
+    const by = (mv: [number, number, number] | undefined, k: number): [number, number, number] => (mv ? [mv[0] * k, mv[1] * k, mv[2] * k] : [0, 0, 0]);
+    switch (pose) {
+      case "hold": return by(part("pump"), a.pumpBack);
+      case "mag": return v.action === "launcher" ? by(part("warhead"), a.warheadOut ?? 1) : by(part("mag") ?? [0, -0.25, 0], a.magOut);
+      case "bolt": return by(part("slide") ?? [0, 0, v.lengthM * 0.08], part("slide") ? a.boltBack : a.handleBack);
+      case "shell": return [0, 0, 0];
+      case "pouch": return [-0.1, -0.34, 0.16];
+    }
+  }
+  private updateHands(v: WeaponView, m: Loaded | undefined): void {
+    const mix = this.anim.leftHand(v.action ?? "auto");
+    this.root.updateMatrix();
+    this.hands.update(m?.fromFile ? this.current : "", this.root.matrix, mix, this.handOffset(mix.a, v), this.handOffset(mix.b, v), this.anim.trigger, mix.carrying && mix.hold === "shell", this.anim.ads);
+    this.carrying = mix.carrying && mix.hold === "mag";
+  }
+  private carrying = false;
 
   private moveRigid(r: Rigid, action: ActionKind): void {
     const a = this.anim, d = r.def;
@@ -189,6 +213,7 @@ export class ViewModel {
       case "warhead": { const w = a.warheadOut; r.node.visible = w !== null; k = w ?? 0; break; }
     }
     const mv = d.move ?? [0, 0, 0];
+    if (d.role === "warhead" && this.carrying) { r.node.matrix.copy(r.toParent).multiply(this.hands.carry).multiply(r.fromParent).multiply(r.base); return; }
     // Ruch w układzie broni przeniesiony do układu rodzica węzła: T·R(wokół środka obrotu).
     M1.makeTranslation(r.pivot.x + mv[0] * k, r.pivot.y + mv[1] * k, r.pivot.z + mv[2] * k);
     M1.multiply(M2.makeRotationX((d.turnDeg ?? 0) * DEG * k)).multiply(M2.makeTranslation(-r.pivot.x, -r.pivot.y, -r.pivot.z));
@@ -383,7 +408,7 @@ function fixSpecGloss(gltf: { scene: THREE.Object3D; parser: { json: { materials
 }
 
 /** Model GLB → najdłuższa oś wzdłuż Z, wylot w −Z, skala do `lengthM`, środek prostopadłościanu w zerze. */
-function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
+export function normalize(src: THREE.Object3D, v: WeaponView): Loaded {
   // Lampy i kamery ze sceny autora (eksport Sketchfab) zmieniałyby oświetlenie sceny broni: usuwamy.
   const extra: THREE.Object3D[] = [];
   src.traverse((o) => { if ((o as THREE.Light).isLight || (o as THREE.Camera).isCamera) extra.push(o); });

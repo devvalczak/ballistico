@@ -77,7 +77,9 @@ describe("animacja broni w kadrze", () => {
     a.startReload(2.2, false);
     run(a, 1, { ...still, aiming: true });
     expect(a.ads).toBe(0);
-    expect(a.pose(hip, ads).y).toBeLessThan(hip.y - 0.03);
+    const p = a.pose(hip, ads); // broń uniesiona i przechylona gniazdem magazynka do gracza
+    expect(p.y).toBeGreaterThan(hip.y + 0.03);
+    expect(p.roll).toBeLessThan(-0.3);
     run(a, 1.3);
     expect(a.reloading).toBe(false);
     expect(Math.abs(a.pose(hip, ads).y - hip.y)).toBeLessThan(0.003);

@@ -28,6 +28,40 @@ export function reloadEvents(durationS: number, shotgun: boolean): ReloadEvent[]
   ];
 }
 
+/** Pozy lewej ręki: na łożu lub czółenku, na magazynku (głowicy), na zamku, przy oknie ładowania strzelby, poza kadrem (kieszeń, ładownica). */
+export type HandPoseName = "hold" | "mag" | "bolt" | "shell" | "pouch";
+/** Lewa ręka między pozą `a` i `b` (0–1). `hold`: poza, w której niesiony przedmiot jest na swoim miejscu; `carrying`: przedmiot jest w dłoni. */
+export interface HandMix { a: HandPoseName; b: HandPoseName; k: number; hold?: HandPoseName; carrying: boolean }
+interface HandKey { t: number; pose: HandPoseName; carry?: boolean }
+
+/** Najkrótszy czas przejścia dłoni między pozami (s) [P]. */
+const HAND_MOVE_S = 0.16;
+
+/** Chwile, w których lewa ręka jest w danej pozie, zgodne z `reloadEvents`; między nimi przejście płynne. */
+export function handKeys(durationS: number, shotgun: boolean, launcher = false): HandKey[] {
+  const ev = reloadEvents(durationS, shotgun), at = (k: ReloadEventKind) => ev.find((e) => e.kind === k)!.t;
+  if (shotgun) {
+    const keys: HandKey[] = [{ t: 0, pose: "hold" }];
+    for (const e of ev) if (e.kind === "shell") {
+      const from = keys.at(-1)!.t, get = Math.max(from + 0.1, e.t - 0.24);
+      keys.push({ t: get, pose: "pouch", carry: true }, { t: e.t - 0.04, pose: "shell", carry: true }, { t: e.t + 0.05, pose: "shell" });
+    }
+    keys.push({ t: at("pumpBack") - 0.15, pose: "hold" }, { t: durationS, pose: "hold" });
+    return keys;
+  }
+  if (launcher) {
+    const inn = at("magIn");
+    return [{ t: 0, pose: "hold" }, { t: 0.2, pose: "hold" }, { t: 0.55, pose: "pouch" }, { t: Math.max(0.6, inn - WARHEAD_SEAT_S - 0.55), pose: "pouch", carry: true }, { t: inn - WARHEAD_SEAT_S, pose: "mag", carry: true }, { t: inn, pose: "mag" }, { t: inn + 0.12, pose: "mag" }, { t: Math.min(durationS, inn + 0.6), pose: "hold" }];
+  }
+  const out = at("magOut"), bolt = at("bolt");
+  return [
+    { t: 0, pose: "hold" }, { t: Math.max(0, out - 0.06 - Math.max(HAND_MOVE_S, 0.1 * durationS)), pose: "hold" }, { t: out - 0.06, pose: "mag" }, { t: at("magIn") + 0.03, pose: "mag" },
+    { t: bolt - 0.08, pose: "bolt" }, { t: at("boltHome"), pose: "bolt" }, { t: durationS, pose: "hold" },
+  ];
+}
+/** Granatnik: czas wsuwania głowicy do rury (s) [P]. */
+const WARHEAD_SEAT_S = 0.9;
+
 const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -165,12 +199,23 @@ export class ViewAnim {
     return this.loaded && this.sinceFire > 0.35 ? 1 : 0;
   }
 
+  /** Poza lewej ręki w tej chwili. */
+  leftHand(action: ActionKind): HandMix {
+    const r = this.reload;
+    if (!r) return { a: "hold", b: "hold", k: 0, carrying: false };
+    const keys = handKeys(r.dur, r.shotgun, action === "launcher");
+    let i = 0;
+    while (i + 1 < keys.length && keys[i + 1]!.t <= r.t) i++;
+    const a = keys[i]!, b = keys[Math.min(i + 1, keys.length - 1)]!;
+    return { a: a.pose, b: b.pose, k: b.t > a.t ? smooth(a.t, b.t, r.t) : 0, hold: r.shotgun ? "shell" : "mag", carrying: !!a.carry };
+  }
+
   /** Głowica granatnika: null = nie ma jej w rurze, 0 = osadzona, 1 = przed wylotem (wsuwanie kończy się na zdarzeniu `magIn`). */
   get warheadOut(): number | null {
     const r = this.reload;
     if (r) {
       const inn = reloadEvents(r.dur, false).find((e) => e.kind === "magIn")!.t;
-      return r.t < inn - 0.9 ? null : 1 - smooth(inn - 0.9, inn, r.t);
+      return r.t < Math.max(0.6, inn - WARHEAD_SEAT_S - 0.55) ? null : 1 - smooth(inn - WARHEAD_SEAT_S, inn, r.t);
     }
     return this.loaded && this.sinceFire > 0.35 ? 0 : null;
   }
@@ -278,16 +323,16 @@ export class ViewAnim {
     const t = r.t, d = r.dur;
     const k = smooth(0, Math.min(0.3, d * 0.15), t) * (1 - smooth(d - Math.min(0.3, d * 0.12), d, t));
     if (r.shotgun) {
-      // Strzelba: broń obrócona okienkiem do góry, każdy nabój to małe pchnięcie w górę, na końcu czółenko w tył i w przód.
-      p.y -= 0.05 * k; p.roll += 0.5 * k; p.pitch += 0.1 * k;
+      // Strzelba: broń uniesiona i przechylona spodem do gracza (widać okienko i dłoń z nabojem), każdy nabój to małe pchnięcie w górę, na końcu czółenko w tył i w przód.
+      p.y += 0.075 * k; p.x -= 0.05 * k; p.z += 0.03 * k; p.roll -= 0.55 * k; p.pitch += 0.32 * k; p.yaw += 0.12 * k;
       for (const e of reloadEvents(d, true)) {
         if (e.kind === "shell") p.y += 0.012 * bump(t, e.t, 0.08);
         else p.z += (e.kind === "pumpBack" ? 0.03 : -0.01) * bump(t, e.t, 0.07);
       }
       return;
     }
-    // Magazynek: broń opuszczona i przechylona, szarpnięcie przy wyjęciu, uderzenie w górę przy włożeniu, zamek w tył.
-    p.y -= 0.07 * k; p.roll -= 0.45 * k; p.pitch += 0.18 * k;
+    // Magazynek: broń uniesiona przed oczy i przechylona gniazdem do gracza, szarpnięcie przy wyjęciu, uderzenie w górę przy włożeniu, zamek w tył.
+    p.y += 0.055 * k; p.x -= 0.045 * k; p.roll -= 0.4 * k; p.pitch += 0.3 * k; p.yaw += 0.1 * k;
     for (const e of reloadEvents(d, false)) {
       if (e.kind === "magOut") p.y -= 0.02 * bump(t, e.t, 0.06);
       if (e.kind === "magIn") p.y += 0.025 * bump(t, e.t, 0.05);
