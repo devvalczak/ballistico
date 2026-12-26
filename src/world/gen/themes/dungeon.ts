@@ -3,7 +3,7 @@ import { GRAIN } from "../../field";
 import { barrel } from "../brush";
 import type { BuildCtx, ModuleCfg, Preset, Theme, ThemeCfg } from "../sector";
 import type { Side } from "../layout";
-import { bars, bunk, cask, chest, crate, lamp, loot, torch } from "./props";
+import { bars, bunk, cask, chest, crate, lamp, loot, model, modelLoot, torch } from "./props";
 
 /**
  * Motyw „lochy”: presety murowanych podziemi pod sklepieniami. Wszystko to zwykłe materiały w polu (mur `buildBrickWall`, stal, drewno ze
@@ -166,6 +166,56 @@ const karcer: Preset = {
   },
 };
 
+/** Sklepienie nad salą głębokości jednego modułu, wzdłuż x. */
+const longVault = (c: BuildCtx, w: number): void => c.b.ceiling(W, W, w * S - W, S - W, (_x, z) => barrel(z - S / 2, S / 2 - W, c.m.springM, c.m.riseM), "brick");
+
+/** Winiarnia: beczki pod ścianami i skrzynia. */
+const winiarnia: Preset = {
+  id: "winiarnia", w: 2, d: 1, role: "room",
+  sockets: ([[0, 0, 0], [1, 0, 0], [1, 0, 1], [1, 0, 2], [0, 0, 2], [0, 0, 3]] as const).map(([x, z, side]) => ({ x, z, side, kind: "door" as const })),
+  build(c) {
+    const { b, m } = c;
+    longVault(c, 2);
+    // Rogi i środek ścian: otwarte skrzydła drzwi sięgają 1,35 m w głąb.
+    for (const x of [0.25, 2.75, 4.45, 7.0]) model(b, "wine_barrel", x, 2.98, 2);
+    for (const x of [0.25, 2.75, 7.0]) model(b, "wine_barrel", x, 0.25);
+    modelLoot(c, "wood_crate", 3.6, 0.25, 1, 0, true);
+    torch(c, S, W, 2); torch(c, S, S - W, 0);
+    lamp(c, 2, S / 2, m.springM + m.riseM, 0.9); lamp(c, 6, S / 2, m.springM + m.riseM, 0.9);
+    loot(c, 4, 0, 3.3, true);
+    c.meta.spawns.push(b.point(1.2, 0, 2), b.point(6.6, 0, 2));
+  },
+};
+/** Kaplica: figura i skrzynia za zamkniętą żelazną bramą między murkami; trzeba ją rozbić. */
+const kaplica: Preset = {
+  id: "kaplica", w: 2, d: 1, role: "room",
+  sockets: ([[0, 0, 0], [0, 0, 2], [0, 0, 3]] as const).map(([x, z, side]) => ({ x, z, side, kind: "door" as const })),
+  build(c) {
+    const { b, m } = c, g = 0.82, h = 2.4;
+    longVault(c, 2);
+    b.wall(4, W, 4.25, g, "z", 0, h); b.wall(4, S - g, 4.25, S - W, "z", 0, h);
+    model(b, "iron_gate", 4.075, 0.8, 1);
+    model(b, "statue", 6.1, 1.2, 1); // twarzą do bramy
+    for (const z of [0.3, 2.52]) modelLoot(c, "wood_bench", 2.75, z, 1, 0, false);
+    chest(c, 4.6, W + 0.05, true);
+    loot(c, 5.4, 0, 2, true);
+    for (const x of [3.2, 5.2]) for (const [z, n] of [[W, 2], [S - W, 0]] as Array<[number, Side]>) torch(c, x, z, n);
+    lamp(c, 1.6, S / 2, m.springM + m.riseM, 0.9);
+    c.meta.spawns.push(b.point(1.2, 0, 2), b.point(2.2, 0, 2));
+  },
+};
+/** Korytarz ze skrzynią wojskową pod ścianą. */
+const sklad: Preset = {
+  id: "korytarz_sklad", w: 1, d: 1, sockets: [0, 2].map((side) => ({ x: 0, z: 0, side: side as Side, kind: "hall" as const })),
+  build(c) {
+    const lo = S / 2 - c.m.hallM / 2;
+    hallCore(c, 0, 0, [c.used[0]!, false, c.used[1]!, false]);
+    hallLight(c, [c.used[0]!, false, c.used[1]!, false]);
+    modelLoot(c, "military_crate", lo + 0.02, 1.38, 1, 0, true); // między skrzydłami drzwi z obu końców
+    c.meta.spawns.push(c.b.point(S / 2, 0, S / 2));
+  },
+};
+
 /** Schody: podest 45 cm z drzwiami w głębi. Wejście prowadzi do poprzedniego sektora, wyjście do następnego. */
 const stairs = (role: "start" | "exit"): Preset => ({
   id: role === "start" ? "wejscie" : "wyjscie", w: 1, d: 1, role, sockets: [{ x: 0, z: 0, side: 2, kind: "door" }],
@@ -173,11 +223,11 @@ const stairs = (role: "start" | "exit"): Preset => ({
     const { b, sector } = c, land = 0.45, back = 1.7;
     smallRoom(c);
     for (let s = 0; s < 3; s++) b.box(W, 0, W, S - W, 0.15 * (s + 1), back + 0.3 * (2 - s), "brick");
-    // Drzwi z desek okute stalą, w licu muru; w pierwszym sektorze wejście jest zabite deskami.
+    // Dwuskrzydłowe drzwi z grubych desek (model), w licu muru; w pierwszym sektorze wejście jest zabite deskami.
     const dead = role === "start" && sector === 0;
-    b.box(1.45, land, W, 2.55, land + 2.0, W + 0.05, "wood", GRAIN.y);
+    if (dead) b.box(1.45, land, W, 2.55, land + 2.0, W + 0.05, "wood", GRAIN.y);
     if (dead) for (const y of [0.4, 1.0, 1.6]) b.box(1.3, land + y, W + 0.05, 2.7, land + y + 0.2, W + 0.1, "wood", GRAIN.x);
-    else for (const y of [0.35, 1.0, 1.65]) b.box(1.45, land + y, W + 0.05, 2.55, land + y + 0.1, W + 0.075, "steel");
+    else model(b, "castle_door", 1.25, W, 0, land);
     torch(c, 0.95, W, 2, 2.2); torch(c, S - 0.95, W, 2, 2.2);
     const arrive = { ...b.point(S / 2, land, 1.0), yaw: b.yaw(2) };
     if (role === "start") c.meta.start = arrive;
@@ -189,7 +239,7 @@ const stairs = (role: "start" | "exit"): Preset => ({
 const PRESETS: readonly Preset[] = [
   stairs("start"), stairs("exit"),
   hallPreset("korytarz", [0, 2]), hallPreset("zakret", [1, 2]), hallPreset("rozwidlenie", [1, 2, 3]), hallPreset("skrzyzowanie", [0, 1, 2, 3]),
-  krypta, cele, magazyn, studnia, karcer,
+  krypta, cele, magazyn, studnia, karcer, winiarnia, kaplica, sklad,
 ];
 
 const doorHead = (m: ModuleCfg) => (u: number) => m.doorHeightM - m.doorM / 2 + Math.sqrt(Math.max(0, (m.doorM / 2) ** 2 - u * u));
@@ -213,8 +263,8 @@ export const DUNGEON_THEME: Theme = {
       else bars(b, c - side, c + side, 0, (x) => arch(x - c), [c - side + 0.05, c + side - 0.05]);
     } else if (l.style === "bars") bars(b, c - side, c + side, 0, (x) => arch(x - c));
     else if (l.style === "boards") for (const y of [0.15, 0.6, 1.05, 1.5]) b.box(c - side - 0.075, y, -0.025, c + side + 0.075, y + 0.25, 0.025, "wood", GRAIN.x);
-    else if (l.style === "door") { // skrzydło otwarte na oścież, zawiasy w murze przy ościeży
-      const r = rng() < 0.5, x = r ? c + side : c - side - 0.05;
+    else if (l.style === "door") { // skrzydło otwarte na oścież, zawiasy w murze przy ościeży; zawsze z tej samej ręki: dwa skrzydła nie zamkną rogu sali
+      const x = c + side;
       b.box(x, 0.025, t - 0.1, x + 0.05, 2.0, t + 1.15, "wood", GRAIN.y);
     }
   },

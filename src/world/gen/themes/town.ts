@@ -1,10 +1,12 @@
+import { modelPrefab, type ModelId } from "../../models";
+import { CELL } from "../../scene";
 import { PAINTS } from "../../vehicle";
 import genJson from "../../../../data/mapgen.json";
 import { GRAIN } from "../../field";
 import type { Brush } from "../brush";
 import type { Side } from "../layout";
 import type { BuildCtx, MapMeta, ModuleCfg, Preset, Theme, ThemeCfg } from "../sector";
-import { bars, bench, bin, car, chest, crate, lamp, loot, streetlamp, torch, tree } from "./props";
+import { bars, bench, bin, car, chest, crate, lamp, loot, model, modelLoot, streetlamp, torch, tree } from "./props";
 
 /**
  * Motyw „miasto o zmierzchu”: ulice bez stropu, podwórka za murem, parterowe domy z płaskim dachem na belkach i piętrowa kamienica z tarasem. Ten sam generator, pędzel,
@@ -19,6 +21,9 @@ const HOUSES = new Set(["kamienica", "dom", "sklep", "szopa", "warsztat"]), GATE
 const wallH = (a: string, b: string | null): number => (a === "kamienica" || b === "kamienica" ? PARAPET : HOUSES.has(a) || (b !== null && HOUSES.has(b)) ? 3.4 : GATES.has(a) || (b !== null && GATES.has(b)) ? 2.8 : 2.2);
 
 const doors = (list: ReadonlyArray<readonly [number, number, number]>) => list.map(([x, z, side]) => ({ x, z, side: side as Side, kind: "door" as const }));
+
+/** Przejścia zawsze bez drzwi: ciasne miejsca z dużym obiektem na środku. */
+const open = <T extends object>(list: T[]) => list.map((k) => ({ ...k, style: "arch" }));
 
 /** Dach domu: belki sosnowe 20 × 25 cm co 1,2 m w poprzek (oś z), na nich deski. Zakres `z0`..`z1` to osie ścian, na których leżą belki. */
 function roof(b: Brush, w: number, z0: number, z1: number, y = ROOF): void {
@@ -54,6 +59,7 @@ function sign(b: Brush, meta: MapMeta, id: string, x: number, y: number, z: numb
 }
 
 // --- ulice ---
+const STREET: readonly ModelId[] = ["hydrant", "utility_box", "trash_can", "wood_bench", "barrier"];
 const street = (id: string, sides: Side[]): Preset => ({
   id, w: 1, d: 1, sockets: sides.map((side) => ({ x: 0, z: 0, side, kind: "hall" as const })),
   build(c) {
@@ -67,6 +73,12 @@ const street = (id: string, sides: Side[]): Preset => ({
       const d = 1.6, x = mid + [0, d, 0, -d][side]!, z = mid + [-d, 0, d, 0][side]!;
       streetlamp(c, x, z, ((side + 2) % 4) as Side);
       if (shut.length < 3 && c.rng() < 0.5) bin(b, x + (side % 2 ? 0 : 0.6), z + (side % 2 ? 0.6 : 0));
+      // Coś przy ścianie po drugiej stronie latarni.
+      if (c.rng() < 0.65) {
+        const id = STREET[Math.floor(c.rng() * STREET.length)]!, turn = [0, 3, 2, 1][side]!, q = modelPrefab(id, turn), qw = q.w * CELL, qd = q.d * CELL;
+        const [px, pz] = [[0.55, 0.25], [S - 0.25 - qw, 0.55], [0.55, S - 0.25 - qd], [0.25, 0.55]][side] as [number, number];
+        model(b, id, px, pz, turn);
+      }
     }
     if (shut.length === 3) { // ślepy zaułek: paczki i coś do znalezienia
       const s = arm.findIndex(Boolean) as Side, far = 0.9, dx = [0, -1, 0, 1][s]!, dz = [1, 0, -1, 0][s]!, tx = [1, 0, 1, 0][s]!, tz = 1 - tx;
@@ -93,10 +105,13 @@ const dom: Preset = {
     windows(c, dom);
     lamp(c, 2.6, 2, ROOF + 0.25, 0.85); lamp(c, 5.4, 6, ROOF + 0.25, 0.85);
     // Pokój ze stołem i kredensem.
-    b.box(3.5, 0.7, 1.6, 4.7, 0.75, 2.4, "wood", GRAIN.x);
-    for (const x of [3.55, 4.55]) for (const z of [1.65, 2.25]) b.box(x, 0, z, x + 0.1, 0.7, z + 0.1, "wood", GRAIN.y);
-    loot(c, 4.1, 0.75, 2, true);
+    b.box(3.8, 0.7, 1.6, 5.0, 0.75, 2.4, "wood", GRAIN.x);
+    for (const x of [3.85, 4.85]) for (const z of [1.65, 2.25]) b.box(x, 0, z, x + 0.1, 0.7, z + 0.1, "wood", GRAIN.y);
+    loot(c, 4.4, 0.75, 2, true);
     if (c.rng() < 0.6) chest(c, 1.5, 3.35); else { crate(b, 1.6, 3.25, 0.6); loot(c, 1.9, 0.6, 3.55, true); }
+    model(b, "chair", 5.03, 1.75, 3); // przy końcu stołu; od strony drzwi zostaje przejście
+    modelLoot(c, "sofa", 4.9, 3.02, 2, 0, false, 0.3, 0.4);
+    modelLoot(c, "cabinet", 3.3, 7.17, 2, 0, true);
     // Sypialnia: łóżka przy ścianie działowej, z dala od drzwi.
     for (const x of [1.4, 4.85]) { for (const u of [0, 1.55]) b.box(x + u, 0, 4.15, x + u + 0.2, 0.45, 4.95, "wood", GRAIN.y); b.box(x, 0.45, 4.15, x + 1.75, 0.5, 4.95, "wood", GRAIN.x); }
     loot(c, 2.2, 0.5, 4.55, false);
@@ -116,6 +131,7 @@ const sklep: Preset = {
     for (const x of [3.2, 3.95, 4.7]) b.box(x, 0, S - W - 0.4, x + 0.1, 1.95, S - W, "wood", GRAIN.y);
     lamp(c, 2.6, S / 2, ROOF + 0.25, 0.85); lamp(c, 5.4, S / 2, ROOF + 0.25, 0.85);
     loot(c, 3.6, 1.15, S - W - 0.2, true); loot(c, 4.4, 0.45, S - W - 0.2, true); loot(c, 4, 0.95, 1.55, true);
+    modelLoot(c, "rack", 0.25, 0.25, 0, 0, true);
     if (c.rng() < 0.6) chest(c, S - 0.6, W + 0.05);
     c.meta.spawns.push(b.point(1.4, 0, 2), b.point(6.6, 0, 2.2));
   },
@@ -126,6 +142,7 @@ const szopa: Preset = {
     const { b } = c;
     roof(b, S, 0, S);
     crate(b, 0.25, 0.25, 0.6); crate(b, 0.25, 0.9, 0.5); crate(b, 0.3, 0.3, 0.45, 0.6); crate(b, S - 0.85, 0.3, 0.6);
+    model(b, "steel_barrel", S - 0.86, 1.05); model(b, "propane", S - 0.65, 1.75);
     torch(c, S / 2, W, 2);
     if (c.rng() < 0.85) chest(c, S / 2 - 0.6, 0.3); else loot(c, S / 2, 0, 0.7, true);
     c.meta.spawns.push(b.point(S / 2, 0, S / 2));
@@ -164,6 +181,7 @@ const kamienica: Preset = {
     b.box(3.5, 0.7, 5.6, 4.7, 0.75, 6.4, "wood", GRAIN.x);
     for (const x of [3.55, 4.55]) for (const z of [5.65, 6.25]) b.box(x, 0, z, x + 0.1, 0.7, z + 0.1, "wood", GRAIN.y);
     loot(c, 4.1, 0.75, 6, true);
+    model(b, "shelves", 3.4, 7.2, 2);
     for (const u of [0, 1.55]) b.box(3.6 + u, UP, 0.3, 3.8 + u, UP + 0.45, 1.1, "wood", GRAIN.y);
     b.box(3.6, UP + 0.45, 0.3, 5.35, UP + 0.5, 1.1, "wood", GRAIN.x);
     loot(c, 4.4, UP + 0.5, 0.7, true);
@@ -214,7 +232,8 @@ const skwer: Preset = {
 };
 
 const warsztat: Preset = {
-  id: "warsztat", w: 2, d: 1, role: "room", sockets: doors([[0, 0, 0], [1, 0, 1], [0, 0, 2], [0, 0, 3]]),
+  id: "warsztat", w: 2, d: 1, role: "room",
+  sockets: open(doors([[0, 0, 0], [1, 0, 1], [0, 0, 2], [0, 0, 3]])), // samochód: przy otwartym skrzydle zostawało 0,8 m przejścia
   build(c) {
     const { b } = c;
     b.box(0, -0.1, 0, 2 * S, 0, S, "concrete");
@@ -224,10 +243,42 @@ const warsztat: Preset = {
     // Stół warsztatowy ze stalowym blatem pod ścianą.
     for (const x of [4.6, 6.1]) b.box(x, 0, W + 0.05, x + 0.1, 0.8, W + 0.55, "wood", GRAIN.y);
     b.box(4.5, 0.8, W, 6.3, 0.875, W + 0.6, "wood", GRAIN.x); b.box(4.5, 0.875, W, 6.3, 0.9, W + 0.6, "steel");
+    modelLoot(c, "rack", 6.55, 0.23, 0, 0, true); model(b, "generator", 0.25, 0.25); model(b, "steel_barrel", 0.25, 3.1); model(b, "propane", 0.9, 3.35);
     lamp(c, 2.6, 1.2, ROOF + 0.25, 0.85); lamp(c, 5.4, 1.5, ROOF + 0.25, 0.85);
     loot(c, 4.9, 0.9, W + 0.3, true); loot(c, 5.8, 0.9, W + 0.3, true); loot(c, 7.3, 0, 2.6, false);
     if (c.rng() < 0.6) chest(c, 2.9, W + 0.05);
     c.meta.spawns.push(b.point(1.5, 0, 2), b.point(7.4, 0, 1.4));
+  },
+};
+/** Zaplecze: samochód sportowy na środku, dookoła agregat, butle, beczki i skrzynie. */
+const zaplecze: Preset = {
+  id: "zaplecze", w: 2, d: 2, role: "room", sockets: AROUND,
+  build(c) {
+    const { b } = c, e = 2 * S - 0.25;
+    b.box(W, -0.1, W, 2 * S - W, 0, 2 * S - W, "concrete");
+    model(b, "sports_car", 1.7, 2.7, 1); // z obu końców zostaje przejście
+    // W rogach i między przejściami: otwarte skrzydło drzwi sięga 1,35 m w głąb.
+    for (const [x, z] of [[0.25, 0.25], [0.25, 7.1], [7.1, 7.1]] as const) model(b, "steel_barrel", x, z);
+    model(b, "generator", 2.8, 0.25); for (const x of [3.8, 4.25]) model(b, "propane", x, 0.25);
+    modelLoot(c, "military_crate", 3.4, e - 0.58, 0, 0, true);
+    model(b, "trash_can", 7.05, 0.3);
+    streetlamp(c, 4.9, 0.45, 2); streetlamp(c, 3.0, 2 * S - 0.45, 0);
+    loot(c, 6.9, 0, 4, true);
+    c.meta.spawns.push(b.point(1.2, 0, 2), b.point(6.9, 0, 1.6), b.point(6.9, 0, 6.6), b.point(1.2, 0, 6.6));
+  },
+};
+/** Ogródek ze stołem piknikowym. */
+const ogrodek: Preset = {
+  id: "ogrodek", w: 2, d: 1, role: "room", sockets: open(doors([[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 2], [0, 0, 3]])),
+  build(c) {
+    const { b } = c;
+    b.box(W, -0.1, W, 2 * S - W, 0, S - W, "soil");
+    modelLoot(c, "picnic_table", 2.8, 1.5, 1, 0, true);
+    model(b, "trash_can", 0.3, 0.3);
+    tree(b, 0.7, 3.3, true);
+    streetlamp(c, S * 2 - 0.45, 0.5, 3);
+    loot(c, 7.2, 0, 1.2, false);
+    c.meta.spawns.push(b.point(1.6, 0, 1.6), b.point(6.8, 0, 1.4));
   },
 };
 /** Plac z fontanną: niecka z betonu, słup na środku, ławki. */
@@ -281,7 +332,7 @@ const gate = (role: "start" | "exit"): Preset => ({
 
 export const TOWN_THEME: Theme = {
   cfg: TOWN_CFG,
-  presets: [gate("start"), gate("exit"), street("ulica", [0, 2]), street("zakret", [1, 2]), street("rozwidlenie", [1, 2, 3]), street("skrzyzowanie", [0, 1, 2, 3]), dom, sklep, szopa, podworko, parking, skwer, warsztat, plac, kiosk, kamienica],
+  presets: [gate("start"), gate("exit"), street("ulica", [0, 2]), street("zakret", [1, 2]), street("rozwidlenie", [1, 2, 3]), street("skrzyzowanie", [0, 1, 2, 3]), dom, sklep, szopa, podworko, parking, skwer, warsztat, plac, kiosk, kamienica, zaplecze, ogrodek],
   base(b, size) {
     b.box(0.025, -0.375, 0.025, size.x - 0.025, -0.1, size.z - 0.025, "soil");
     b.box(0.025, -0.1, 0.025, size.x - 0.025, 0, size.z - 0.025, "asphalt");
@@ -315,8 +366,8 @@ export const TOWN_THEME: Theme = {
     else if (to && SIGNS[to] && HOUSES.has(to) && !HOUSES.has(a)) sign(b, meta, to, c, 2.625, -t, 0, 1.5, 0.35, rng);
     if (l.style === "bars") bars(b, c - side, c + side, 0, () => (H > 3 ? m.doorHeightM : 2.2));
     else if (l.style === "boards") for (const y of [0.15, 0.6, 1.05, 1.5]) b.box(c - side - 0.075, y, -0.025, c + side + 0.075, y + 0.25, 0.025, "wood", GRAIN.x);
-    else if (l.style === "door") { // skrzydło otwarte na oścież
-      const x = rng() < 0.5 ? c + side : c - side - 0.05;
+    else if (l.style === "door") { // skrzydło otwarte na oścież, zawsze z tej samej ręki: dwa skrzydła nie zamkną rogu pokoju
+      const x = c + side;
       b.box(x, 0.025, t - 0.1, x + 0.05, 2.0, t + 1.15, "wood", GRAIN.y);
     }
   },

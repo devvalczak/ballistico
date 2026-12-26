@@ -1,0 +1,1 @@
+{"source": "sofa_02", "rules": [{"node": "Seat", "mat": "fabric"}, {"mat": "wood", "grain": true}]}

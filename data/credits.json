@@ -312,6 +312,158 @@
       "url": "https://polyhaven.com/a/WoodenTable_03",
       "use": "szafka drewniana: kształt zamieniony na bryłę",
       "file": "data/models/cabinet.json"
+    },
+    {
+      "title": "Barrel_01",
+      "author": "Jorge Camacho (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/Barrel_01",
+      "use": "beczka stalowa: kształt zamieniony na bryłę",
+      "file": "data/models/steel_barrel.json"
+    },
+    {
+      "title": "wine_barrel_01",
+      "author": "James Ray Cock (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/wine_barrel_01",
+      "use": "beczka na wino: kształt zamieniony na bryłę",
+      "file": "data/models/wine_barrel.json"
+    },
+    {
+      "title": "wooden_crate_02",
+      "author": "James Ray Cock, Jurita Burger (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/wooden_crate_02",
+      "use": "skrzynia drewniana: kształt zamieniony na bryłę",
+      "file": "data/models/wood_crate.json"
+    },
+    {
+      "title": "wooden_military_crate",
+      "author": "Prabhjinder Singh (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/wooden_military_crate",
+      "use": "skrzynia wojskowa: kształt zamieniony na bryłę",
+      "file": "data/models/military_crate.json"
+    },
+    {
+      "title": "steel_frame_shelves_01",
+      "author": "James Ray Cock (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/steel_frame_shelves_01",
+      "use": "regał stalowy: kształt zamieniony na bryłę",
+      "file": "data/models/shelves.json"
+    },
+    {
+      "title": "worn_metal_rack",
+      "author": "Luca B (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/worn_metal_rack",
+      "use": "regał zużyty: kształt zamieniony na bryłę",
+      "file": "data/models/rack.json"
+    },
+    {
+      "title": "wooden_picnic_table",
+      "author": "Ulan Cabanilla (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/wooden_picnic_table",
+      "use": "stół piknikowy: kształt zamieniony na bryłę",
+      "file": "data/models/picnic_table.json"
+    },
+    {
+      "title": "propane_tank",
+      "author": "Slinc (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/propane_tank",
+      "use": "butla z gazem: kształt zamieniony na bryłę",
+      "file": "data/models/propane.json"
+    },
+    {
+      "title": "portable_generator",
+      "author": "James Ray Cock (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/portable_generator",
+      "use": "agregat: kształt zamieniony na bryłę",
+      "file": "data/models/generator.json"
+    },
+    {
+      "title": "gothic_statue",
+      "author": "Benny Weimer (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/gothic_statue",
+      "use": "figura gotycka: kształt zamieniony na bryłę",
+      "file": "data/models/statue.json"
+    },
+    {
+      "title": "large_castle_door",
+      "author": "Tina (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/large_castle_door",
+      "use": "drzwi zamkowe: kształt zamieniony na bryłę",
+      "file": "data/models/castle_door.json"
+    },
+    {
+      "title": "large_iron_gate",
+      "author": "Josh Dean (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/large_iron_gate",
+      "use": "brama żelazna: kształt zamieniony na bryłę",
+      "file": "data/models/iron_gate.json"
+    },
+    {
+      "title": "metal_trash_can",
+      "author": "GurJas Studios (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/metal_trash_can",
+      "use": "kosz na śmieci: kształt zamieniony na bryłę",
+      "file": "data/models/trash_can.json"
+    },
+    {
+      "title": "utility_box_02",
+      "author": "James Ray Cock (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/utility_box_02",
+      "use": "skrzynka uliczna: kształt zamieniony na bryłę",
+      "file": "data/models/utility_box.json"
+    },
+    {
+      "title": "fire_hydrant",
+      "author": "Gonçalo Felício (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/fire_hydrant",
+      "use": "hydrant: kształt zamieniony na bryłę",
+      "file": "data/models/hydrant.json"
+    },
+    {
+      "title": "painted_wooden_bench",
+      "author": "Kirill Sannikov (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/painted_wooden_bench",
+      "use": "ławka: kształt zamieniony na bryłę",
+      "file": "data/models/wood_bench.json"
+    },
+    {
+      "title": "sofa_02",
+      "author": "Kirill Sannikov (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/sofa_02",
+      "use": "sofa: kształt zamieniony na bryłę",
+      "file": "data/models/sofa.json"
+    },
+    {
+      "title": "WoodenTable_01",
+      "author": "Ethan Place (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/WoodenTable_01",
+      "use": "stół niski: kształt zamieniony na bryłę",
+      "file": "data/models/low_table.json"
+    },
+    {
+      "title": "painted_wooden_chair_01",
+      "author": "Kuutti Siitonen (Poly Haven)",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/painted_wooden_chair_01",
+      "use": "krzesło: kształt zamieniony na bryłę",
+      "file": "data/models/chair.json"
     }
   ]
 }

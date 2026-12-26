@@ -1,0 +1,1 @@
+{"source": "wooden_military_crate", "rules": [{"node": "latch", "mat": null}, {"mat": "wood", "grain": true, "pad": 0.003}]}

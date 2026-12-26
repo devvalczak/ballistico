@@ -64,3 +64,22 @@ Obiekty z modeli 3D zamienionych na bryły z materiałów gry (`tools/voxmodel.t
 | Car Concept | Eric Chadwick / Darmstadt Graphics Group GmbH (na podstawie modelu Unity Fan, CC0), CC BY 4.0 | samochód sportowy | https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept |
 | Concrete Road Barrier 02 | Poly Haven, CC0 1.0 | bariera betonowa | https://polyhaven.com/a/concrete_road_barrier_02 |
 | Wooden Table 03 | Poly Haven, CC0 1.0 | szafka drewniana | https://polyhaven.com/a/WoodenTable_03 |
+| Barrel_01 | Jorge Camacho (Poly Haven), CC0 1.0 | beczka stalowa | https://polyhaven.com/a/Barrel_01 |
+| wine_barrel_01 | James Ray Cock (Poly Haven), CC0 1.0 | beczka na wino | https://polyhaven.com/a/wine_barrel_01 |
+| wooden_crate_02 | James Ray Cock, Jurita Burger (Poly Haven), CC0 1.0 | skrzynia drewniana | https://polyhaven.com/a/wooden_crate_02 |
+| wooden_military_crate | Prabhjinder Singh (Poly Haven), CC0 1.0 | skrzynia wojskowa | https://polyhaven.com/a/wooden_military_crate |
+| steel_frame_shelves_01 | James Ray Cock (Poly Haven), CC0 1.0 | regał stalowy | https://polyhaven.com/a/steel_frame_shelves_01 |
+| worn_metal_rack | Luca B (Poly Haven), CC0 1.0 | regał zużyty | https://polyhaven.com/a/worn_metal_rack |
+| wooden_picnic_table | Ulan Cabanilla (Poly Haven), CC0 1.0 | stół piknikowy | https://polyhaven.com/a/wooden_picnic_table |
+| propane_tank | Slinc (Poly Haven), CC0 1.0 | butla z gazem | https://polyhaven.com/a/propane_tank |
+| portable_generator | James Ray Cock (Poly Haven), CC0 1.0 | agregat | https://polyhaven.com/a/portable_generator |
+| gothic_statue | Benny Weimer (Poly Haven), CC0 1.0 | figura gotycka | https://polyhaven.com/a/gothic_statue |
+| large_castle_door | Tina (Poly Haven), CC0 1.0 | drzwi zamkowe | https://polyhaven.com/a/large_castle_door |
+| large_iron_gate | Josh Dean (Poly Haven), CC0 1.0 | brama żelazna | https://polyhaven.com/a/large_iron_gate |
+| metal_trash_can | GurJas Studios (Poly Haven), CC0 1.0 | kosz na śmieci | https://polyhaven.com/a/metal_trash_can |
+| utility_box_02 | James Ray Cock (Poly Haven), CC0 1.0 | skrzynka uliczna | https://polyhaven.com/a/utility_box_02 |
+| fire_hydrant | Gonçalo Felício (Poly Haven), CC0 1.0 | hydrant | https://polyhaven.com/a/fire_hydrant |
+| painted_wooden_bench | Kirill Sannikov (Poly Haven), CC0 1.0 | ławka | https://polyhaven.com/a/painted_wooden_bench |
+| sofa_02 | Kirill Sannikov (Poly Haven), CC0 1.0 | sofa | https://polyhaven.com/a/sofa_02 |
+| WoodenTable_01 | Ethan Place (Poly Haven), CC0 1.0 | stół niski | https://polyhaven.com/a/WoodenTable_01 |
+| painted_wooden_chair_01 | Kuutti Siitonen (Poly Haven), CC0 1.0 | krzesło | https://polyhaven.com/a/painted_wooden_chair_01 |

@@ -584,3 +584,7 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Samochód 2,6 × 4,4 × 1,2 m (szerokość ze skręconymi kołami), 1153 kg; bariera 1031 kg, bryła 429 l wobec 439 l w modelu; szafka 92 kg, bryła i model po 176 l. Bez odpadających części.
 - 14 strzałów 5,56: przestrzeliny w karoserii, wybite szyby. Dwa granaty: zerwany dach z drzwiami, w środku fotele i kierownica. Zero wyjątków. Bariery nie ostrzelano, uszkodzeń szafki nie oceniano.
 - Zacięcie 727 ms: analiza przeciążeń wycięła całe auto (Z25); poza grą to samo daje dotychczasowy samochód.
+
+## Wyposażenie z modeli w mapach generowanych (2026-12-26)
+- Dojście od startu do każdego punktu zombie i skrzyni: 86 układów miasta (ziarna 1–84, 90, 123) bez zablokowanych miejsc; lochy ziarna 1–70 bez zablokowanych. Wcześniej wykryte i poprawione: meble przy skrzydłach drzwi, dwa skrzydła zamykające róg sali, stanowiska patrzące w mur sąsiada.
+- Obejrzane na zrzutach (osobna przeglądarka bez okna, port 5199; rozszerzenie Chrome było rozłączone): winiarnia, kaplica, korytarz, zaplecze, ogródek. Granat dziurawi beczki, skrzynię i ławki; żelazna brama wytrzymuje jeden granat. Zero wyjątków. Najgorsza klatka po granacie: 239 ms (kaplica). RPG na bramę i dłuższej gry nie sprawdzono.

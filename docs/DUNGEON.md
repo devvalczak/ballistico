@@ -158,3 +158,9 @@ Liczby w `data/zombies.json` (`kinds`, `melee`) i `data/senses.json` to wartośc
 
   Pomiary bezwzględne wahają się: godzinę wcześniej przy 35% było 60 kl./s i 11 ms GPU, w tej serii ok. 21 ms (przyczyna nieustalona), więc porównuj tylko wartości z jednej serii i zawsze podawaj skalę. **Cel 60 kl./s przy domyślnej skali nie jest osiągnięty**; ogranicza GPU. Walki z wybuchami RPG nie mierzono.
 - Otwarte punkty: TASKS.md Z1–Z5.
+
+## Wyposażenie z modeli 3D (2026-12-26)
+- Preset stawia obiekt przez `model(b, id, x, z, obrót, y)`, a z przedmiotem na blacie przez `modelLoot` (`themes/props.ts`; miejsce na blacie szuka `shelfTop`, brak równego miejsca = brak przedmiotu). (x, z) to narożnik obrysu po obrocie.
+- Nowe presety: `winiarnia`, `kaplica` (skrzynia i figura za zamkniętą bramą, trzeba się przebić), `korytarz_sklad`, `zaplecze`, `ogrodek`.
+- Otwarte skrzydło drzwi sięga 1,35 m w głąb, 0,65 m od osi przejścia: duże rzeczy stawiaj w rogach (do 1,3 m) albo między przejściami (2,7–5,3 m) i zostaw co najmniej 1 m wolnej drogi. Skrzydła wiszą zawsze po tej samej ręce, żeby dwa nie zamknęły rogu. Ciasny preset może wymusić `style: "arch"` (bez drzwi).
+- Stanowisko strzeleckie z murem bliżej niż 3 m przed oknem jest odrzucane w `buildSector`.

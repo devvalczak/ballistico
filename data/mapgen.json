@@ -19,7 +19,10 @@
         "cele": { "weight": 3, "max": 1 },
         "magazyn": { "weight": 4, "max": 2 },
         "studnia": { "weight": 2, "max": 1 },
-        "karcer": { "weight": 1.5, "max": 2 }
+        "karcer": { "weight": 1.5, "max": 2 },
+        "winiarnia": { "weight": 3, "max": 1 },
+        "kaplica": { "weight": 2.5, "max": 1 },
+        "korytarz_sklad": { "weight": 3, "max": 3 }
       },
       "minRooms": 2,
       "links": {
@@ -52,7 +55,9 @@
         "warsztat": { "weight": 3, "max": 1 },
         "plac": { "weight": 2.5, "max": 1 },
         "kiosk": { "weight": 2, "max": 1 },
-        "kamienica": { "weight": 8, "max": 2, "min": 1 }
+        "kamienica": { "weight": 8, "max": 2, "min": 1 },
+        "zaplecze": { "weight": 3, "max": 1 },
+        "ogrodek": { "weight": 2.5, "max": 1 }
       },
       "minRooms": 3,
       "links": {

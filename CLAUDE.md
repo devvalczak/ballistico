@@ -91,7 +91,7 @@ Tryb `deathmatch`: czyste `core/shooter.ts` (przeciwnik) i `core/deathmatch.ts` 
 Samochód: `world/vehicle.ts`; kształty okrągłe z gładką gęstością: `world/shapes.ts` (nie buduj walców z klocków). Lakier to osobne materiały `sheet_steel_*`.
 
 ## Edytor mapy (Tab)
-Obiekty z modeli glTF: `tools/voxmodel.ts` + opis `tools/models/*.json` → `data/models/*.json` → `world/models.ts` i katalog (docs/EDITOR.md „Obiekty z modeli 3D”); po zamianie to zwykły materiał, bez osobnego kodu w fizyce.
+Obiekty z modeli glTF: `tools/voxmodel.ts` + opis `tools/models/*.json` → `data/models/*.json` → `world/models.ts` i katalog (docs/EDITOR.md „Obiekty z modeli 3D”); po zamianie to zwykły materiał, bez osobnego kodu w fizyce. W presetach map: `model`/`modelLoot` z `themes/props.ts`; rozstaw względem drzwi: docs/DUNGEON.md „Wyposażenie z modeli 3D”, po zmianie sprawdź przejścia testem `mapgen`.
 Działa w grze (`render/editor.ts`), rdzeń bez DOM w `world/mapedit.ts`: mapa = baza + lista operacji, cofanie przez migawki obszarów, prefaby RLE. Katalog elementów w kategoriach (`world/catalog.ts`; elementy długie = `linear`, dwa kliknięcia), podgląd półprzezroczysty (`render/ghostmesh.ts`), sceny/bazy (`world/maps.ts`: poligon, płaszczyzna, ulica `world/street.ts`; przełączanie w devtoolsach). Szczegóły: docs/EDITOR.md. Nowe operacje dodawaj jako `Op` w `mapedit.ts` (z testem odtwarzania), nie jako osobną ścieżkę zapisu.
 
 ## Znane ograniczenia (patrz TASKS.md)

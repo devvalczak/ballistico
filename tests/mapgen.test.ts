@@ -49,7 +49,7 @@ describe("pędzel presetu", () => {
 });
 
 describe("sektor", () => {
-  it.each([[1, "lochy", T], [2, "lochy", T], [3, "lochy", T], [4, "lochy", T], [1, "miasto", TOWN_THEME], [2, "miasto", TOWN_THEME], [8, "miasto", TOWN_THEME], [10, "miasto", TOWN_THEME]] as const)("ziarno %i (%s): z wejścia da się dojść do wyjścia, każdego punktu zombie i skrzyni; oprawy trzymają się ściany", (seed, _n, T) => {
+  it.each([[1, "lochy", T], [2, "lochy", T], [3, "lochy", T], [4, "lochy", T], [5, "lochy", T], [14, "lochy", T], [1, "miasto", TOWN_THEME], [2, "miasto", TOWN_THEME], [8, "miasto", TOWN_THEME], [10, "miasto", TOWN_THEME], [35, "miasto", TOWN_THEME], [27, "miasto", TOWN_THEME], [90, "miasto", TOWN_THEME]] as const)("ziarno %i (%s): z wejścia da się dojść do wyjścia, każdego punktu zombie i skrzyni; oprawy trzymają się ściany", (seed, _n, T) => {
     const { field: f, meta } = buildSector(T, sectorLayout(T, seed, 0), seed, 0);
     const nav = new NavGrid(new WalkColumns(f));
     nav.flow(meta.start.x, meta.start.z);

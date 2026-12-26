@@ -54,6 +54,17 @@ export function triDist2(p: number[], a: number[], b: number[], c: number[]): nu
   return Number.isFinite(k) ? at(vb * k, vc * k) : at(0, 0);
 }
 
+function footless(p: Prefab): Prefab {
+  // Spód: warstwy bez ani jednego pełnego węzła odcinamy, inaczej przedmiot stoi o komórkę nad ziemią i dla łączności wisi.
+  let j0 = 0;
+  const full = (j: number): boolean => { for (let k = 0; k < p.d; k++) for (let i = 0; i < p.w; i++) if (p.dens[i + p.w * (j + p.h * k)]! >= 128) return true; return false; };
+  while (j0 < p.h - 1 && !full(j0)) j0++;
+  if (!j0) return p;
+  const o = emptyPrefab(p.w, p.h - j0, p.d);
+  o.palette = [...p.palette];
+  for (let k = 0; k < p.d; k++) for (let j = j0; j < p.h; j++) for (let i = 0; i < p.w; i++) { const s = i + p.w * (j + p.h * k), q = i + p.w * (j - j0 + o.h * k); o.dens[q] = p.dens[s]!; o.mat[q] = p.mat[s]!; o.grain[q] = p.grain[s]!; }
+  return o;
+}
 /** Usuwa odłamki (do 60 węzłów) bez połączenia z największą bryłą i rzadkie węzły bez pełnego sąsiada; większa luźna część to błąd opisu, zostaje. */
 function cleanup(p: Prefab): number {
   const W = p.w, S = [1, W, W * p.h], N = p.dens.length, lab = new Int32Array(N), groups: number[][] = [];
@@ -179,5 +190,5 @@ export function voxelize(parts: Part[], o: VoxOpts): { prefab: Prefab; report: V
   }
   report.crumbs = cleanup(out);
   for (let n = 0; n < out.mat.length; n++) if (out.dens[n]! >= 128) { const m = out.palette[out.mat[n]! - 1]!, u = used.get(m) ?? { nodes: 0, volume: 0 }; u.nodes++; used.set(m, u); }
-  return { prefab: trimPrefab(out), report: { used, skipped, meshVolume, crumbs: report.crumbs } };
+  return { prefab: footless(trimPrefab(out)), report: { used, skipped, meshVolume, crumbs: report.crumbs } };
 }

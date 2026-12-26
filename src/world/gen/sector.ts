@@ -1,3 +1,4 @@
+import { MATERIALS } from "../../core/data";
 import type { LootPoint } from "../../core/inventory";
 import { createRng } from "../../core/rng";
 import { DensityField } from "../field";
@@ -121,6 +122,14 @@ export function buildSector(t: Theme, layout: Layout, seed: number, sector: numb
     q.build({ b: new Brush(f, w, d, p.rot, x0, z0, m.floorM, top), m, rng: rngAt(p.index), used: p.used, sector, meta });
   }
   layout.links.forEach((l, i) => t.link(edge(l.x, l.z, l.side), l, m, rngAt(1000 + i), name(l.a)!, name(l.b), meta));
+  // Okno, za którym stoi ściana sąsiedniego domu, nie jest stanowiskiem strzeleckim.
+  meta.posts = meta.posts.filter((s) => {
+    for (let d = 0; d < 3; d += 0.05) {
+      const x = s.x - Math.sin(s.yaw) * d + Math.cos(s.yaw) * 0.3, z = s.z - Math.cos(s.yaw) * d - Math.sin(s.yaw) * 0.3, y = s.y + 1.5;
+      if (f.sample(x, y, z) >= 0.5 && MATERIALS[f.materialAt(x, y, z) - 1]!.id !== "glass") return false;
+    }
+    return true;
+  });
   return { field: f, meta };
 }
 

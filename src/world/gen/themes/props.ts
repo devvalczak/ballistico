@@ -1,7 +1,8 @@
-import { GRAIN } from "../../field";
+import { GRAIN, type Grain } from "../../field";
 import { nodes } from "../brush";
 import { CELL } from "../../scene";
 import { roundTree } from "../../shapes";
+import { modelPrefab, shelfTop, type ModelId } from "../../models";
 import { buildVehicle, type Paint } from "../../vehicle";
 import type { Brush } from "../brush";
 import type { Side } from "../layout";
@@ -84,6 +85,22 @@ export function chest(c: BuildCtx, x: number, z: number, shut = false): void {
     slots: [0.6, 0.25, 0.95].map((u) => ({ ...b.point(x + u, t, z + D / 2), yaw: b.rot % 2 ? Math.PI / 2 : 0 })),
     lid: { x0: Math.min(p.x, q.x), y0: p.y, z0: Math.min(p.z, q.z), x1: Math.max(p.x, q.x), y1: q.y, z1: Math.max(p.z, q.z) },
   });
+}
+
+/**
+ * Obiekt z modelu 3D (`world/models.ts`) obrócony o `turn`·90°; (x, z) = narożnik obrysu po obrocie, `y` = podstawa. Pisze tylko węzły z materiałem,
+ * więc nie wycina otoczenia; obrys nie powinien wchodzić w ścianę.
+ */
+export function model(b: Brush, id: ModelId, x: number, z: number, turn = 0, y = 0): void {
+  const p = modelPrefab(id, turn), i0 = nodes(x), j0 = nodes(y), k0 = nodes(z);
+  for (let k = 0, a = 0; k < p.d; k++) for (let j = 0; j < p.h; j++) for (let i = 0; i < p.w; i++, a++)
+    if (p.dens[a]) b.node(i0 + i, j0 + j, k0 + k, p.dens[a]! / 255, p.palette[p.mat[a]! - 1]!, p.grain[a] as Grain);
+}
+/** Ten sam obiekt z przedmiotem na blacie lub półce (najwyższej do `max` m) w ułamku (u, v) obrysu. */
+export function modelLoot(c: BuildCtx, id: ModelId, x: number, z: number, turn = 0, y = 0, rich = false, u = 0.5, v = 0.5, max = 1.4): void {
+  model(c.b, id, x, z, turn, y);
+  const p = modelPrefab(id, turn), s = shelfTop(p, Math.floor(p.w * u), Math.floor(p.d * v), nodes(max));
+  if (s) loot(c, x + (s[0] + 0.5) * CELL, y + s[1] * CELL, z + (s[2] + 0.5) * CELL, rich);
 }
 
 // --- pod gołym niebem ---

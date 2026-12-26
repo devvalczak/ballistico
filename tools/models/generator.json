@@ -1,0 +1,1 @@
+{"source": "portable_generator", "rules": [{"node": "dial|switch|toggle", "mat": null}, {"mat": "sheet_steel_red", "mode": "shell", "t": 0.03}]}

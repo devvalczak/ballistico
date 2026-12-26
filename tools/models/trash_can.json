@@ -1,0 +1,1 @@
+{"source": "metal_trash_can", "rules": [{"node": "rust|lid", "mat": null}, {"mat": "sheet_steel", "mode": "shell", "t": 0.03}]}
