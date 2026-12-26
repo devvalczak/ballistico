@@ -83,3 +83,4 @@ Obiekty z modeli 3D zamienionych na bryły z materiałów gry (`tools/voxmodel.t
 | sofa_02 | Kirill Sannikov (Poly Haven), CC0 1.0 | sofa | https://polyhaven.com/a/sofa_02 |
 | WoodenTable_01 | Ethan Place (Poly Haven), CC0 1.0 | stół niski | https://polyhaven.com/a/WoodenTable_01 |
 | painted_wooden_chair_01 | Kuutti Siitonen (Poly Haven), CC0 1.0 | krzesło | https://polyhaven.com/a/painted_wooden_chair_01 |
+| Numeryczny model terenu i pokrycia terenu | Główny Urząd Geodezji i Kartografii (Geoportal), dane publiczne bez opłat i ograniczeń | rzeźba, rzeka i las mapy „Dolina” | https://www.geoportal.gov.pl |

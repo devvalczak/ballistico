@@ -263,3 +263,12 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Kucanie (C): oczy 1,05 m, 1,5 m/s, przejście pod niskimi przeszkodami, wstaje tylko, gdy jest miejsce | `core/walker.ts` (`stance`), `render/playermove.ts` | `walker` | każda scena | ✅ |
 | Ruch gracza wspólny dla wszystkich scen (2026-12-24; wcześniej tylko w lochach): chodzenie z grawitacją, skokiem, kucaniem, wchodzeniem na stopnie i kolizją z polem gęstości; F przełącza chodzenie / lot; poziomy testowe, edytor i e2e latają | `core/walker.ts`, `world/walkworld.ts`, `render/playermove.ts`, `data/player.json`, `world/maps.ts` (`move`) | `walker` | każda scena, F | ✅ (bez kolizji z luźnymi bryłami) |
 
+## 15. Dolina i broń ciężka (gałąź `grafika-zombie`, 2026-12-26; opis: docs/VALLEY.md)
+| Funkcja | Kod | Testy | W grze / narzędzie | Status |
+|---|---|---|---|---|
+| Mapa 1024 × 768 m z prawdziwej rzeźby terenu: rzeka, las (16 tys. drzew), 19 budynków, płoty | `world/{terrain,valley,valleyhouses,sitefield}.ts`, `render/valley/`, `tools/valley/` | `valley` | baza „Dolina” | ✅ (zagrody zmyślone, wygląd do oceny) |
+| Leje trwale zmieniają teren | `world/terrain.ts` (`craterFor`, `crater`) | `valley` | każdy wybuch w dolinie | ✅ (lej wbitego pocisku [P]) |
+| Haubica 155 mm, moździerz 120 mm, bomba Mk 82; zapalnik, salwy, powtórzenie, lornetka, obsługa działa | `core/heavy.ts`, `data/heavy.json`, `render/valley/{guns,valleymode}.ts`, `ui/valleypanel.ts` | `valley` | 5–9, 0, N, E | ✅ |
+| Zawalanie budynków w osobnych wątkach (ten sam model materiałów) | `render/sitehost.ts`, `siteworker.ts` | `valley` | dolina; `tools/valleysim.ts` | ✅ (tempo zwolnione przy setkach brył) |
+| Gazy wybuchu w pomieszczeniu | `core/gasroom.ts`, `world/gasroom.ts`, `world/airload.ts` | `valley` | dolina | ⚠️ przybliżenie [P], tylko dolina |
+| Drzewa łamane falą i ładunkiem | `core/tree.ts`, `render/valley/forest.ts` | `valley` | dolina | ⚠️ stałe [P] |

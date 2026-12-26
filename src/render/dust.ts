@@ -29,7 +29,9 @@ varying vec2 vUv;
 varying vec4 vColor;
 varying float vSeed;
 varying float vNear;
+varying float vSoft;
 void main() {
+  vSoft = smoothstep(0.25, 1.4, iSize);
   vUv = position.xy * 2.0;
   vColor = iColor;
   vSeed = iSeed;
@@ -48,6 +50,7 @@ varying vec2 vUv;
 varying vec4 vColor;
 varying float vSeed;
 varying float vNear;
+varying float vSoft;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -60,7 +63,8 @@ void main() {
   vec2 o = vec2(vSeed * 91.7, vSeed * 53.3);
   // Postrzępiona krawędź (szum w dwóch skalach) zamiast miękkiej kuli: kłąb wygląda jak kawałek chmury, nie rozmyta plama.
   float edge = 0.55 + 0.30 * vnoise(vUv * 2.6 + o) + 0.15 * vnoise(vUv * 6.5 + o * 1.7);
-  float a = smoothstep(edge, edge - 0.14, d);
+  // Duży kłąb (wybuch na otwartym terenie) ma miękki brzeg; mały zostaje postrzępiony.
+  float a = smoothstep(edge, edge - mix(0.14, 0.62, vSoft), d);
   // Gęstość wewnątrz też nierówna (ciemniejsze i jaśniejsze płaty).
   float body = 0.72 + 0.28 * vnoise(vUv * 4.0 + o * 0.6);
   float shade = 0.78 + 0.22 * (vUv.y * 0.5 + 0.5) * body;
@@ -136,6 +140,24 @@ export class DustSystem {
         alpha: 0.3 + 0.2 * r(), rise: -0.15, drag: 2.6, turb: 0.8,
         color: [Math.min(1, color[0] * shade), Math.min(1, color[1] * shade), Math.min(1, color[2] * shade)],
         seed: r(),
+      }, at);
+    }
+  }
+
+  /**
+   * Duża chmura na otwartym terenie (`render/valley`): słup ziemi z leja, słup wody, dym i kurz walącego się muru. `radius` = promień chmury (m).
+   */
+  plume(at: THREE.Vector3, radius: number, color: [number, number, number], kind: "earth" | "smoke" | "dust" | "water"): void {
+    const r = this.rnd, up = kind === "earth" ? 2.6 : kind === "water" ? 3.4 : kind === "smoke" ? 1.1 : 0.45, n = Math.min(70, Math.round((kind === "dust" ? 9 : 22) + 5 * radius));
+    for (let i = 0; i < n; i++) {
+      const a = r() * 6.283, h = r(), out = (kind === "dust" ? 1.5 : 0.75) * r(), v0 = radius * (kind === "water" || kind === "earth" ? 2.6 : 1.6);
+      const pos = at.clone().add(new THREE.Vector3(Math.cos(a) * radius * 0.25 * r(), radius * 0.15 * h, Math.sin(a) * radius * 0.25 * r())), g = 0.8 + 0.4 * r();
+      const low = kind !== "dust" && i % 3 === 0; // przyziemny pierścień kurzu u podstawy słupa
+      this.add({
+        pos, vel: new THREE.Vector3(Math.cos(a) * out * v0 * (low ? 1.5 : 0.6), (low ? 0.15 : up * (0.35 + 0.65 * h)) * v0 * 0.7, Math.sin(a) * out * v0 * (low ? 1.5 : 0.6)), age: 0,
+        life: (kind === "water" ? 2 : kind === "smoke" ? 6 : 5) * (0.7 + 0.8 * r()) * Math.min(1.8, 0.75 + radius / 8),
+        r0: radius * 0.12, r1: radius * (0.3 + 0.3 * r()), alpha: kind === "dust" ? 0.3 : 0.55, rise: kind === "smoke" ? 0.7 : kind === "water" ? -7 : kind === "earth" ? -1.1 : -0.15, drag: kind === "water" ? 0.7 : 1.5, turb: 0.25 * radius,
+        color: [Math.min(1, color[0] * g), Math.min(1, color[1] * g), Math.min(1, color[2] * g)], seed: r(),
       }, at);
     }
   }

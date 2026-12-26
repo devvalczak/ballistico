@@ -138,3 +138,11 @@ Kopii paczek nie trzymamy w `docs/sources/` (setki MB); w repozytorium są przer
 - **FAS, „M67 Fragmentation Hand Grenade”** (dostęp 2026-12-25, bez kopii). URL: https://man.fas.org/dod-101/sys/land/m67.htm. Ocena [B]. Odczytane: stalowa kula 2,5 cala, odłamki do 230 m.
 - **Wikipedia, „Gurney equations”** (stan z 2026-12-25). URL: https://en.wikipedia.org/wiki/Gurney_equations. Kopia: `docs/sources/Wikipedia-Gurney-equations.wiki`. Ocena [B]. Odczytane: Composition B √2E = 2,70 mm/µs; kula V/√2E = (M/C + 3/5)^−½; kruche korpusy ok. 80% wartości z wzoru.
 - **[P]**: masa i liczba odłamków, energia fali, odbicie i tarcie granatu, wzór na płytę pod siłą skupioną (Timoshenko, z pamięci, bez otwartego dokumentu).
+
+## Dolina (2026-12-26)
+- **Główny Urząd Geodezji i Kartografii, Geoportal: numeryczny model terenu (NMT, siatka 1 m) i pokrycia (NMPT)**, usługi WCS `mapy.geoportal.gov.pl/wss/service/PZGIK/NMT/GRID1/WCS/DigitalTerrainModelFormatTIFF` i `.../NMPT/GRID1/WCS/DigitalSurfaceModel` (układ EPSG:2180, wysokości KRON86-NH; opis usługi: bez opłat i ograniczeń). Ocena [A]. Surowych kafli nie trzymamy; `tools/valley/build_terrain.py` pobiera je i buduje `public/maps/valley/*.bin`. Głębokość wody jest dopisana: laser widzi lustro, nie dno **[P]**.
+
+## Broń ciężka i leje (2026-12-26)
+- **Luccioni, Ambrosini, „Craters produced by explosions on the soil surface”** (Mecánica Computacional, AMCA). URL: https://amcaonline.org.ar/ojs/index.php/mc/article/download/713/675. Kopia: `docs/sources/Luccioni-Ambrosini-amca713-craters.pdf`. Ocena [A]. Odczytane: średnica leja pozornego D = 0,8·W^⅓ (m, kg TNT; równanie 4, za Kinneyem i Grahamem), rozrzut ok. 30%, w praktyce spotykany 30–40%.
+- **Wikipedia: „M107 projectile”, „M114 155 mm howitzer”, „Mark 82 bomb”, „Tritonal”** (stan z 2026-12-26). Kopie: `docs/sources/Wikipedia-{M107_projectile,M114_155_mm_howitzer,Mark_82_bomb,Tritonal}.wiki`. Ocena [B]. Odczytane: M107 43,2 kg, 6,86 kg TNT; prędkość wylotowa M114 563 m/s; Mk 82 241 kg, 89 kg wypełnienia; tritonal 80% TNT i 20% aluminium.
+- **[P]**: energia i masa pocisku moździerzowego M934, udziały energii w fali, liczba i prędkość odłamków, współczynniki oporu, rozrzut, zwłoka i zagłębienie, skutek dla drzew, wał leja, lej wbitego pocisku, cały model gazów w pomieszczeniu (z podstaw termodynamiki, bez porównania z pomiarem).

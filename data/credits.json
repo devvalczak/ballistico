@@ -464,6 +464,7 @@
       "url": "https://polyhaven.com/a/painted_wooden_chair_01",
       "use": "krzesło: kształt zamieniony na bryłę",
       "file": "data/models/chair.json"
-    }
+    },
+    {"title": "Numeryczny model terenu i pokrycia terenu", "author": "Główny Urząd Geodezji i Kartografii (Geoportal)", "license": "dane publiczne bez opłat i ograniczeń", "url": "https://www.geoportal.gov.pl", "use": "rzeźba, rzeka i las mapy „Dolina”", "file": "public/maps/valley/"}
   ]
 }

@@ -261,3 +261,10 @@ Testy: `bodysolids`. Ograniczenia: postać to pięć kul (głowa, klatka, biodra
 - **Liczba i masa odłamków to przybliżenie [P]**: 400 po 0,43 g (masa korpusu bez zapalnika), bo rozkładu mas M67 nie znaleźliśmy. Gęstość 400/(4πr²) daje człowiekowi (0,5 m²) ok. 47% szansy trafienia na 5 m i 7% na 15 m, czyli **mniej niż instrukcja** (promień śmiertelny 5 m, rażenia 15 m). Prawdziwych odłamków jest więcej i są drobniejsze; więcej w grze kosztuje wydajność.
 - **Gracz**: fala rani od 69 kPa, zabija przy 193 kPa (FM 8-9, za przeszkodą połowa), odłamek od 79 J to 30% szansy śmierci [P]. Dotyczy każdej głowicy, więc teraz także **RPG odpalone za blisko rani gracza** (tylko w lochach, bo tylko tam jest zdrowie).
 - **Odrywanie po odłamkach** (`queueFragRelease`): sąsiednie otwory są łączone w obszary do 8000 komórek i liczone po 3 ms na klatkę. Wcześniej każdy odłamek liczył to od razu (najgorsza klatka etapu `pociski` 105 ms, po zmianie 25 ms).
+
+## Gazy w pomieszczeniu (`core/gasroom.ts`, `world/gasroom.ts`, `AirPanelOpts.gas`, 2026-12-26)
+Wybuch w zamkniętym pokoju po przejściu fali zostawia gorące gazy, które pchają ściany znacznie dłużej niż fala. **Przybliżenie z podstaw termodynamiki, nieporównane z pomiarem [P].**
+- Kubatura i otwory (`gasRoom`): zalewanie od ładunku w komórkach 20 cm; przejście węższe niż ok. 1,4 m to otwór, szyba to otwór, zalewanie do brzegu pola = otwarta przestrzeń (brak gazów).
+- Nadciśnienie ΔP = (γ−1)·E/V, zanik τ = V/(0,58·340·A), najwyżej 0,5 s. Obciążenie dodaje się do fali tylko na licach po stronie tego pokoju; o pęknięciu rozstrzyga ta sama analiza paneli.
+- Prędkość odłamanego panelu (`gasPushMs`): panel sam otwiera ujście, więc rozpędzanie szybko się kończy (2,7–7,5 m/s dla 155 mm w pokojach domów doliny).
+- Podpięte tylko w dolinie (`render/sitehost.ts`). Główne pole gry (poligon, lochy, miasto) na razie gazów nie liczy.

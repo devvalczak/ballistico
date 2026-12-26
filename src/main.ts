@@ -55,6 +55,8 @@ import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
 import { FieldWorld } from "./world/raycast";
 import { PlayerMove } from "./render/playermove";
+import { ValleyPanel } from "./ui/valleypanel";
+import { ValleyMode } from "./render/valley/valleymode";
 import { DungeonMode } from "./render/dungeonmode";
 import type { Stat } from "./core/upgrades";
 import { better, parseRecords, recordKey } from "./core/gameloop";
@@ -90,7 +92,8 @@ scene.background = new THREE.Color(0x9fc3e8);
 scene.fog = new THREE.Fog(0x9fc3e8, 20, 60);
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.02, 100);
 
-scene.add(new THREE.HemisphereLight(0xdfeaff, 0x6b5a45, 0.9));
+const hemi = new THREE.HemisphereLight(0xdfeaff, 0x6b5a45, 0.9);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2dc, 2.2);
 const cx = WORLD_SIZE.x / 2;
 const cz = WORLD_SIZE.z / 2;
@@ -123,11 +126,23 @@ let field = buildRangeLab();
 // do nich dotrze. Co klatkę sprawdzamy odcinek lotu względem aktualnych położeń ciał; gdy ciało wejdzie w tor, reszta toru liczona od nowa.
 /** Tryb lochów (zombie, światła, chodzenie): `render/dungeonmode.ts`; tworzony niżej, gdy są już efekty i dźwięk. */
 let dungeon: DungeonMode | null = null;
+/** Mapa „Dolina” i broń ciężka (`render/valley`, docs/VALLEY.md): teren, budynki w osobnych polach, las. Poza tą mapą pusta. */
+const valley = new ValleyMode({
+  scene, renderer, camera, solid: terrainMaterial, glass: glassMaterial, materials, mesher: (f, i, j, k) => remoteMesh(f, i, j, k),
+  colorOf: (i) => colorOf(i),
+  flash: (at, E) => { explosions.spawn(at, 0.9 * Math.cbrt(E / 4.184e6) + 0.5); const r = audio.explosion(at, E); fx.shake(r.shake, r.delayS); },
+  hurt: (at, E) => { guard("detonacja: gracz", () => blastPlayer(at, E)); guard("detonacja: granaty", () => grenades.blast(at, (d) => blastBodyVelocity(E, d, Math.PI * GRENADE_CFG.radiusM ** 2, GRENADE_CFG.massKg))); },
+  plume: (at, r, c, kind) => dust.plume(at, r, c, kind),
+  gunshot: (at, w) => { const E = 0.5 * w.massKg * w.speedMs ** 2; audio.cannon(at, E); const big = w.id === "howitzer"; fx.muzzleFlash(at, new THREE.Vector3(), big ? 16 : 6); const d = at.distanceTo(camera.position); fx.shake(Math.min(1, (w.id === "howitzer" ? 5 : 2) / Math.max(4, d)), d / 340); },
+  land: (at, mi, kg, E) => audio.land(at, matByIdx(mi), kg, E),
+  crack: (at) => audio.impact(at, matByIdx(1), 500, "stop"),
+  shadowDirty: () => { shadowDirty = true; }, note: (m) => note(m), toast: (m, s) => ui.hud.toast(m, s),
+});
 /** Cele analityczne poza polem: ogniwa łańcuchów i postacie (zombie); wygrywa bliższe trafienie. */
 function extraHits(o: Vec3, d: Vec3, m: number): SurfaceHit | null {
   const a = fragments.chainRaycast(o, d, m);
-  const b = dungeon ? dungeon.raycast(o, d, a ? a.distance : m) : null;
-  return b ?? a;
+  const b = dungeon ? dungeon.raycast(o, d, a ? a.distance : m) : null, s = b ?? a;
+  return (valley.valley ? valley.raycast(o, d, s ? s.distance : m) : null) ?? s;
 }
 /** Tor liczony dla strzelca `owner` (0 = gracz): jego własne ciało nie jest celem. */
 const byShooter = <T,>(owner: number, fn: () => T): T => (owner && dungeon ? dungeon.asShooter(owner, fn) : fn());
@@ -270,10 +285,11 @@ const VIS_SPEEDS = [0, 600, 120, 25];
 const visLabel = (v: number) => (v === 0 ? "prawdziwa" : `${v} m/s${v === 25 ? " (slow-mo)" : ""}`);
 let visIdx = 0;
 const inWorld = (p: THREE.Vector3) => {
+  if (valley.valley) return p.x > -500 && p.z > -500 && p.x < 1500 && p.z < 1300 && p.y > -50 && p.y < 900;
   const m = 2;
   return p.x > -m && p.y > -m && p.z > -m && p.x < field.nx * field.cell + m && p.y < field.ny * field.cell + m && p.z < field.nz * field.cell + m;
 };
-const solidAt = (p: THREE.Vector3) => field.sample(p.x, p.y, p.z) >= ISO;
+const solidAt = (p: THREE.Vector3) => valley.valley ? valley.solidAt(p) : field.sample(p.x, p.y, p.z) >= ISO;
 const projectiles = new ProjectileSystem(scene, inWorld, solidAt);
 const debris = new DebrisSystem(scene, solidAt);
 // Oderwane fragmenty: po uspokojeniu zasypiają jako ciała (bez wtapiania w pole); udar kruszy teren, więc chunki wokół trzeba przemeshować.
@@ -526,7 +542,8 @@ document.addEventListener("mousemove", (e) => {
 addEventListener("keydown", (e) => {
   if (isTyping(e)) return; // pola formularza edytora
   keys.add(e.code);
-  if (e.code === "Tab") { e.preventDefault(); guard("edytor: Tab", toggleEditor); return; }
+  if (e.code === "Tab") { e.preventDefault(); if (mapFile.base === "valley") ui.hud.toast("Edytor nie działa w dolinie"); else guard("edytor: Tab", toggleEditor); return; }
+  if (valley.ready && !e.repeat && !e.ctrlKey && !e.metaKey && (locked || debug.enabled)) { let took = false; guard("dolina: klawisz", () => { took = valley.key(e.code); }); if (took) return; }
   let used = false;
   guard("edytor: klawisz", () => { used = editor.handleKey(e); });
   if (used) return;
@@ -578,6 +595,7 @@ function tapKey(code: string): void {
   if (t === undefined || performance.now() - t > HOLD_MS || !locked) return;
   if (code === "KeyQ" && dungeon?.useMedkit() && reloadLeft > 0) { reloadLeft = 0; audio.cancelReload(); viewmodel.anim.cancelReload(); }
   if (code !== "KeyE") return;
+  if (valley.crew || valley.nearGun) { valley.crew = !valley.crew; firing = false; player.setGround(valley.walk); return; }
   if (nearChest) { const c = nearChest; nearChest = null; guard("skrzynia", () => dungeon?.openChest(c)); return; }
   if (nearExit) { const lock = dungeon?.exitLock(nearExit.kind); if (lock) ui.hud.toast(lock); else useExit(nearExit); }
 }
@@ -718,7 +736,7 @@ function shoot(fixture = false): void {
     let trace = simulateShot(world, ammo, bullet, {
       rng: createRng((Math.random() * 2 ** 32) >>> 0),
       materials,
-      maxTime: 0.5,
+      maxTime: valley.valley ? 3 : 0.5,
       maxEvents: 24, // ściany warstwowe dają kilkanaście trafień na strzał
     });
     simMs += performance.now() - t0;
@@ -1039,6 +1057,14 @@ function projectileImpact(e: Extract<TraceEvent, { kind: "impact" }>, ammo: Ammo
     if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
     return;
   }
+  if (valley.valley) {
+    guard("dolina: trafienie", () => valley.impact(e));
+    addHitMarker(e.hit.point, e.result.outcome);
+    guard("trafienie: odłamki", () => spawnDebris(e));
+    guard("trafienie: dźwięk i ślady", () => impactFx(e, ammo));
+    if (ammo.warhead) guard("trafienie: detonacja", () => detonate(e, ammo));
+    return;
+  }
   if (e.hit.chainSeg !== undefined) {
     fragments.hitChain(e, ammo.massKg); // przebity drut zrywa ogniwo; reszta tylko szarpie łańcuch
   } else if (e.hit.body !== undefined) {
@@ -1087,6 +1113,7 @@ function detonate(e: Parameters<typeof applyImpact>[1], ammo: Ammo): void {
  */
 function explode(wh: Warhead, c: THREE.Vector3, hit: Vec3, normal: Vec3 | null, materialId: string | undefined, dir: Vec3 | null, owner = 0): void {
   lastDetonationAt = performance.now();
+  if (valley.valley) { guard("dolina: wybuch", () => valley.explode(wh, c)); return; }
   const n = normal ?? { x: 0, y: 1, z: 0 };
   guard("detonacja: zombie", () => dungeon?.blast(c, wh.blastEnergyJ, owner));
   guard("detonacja: gracz", () => blastPlayer(c, wh.blastEnergyJ, owner));
@@ -1154,7 +1181,7 @@ function blastPlayer(c: THREE.Vector3, energyJ: number, owner = 0): void {
   const f = player.feet, chest = { x: f.x, y: f.y + 1.3 * (1 - player.lowered / WALK_CFG.eyeM), z: f.z };
   const d = { x: chest.x - c.x, y: chest.y - c.y, z: chest.z - c.z }, r = Math.max(0.2, Math.hypot(d.x, d.y, d.z));
   if (r > 30) return;
-  const h = new FieldWorld(field).raycast({ x: c.x, y: c.y, z: c.z }, { x: d.x / r, y: d.y / r, z: d.z / r }, r), k = h && h.distance < r - 0.3 ? 0.5 : 1;
+  const h = (valley.valley ? world : new FieldWorld(field)).raycast({ x: c.x, y: c.y, z: c.z }, { x: d.x / r, y: d.y / r, z: d.z / r }, r), k = h && h.distance < r - 0.3 ? 0.5 : 1;
   dungeon?.strikePlayer(blastLethality(airOverpressurePa(energyJ, r) * k), chest, "zabity falą wybuchu", false, owner);
   const v = blastBodyVelocity(energyJ, r, 0.7, playerBody.massKg) * k;
   if (v > 0.05) player.push((d.x / r) * v, (d.z / r) * v);
@@ -1168,7 +1195,7 @@ const grenadeRng = createRng((Math.random() * 2 ** 32) >>> 0);
 const grenades = new GrenadeSystem({
   scene, rng: grenadeRng,
   collide: (x, y, z, r) => {
-    if (grenadeField?.field !== field) grenadeField = { field, collide: bodySolids.collide(grenadeCollide(field)) };
+    if (grenadeField?.field !== field) grenadeField = { field, collide: valley.collide ?? bodySolids.collide(grenadeCollide(field)) };
     return grenadeField.collide(x, y, z, r);
   },
   surface: (at, n) => {
@@ -1440,8 +1467,30 @@ function inspectCrosshair(): void {
   note(`inspekcja J: ${h.materialId} w (${h.point.x.toFixed(2)}, ${h.point.y.toFixed(2)}, ${h.point.z.toFixed(2)})`);
 }
 
+let bigScene = false;
+const sunAt = new THREE.Vector3(1e9, 0, 0);
+/** Duża mapa: mapa cieni 110 × 110 m idzie za graczem, a przez lornetkę za miejscem, na które patrzy. */
+function followSun(force = false): void {
+  const zoom = valleyZoom() > 3 ? valley.pointed() : null, p = zoom ? new THREE.Vector3(zoom.at.x, zoom.at.y, zoom.at.z) : camera.position;
+  if (!force && p.distanceTo(sunAt) < (zoom ? 25 : 10)) return;
+  sunAt.copy(p);
+  sun.target.position.copy(p); sun.position.set(p.x - 4 * 14, p.y + 8 * 14, p.z - 6 * 14);
+  sc.left = -55; sc.right = 55; sc.top = 55; sc.bottom = -55; sc.near = 1; sc.far = 320;
+  sc.updateProjectionMatrix(); sun.target.updateMatrixWorld();
+  shadowDirty = true;
+}
 /** Słońce i cień dopasowane do rozmiaru mapy (poligon 65 m, płaszczyzna 24 m). */
 function fitSun(): void {
+  const big = mapFile.base === "valley", fog = scene.fog;
+  if (big !== bigScene) {
+    bigScene = big;
+    hemi.intensity = big ? 1.7 : 0.9; // otwarta dolina: całe niebo świeci w cień
+    camera.near = big ? 0.08 : 0.02; camera.far = big ? 5200 : 100; camera.updateProjectionMatrix();
+    if (fog instanceof THREE.Fog) { fog.near = big ? 350 : 20; fog.far = big ? 4300 : 60; }
+    sun.shadow.bias = big ? -0.0002 : -0.0004; sun.shadow.normalBias = big ? 0.06 : 0.03;
+    if (!big) { sc.near = 0.5; sc.far = 32; }
+  }
+  if (big) { followSun(true); return; }
   const sx = field.nx * field.cell, sz = field.nz * field.cell;
   sun.position.set(sx / 2 - 4, 9, sz / 2 - 6);
   sun.target.position.set(sx / 2, 1, sz / 2);
@@ -1511,6 +1560,20 @@ function resetScene(state: SectorState | null = null, keepRun = false, entry: Ma
   }
   fitSun();
   editor.bind(field, mapFile);
+  player.setGround(null);
+  valley.clear();
+  if (mapFile.base === "valley") {
+    covered = true;
+    ui.hud.loading("DOLINA");
+    valley.build((m) => ui.hud.loading(`DOLINA: ${m}`)).then(() => {
+      const v = valley.valley;
+      if (!v) return;
+      const s = v.cfg.start;
+      player.setGround(valley.walk);
+      camera.position.set(s.x, v.terrain.height(s.x, s.z) + WALK_CFG.eyeM, s.z); yaw = (s.deg * Math.PI) / 180; pitch = s.pitch;
+      followSun(true);
+    }).catch((e) => { note(`dolina: ${String(e)}`); console.error(e); covered = false; ui.hud.loading(null); ui.hud.toast("Nie udało się wczytać doliny", 6); });
+  }
   guard("lochy: scena", () => dungeon?.setScene(BASES[mapFile.base].theme ? metaOf(field) : null, field, keepRun));
 }
 
@@ -1534,6 +1597,9 @@ const editor = new MapEditor({
   note,
 });
 editor.bind(field, mapFile);
+const valleyPanel = new ValleyPanel();
+/** Lornetka (N) i celownik haubicy (PPM). */
+const valleyZoom = (): number => !valley.ready || !locked && !debug.enabled ? 1 : keys.has("KeyN") ? 8 : valley.crew && rmb ? 4 : 1;
 function toggleEditor(): void {
   const on = editor.toggle();
   document.getElementById("cross")!.style.display = on ? "none" : "";
@@ -1584,7 +1650,7 @@ function updateExits(): void {
   nearExit = travelling || editor.active || (dungeon?.active && !dungeon.health.alive) ? null
     : metaOf(field)?.exits.find((e) => Math.hypot(e.at.x - p.x, e.at.z - p.z) < 1.3 && Math.abs(e.at.y - p.y) < 1.2) ?? null;
   nearChest = nearExit || travelling || editor.active ? null : dungeon?.nearChest() ?? null;
-  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : nearChest ? "[E] Otwórz skrzynię" : !travelling && !editor.active && dungeon?.meleeTarget()?.quiet ? "[V] Cichy atak" : null);
+  ui.hud.prompt(nearExit ? dungeon?.exitLock(nearExit.kind) ?? `[E] ${nearExit.label}` : nearChest ? "[E] Otwórz skrzynię" : valley.crew ? "[LPM] ogień  [PPM] celownik  [E] odejdź" : valley.nearGun ? "[E] Obsadź haubicę" : !travelling && !editor.active && dungeon?.meleeTarget()?.quiet ? "[V] Cichy atak" : null);
 }
 function useExit(e: MapExit): void {
   if (travelling || !mapFile.gen) return;
@@ -1611,7 +1677,7 @@ function useExit(e: MapExit): void {
 const COVER_M = 8;
 let covered = false;
 function updateLoading(): void {
-  if (!covered || travelling || (bulkLoad && chunks.pendingNear(camera.position.x, camera.position.y, camera.position.z, COVER_M))) return;
+  if (!covered || travelling || (mapFile.base === "valley" && !valley.ready) || (bulkLoad && chunks.pendingNear(camera.position.x, camera.position.y, camera.position.z, COVER_M))) return;
   covered = false;
   ui.hud.loading(null);
 }
@@ -1621,7 +1687,7 @@ let revealAt = 0;
 /** Poziom posadzki pod graczem z wysokości oczu (działa też, zanim ruch gracza ruszy). */
 const eyeFloor = (): number => camera.position.y - WALK_CFG.eyeM + (player.mode === "walk" ? player.lowered : 0);
 function updateMinimap(): void {
-  const on = ui.settings.minimap && !editor.active, now = performance.now();
+  const on = ui.settings.minimap && !editor.active && mapFile.base !== "valley", now = performance.now();
   if (on && !raster && !travelling) { raster = new MapRaster(field, metaOf(field)?.spawns[0]?.y ?? eyeFloor(), 0.2, rasterSeen ?? undefined); rasterSeen = raster.seen; }
   if (raster && now > revealAt) {
     revealAt = now + 150;
@@ -1710,6 +1776,8 @@ syncUi(); // ekran startowy
   debug.button("Bez przeładowania: włącz / wyłącz (B)", () => guard("bez przeładowania", toggleNoReload), "magazynek się nie opróżnia (debug); na HUD ikona ∞");
   debug.button("Edytor mapy (Tab)", () => guard("edytor: przycisk", toggleEditor));
   debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (Backspace), wykresy teoria vs pomiar");
+  debug.fold("Dolina i broń ciężka", false, true);
+  debug.button("Odbuduj dolinę", () => { if (mapFile.base === "valley") guard("dolina: odbudowa", () => resetScene()); else switchScene("valley"); });
   debug.fold("Stoiska i akcje (poligon)", true, true);
   debug.button("STOS: 40 cegieł", onRange("STOS", () => { pileLeft = PILE_BRICKS; }));
   debug.button("GRUZ: wyrzut cegieł", onRange("GRUZ: wyrzut cegieł", throwBricks));
@@ -2385,6 +2453,7 @@ function frame(now: number): void {
     const dead = !!dungeon?.active && !dungeon.health.alive;
     if (dead) player.stand(); else stanceKeys();
     player.lie = dead ? 1.3 : 0;
+    if (mapFile.base === "valley" && (!valley.ready || valley.crew)) { if (valley.crew) { valley.crewAim(yaw, pitch); camera.position.copy(valley.crewEye()); } return; }
     player.update(field, keys, yaw, dt, { fly: editor.active, frozen: dead });
   });
   camera.rotation.set(pitch, yaw, player.roll, "YXZ");
@@ -2402,6 +2471,7 @@ function frame(now: number): void {
   guard("granaty: podgląd toru", updateGrenadeArc);
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("broń z ekwipunku", checkWeapon);
+  guard("dolina", () => { if (!valley.ready) return; valley.update(dt, ui.menu.open ? 0 : sdt); followSun(); });
   guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
   for (let n = blasts.length - 1; n >= 0; n--) {
@@ -2494,7 +2564,7 @@ function frame(now: number): void {
 
   guard("broń w kadrze", () => {
     viewmodel.select(currentWeapon().id);
-    viewmodel.visible = !editor.active;
+    viewmodel.visible = !editor.active && !valley.crew && valleyZoom() === 1;
     if (viewmodel.throwing.active && !ui.paused && !keys.has("KeyG") && !holdThrow) viewmodel.throwing.release(rmb);
     const aiming = ((rmb && locked && !uiFree()) || viewmodel.debugAim) && !viewmodel.throwing.active;
     const speed = dt > 0 ? Math.hypot(camera.position.x - lastCamPos.x, camera.position.z - lastCamPos.z) / dt : 0;
@@ -2504,7 +2574,7 @@ function frame(now: number): void {
     lookYaw = 0; lookPitch = 0;
     // Celowanie: pole widzenia zwężone o powiększenie broni (tan(fov/2) / zoom), krzyżyk znika.
     const a = viewmodel.anim.ads, e = a * a * (3 - 2 * a);
-    const z = 1 + (viewmodel.zoom - 1) * e;
+    const z = valleyZoom() > 1 ? valleyZoom() : 1 + (viewmodel.zoom - 1) * e;
     const fov = (2 * Math.atan(Math.tan((baseFov * Math.PI) / 360) / z) * 180) / Math.PI;
     if (Math.abs(fov - camera.fov) > 0.01) { camera.fov = fov; camera.updateProjectionMatrix(); }
     const cross = document.getElementById("cross");
@@ -2512,7 +2582,8 @@ function frame(now: number): void {
   });
   cooldown -= dt;
   updateRecoil(dt);
-  if (firing && cooldown <= 0 && !ui.choice.open) pullTrigger();
+  if (valley.crew) { if (firing) valley.crewFire(); }
+  else if (firing && cooldown <= 0 && !ui.choice.open && valleyZoom() === 1) pullTrigger();
 
 
   guard("debug", () => debug.update(dt));
@@ -2543,6 +2614,7 @@ function frame(now: number): void {
     renderMs = performance.now() - t0;
     if (renderMs > 120) note(`render ${renderMs.toFixed(0)} ms (cienie ${shadowWas ? "przerysowane" : "bez zmian"}, wywołania ${renderer.info.render.calls}, trójkąty ${renderer.info.render.triangles})`);
   });
+  guard("dolina: panel", () => valleyPanel.update(valley.ready && !ui.menu.open ? valley.panel(valleyZoom()) : null));
   guard("przejścia sektorów", updateExits);
   guard("minimapa", updateMinimap);
   guard("HUD", () => {
@@ -2912,4 +2984,4 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get gpuMs() { return gpuTimer.ms; }, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };
+(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get gpuMs() { return gpuTimer.ms; }, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, valley, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

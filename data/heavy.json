@@ -1,0 +1,8 @@
+{
+  "comment": "Broń ciężka (docs/VALLEY.md, docs/SOURCES.md „Broń ciężka”). delayS: zwłoka zapalnika (haubica 10 ms [P]: wybuch we wnętrzu domu; przy nominalnych 50 ms pocisk przelatuje dom na wylot); dig: największe zagłębienie w ziemi przy zwłoce (m) [P]; burstM: wysokość wybuchu w powietrzu [P]; flightCd: stały współczynnik oporu [P].",
+  "weapons": [
+    { "id": "howitzer", "name": "Haubica 155 mm", "round": "M107", "warhead": "m107", "massKg": 43.2, "diameterM": 0.155, "speedMs": 563, "flightCd": 0.28, "delayS": 0.01, "digM": 1.2, "burstM": 9, "reloadS": 4, "dispersionMil": 0.6, "high": false },
+    { "id": "mortar", "name": "Moździerz 120 mm", "round": "M934", "warhead": "m934", "massKg": 13.9, "diameterM": 0.12, "speedMs": 110, "flightCd": 0.25, "delayS": 0.05, "digM": 0.7, "burstM": 4, "reloadS": 2, "dispersionMil": 4, "high": true },
+    { "id": "bomb", "name": "Bomba Mk 82", "round": "Mk 82", "warhead": "mk82", "massKg": 241, "diameterM": 0.273, "speedMs": 220, "flightCd": 0.14, "delayS": 0.025, "digM": 2.5, "burstM": 8, "reloadS": 6, "dispersionMil": 6, "high": false, "dropM": 900 }
+  ]
+}

@@ -1,4 +1,4 @@
-import type { DensityField } from "./field";
+import { DensityField } from "./field";
 import { BASE_IDS, replayOps, type BaseId, type MapFile } from "./mapedit";
 import { buildFlatLab, buildRangeLab, FLAT_SIZE } from "./scene";
 import { buildStreet, STREET_SIZE } from "./street";
@@ -50,6 +50,8 @@ export const BASES: Record<BaseId, BaseInfo> = {
     get start() { return (active.built ?? buildActiveLevel()).start; },
   },
   dungeon: generated("dungeon", "Lochy (zombie)", DUNGEON_THEME),
+  // Dolina: teren, budynki i las trzyma `render/valley` (własne pola); pole świata to tylko mały pusty klocek pod ziemią.
+  valley: { id: "valley", name: "Dolina (broń ciężka)", build: () => new DensityField(32, 32, 32, CELL), size: { x: 1024, y: 200, z: 768 }, start: { x: 279, y: 70, z: 455, yaw: -1.4, pitch: -0.09 }, stands: false, move: "walk" },
   town: generated("town", "Miasto o zmierzchu (zombie)", TOWN_THEME),
 };
 export const BASE_LIST = BASE_IDS.map((id) => BASES[id]);

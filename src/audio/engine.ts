@@ -191,12 +191,12 @@ export class AudioEngine {
    * Łańcuch jednego zdarzenia: wejście → filtr pochłaniania → kierunek → wyjście (+ pogłos). Zwraca wejście, chwilę startu
    * (z opóźnieniem dojścia dźwięku) i funkcję zwalniającą głos. `null`, gdy brak kontekstu, za daleko albo za dużo głosów.
    */
-  private open(at: V3 | null, gain: number, lengthS: number, reverb = 0.3, extraDelayS = 0): { input: GainNode; t: number } | null {
+  private open(at: V3 | null, gain: number, lengthS: number, reverb = 0.3, extraDelayS = 0, maxM = MAX_DISTANCE_M): { input: GainNode; t: number } | null {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running") return null;
     const L = this.listener;
     const d = at ? Math.hypot(at.x - L.x, at.y - L.y, at.z - L.z) : 0;
-    if (d > MAX_DISTANCE_M) return null;
+    if (d > maxM) return null;
     if (this.voices >= MAX_VOICES) { this.dropped++; return null; }
     const g = gain * distanceGain(d);
     if (g < 0.003) return null;
@@ -637,7 +637,7 @@ export class AudioEngine {
     const tail = 1.2 + big * 0.7;
     // Wybuch jest o rząd głośniejszy od trafień pocisku (ciśnienie), z bliska ograniczony, żeby nie przesterować.
     const loud = Math.min(4.5 * explosionGain(energyJ), 1.7 / distanceGain(d));
-    const v = this.open(at, loud, Math.max(tail + 1.5, 5.8), 0.7);
+    const v = this.open(at, loud, Math.max(tail + 1.5, 5.8), 0.7, 0, energyJ > 1e7 ? 5000 : MAX_DISTANCE_M);
     const set = SAMPLES.explosion[d > FAR_BLAST_M ? "far" : "near"], rec = this.pick(set);
     if (v && rec) {
       // Większy ładunek: dłużej i niżej (czas trwania fali ∝ E^(1/3); nagranie dobrane do ok. 4 MJ, zakres ograniczony, żeby nie brzmiało sztucznie).
@@ -654,6 +654,16 @@ export class AudioEngine {
     }
     if (b.ringing > 0) this.ring(b.ringing, b.delayS);
     return { shake: b.shake, delayS: b.delayS };
+  }
+
+  /** Wystrzał działa: huk wylotowy z nagrania wybuchu, krótszy i wyższy niż detonacja. */
+  cannon(at: V3, energyJ: number): void {
+    const L = this.listener, d = Math.hypot(at.x - L.x, at.y - L.y, at.z - L.z), set = SAMPLES.explosion[d > FAR_BLAST_M ? "far" : "near"], rec = this.pick(set);
+    const v = this.open(at, Math.min(3 * explosionGain(energyJ), 1.4 / distanceGain(d)), 4.5, 0.6, 0, 5000);
+    if (!v) return;
+    if (rec) this.play(v.input, v.t, rec, set.gain, 1.35 + Math.random() * 0.06);
+    this.tone(v.input, v.t, 88, 0.8, 0.5, "sine", 30, 0.004);
+    this.noiseHit(v.input, v.t, "lowpass", 1800, 0.6, 0.9, 0.35);
   }
 
   /** Po bardzo głośnym wybuchu reszta dźwięków jest na chwilę przytłumiona (bez tonu szumu w uszach: był męczący). */

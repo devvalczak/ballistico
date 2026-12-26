@@ -53,5 +53,8 @@
       "expansion": 1.0,
       "ricochetFactor": 1.0
     }
-  }
+  },
+  {"id": "m107", "name": "M107 (155 mm)", "blastEnergyJ": 28700000, "airBlastFraction": 0.33, "fragments": {"count": 600, "massKg": 0.018, "diameterM": 0.016, "muzzleVelocityMs": 1020, "dragCoefficient": 0.8, "penetration": 1.0, "expansion": 1.0, "ricochetFactor": 1.0}},
+  {"id": "m934", "name": "M934 (120 mm)", "blastEnergyJ": 14000000, "airBlastFraction": 0.38, "fragments": {"count": 400, "massKg": 0.008, "diameterM": 0.012, "muzzleVelocityMs": 1300, "dragCoefficient": 0.8, "penetration": 1.0, "expansion": 1.0, "ricochetFactor": 1.0}},
+  {"id": "mk82", "name": "Mk 82", "blastEnergyJ": 398000000, "airBlastFraction": 0.5, "fragments": {"count": 700, "massKg": 0.03, "diameterM": 0.019, "muzzleVelocityMs": 1700, "dragCoefficient": 0.8, "penetration": 1.0, "expansion": 1.0, "ricochetFactor": 1.0}}
 ]

@@ -588,3 +588,11 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 ## Wyposażenie z modeli w mapach generowanych (2026-12-26)
 - Dojście od startu do każdego punktu zombie i skrzyni: 86 układów miasta (ziarna 1–84, 90, 123) bez zablokowanych miejsc; lochy ziarna 1–70 bez zablokowanych. Wcześniej wykryte i poprawione: meble przy skrzydłach drzwi, dwa skrzydła zamykające róg sali, stanowiska patrzące w mur sąsiada.
 - Obejrzane na zrzutach (osobna przeglądarka bez okna, port 5199; rozszerzenie Chrome było rozłączone): winiarnia, kaplica, korytarz, zaplecze, ogródek. Granat dziurawi beczki, skrzynię i ławki; żelazna brama wytrzymuje jeden granat. Zero wyjątków. Najgorsza klatka po granacie: 239 ms (kaplica). RPG na bramę i dłuższej gry nie sprawdzono.
+
+## Dolina i broń ciężka (2026-12-26, osobny Chrome bez okna, port 5199, 1280×633, pełna skala)
+- Wczytanie 3,4–9,8 s, 60 kl./s w spoczynku. Sterta 978–985 MB (poligon 1017 MB), bez wzrostu po przejściu dolina → płaszczyzna → poligon → dolina.
+- Mk 82 ze zwłoką w domu piętrowym: odpadło 194 z 215 t, zostały narożniki i część wieńca; średnia klatka 16,7 ms, najgorsza 23 ms w trakcie walenia. W innym przebiegu, zaraz po wybuchu, 92 ms.
+- Nalot 8 bomb: dom piętrowy −36 t, dom z cegły −60 t, najgorsza klatka 27 ms; leje 3,2 × 0,8 m (wzór: 3,65 m przy pełnych 95 kg TNT, liczone z wysokością środka bomby).
+- 4 × 155 mm w domu z cegły: pomiar w grze sprzed poprawek kolejności 44 t; bez gry jeden pocisk zdejmuje 138 → 105 t.
+- „Odbuduj dolinę”, wejście do domu pieszo i powrót na poligon działają. Zero wyjątków.
+- Ekstrema bez gry: „duża bryła przenika przez sąsiada”, „przenikanie w teren”, tempo poniżej 0,7. Nie sprawdzono: ustawień domyślnych użytkownika, dłuższej gry, dźwięku.

@@ -40,3 +40,6 @@ Stara linia ścian i stoiska (x 0,6–44,8 m, z ≤ 5,3 m): ściany, słupy, wah
 - Migawka (`snapshotField` → `snapshotBuffers` → `fieldFromSnapshot`): słoje i uszkodzenia idą stronami (`ByteStore.pack`), a odbiorca przejmuje tablice bez kopii, więc migawki użyj tylko raz.
 - Zrzuty w `logs/` nadal trzymają ułamki 32-bitowe, więc stare odtwarzają się bez zmian.
 - Pomiar: `npx tsx tools/fieldmem.ts [baza]`.
+
+## Duża mapa: teren i pola budynków (2026-12-26)
+Baza `valley` nie trzyma świata w `field`: teren to siatka wysokości, a budynki to osobne pola 5 cm liczone w wątkach (docs/VALLEY.md). Kod korzystający z `field` widzi tam puste pole; trafienia i chodzenie idą przez `ValleyMode.raycast` i `walkWorld`.

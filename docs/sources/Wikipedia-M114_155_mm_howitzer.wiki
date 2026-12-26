@@ -1,0 +1,429 @@
+{{Short description|US-made towed howitzer}}
+{{distinguish|155 mm gun M1}}
+{{more citations needed|date=September 2025}}
+{{Use American English|date=June 2026}}
+{{Use dmy dates|date=June 2017}}
+{{Infobox weapon
+| name               = 155 mm Howitzer M114<br>155&nbsp;mm Howitzer M1
+| image              = M114 155 mm Howitzer in Museum of technique 2016-08-16.jpg
+| image_size         =
+| caption            = 
+| type               = [[Field artillery|Field]] [[Howitzer]]
+| origin             = United States
+<!-- Type selection -->
+| is_ranged          = yes
+| is_artillery       = yes
+<!-- Service history -->
+| service            = 1942–present
+| used_by            = See {{section link|M114 155 mm howitzer|Operators|nopage=yes}}
+| wars               = {{Plainlist|
+*[[World War II]] 
+*[[Korean War]] 
+*[[Vietnam War]] 
+*[[Cambodian Civil War]] 
+*[[Laotian Civil War]] 
+*[[Lebanese Civil War]] 
+*[[Salvadoran Civil War]] 
+*[[Iran–Iraq War]] 
+*[[Kurdish–Turkish conflict (1978–present)]] 
+*[[Yugoslav Wars]] 
+*[[Syrian Civil War]]
+*[[Russian invasion of Ukraine]]<ref name="milm114ua">{{Cite web|url=https://militarnyi.com/en/news/ukrainian-defense-forces-equipped-with-american-m114-howitzers-from-world-war-ii/|title=Ukrainian Defense Forces Equipped with American M114 Howitzers from World War II|website=Militarnyi|accessdate=2025-04-29|language=}}</ref>
+* [[Operation Zarb e Azb]]
+* [[2025 India-Pakistan conflict]]
+* [[2025 Afghanistan-Pakistan conflict]]
+}}
+<!-- Production history -->
+| designer           = [[United States Army Ordnance Corps|U.S. Army Ordnance Department]]
+| design_date        = 1939–1941
+| manufacturer       = [[Rock Island Arsenal]] (US)
+| production_date    = 1941–1953 (US)<ref name="Korean War : Weapons of the United Nations"/>
+| number             = 10,300 (US)<ref name="Korean War : Weapons of the United Nations"/>
+| variants           = See {{section link|M114 155 mm howitzer|Variants|nopage=yes}}
+<!-- General specifications -->
+| mass               = Travel: {{convert|5800|kg|lb|order=flip|abbr=on}}<br/>Combat: {{convert|5600|kg|lb|order=flip|abbr=on}}
+| length             = Travel: {{convert|7.315|m|ftin|order=flip|abbr=on|sigfig=1}}
+| part_length        = Overall: {{convert|3.79|m|ftin|order=flip|abbr=on}} L/24.5<br/>Bore: {{convert|3.564|m|ftin|order=flip|abbr=on|sigfig=1}} L/23
+| width              = Travel: {{convert|2.438|m|ftin|order=flip|abbr=on|sigfig=1}}
+| height             = Travel: {{convert|1.8|m|ftin|order=flip|abbr=on}}
+| crew               = 11
+<!-- Ranged weapon specifications -->
+| cartridge          = Separate-loading [[Shell (projectile)#Separate loading bagged charge|bagged charge]]
+| cartridge_weight   = 
+| caliber            = {{convert|155|mm|in|order=flip|abbr=on}}
+| action             =
+| rate               = Burst: 4 {{abbr|rpm|Rounds per minute}} <br/>Sustained: 40 rounds per hour
+| velocity           = {{convert|563|m/s|ft/s|order=flip|abbr=on}}
+| range              = 
+| max_range          = {{convert|14,600|m|yd|order=flip|abbr=on}}
+| feed               = 
+| sights             = 
+<!-- Artillery specifications -->
+| breech             = Slow-cone [[interrupted screw]]
+| recoil             = [[Hydraulic recoil mechanism|Hydro-pneumatic]]
+| carriage           = [[Gun carriage#Modern gun carriages|Split trail]]
+| elevation          = −2° / +63°
+| traverse           = 25° left / 25° right
+}}
+
+The '''155&nbsp;mm Howitzer M114''' is a towed [[howitzer]] developed and used by the [[United States Army]]. It was first produced in 1941 as a medium artillery piece under the designation of '''155&nbsp;mm Howitzer M1'''. It saw service with the US Army during [[World War II]], the [[Korean War]], and the [[Vietnam War]], before being replaced by the [[M198 howitzer]].
+
+The gun was also used by the armed forces of many nations. The '''M114A1''' remains in service in some countries.
+
+==Development==
+===Early development===
+[[File:47inch-gun-155mm-howitzer-carriage-M1920-FAJ19220101-2.jpg|thumb|upright|left|155 mm howitzer M1920]]
+After the end of the First World War a board - later named the Westervelt Board after its president, Brigadier General [[William I. Westervelt]] - was convened to assess the artillery experience of the combatant powers and map out future directions for the US Army artillery. The conclusion of the board ''vis-a-vis'' [[corps]] (heavy field) artillery was that an ideal heavy howitzer should have range of at least {{convert|16,000|yards|km}} and allow elevation of 65°<ref name="Joyce">{{cite journal |last=Joyce |first=B. P. |date=January–February 1922 |title=New "Four-Point-Seven" Guns |url=https://tradocfcoeccafcoepfwprod.blob.core.usgovcloudapi.net/fires-bulletin-archive/1922/JAN_FEB_1922/JAN_FEB_1922_FULL_EDITION.pdf |journal=The Field Artillery Journal |volume=XII |page=3 |access-date=2023-12-14 |language=en}}</ref>{{efn|the existing [[World War I]]-era M-1918 155&nbsp;mm howitzers, a license-built French [[Canon de 155 C modèle 1917 Schneider]], had range and elevation of 11.5&nbsp;km and +42° 20' respectively}} The board also recommended that the new 155-mm howitzer and the new {{convert|4.7|in|mm|adj=on}} gun use the same carriage, even if it compromised both designs.{{citation needed|date=September 2025}}
+
+The M1920 carriage resulting from this requirements was of the split-trail type with pneumatic [[equilibrator]]s, permitting a total traverse of 60°.<ref name="Joyce" /> Unfortunately, it "gave considerable trouble due to the persistent failure of the top carriage" on the firing tests.<ref name="Goebert">{{cite journal |last=Goebert |first=E. C. |date=November–December 1931 |title=The 155mm Gun – 8-inch Howitzer |url=https://tradocfcoeccafcoepfwprod.blob.core.usgovcloudapi.net/fires-bulletin-archive/1931/NOV_DEC_1931/NOV_DEC_1931_FULL_EDITION.pdf |journal=The Field Artillery Journal |volume=XXI |issue=6 |pages=664–667 |access-date=2023-12-14 |language=en}}</ref> In 1923–1925 the design was modified with the top carriage reinforced and  standardized as M1925.<ref name="Goebert" /> However, it was never built in steel, because after the evaluation of a wooden model the project was abandoned.<ref name="Goebert" /> Instead, two new carriages were developed and built in the following years, which were designated T1<ref>{{cite book| title=Das Gerät der schweren Artillerie vor, in und nach dem Weltkrieg |lang=de |last=Muther |first=Alfred |publisher =Bernard & Graefe |year= 1937  |url=https://www.digitalniknihovna.cz/dsmo/view/uuid:2abc64dd-9b71-4ee0-ab26-7e92591aeb22?page=uuid:ed7ddf1f-b1ce-11ea-b950-001b63bd97ba }}</ref> and T1E1.<ref name="Goebert" /> All of them had the same ballistics (perhaps even the same gun body), with maximal range of {{convert|16,390|yds|km}}, and were undergoing tests in the early 1930s.<ref name="Goebert" /> By 1934, the US Army was concerned about the arising high-speed towing requirements not satisfied by the [[plain bearing]]s and solid rubber ties.<ref>{{Cite book|url=https://books.google.com/books?id=dHwNAQAAMAAJ&pg=PA216|title=Field Artillery Materiel (Weapons).|publisher=Field Artillery School |location=Fort Sill, Oklahoma|date=17 May 1934|via=Google Books |id=Book 102}}</ref>
+
+===Before and during World War II===
+In 1939 development began anew,{{sfn|Hogg|1998|page=68}} by spring 1941 the first specimen was ready to be test-fired and immediately after passing those tests<ref>{{Cite web|url=https://books.google.com/books?id=H1M8AAAAMAAJ&pg=PT1|title=Sketches of the Ordnance Research and Development Center in World War II.|department= Ordnance Research and Development Center |date=17 May 1945|publisher=Aberdeen Proving Ground|via=Google Books}}</ref> it was standardized, on 15 May 1941, as "Howitzer M1 on the Carriage M1". The howitzer itself differed from the older model by a longer barrel of 20 calibers and a new breech mechanism. Uniquely it was the sole 'slow-cone' interrupted screw mechanism to enter US service after 1920.<ref name=HOGG-68>{{harvnb|Hogg|1998|page=68}}</ref>{{Explain|date=December 2025}}
+
+The carriage was also used by the [[4.5-inch gun M1]]. It went through a number of minor changes over time. The original Warner electric brakes were replaced by [[Westinghouse Air Brake Company|Westinghouse air brakes]] on the M1A1. Both the M1 and M1A1 carriages used a mid-axle firing pedestal that was extended by a ratchet mechanism. The M1A2 replaced the ratchet with a screw-jack system and also modified the traveling lock. The M1A1E1 carriage was intended for use in jungle and muddy terrain and replaced the wheels of the M1A1 with a free-wheeling tracked suspension, but the project was terminated after [[V-J Day]] without having reached production. The T-9 and T-10 carriages were projects using low-grade steel alloys that were canceled when no longer needed. The T-16 was a light-weight carriage using high-grade steel that was estimated to save some {{convert|1200|lb|abbr=on}}; work began in July 1945 and continued after the war, although nothing seems to have come from it.<ref name="HOGG-68" />
+
+===Post World War II===
+[[File:Weapons of the Field Artillery (1966).webm|thumb|''"Weapons of the Field Artillery"'' (1966).]]
+After [[World War II]], the production of M1 howitzers continued to 1953.<ref name="Korean War : Weapons of the United Nations">{{Cite book |last=Bak |first=Dongchan |url=https://medcmd.mil.kr/staticfile/sites/imhc/atchmnfl/pblictn/17/PBLICTNEBOOK_202206290238548940.pdf |title=Korean War : Weapons of the United Nations |publisher=Ministry of Defense Institute for Military History |date=March 2021 |isbn=979-11-5598-079-8 |location=Republic of Korea |pages=105–107 |language=Korean |access-date=7 July 2022 |archive-date=20 September 2022 |archive-url=https://web.archive.org/web/20220920170621/http://medcmd.mil.kr/user/imhc/upload/pblictn/PBLICTNEBOOK_202105270240172800.pdf}}</ref> Additionally it was redesignated as the '''Howitzer, Medium, Towed: 155&nbsp;mm, M114''', with the complete system composed of the cannon (M1), carriage (M1A1), and recoil system (M6, M6A1, M6B1 or M6B2).{{sfn|Foss|2011|page=1016}}
+
+A mid-1960s carriage variant was the 155mm XM123 & M123A1 auxiliary-propelled howitzers. The XM123 was produced by [[American Machine and Foundry]] and outfitted with two 20 horsepower air-cooled engines produced by Consolidated Diesel Corporation, driver's seat, steering wheel, and guide wheel on the left trail, allowing it to be more rapidly emplaced when detached from the prime mover, while the XM123A1 provided a single 20 horsepower motor with electric steering. The extra weight on the left trail displaced the howitzer after each round was fired, requiring it to be realigned, and the project was abandoned. The concept was copied from the Soviet [[85 mm divisional gun D-44|85mm SD-44 auxiliary-propelled anti-tank gun]] developed in 1954 and used by [[Soviet Airborne Forces|airborne forces]] (VDV).{{Citation needed|date=January 2021}} 
+[[File:XM123 Medium Auxiliary Propelled 155mm Howitzer.jpg|thumb|Front view of an XM123 medium auxiliary propelled 155 mm howitzer at the [[Rock Island Arsenal|Rock Island Arsenal Museum]]]]
+[[File:XM123 auxiliary drive unit and seat.jpg|thumb|XM123 medium auxiliary propelled 155 mm howitzer seat and power unit at the [[Rock Island Arsenal|Rock Island Arsenal Museum]]]]
+
+==Variants==
+* Gun variants:{{sfn|Hogg|1998|p=68}}<ref name=TM-9-1331B-205/>
+** '''M1920''' − Prototype.
+** '''M1925''' − First standardized variant. Unbuilt prototype, only exist as a wooden model.
+** '''T1''', '''T1E1''' (1930s) − Prototype.
+** '''M1''' (1941) − First variant to went into production. Barrel lengthened by 20 calibers, new breech mechanism.
+* Carriage variants:{{sfn|Hogg|1998|p=68}}<ref name=TM-9-1331B-205/>
+** '''M1920''' − Prototype.
+** '''M1925''' − First standardized variant. Unbuilt prototype, only exist as a wooden model.
+** '''T1''', '''T1E1''' (1930s) − Prototype.
+** '''M1''' (1941) − Split trail carriage, pneumatic tires, mid-axle firing pedestal extended by a ratchet mechanism.
+** '''M1A1''' − M1 with electric brakes replaced with air brakes.
+*** '''M1A1E1''' − Intended for use in jungle and muddy terrain, wheels replaced with a free-wheeling tracked suspension. Project  terminated without reaching production.
+** '''M1A2''' − M1 / M1A1 with the ratchet mechanism replaced by a screw-jack system, modified traveling lock.
+**'''T-9''', '''T-10''' − Projects using low-grade steel alloys. Canceled.
+**'''T-16''' − Light-weight carriage using high-grade steel. Canceled.
+
+;Post war variants
+*'''M114A1''' − Identical to the M114, but with a M1A2 carriage.{{sfn|Foss|2011|page=1016}}
+*'''M114A2''' − Similar to the M114A1, but with a slightly longer barrel. Its main distinguishing feature is a groove cut around the barrel about {{convert|50-70|mm|order=flip}} from the end. The bore of the M114A2 have a 1 in 20 twist instead of the 1 in 12 used in earlier models, extending the range of the projectiles. In 1997, the United States supplied [[Bosnia-Herzegovina]] with 116 ex-US Army M114A2s while an additional 145 were earmarked for spare parts.{{sfn|Foss|2011|page=1016}}
+*'''M114/39 (Netherlands)''' − Dutch modernization by RDM Technology, it features a 155&nbsp;mm 39 caliber barrel supplied by [[Bofors]] (now [[BAE Systems AB|BAE Systems]]) amongst other upgrades. 96 M114s were modernized for [[Denmark]], 82 for the Netherlands, and 48 for [[Norway]].{{sfn|Foss|2011|page=1016}} 
+* '''M114/39 (France)''' − French modernization package by [[Giat Industries]], it included 39 calibers long barrel. It was never sold.{{sfn|Foss|2011|page=1016}}
+*'''M114S''' − Israeli modernization package by [[Soltam Systems]], the M114S features a 33 calibers long barrel, allowing a standard 155&nbsp;mm M107 HE projectile to be fired to a maximum distance of {{convert|18,300|m|yd|order=flip}}; a muzzle brake in the barrel, a pneumatic ramming system for the loader, improved mounts and fixtures, and an optional telescopic sight for direct fire. One prototype was built, but wasn't adopted by the [[Israel Defense Forces]] or exported.{{sfn|Foss|2011|pages=963,1016}}
+*'''KM114A1''' - Reverse engineered version of the M114A1 by South Korea. It is modified to fire RAP ammunition at a maximum range of {{cvt|19.5|km|order=flip}}. Produced since the late 1970s until the introduction of the [[KH179]].<ref name="Korean War : Weapons of the United Nations"/><ref name="KFN">{{Cite AV media |url=https://www.youtube.com/watch?v=JxUVxBkKRkE |title=추억과 자부심이 동시에! 155mm 견인포 M114A1 국산화 1호 시제품 I 국방홍보원 |date=2024-04-20 |publisher=KFN |access-date=2025-01-30 |via=YouTube}}</ref>
+*'''155&nbsp;mm Howitzer M65''' − Yugoslav copy of the M114A1, which was also used by the [[Yugoslav People's Army]]. It is virtually identical to the original, with a few minor differences. The M65 fires the standard American M107 HE shell. For training the M65 can be fitted with a {{cvt|20|mm}} sub-caliber barrel insert.{{sfn|Foss|1994|page=654}} It was built only in small numbers.{{sfn|Foss|2011|page=1016}}
+
+
+==Self-propelled mounts==
+The howitzer was experimentally mounted on a lengthened chassis of the [[M3 Stuart|M5 light tank]]. The resulting vehicle received the designation 155&nbsp;mm Howitzer Motor Carriage T64. A single prototype was built before the T64 project was abandoned in favor of T64E1, based on the [[M24 Chaffee]] light tank chassis. This was eventually adopted as the [[M41 Howitzer Motor Carriage]] and saw action in the [[Korean War]].<ref name=HUNNICUTT-STUART-337>{{harvnb|Hunnicutt|1992|pages=337–339, 502}}</ref> Towards the end of the Korean War the US Army replaced the M41 self-propelled howitzer with the [[M44 howitzer|M44 self-propelled howitzer]].{{Citation needed|date=January 2021}}
+
+==Ammunition==
+The gun fires separate-loading, [[Shell (projectile)#Separate loading bagged charge|bagged charge]] ammunition, with up to seven different propelling charges, from 1 (the smallest) to 7 (the largest). Muzzle velocity, range and penetration in the tables below are for maximum charge in form of complete M4A1 propelling charge.
+
+[[File:155HowRightRear.jpg|thumb|right|155 mm howitzer M114 at the U.S. Army Field Artillery Museum, [[Ft. Sill]], [[Oklahoma]]]]
+
+{| class="wikitable"
+|+Propelling charges<ref name=TM-9-1331B-205/>
+|- 
+! Model
+! Weight
+! Components
+|- style="vertical-align:top; text-align:center; "
+| colspan="3" | Standard charges
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | M3
+| {{convert|2.69|kg|lb|2|order=flip|abbr=on}}
+|  Base charge and four incremental charges (for charges 1 to 5)
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | M4
+|  {{convert|6.29|kg|lb|2|order=flip|abbr=on}}
+|  Base charge and two incremental charges (for charges 5 to 7)
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | M4A1
+|  {{convert|6.31|kg|lb|2|order=flip|abbr=on}}
+| | Base charge and four incremental charges (for charges 3 to 7)
+|- style="vertical-align:top; text-align:center;"
+| colspan="3" | Dummy charges
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Mk I Dummy
+|  {{convert|3.63|kg|lb|2|order=flip|abbr=on|sigfig=1}}
+| Base charge and six incremental charges
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | M2 Dummy
+|  {{convert|3.34|kg|lb|2|order=flip|abbr=on}}
+|  Base charge and six incremental charges
+|}
+
+
+
+{| class="wikitable"
+|- style="vertical-align:top; text-align:center;"
+|+Projectiles<ref name=TM-9-1331B-205>''TM 9-1331B, 155mm Howitzer M1 and Mount M14'', p 205-219.</ref>{{sfn|Hunnicutt|1992|p=502}}
+|- style="vertical-align:top; text-align:center; "
+!Type
+!Model
+!Weight
+!Filler
+!iller weight
+!Muzzle velocity
+!Range'
+|- style="vertical-align:top; text-align:center;"
+| colspan="7" | High-explosive shells
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | [[Shell (projectile)#High-explosive|HE]]
+|  HE M102 Shell
+|  {{convert|43.13|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Trinitrotoluene|TNT]]
+|  {{convert|7.06|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | HE
+|  [[M107 (projectile)|HE M107 Shell]]
+|  {{convert|43.00|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Trinitrotoluene|TNT]]
+|  {{convert|6.86|kg|lb|2|order=flip|abbr=on}}
+|  {{convert|564|m/s|ft/s|order=flip|abbr=on}}
+|  {{convert|14,955|m|yd|order=flip|abbr=on}}
+|- style="vertical-align:top; text-align:center; background-color:#ddb;"
+| colspan="7" | Smoke shells
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | [[Shell (projectile)#Smoke|Smoke]]
+|  FS M105 Shell
+|  {{convert|45.14|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Sulfur trioxide]] in [[Chlorosulfonic acid]]
+|  {{convert|7.67|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Smoke
+|  WP M105 Shell
+|  {{convert|44.55|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[White phosphorus munition|White phosphorus (WP)]]
+|  {{convert|7.08|kg|lboz|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Smoke
+|  FS M110 Shell
+|  {{convert|45.45|kg|lboz|order=flip|abbr=on|sigfig=1}}
+|  [[Sulfur trioxide]] in [[Chlorosulfonic acid]]
+|  {{convert|7.67|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Smoke
+|  WP M110 Shell
+|  {{convert|44.63|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Smoke-screen#Phosphorus|White phosphorus]] (WP)
+|  {{convert|7.08|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Smoke, colored
+|  BE M116 Shell
+|  {{convert|39.21|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  Smoke mixture
+|  {{convert|7.8|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Smoke
+|  HC BE M116 Shell
+|  {{convert|43.14|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Smoke-screen#Zinc chloride|Zinc chloride (HC)]]
+|  {{convert|11.7|kg|lb|2|order=flip|abbr=on}}
+|  {{convert|564|m/s|ft/s|order=flip|abbr=on}}
+|  {{convert|14,955|m|yd|order=flip|abbr=on}}
+|- style="vertical-align:top; text-align:center; background-color:#ddb;"
+| colspan="7" | Chemical, nuclear and illumination shells
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | [[Shell (projectile)#Chemical|Chemical]]
+|  CNS M110 Shell
+|  {{convert|44.05|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[CN gas|Chloroacetophenone (CN)]]
+|  {{convert|6.26|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Chemical
+|  H M110 Shell
+|  {{convert|43.09|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  [[Sulfur mustard|Mustard gas]]
+|  {{convert|5.02|kg|lb|2|order=flip|abbr=on}}
+|  {{convert|564|m/s|ft/s|order=flip|abbr=on}}
+|  {{convert|14,972|m|yd|order=flip|abbr=on}}
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | [[Shell (projectile)#Nuclear artillery|Nuclear]]
+|  [[W48]] Shell
+|  {{convert|54|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  Nuclear
+|  {{convert|100|tTNT|GJ|abbr=on}} equivalent
+|  {{convert|564|m/s|ft/s|order=flip|abbr=on}}
+|  {{convert|14,972|m|yd|order=flip|abbr=on}}
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | [[Shell (projectile)#Illumination|Illumination]]
+|  {{abbr|Illumin.|Illuminating}} M118 Shell
+|  {{convert|46.77|kg|lb|order=flip|abbr=on|sigfig=1}}
+|  Illuminant candles
+|  {{convert|4.02|kg|lb|2|order=flip|abbr=on}}
+| 
+| 
+|- style="vertical-align:top; text-align:center; background-color:#ddb;"
+| colspan="7" | Drill (training) shells
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Drill
+|  Dummy Mk I Projectile
+| 
+| 
+| 
+| 
+| 
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | Drill
+|  Dummy M7 Projectile
+|  {{convert|43.09|kg|lb|order=flip|abbr=on|sigfig=1}}
+| 
+| 
+| 
+| 
+|}
+
+
+
+{| class="wikitable"
+|- style="vertical-align:top; text-align:center;"
+|+Concrete penetration, mm{{sfn|Hunnicutt|1992|p=502}}
+|- style="vertical-align:top; text-align:center;"
+! width="44%"  |Ammunition \ Distance
+! width="14%"  | {{convert|0|m|yd|order=flip|abbr=on}}
+! width="14%"   | {{convert|914|m|yd|order=flip|abbr=on}}
+! width="14%"   | {{convert|2743|m|yd|order=flip|abbr=on}}
+! width="14%"   | {{convert|4572|m|yd|order=flip|abbr=on}}
+|- style="vertical-align:top; text-align:center;"
+| style="text-align:left" | HE M107 Shell (meet angle 0°)
+| {{convert|884|mm|ftin|order=flip|abbr=on|sigfig=1}}
+|  {{convert|792|mm|ftin|order=flip|abbr=on|sigfig=1}}
+|  {{convert|610|mm|ft|order=flip|abbr=on|sigfig=1}}
+|  {{convert|488|mm|ftin|order=flip|abbr=on|sigfig=1}}
+|- 
+| colspan="5" | Different methods of measurement were used in different countries / periods. Therefore, direct comparison is often impossible.
+|}
+
+== Operators ==
+[[File:M114 operators.png|thumb|upright=1.35|Operators {{legend|#0b60d4|Current}}{{legend|#dc0023|Former}}]]
+
+===Current===
+
+* {{ARG}} − 6 as of 2024, used by the [[Argentine Marine Corps|Marines]]{{sfn|IISS|2024|page=410}}
+* {{BRA}} − 81 used by the [[Brazilian Army|Army]] as of 2024{{sfn|IISS|2024|page=419}}
+* {{CYP}} − 12<ref>{{Cite web |title=Εξοπλισμός Εθνικής Φρουράς (Κύπρος) |url=https://www.ellinikos-stratos.com/stratos/cyprus |access-date=2025-01-03 |website=www.ellinikos-stratos.com}}</ref>
+* {{ECU}} − 12 as of 2024{{sfn|IISS|2024|page=431}}
+* {{GRE}} − 230 as of 2024{{sfn|IISS|2024|page=100}}
+* {{IRN}} − 70 as of 2024,{{sfn|IISS|2024|page=353}} some were upgraded to the [[HM-41]] standard{{sfn|Foss|2011|page=1017}}
+* {{JOR}} − 18 as of 2024{{sfn|IISS|2024|page=364}}
+* {{LAO}} − 12 as of 2024{{sfn|IISS|2024|page=290}}
+* {{MOR}} − 20 as of 2024{{sfn|IISS|2024|page=374}}
+* {{PAK}} − 144 as of 2024{{sfn|IISS|2024|page=302}}
+* {{PER}} − 36 as of 2024{{sfn|IISS|2024|page=447}}
+* {{PHL}} − 10 M114 and [[Soltam M-68]] as of 2024{{sfn|IISS|2024|page=307}}
+* {{POR}} − 24 M114A1 as of 2024{{sfn|IISS|2024|page=128}}
+* {{SAU}} − 50 as of 2024{{sfn|IISS|2024|page=382}}
+* {{SDN}}{{sfn|IISS|2024|page=521}} 
+* {{TWN}} − 250 as of 2024,{{sfn|IISS|2024|page=315}} produced under license as the T-65<ref name="SIPRI" />
+* {{TUN}} − 12 M114A1 as of 2024{{sfn|IISS|2024|page=389}}
+* {{TUR}} − 517 M114A1/A2 as of 2024{{sfn|IISS|2024|page=148}}
+* {{URY}} − 8 M114A1 as of 2024{{sfn|IISS|2024|page=452}}
+* {{UKR}} − In March 2024, it was reported that Greece was negotiating with the [[Czech Republic]] a possible transfer of 70 ex-[[Hellenic Army]] M114A1s to Ukraine<ref>{{Cite web |last=Zoria |first=Yuri |date=2024-03-15 |title=Greece negotiates deal with Czechia for ammunition transfer to Ukraine |url=https://euromaidanpress.com/2024/03/15/greece-negotiates-deal-with-czechia-for-ammunition-transfer-to-ukraine/ |access-date=2024-03-15 |website=Euromaidan Press |language=en-US}}</ref><ref>{{Cite web|url=https://militarnyi.com/en/news/ukrainian-defense-forces-equipped-with-american-m114-howitzers-from-world-war-ii/|title=Ukrainian Defense Forces Equipped with American M114 Howitzers from World War II|website=Militarnyi|accessdate=2026-04-19|language=}}</ref>
+** [[Kastuś Kalinoŭski Regiment]]<ref>{{Cite web|url=https://militarnyi.com/en/news/belarusian-volunteers-wwii-m114-howitzers/|title=Belarusian Volunteers Armed With WWII-Era M114 Howitzers|website=Militarnyi|accessdate=2026-04-19|language=}}</ref>
+* {{VEN}} − 12 M114A1 as of 2024{{sfn|IISS|2024|page=454}}
+* {{VIE}}{{sfn|IISS|2024|page=324}}
+
+===Former===
+{{div col}}
+* {{AUT}} − 24<ref name="SIPRI" />
+* {{BIH}} − 119 M114A2{{sfn|Foss|2011|page=1017}}
+* {{BRA}} - phased out in the [[Brazilian Marine Corps]] by 2025<ref>{{Cite magazine|last=Moralez|first=João Paulo|last2=Braga|first2=Carlos Chagas Vianna|year=2025|title=O Corpo de Fuzileiros Navais da Marinha do Brasil|magazine=Tecnologia & Defesa|issue=178}} p. 58.</ref>
+* {{CAM}} − 10<ref name="SIPRI" />
+* {{CAN}} − 57<ref name="SIPRI" />
+* {{CRO}} − M65{{sfn|Department of Defense|1995|page=13−7}}
+* {{flag|Croatian Republic of Herzeg-Bosnia}} − M65{{sfn|Department of Defense|1995|page=13−7}}
+* {{flaglist|Denmark}}<ref name="Wiener 1987">{{cite book|title=The armies of the NATO nations: Organization, concept of war, weapons and equipment|series=Truppendienst Handbooks Volume 3|year= 1987|first=Friedrich |last=Wiener |pages=494–495|publisher=Herold Publishers|location=Vienna}}</ref> − 96 M114/39{{sfn|Foss|2011|page=1016}}
+* {{flag|Ethiopian Empire}} − 12<ref name="SIPRI">{{cite web |title=Arms transfer database |url=https://armstransfers.sipri.org/ArmsTransfer/TransferRegister |website=SIPRI |publisher=Stockholm International Peace Research Institute |access-date=2 November 2024}}</ref>
+* {{FRG}} − 100<ref name="SIPRI" />
+* {{flag|Imperial State of Iran}} − 100<ref name="SIPRI" />
+* {{flaglist|Israel}} − 50{{sfn|Foss|2011|page=1017}}
+* {{flag|Italy}}<ref name="Wiener 1987"/> 
+* {{flag|Japan}} − 220 total, a small number were produced domestically as Type 58. All retired.<ref>{{cite web |url=http://rightwing.sakura.ne.jp/equipment/jgsdf/firearms/155howitzer-m1/155howitzer-m1.html |title=155 mm Howitzer M1 |access-date=2023-10-18 |work= Gallery Rightwing}}</ref>
+* {{KOR}} − First received in September 1951, 294 M1 howitzers were in service by the end of the Korean War. Also produced reverse engineered version of M114A1 as KM114A1 between the late 1970s to early 1980s.<ref name="Korean War : Weapons of the United Nations"/><ref name="KFN"/>
+* {{LBN}} − 18{{sfn|Foss|2011|page=1017}}
+* {{flag|Libya|1977}} − 20<ref name="SIPRI" />
+* {{MNE}} − M114A1 and M65{{sfn|Foss|2011|page=1017}}
+* {{flaglist|Norway}}<ref name="Wiener 1987"/> − 48 M114/39{{sfn|Foss|2011|page=1016}}
+* {{flag|Netherlands}}<ref name="Wiener 1987"/> − at least 144 M114A1 of which 82 were modernized to M114/39{{sfn|Foss|2011|page=1016}}
+* {{flagicon|Republika Srpska}} [[Republika Srpska (1992–1995)|Republika Srpska]] − M65{{sfn|Department of Defense|1995|page=13−7}}
+* {{SRB}} − M114A1 and M65{{sfn|Foss|2011|page=1017}}
+* {{flagicon image|State Flag of Serbian Krajina (1991).svg}} [[Republic of Serbian Krajina|Serbian Krajina]]− M65{{sfn|Department of Defense|1995|page=13−7}}
+* {{SIN}} − 16<ref name="SIPRI" />
+* {{SOM}} − 6{{sfn|Foss|2011|page=1017}}
+* {{flag|Spain}}<ref name="Wiener 1987"/> − 52{{sfn|Foss|2011|page=1017}}
+* {{THA}} − 48 in storage as of 2024{{sfn|IISS|2024|page=319}}
+* {{flag|United States}}<ref name="Wiener 1987"/>
+* {{flag|South Vietnam}} − 100<ref name="SIPRI" />
+* {{flag|North Yemen}} − 12<ref name="SIPRI" />
+* {{YEM}} − 12{{sfn|Foss|2011|page=1017}}
+* {{flag|FR Yugoslavia}} − M114A1 and M65{{sfn|Foss|1994|page=654}}
+* {{YUG}}<ref name="SIPRI" /> − M114A1 and M65 used.{{sfn|Foss|1994|page=654}} Passed on to successor states{{sfn|Foss|2011|page=1017}}
+{{div col end}}
+
+==See also==
+* [[List of U.S. Army weapons by supply catalog designation]] (SNL C-39)
+* {{lwc|M777 howitzer}}
+
+;comparable weapons
+* {{lwc|BL 5.5-inch medium gun}}
+* {{lwc|152 mm howitzer M1938 (M-10)}}
+* {{lwc|152 mm howitzer M1943 (D-1)}}
+* {{lwc|15 cm sFH 18}}
+* {{lwc|Skoda K series}}
+
+;compatible shells
+* {{lwc|M549}}
+* {{lwc|M864}}
+* {{lwc|M795}}
+==Notes==
+{{notelist}}
+
+==References==
+{{Reflist}}
+
+===Bibliography===
+{{Refbegin}}
+* {{cite book |title=Bosnia Country Handbook: Peace Implementation Force (IFOR). |date=1995 |publisher=Department of Defense |url=https://books.google.com/books?id=lTVcRqIbY6EC |access-date=1 May 2024 |language=en |ref={{SfnRef|Department of Defense|1995}}}}
+*{{cite book |editor1-last=Foss |editor1-first=Christopher F |editor1-link=Christopher F Foss |title=Jane's Armour and Artillery: 1994-95 |date=1994 |edition=15th |publisher=Jane's Information Group |isbn=978-0-7106-1154-3 |page=654 |language=en}}
+*{{cite book |editor1-last=Foss |editor1-first=Christopher F |title=Jane's Armour and Artillery 2011-2012 |date=2011 |publisher=Jane's Information Group |isbn=978-0-7106-2960-9 |edition=32nd |url=https://archive.org/details/janesarmourartil0000unse |language=en}}
+* {{Cite book|last=Hogg|first=Ian V.|author-link=Ian V. Hogg|title=Allied Artillery of World War Two|publisher=Crowood Press, Ramsbury |year=1998|isbn=1-86126-165-9}}
+* {{Cite book|last=Hunnicutt|first=R. P.|title=Stuart: A History of the American Light Tank|publisher=Presidio Press|year=1992|isbn=0-89141-462-2}}
+* {{cite book |last1=[[International Institute for Strategic Studies]] |title=The Military Balance 2024 |date=2024 |publisher=Taylor & Francis |isbn=978-1-040-05115-3 |language=en |ref={{SfnRef|IISS|2024}}}}
+* {{Cite book|title=Technical Manual TM 9-1331B, 155mm Howitzer M1 and Mount M14|publisher=War Department, 1953}}
+{{Refend}}
+
+==External links==
+{{commons}}
+* [https://fas.org/man/dod-101/sys/land/m114.htm The M114 155mm howitzer]
+* [https://www.youtube.com/watch?v=vkyR4bgYeU4 M114 ]
+* {{Internet Archive short film|id=gov.dod.dimoc.26979|name=STAFF FILM REPORT 66-27A (1966)}}
+
+{{WWIIUSGuns}}
+{{Authority control}}
+
+{{DEFAULTSORT:M114 155 Mm Howitzer}}
+[[Category:155 mm artillery]]
+[[Category:Cold War artillery of the United States]]
+[[Category:World War II artillery of the United States]]
+[[Category:World War II howitzers]]
+[[Category:Weapons and ammunition introduced in 1942]]
+[[Category:Artillery of the United States]]

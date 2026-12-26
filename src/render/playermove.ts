@@ -31,6 +31,9 @@ export class PlayerMove {
   private world: WalkWorld | null = null;
   /** Bryły (gruz, belki) jako podłoże i przeszkody, te same co dla zombie (`world/bodysolids.ts`). */
   solids: BodySolids | null = null;
+  /** Podłoże spoza pola gęstości (duża mapa: `world/valley.ts`); null = pole sceny. */
+  private ground: WalkWorld | null = null;
+  setGround(w: WalkWorld | null): void { this.ground = w; this.field = null; }
   /** Prędkość nadana uderzeniem bryły (m/s), gaśnie tarciem stóp. */
   private shove = { x: 0, z: 0 };
   /** Prędkość gracza w ostatnim kroku (m/s): do zderzeń z bryłami. */
@@ -60,7 +63,7 @@ export class PlayerMove {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), r = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), l = Math.hypot(f, r) || 1;
       mx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) / l; mz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) / l;
     }
-    if (field !== this.field) { this.field = field; this.world = this.solids ? this.solids.walk(fieldWalk(field)) : fieldWalk(field); }
+    if (field !== this.field) { this.field = field; const g = this.ground ?? fieldWalk(field); this.world = this.solids ? this.solids.walk(g) : g; }
     const feet = this.feet;
     if (p.x !== this.last.x || p.y !== this.last.y || p.z !== this.last.z) { // teleport albo koniec lotu
       feet.x = p.x; feet.y = p.y - C.eyeM + this.lowered; feet.z = p.z;

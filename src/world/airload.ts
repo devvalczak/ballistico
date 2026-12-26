@@ -227,6 +227,8 @@ export interface AirPanelOpts {
   maxRangeM?: number;
   maxHeightM?: number;
   /** Dodatkowe otwory (zbite szyby): środek, powierzchnia, ciśnienie na otworze, odległość od ładunku. */
+  /** Gazy po wybuchu wewnątrz pomieszczenia (`world/gasroom.ts`): dodatkowy nacisk na lica, które są w środku. */
+  gas?: { pa: number; tauS: number; inside: (p: { x: number; y: number; z: number }) => boolean };
   openings?: Array<{ center: { x: number; y: number; z: number }; areaM2: number; pressurePa: number; distance: number }>;
 }
 
@@ -667,6 +669,7 @@ export class AirPanelJob {
     let { p, len } = pressureAt(face);
     const back = { ...face };
     back[faceKey] = ctr[faceKey] + faceSign * (thick / 2 + 1.5 * c);
+    const gasProbe = (side: number) => { const q = { ...ctr }; q[faceKey] = ctr[faceKey] + side * faceSign * (thick / 2 + 0.25); return q; };
     let frontPts: Array<{ p: number; len: number }> = [{ p, len }];
     const backQ: Array<{ x: number; y: number; z: number }> = [];
     // Lico tylne: póki panel stoi, fala nie przechodzi przez niego, tylko obchodzi jego krawędzie (ugięcie fali na krawędzi, strata jak w `airRoute`:
@@ -730,7 +733,9 @@ export class AirPanelJob {
     // ze ścianą trafioną) ma fazę dodatnią krótszą niż panel, więc obciąża naraz tylko jego pas, a ta sama fala obchodzi wolnostojącą ścianę
     // i naciska ją od tyłu: liczy się różnica lic w czasie, nie szczyt na jednym licu. Wcześniej cały panel dostawał naraz szczyt z lica od ładunku:
     // PG-7 w ścianę USA łamał sąsiednią ścianę EU (1,7–3 m) i lite drewno 5 m dalej, choć fala szła wzdłuż nich.
-    if (p >= 0.1 * failPa) {
+    // Gazy w pomieszczeniu ładunku: na licu w środku pchają od niego, po obu stronach (ścianka w jednym pokoju) się znoszą.
+    const gas = this.opts.gas, gasSign = gas ? (gas.inside(gasProbe(-1)) ? 1 : 0) - (gas.inside(gasProbe(1)) ? 1 : 0) : 0, gasPa = gas ? gas.pa * gasSign : 0;
+    if (p >= 0.1 * failPa || Math.abs(gasPa) >= 0.1 * failPa) {
       frontPts = [];
       const uk = uAxis === 0 ? "x" : uAxis === 1 ? "y" : "z", vk = vAxis === 0 ? "x" : vAxis === 1 ? "y" : "z";
       for (const fv of [1 / 6, 0.5, 5 / 6]) for (const fu of [1 / 6, 0.5, 5 / 6]) {
@@ -754,6 +759,7 @@ export class AirPanelJob {
     const domDuctile = domMat.fracture === "ductile";
     // Ugięcie graniczne: obrót podpory θ przy połowie rozpiętości (y = L/2 · tg θ).
     const rotLimitM = rotLimitDeg < Infinity ? (span / 2) * Math.tan((rotLimitDeg * Math.PI) / 180) : Infinity;
+    const gasAt = Math.max(...fP.map((q) => q.arr)); // gazy wyrównują się po pierwszych odbiciach fali
     const loadFor = (withBack: boolean) => {
       const bP = withBack && backQ.length ? pulse(backQ.map(backAt)) : [];
       const load = (t: number): number => {
@@ -762,9 +768,9 @@ export class AirPanelJob {
         // pęd (bezpośrednie trafienie PG-7 w 10 cm drewna dawało 44 kPa zamiast ok. 140 kPa). Mierzona faza ujemna jest znacznie słabsza.
         for (const q of fP) a += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
         for (const q of bP) b += Math.max(0, friedlanderPa(q.p, q.dur, t - q.arr));
-        return a / fP.length - (bP.length ? b / bP.length : 0);
+        return a / fP.length - (bP.length ? b / bP.length : 0) + (gasPa && t > gasAt ? gasPa * Math.exp(-(t - gasAt) / gas!.tauS) : 0);
       };
-      const lastArr = Math.max(...fP.map((q) => q.arr + 4 * q.dur), ...bP.map((q) => q.arr + 4 * q.dur));
+      const lastArr = Math.max(...fP.map((q) => q.arr + 4 * q.dur), ...bP.map((q) => q.arr + 4 * q.dur)) + (gasPa ? Math.min(0.08, 2 * gas!.tauS) : 0);
       const endS = lastArr + Math.PI / omega + 0.002; // szczyt ugięcia płyty po impulsie przychodzi po ok. ćwierć okresu
       // Panel mało obciążony (p < 10% nośności) nie może pęknąć: wystarcza przybliżenie DLF zamiast całkowania.
       let resp = frontPts.length > 1 ? plateResponse(omega, load, endS, failPa, lastArr) : { peakPa: p * dlfApprox, failS: p * dlfApprox >= failPa ? 0 : Infinity };
@@ -780,7 +786,7 @@ export class AirPanelJob {
       // Impuls netto do kryterium przewrócenia: faza dodatnia lica przedniego minus tylnego (średnie z punktów). Przewracanie trwa setki ms, więc
       // pęd od lica tylnego, choć przychodzi później, odbiera ścianie ruch.
       const meanImp = (pts: typeof fP) => (pts.length ? pts.reduce((acc, q) => acc + friedlanderImpulse(q.p, q.dur), 0) / pts.length : 0);
-      const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP)) : friedlanderImpulse(p, dur);
+      const netImpulse = frontPts.length > 1 ? Math.max(0, meanImp(fP) - meanImp(bP) + gasPa * (gas?.tauS ?? 0)) : friedlanderImpulse(p, dur);
       return { load, endS, resp, eq: resp.peakPa, dlf: p > 0 ? resp.peakPa / p : dlfApprox, netImpulse, rotDeg, permM };
     };
     let L = loadFor(false);

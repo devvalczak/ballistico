@@ -71,6 +71,13 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 - [ ] Z5. Ukrywanie zasłoniętych chunków w lochach daje krótkie dziury przy obrocie za rogiem (pomiar w docs/DUNGEON.md), a zapas sąsiadów zjada część zysku w ruchu. Kierunek: zbiory widoczności (PVS) na komórkę 1 m liczone w workerze przy wejściu i po zniszczeniach zamiast promieni co klatkę.
 - [ ] Z4. Gęstość żelatyny 1030 kg/m³ oznaczona [P] (DTIC 403, artykuł SGSP za ochroną przed botami): potwierdzić w źródle.
 
+### Dolina i broń ciężka (gałąź `grafika-zombie`, 2026-12-26; docs/VALLEY.md)
+- [x] V1. Mapa doliny, haubica, moździerz, bomba, panel, leje, las, zawalanie budynków w wątkach.
+- [ ] V2. Gazy w pomieszczeniu: porównać z pomiarem albo normą i dopiero potem podpiąć w głównym polu (poligon, lochy, miasto).
+- [ ] V3. Tempo walenia się domu: 100–300 brył w jednym wątku idzie w zwolnionym tempie.
+- [ ] V4. Salwa rakietowa i kilka dział (czeka na decyzję użytkownika).
+- [ ] V5. Bryły jednego budynku nie zderzają się z drugim budynkiem ani z drzewami.
+
 ### Audyt fizyki 2026-12-22 (docs/PHYSICS-AUDIT.md)
 Kolejność według stosunku zysku do kosztu. Liczby i diagnoza w audycie (rozdziały w nawiasach).
 
