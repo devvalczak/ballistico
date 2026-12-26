@@ -29,7 +29,7 @@ Stan 2026-12-26: etapy F1–F7 wdrożone; **fizyka brył jest domyślnie w worke
 | kod gry w wątku głównym, na klatkę | ok. 10–20 ms | 1,7–2 ms |
 | średnia klatka (GPU ok. 40 ms) | 28–41 ms | 30–38 ms |
 
-Wynik: tempo ok. 1,7–1,9× (pary 2–3; plan zakładał 2,3×: budżet 14 ms w workerze, ale jeden krok w drodze i klatki po 33 ms), wątek główny odciążony o całą fizykę brył. Klatka się nie zmienia, bo w tej scenie rządzi GPU. Para 1 była zaraz po starcie i ma gorsze liczby w obu trybach. Wygładzanie ruchu w grze nieocenione wzrokowo (automat nie ocenia płynności).
+Wynik: tempo ok. 1,7–1,9× (pary 2–3; plan zakładał 2,3×: budżet 14 ms w workerze, ale jeden krok w drodze i klatki po 33 ms), wątek główny odciążony o całą fizykę brył. Klatka się nie zmienia, bo w tej scenie rządzi GPU. Para 1 była zaraz po starcie i ma gorsze liczby w obu trybach. Wygładzanie ruchu w grze nieocenione wzrokowo (automat nie ocenia płynności). Od 2026-12-26 w drodze są do dwóch kroków, a budżet rośnie do 85% czasu klatki (najwyżej 40 ms); gdy worker liczy panele pod falą, zostaje jeden krok i zwykły budżet (`PhysicsClient.frame`).
 
 **Czego jeszcze nie ma:** podglądu zawiasu (naprężenie, zgięcie, punkt) w devtools lalki (`jointInfo`, nakładki), `inspect`/`debugInfo` z danymi z workera poza rodzajem i stanem snu. Jednoczesna zmiana tego samego wycinka pola po obu stronach (wątek główny wycina krater, worker kruszy teren udarem) może nadpisać jedną z nich: rzadkie.
 

@@ -32,11 +32,11 @@ import type { Collide } from "./core/ragdoll";
 import type { TraceEvent, Warhead } from "./core/types";
 import { airBlastPlates } from "./world/airblast";
 import { FrameBudget } from "./core/workbudget";
-import { AirPanelJob, yieldLinePieces } from "./world/airload";
+import { AirPanelJob, yieldLinePiecesGen } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
-import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult, type StaleCheck } from "./world/detach";
+import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult, type Fragment, type StaleCheck } from "./world/detach";
 import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds, ISO_D } from "./world/field";
 import { FieldEditLog } from "./world/editlog";
 import { colorOf } from "./world/palette";
@@ -937,7 +937,9 @@ function takePanels(run: PanelRun, budgetMs = 0): void {
           if (alive.length < 0.4 * all.length) return;
           // Płyta zniszczona zginaniem rozpada się wzdłuż linii załomów (dwa trapezy i dwa trójkąty, `yieldLinePieces`); panel zerwany na połączeniu
           // odchodzi w całości. Części wycinamy po kolei, a odrywanie pozostałości i audyt spójności dopiero po ostatniej.
-          const pieces: Int32Array[] = h.mode === "plyta" ? yieldLinePieces(field, alive, h.axis, materials).map((p) => Int32Array.from(p)) : [alive];
+          if (h.mode === "plyta") stepGen(yieldLinePiecesGen(field, alive, h.axis, materials), (ps) => release(ps.map((p) => Int32Array.from(p))));
+          else release([alive]);
+          function release(pieces: Int32Array[]): void {
           note(`fala w powietrzu: panel ${h.materialId} wylatuje w ${pieces.length} częściach (${pieces.map((p) => p.length).join(", ")} węzłów)`);
           const ev = { dir: { x: 0, y: 0, z: 1 }, result: { energyDeposited: 0 }, blast: { center: { x: c.x, y: c.y, z: c.z }, energyJ }, hit: { point: h.center } };
           let union: Bounds | null = null;
@@ -965,6 +967,7 @@ function takePanels(run: PanelRun, budgetMs = 0): void {
             });
           };
           next(0);
+          }
         });
       },
     });
@@ -1882,7 +1885,7 @@ loadGate.built(performance.now());
     location.reload();
   });
   if (physClient) debug.check("Fizyka w workerze: wygładzanie ruchu brył (między dwiema ostatnimi pozami)", fragments.smoothing, (v) => { fragments.smoothing = v; note(`fizyka w workerze: wygładzanie ${v ? "włączone" : "wyłączone"}`); });
-  debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; physClient?.send({ t: "set", stepBudgetMs: v }); note(`fizyka: budżet ${v} ms`); });
+  debug.slider("Fizyka: budżet czasu na klatkę [ms] (domyślnie 6)", 2, 20, 1, fragments.stepBudgetMs, (v) => { fragments.stepBudgetMs = v; physClient?.setBudget(v); note(`fizyka: budżet ${v} ms`); });
   debug.fold("Ogień i temperatura", false, true);
   debug.button("OGIEŃ: podpal pod celownikiem (kula 0,6 m, ISO 834)", () => guard("ogień: zapłon", igniteAtCrosshair), "gazy o temperaturze krzywej ISO 834 od chwili zapłonu; stal słabnie wg EN 1993-1-2, drewno się zwęgla (β₀ = 0,65 mm/min)");
   debug.button("OGIEŃ: wygaś (ostygnięcie)", () => guard("ogień: gaszenie", () => { fire.extinguish(); note("OGIEŃ: wygaszono; temperatury nie spadają skokowo (stygną przez wymianę z otoczeniem)"); }));
@@ -2402,6 +2405,8 @@ function heldResults(results: ReturnType<typeof detachFloating>): ReturnType<typ
   return results;
 }
 
+/** Od tylu węzłów podział kawałka na spójne części idzie w plastrach. */
+const BIG_PIECE_POINTS = 60_000;
 function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJob["e"], queued = false): void {
   // Najbliżej środka najpierw: kawałki pojawiają się od miejsca wybuchu (przy kolejce bez kolejki kolejność nie ma znaczenia).
   const ordered = queued ? [...results].sort((a, b) => dist2(a.bounds, results) - dist2(b.bounds, results)) : results;
@@ -2412,6 +2417,7 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
       releaseCut(r.bounds);
       continue;
     }
+    let parts: Fragment[] | undefined; // duża bryła podzielona na spójne części w plastrach
     const task = (): void => {
       visibleChange(r.kind === "fragment" ? (r.neck ? "odrywanie: kawałek na zawiasie" : "odrywanie: swobodny kawałek") : "odrywanie: pył", r.kind === "fragment" ? `${r.fragment.mass.toFixed(1)} kg${e.blast ? " (wybuch)" : ""}` : `${r.points} węzłów`);
       chunks.markBounds(r.bounds);
@@ -2431,7 +2437,7 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
           // Wybuch: pęd od fali tym samym wzorem co dla ciał w jej zasięgu (zależy od masy, przekroju i odległości od ładunku).
           const c = new THREE.Vector3(e.blast.center.x, e.blast.center.y, e.blast.center.z);
           const tA = performance.now();
-          fragments.addFromBlast(r.fragment, c, e.blast.energyJ, (a, b, self) => blastShield(a, b, e.blast!.energyJ, self));
+          fragments.addFromBlast(r.fragment, c, e.blast.energyJ, (a, b, self) => blastShield(a, b, e.blast!.energyJ, self), parts);
           // Pęd od fali przychodzi dopiero z ciałem: opóźnienie od detonacji (cel ok. 0,1 s; dziś 0,5–3 s, optymalizacja D8).
           if (lastDetonationAt > 0) spawnDelays.push(+((performance.now() - lastDetonationAt) / 1000).toFixed(3));
           if (spawnDelays.length > 500) spawnDelays.splice(0, spawnDelays.length - 500);
@@ -2440,7 +2446,7 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
         } else {
           // Kawałek dostaje część pędu pocisku (niewiele: pocisk jest lekki), ograniczoną do kilku m/s.
           const speed = Math.min(1.5, Math.sqrt((2 * 0.08 * e.result.energyDeposited) / r.fragment.mass));
-          fragments.add(r.fragment, new THREE.Vector3(e.dir.x, e.dir.y, e.dir.z).multiplyScalar(speed));
+          fragments.add(r.fragment, new THREE.Vector3(e.dir.x, e.dir.y, e.dir.z).multiplyScalar(speed), undefined, parts);
         }
       } else {
         const m = matByIdx(r.materialIdx);
@@ -2450,7 +2456,8 @@ function spawnDetached(results: ReturnType<typeof detachFloating>, e: OverloadJo
         if (m?.fracture === "shatter") debris.cullet(at, r.points, colorOf(r.materialIdx), Math.max(0.03, Math.cbrt(r.points) * field.cell * 0.5));
       }
     };
-    if (queued) spawnQueue.push(task);
+    if (queued && r.kind === "fragment" && !r.neck && r.fragment.points > BIG_PIECE_POINTS) spawnQueue.push(() => stepGen(fragments.connectedFragmentsGen(r.fragment), (ps) => { parts = ps; spawnQueue.unshift(task); }));
+    else if (queued) spawnQueue.push(task);
     else task();
   }
 }
@@ -2537,11 +2544,12 @@ function frame(now: number): void {
       const b = run.job.step(frontMs);
       if (b) {
         // Chunki z usuniętym materiałem (krater) mają pierwszeństwo; zmiana samego odcienia (uszkodzenia) czeka na ich przebudowę.
+        // Tylko kostki, w których coś się zmieniło (`takeTiles`): obwiednia całego kroku oznaczała kilka razy więcej chunków i kopiowała je do fizyki.
+        for (const t of run.job.takeTiles()) chunks.markBounds(t.b, !t.removed);
         if (run.job.lastRemoved) {
-          chunks.markBounds(run.job.lastRemoved);
+          chunks.focusOn(run.job.lastRemoved);
           run.pendingRemoved = unionBounds(run.pendingRemoved, run.job.lastRemoved);
         }
-        chunks.markBounds(b, true);
         beams.damaged(b);
         dirtyFrame = true;
       }
@@ -2875,6 +2883,11 @@ setSnapshot(() => ({
   // Wywołania i trójkąty świata (renderer.info po drugim przebiegu liczy tylko broń w kadrze; dawniej tak trafiało do migawki).
   render: { calls: lastRender.calls, triangles: lastRender.triangles, geometrie: renderer.info.memory.geometries, tekstury: renderer.info.memory.textures, renderMs: +renderMs.toFixed(1), gpuMs: gpuTimer.ms === null ? null : +gpuTimer.ms.toFixed(1) },
   heapMB: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1048576),
+  // Z czego składa się sterta (MB): pole mapy z uszkodzeniami, bufory siatek terenu (kopia w JS), ciała. Reszta to śmieci do sprzątnięcia albo coś, co trzyma je kod.
+  mem: {
+    pole: Math.round((field.dens.byteLength + field.material.byteLength + field.grain.bytes + (field.damage?.bytes ?? 0)) / 1e6),
+    odrywanie: Math.round(field.dens.length / 2e6), teren: Math.round(chunks.bufferBytes / 1e6), czesci: chunks.bufferStats.pages, ciala: fragments.memoryMB(),
+  },
 }));
 requestAnimationFrame(frame);
 

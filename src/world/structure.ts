@@ -377,11 +377,31 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
   // Znaczniki przejść warstw (numer przejścia zamiast zbioru): jedna tablica na skan.
   const walkMark = new Int32Array(n);
   let walkGen = 0;
-  const memberLength = (st: Stat, nrm: number[]): number | null => {
+  /**
+   * Ułamek grubości warstwy bloków (wzdłuż osi normalnej), w którym przekrój ma materiał: stopa deski stojąca w połowie bloku ma połowę węzłów następnej
+   * warstwy, choć przekrój jest ten sam.
+   */
+  const layerFill = (st: Stat, nrm: number[]): number => {
+    let ax = 0;
+    for (let a = 1; a < 3; a++) if (Math.abs(nrm[a]!) > Math.abs(nrm[ax]!)) ax = a;
+    let rows = 0;
+    for (const bl of st.blocks) {
+      for (let q = 0; q < BS ** 3; q++) {
+        const o = [q % BS, Math.floor(q / BS) % BS, Math.floor(q / (BS * BS))];
+        const i = bc[0]![bl]! * BS + o[0]!, j = bc[1]![bl]! * BS + o[1]!, k = bc[2]![bl]! * BS + o[2]!;
+        if (i < nx && j < ny && k < nz && dens[i + nx * (j + ny * k)]! >= ISO_D) rows |= 1 << o[ax]!;
+      }
+      if (rows === (1 << BS) - 1) return 1;
+    }
+    let c1 = 0;
+    for (let b = 0; b < BS; b++) c1 += (rows >> b) & 1;
+    return Math.max(1, c1) / BS;
+  };
+  const memberLength = (st: Stat, nrm: number[], fill = 1): number | null => {
     let ax = 0;
     for (let a = 1; a < 3; a++) if (Math.abs(nrm[a]!) > Math.abs(nrm[ax]!)) ax = a;
     if (Math.abs(nrm[ax]!) < 0.9) return null;
-    const limit = MEMBER_END_AREA_RATIO * st.cnt;
+    const limit = (MEMBER_END_AREA_RATIO * st.cnt) / fill;
     const walk = (e: number): number => {
       let frontier = st.blocks;
       const g = ++walkGen;
@@ -485,6 +505,25 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
   const classifyFace = (st: Stat, e: number, fragMat: number, depth: number): { same: number; joint: number; jointPa: number; pullPa: number; pullCols: number; pullFacePa: number } => {
     const di = DI[e]!, dj = DJ[e]!, dk = DK[e]!;
     let same = 0, joint = 0, jointPaSum = 0, pullPaSum = 0, pullCols = 0, pullFaceSum = 0;
+    // Boczne lica kolumny (cztery kierunki prostopadłe do `e`): sąsiad z innego materiału daje przyczepność (`bondMPa`; dla par bez danych 0).
+    const side = [0, 1, 2, 3, 4, 5].filter((s2) => DI[s2]! * di + DJ[s2]! * dj + DK[s2]! * dk === 0);
+    /** Materiał sąsiada innego niż `ref` przy boku `s2` komórki (a, b, cc) albo −1. */
+    const sideMat = (a: number, b: number, cc: number, s2: number, ref: number): number => {
+      const la = a + DI[s2]!, lb = b + DJ[s2]!, lc = cc + DK[s2]!;
+      if (la < 0 || lb < 0 || lc < 0 || la >= nx || lb >= ny || lc >= nz) return -1;
+      const lq = la + nx * (lb + ny * lc);
+      return dens[lq]! < ISO_D || mat[lq] === ref ? -1 : mat[lq]!;
+    };
+    const embeddedAt = (i0: number, j0: number, k0: number, off: number, ref: number): boolean => {
+      for (const s2 of side) if (sideMat(i0 + off * di, j0 + off * dj, k0 + off * dk, s2, ref) >= 0) return true;
+      return false;
+    };
+    const sideBond = (i0: number, j0: number, k0: number, sg: number, len: number, ref: number): number => {
+      let bond = 0;
+      for (let t = 0; t < len; t++)
+        for (const s2 of side) { const mm = sideMat(i0 + sg * t * di, j0 + sg * t * dj, k0 + sg * t * dk, s2, ref); if (mm >= 0) bond += bondPa(ref, mm); }
+      return bond;
+    };
     for (let x = 0; x < st.faces.length; x += 2) {
       if (st.faces[x + 1] !== e) continue;
       const q = st.faces[x]!;
@@ -495,31 +534,22 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         // AF6: element osadzony w innym materiale (pręt w betonie) trzyma się też przyczepnością na bocznych licach kolumny aż do styku czołowego:
         // τ_b · c² na każde boczne lico z materiałem o `bondPa` > 0, przeliczone na pole lica przekroju (c²), więc suma po kolumnach = τ_b · obwód · długość.
         // Poza `depth` kolumna idzie dalej tylko, dopóki jest osadzona (ma boczne lico z innym materiałem): pręt wpuszczony głęboko w beton.
-        let bond = 0, embedded = true;
+        // Boki liczymy dopiero po dojściu do styku (`sideBond`): kolumna, która kończy się pustką albo ciągnie dalej w tym samym materiale, nie daje
+        // nic, a stanowi prawie wszystkie (liczenie boków każdej komórki zajmowało 12% czasu fizyki po serii TBG-7V).
+        const pullable = sg < 0 && ref === fragMat; // osadzony materiał kawałka, po stronie podpory
         for (let t = 0; t < MAX_EMBED_CELLS; t++) {
-          if (t >= depth && !embedded) return; // poprzednia komórka nie miała bocznego lica z innym materiałem: koniec osadzenia
+          if (t >= depth && (!pullable || (t > 0 && !embeddedAt(i0, j0, k0, sg * (t - 1), ref)))) return; // poprzednia komórka nie miała bocznego lica z innym materiałem: koniec osadzenia
           const a = i0 + sg * t * di, b = j0 + sg * t * dj, cc = k0 + sg * t * dk;
           if (a < 0 || b < 0 || cc < 0 || a >= nx || b >= ny || cc >= nz) return;
           const qq = a + nx * (b + ny * cc);
           if (dens[qq]! < ISO_D) return;
-          if (mat[qq] !== ref) {
-            // Styk w zasięgu lica (do `depth`): połączenie przekroju jak dotąd. Dalej, w osadzeniu: osobne kryterium wyrwania (tylko siła osiowa),
-            // bo moment pręta wbitego w ścianę przenosi docisk do betonu, a nie przyczepność.
-            if (t < depth) pa = Math.min(pa, jointPa(ref, mat[qq]!) + bond);
-            else if (sg < 0 && ref === fragMat) { pull = Math.min(pull, jointPa(ref, mat[qq]!) + bond); pullFace = jointPa(ref, mat[qq]!); } // osadzony materiał kawałka, po stronie podpory
-            return;
-          }
-          // Osadzenie: boczne lico z innym materiałem (przyczepność z `bondMPa`, dla par bez danych 0: wtedy trzyma samo czoło).
-          embedded = false;
-          for (let s2 = 0; s2 < 6; s2++) {
-            if (DI[s2]! * di + DJ[s2]! * dj + DK[s2]! * dk !== 0) continue; // tylko lica boczne
-            const la = a + DI[s2]!, lb = b + DJ[s2]!, lc = cc + DK[s2]!;
-            if (la < 0 || lb < 0 || lc < 0 || la >= nx || lb >= ny || lc >= nz) continue;
-            const lq = la + nx * (lb + ny * lc);
-            if (dens[lq]! < ISO_D || mat[lq] === ref) continue;
-            bond += bondPa(ref, mat[lq]!);
-            embedded = true;
-          }
+          if (mat[qq] === ref) continue;
+          // Styk w zasięgu lica (do `depth`): połączenie przekroju jak dotąd. Dalej, w osadzeniu: osobne kryterium wyrwania (tylko siła osiowa),
+          // bo moment pręta wbitego w ścianę przenosi docisk do betonu, a nie przyczepność.
+          const face = jointPa(ref, mat[qq]!), bond = sideBond(i0, j0, k0, sg, t, ref);
+          if (t < depth) pa = Math.min(pa, face + bond);
+          else { pull = Math.min(pull, face + bond); pullFace = face; }
+          return;
         }
       };
       scan(i, j, k, -1);
@@ -1042,8 +1072,11 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         if (E === 0) E = (m?.joint?.youngGPa ?? 10) * 1e9;
         const thick = Math.min(Math.min(depth, wid), area / Math.max(depth, wid));
         const I = (area * thick * thick) / 12;
-        const meff = 0.236 * mass;
-        sway = SWAY_IMPULSE / (meff * Math.sqrt((3 * E * I) / (height ** 3 * meff))) >= SWAY_MIN_AMPLITUDE;
+        // Wspornikiem jest tylko część o przekroju zbliżonym do korzenia (`memberLength`, jak przy wyboczeniu); szerszy kawałek nad nią to masa na jego
+        // końcu. Samochód na czterech oponach liczony jako gumowy pręt wysoki na całe auto „kołysał się” i po jednym trafieniu odchodził na zawias (Z25).
+        const Lm = Math.min(height, memberLength(st, nrm, layerFill(st, nrm)) ?? height);
+        const own = 0.236 * mass, meff = own + (mass - own) * (1 - Lm / height);
+        sway = SWAY_IMPULSE / (meff * Math.sqrt((3 * E * I) / (Lm ** 3 * meff))) >= SWAY_MIN_AMPLITUDE;
       }
       if (ratio < minRatio && !sway) continue;
       cands.push({

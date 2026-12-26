@@ -81,16 +81,18 @@ export class ByteStore {
   private static readonly MASK = (1 << 16) - 1;
   private pages: Array<Uint8Array | undefined> = [];
   private count = 0;
+  /** `size`: liczba węzłów pola; strona nie jest dłuższa niż pole (okruch 200 węzłów nie trzyma dwóch stron po 64 KB, a ciał bywa 300). */
+  constructor(private readonly size = Infinity) {}
   get(n: number): number {
     const p = this.pages[n >>> ByteStore.SHIFT];
-    return p === undefined ? 0 : p[n & ByteStore.MASK]!;
+    return p === undefined ? 0 : p[n & ByteStore.MASK] ?? 0; // strona przycięta do pola: węzeł za nim to 0
   }
   set(n: number, v: number): void {
     const key = n >>> ByteStore.SHIFT;
     let p = this.pages[key];
     if (p === undefined) {
       if (v === 0) return; // zerowanie nieistniejącej strony nic nie zmienia
-      p = new Uint8Array(1 << ByteStore.SHIFT);
+      p = new Uint8Array(Math.min(1 << ByteStore.SHIFT, this.size - key * (1 << ByteStore.SHIFT)));
       this.pages[key] = p;
       this.count++;
     }
@@ -142,18 +144,19 @@ export class ByteStore {
     for (const k of keys) { const l = Math.min(size, n - k * size); data.set(l === size ? this.pages[k]! : this.pages[k]!.subarray(0, l), o); o += l; }
     return { keys: Uint32Array.from(keys), data };
   }
-  /** Odtwarza zawartość z `pack`; pełne strony przejmuje bez kopii (nadawca nie może już używać `p.data`). */
-  static unpack(p: PackedBytes): ByteStore {
-    const s = new ByteStore(), size = 1 << ByteStore.SHIFT;
+  /** Odtwarza zawartość z `pack` dla pola o `nodes` węzłach; strony przejmuje bez kopii (nadawca nie może już używać `p.data`). */
+  static unpack(p: PackedBytes, nodes: number): ByteStore {
+    const s = new ByteStore(nodes), size = 1 << ByteStore.SHIFT;
     let o = 0;
     for (const k of p.keys) {
-      const part = p.data.subarray(o, o + size);
-      if (part.length === size) s.pages[k] = part; else { const full = new Uint8Array(size); full.set(part); s.pages[k] = full; }
+      s.pages[k] = p.data.subarray(o, o + size);
       s.count++;
       o += size;
     }
     return s;
   }
+  /** Zajęte bajty (diagnostyka pamięci). */
+  get bytes(): number { let b = 0; this.pages.forEach((p) => { b += p?.length ?? 0; }); return b; }
   /** Liczba zaalokowanych stron (diagnostyka pamięci). */
   get pageCount(): number { return this.count; }
 }
@@ -197,7 +200,7 @@ export class DensityField {
     if (adopt && adopt.dens.length !== nx * ny * nz) throw new Error("DensityField: tablica o złym rozmiarze");
     this.dens = adopt ? adopt.dens : take ? take.dens.fill(0) : new Uint16Array(nx * ny * nz);
     this.material = adopt ? adopt.material : take ? take.material.fill(0) : new Uint8Array(nx * ny * nz);
-    this.grain = new ByteStore();
+    this.grain = new ByteStore(nx * ny * nz);
   }
 
   /** Gęstość węzła n (0–1). */
@@ -213,7 +216,7 @@ export class DensityField {
   raiseDamage(n: number, d: number): void {
     const v = Math.min(255, Math.round(d * 255));
     if (v <= 0) return;
-    if (!this.damage) this.damage = new DamageStore();
+    if (!this.damage) this.damage = new DamageStore(this.dens.length);
     if (v > this.damage.get(n)) this.damage.set(n, v);
   }
 
@@ -678,7 +681,7 @@ export class DensityField {
           const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2));
           if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) > r) continue;
           if (!cohesive) this.dens[n] = cracked;
-          if (!this.damage) this.damage = new DamageStore();
+          if (!this.damage) this.damage = new DamageStore(this.dens.length);
           this.damage.set(n, 255);
           changed = true;
           if (i < ci0) ci0 = i; if (i > ci1) ci1 = i;

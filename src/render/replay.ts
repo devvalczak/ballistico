@@ -113,7 +113,7 @@ export async function unpackField(d: FieldDump): Promise<DensityField> {
   for (let n = 0; n < g.length; n++) if (g[n]) f.grain.set(n, g[n]!);
   if (d.damage) {
     const dm = await unpackBytes(d.damage);
-    for (let n = 0; n < dm.length; n++) if (dm[n]) { f.damage ??= new DamageStore(); f.damage.set(n, dm[n]!); }
+    for (let n = 0; n < dm.length; n++) if (dm[n]) { f.damage ??= new DamageStore(f.dens.length); f.damage.set(n, dm[n]!); }
   }
   return f;
 }

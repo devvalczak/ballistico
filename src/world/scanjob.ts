@@ -37,8 +37,8 @@ export function snapshotField(f: DensityField): FieldSnapshot {
 /** Pole z migawki. Przejmuje jej tablice (bez drugiej kopii setek MB): migawki użyj tylko raz. */
 export function fieldFromSnapshot(s: FieldSnapshot): DensityField {
   const f = new DensityField(s.nx, s.ny, s.nz, s.cell, undefined, s);
-  if (s.grain) f.grain = ByteStore.unpack(s.grain);
-  if (s.damage) f.damage = ByteStore.unpack(s.damage);
+  if (s.grain) f.grain = ByteStore.unpack(s.grain, f.dens.length);
+  if (s.damage) f.damage = ByteStore.unpack(s.damage, f.dens.length);
   if (s.heat) {
     f.heat = new Map();
     for (let i = 0; i < s.heat.length; i += 2) f.heat.set(s.heat[i]!, s.heat[i + 1]!);

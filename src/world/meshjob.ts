@@ -60,7 +60,7 @@ export function meshSnapshot(s: ChunkSnapshot): MeshData | null {
   sub.dens.set(s.dens);
   sub.material.set(s.material);
   if (s.damage) {
-    sub.damage = new DamageStore();
+    sub.damage = new DamageStore(sub.dens.length);
     for (let l = 0; l < s.damage.length; l++) if (s.damage[l]) sub.damage.set(l, s.damage[l]!);
   }
   return meshChunk(sub, 0, 0, 0, {

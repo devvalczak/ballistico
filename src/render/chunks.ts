@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { note } from "./crashlog";
 import type { Bounds, DensityField } from "../world/field";
 import { snapshotChunk } from "../world/meshjob";
 import { CHUNK, meshChunk, type MeshData, chunkIsUniform } from "../world/surfaceNets";
@@ -238,14 +237,21 @@ export interface ChunkPart {
   apply(visible: boolean, shadow: boolean): void;
 }
 
-interface SolidSlot { geo: number; inst: number; resV: number; resI: number; part: ChunkPart; tris: number }
+/** Część wspólnego bufora chunków: własny `BatchedMesh` dla kawałka mapy (`REGION` × `REGION` chunków w rzucie). */
+interface Page { mesh: THREE.BatchedMesh; capV: number; capI: number; region: number; free: Array<{ geo: number; resV: number; resI: number }> }
+interface SolidSlot { page: Page; geo: number; inst: number; resV: number; resI: number; part: ChunkPart; tris: number }
 
-/** Początkowy rozmiar wspólnego bufora chunków (wierzchołki, indeksy, instancje); rośnie ×1,5 w miarę potrzeby. */
 /** Workery siatek używane w trakcie gry (przy wczytywaniu mapy pracują wszystkie). */
 const PLAY_WORKERS = 3;
-const BATCH_VERTS = 1 << 20;
-const BATCH_INDICES = 1 << 21;
-const BATCH_INSTANCES = 2048;
+/**
+ * Rozmiar jednej części bufora chunków (wierzchołki, indeksy, instancje) i bok kwadratu mapy, który ma własne części (chunki, 6,4 m).
+ * Zmiana wycinka bufora, z którego karta właśnie rysuje, kopiuje w sterowniku (ANGLE/Metal) CAŁY bufor: przy jednym na miasto 8 chunków na klatkę
+ * kosztowało 26 ms, przy ok. 30 częściach 7,6 ms (próba osobną stroną 2026-12-26, M2). Setki części podnoszą za to stały koszt rysowania.
+ */
+const PAGE_VERTS = 40_000;
+const PAGE_INDICES = 120_000;
+const PAGE_INSTANCES = 128;
+const REGION = 8;
 /** Zapas miejsca na chunk: przebudowa po trafieniu zwykle zmienia liczbę wierzchołków o kilka procent i mieści się w miejscu. */
 const RESERVE = 1.25;
 
@@ -254,19 +260,12 @@ export class ChunkManager {
   /** Osobne siatki chunków: szyby (przezroczyste, po nieprzezroczystych). */
   private meshes = new Map<number, THREE.Mesh[]>();
   /**
-   * Nieprzezroczyste siatki wszystkich chunków w jednym `BatchedMesh`: jedno wywołanie rysowania (multi-draw) zamiast jednego na chunk
+   * Nieprzezroczyste siatki chunków w kilkudziesięciu `BatchedMesh`: jedno wywołanie rysowania (multi-draw) na część zamiast jednego na chunk
    * (lochy: 1300–3600 wywołań i 10–15 ms procesora na przygotowanie renderu). Chunk = geometria z zapasem miejsca i jedna instancja.
+   * Pełna część nie rośnie (powiększenie przesyłało cały bufor, ok. 100 ms), tylko dochodzi następna.
    */
-  batch: THREE.BatchedMesh | null = null;
+  readonly pages: Page[] = [];
   private solids = new Map<number, SolidSlot>();
-  private capV = BATCH_VERTS;
-  private capI = BATCH_INDICES;
-  /**
-   * Wolne miejsca w buforze: geometrie bez instancji po chunkach, które urosły ponad zapas albo zniknęły. Nowa siatka chunka trafia do najmniejszego
-   * wolnego miejsca, w którym się mieści (`setGeometryAt`), a dopiero bez takiego na koniec bufora. Bez tego każde przeniesienie zostawiało dziurę,
-   * bufor rósł w trakcie walki, a powiększenie przesyła na GPU cały bufor (zacięcie ok. 100 ms).
-   */
-  private free: Array<{ geo: number; resV: number; resI: number }> = [];
   /** Części chunków do ukrywania (culler lochów). */
   readonly parts: ChunkPart[] = [];
   /** Punkty próbne na szkle w każdym chunku (do fali w powietrzu): pozycje w świecie, kilka na chunk. */
@@ -293,7 +292,7 @@ export class ChunkManager {
   useMaterial(m: THREE.Material): void {
     const old = this.material;
     this.material = m;
-    if (this.batch) this.batch.material = m;
+    for (const p of this.pages) p.mesh.material = m;
     this.group.traverse((o) => { if (o instanceof THREE.Mesh && o.material === old) o.material = m; });
   }
 
@@ -340,7 +339,7 @@ export class ChunkManager {
     // Przebudowę zaczynamy od chunków najbliższych ostatniej zmianie (krater widać od środka, a nie w kolejności dodania).
     // `low`: zmiana tylko wyglądu (np. przyciemnienie od uszkodzeń): przebudowa po wszystkich chunkach z usuniętym materiałem
     // i bez wpływu na kolejność (inaczej szeroka, ledwo widoczna strefa spękań opóźniałaby krater).
-    if (!low) this.focus.set((b.i0 + b.i1) / 2, (b.j0 + b.j1) / 2, (b.k0 + b.k1) / 2);
+    if (!low) this.focusOn(b);
     const range = (p0: number, p1: number, n: number): [number, number] => [
       Math.max(0, Math.ceil((p0 - CHUNK) / CHUNK)),
       Math.min(n - 1, Math.floor((p1 + 1) / CHUNK)),
@@ -360,6 +359,9 @@ export class ChunkManager {
           }
         }
   }
+
+  /** Środek ostatniej zmiany: od niego zaczyna się przebudowa. */
+  focusOn(b: Bounds): void { this.focus.set((b.i0 + b.i1) / 2, (b.j0 + b.j1) / 2, (b.k0 + b.k1) / 2); }
 
   /** Chunki czekające na przebudowę tylko ze względu na wygląd (niski priorytet). */
   private dirtyLow = new Set<number>();
@@ -506,9 +508,9 @@ export class ChunkManager {
     // Bez tego każdy reset sceny zostawiał na GPU całą siatkę starego świata (500–700 geometrii na reset).
     for (const list of this.meshes.values()) for (const m of list) { m.geometry.dispose(); this.group.remove(m); }
     this.meshes.clear();
-    if (this.batch) { this.group.remove(this.batch); this.batch.dispose(); this.batch = null; }
+    for (const p of this.pages) { this.group.remove(p.mesh); p.mesh.dispose(); }
+    this.pages.length = 0;
     this.solids.clear();
-    this.free = [];
     this.parts.length = 0;
     this.triangles = 0;
   }
@@ -695,8 +697,8 @@ export class ChunkManager {
     const nv = g.attributes.position!.count, ni = g.index!.count;
     const bb = g.boundingBox!;
     const old = this.solids.get(key);
-    if (old && this.batch && nv <= old.resV && ni <= old.resI) {
-      this.batch.setGeometryAt(old.geo, g);
+    if (old && nv <= old.resV && ni <= old.resI) {
+      old.page.mesh.setGeometryAt(old.geo, g);
       this.triangles -= old.tris;
       old.tris = 0; // `applyMesh` dolicza nowe trójkąty
       old.part.lo = [bb.min.x, bb.min.y, bb.min.z];
@@ -704,74 +706,88 @@ export class ChunkManager {
       return old;
     }
     this.dropSolid(key);
-    let best = -1;
-    for (let n = 0; n < this.free.length; n++) {
-      const f = this.free[n]!;
-      if (f.resV >= nv && f.resI >= ni && (best < 0 || f.resV < this.free[best]!.resV)) best = n;
+    // Najmniejsze wolne miejsce w częściach tego kwadratu mapy (po chunkach, które urosły ponad zapas albo zniknęły), a bez niego koniec bufora.
+    const region = this.regionOf(key);
+    let page: Page | null = null, best = -1;
+    for (const p of this.pages) {
+      if (p.region !== region) continue;
+      for (let n = 0; n < p.free.length; n++) {
+        const f = p.free[n]!;
+        if (f.resV >= nv && f.resI >= ni && (!page || f.resV < page.free[best]!.resV)) { page = p; best = n; }
+      }
     }
-    let geo: number, resV: number, resI: number, batch: THREE.BatchedMesh;
-    if (best >= 0) {
-      const f = this.free[best]!;
-      this.free[best] = this.free[this.free.length - 1]!;
-      this.free.pop();
-      batch = this.batch!;
-      batch.setGeometryAt(f.geo, g);
-      ({ geo, resV, resI } = f);
+    let geo: number, resV: number, resI: number;
+    if (page) {
+      ({ geo, resV, resI } = page.free[best]!);
+      page.free[best] = page.free[page.free.length - 1]!;
+      page.free.pop();
+      page.mesh.setGeometryAt(geo, g);
     } else {
       resV = Math.ceil(nv * RESERVE) + 64;
       resI = Math.ceil(ni * RESERVE) + 192;
-      batch = this.reserve(resV, resI);
-      geo = batch.addGeometry(g, resV, resI);
+      page = this.reserve(region, resV, resI);
+      geo = page.mesh.addGeometry(g, resV, resI);
     }
+    const batch = page.mesh;
     if (batch.instanceCount >= batch.maxInstanceCount) batch.setInstanceCount(Math.ceil(batch.maxInstanceCount * 1.5));
     const inst = batch.addInstance(geo);
     const part: ChunkPart = { lo: [bb.min.x, bb.min.y, bb.min.z], hi: [bb.max.x, bb.max.y, bb.max.z], seen: performance.now() / 1000, cast: true, slot: -1,
       apply: (v) => { batch.setVisibleAt(inst, v); } };
     this.addPart(part);
-    const slot = { geo, inst, resV, resI, part, tris: 0 };
+    const slot = { page, geo, inst, resV, resI, part, tris: 0 };
     this.solids.set(key, slot);
     return slot;
   }
 
   private dropSolid(key: number): void {
     const s = this.solids.get(key);
-    if (!s || !this.batch) return;
-    this.batch.deleteInstance(s.inst); // geometria zostaje jako wolne miejsce
-    this.free.push({ geo: s.geo, resV: s.resV, resI: s.resI });
+    if (!s) return;
+    s.page.mesh.deleteInstance(s.inst); // geometria zostaje jako wolne miejsce
+    s.page.free.push({ geo: s.geo, resV: s.resV, resI: s.resI });
     this.triangles -= s.tris;
     this.dropPart(s.part);
     this.solids.delete(key);
   }
 
-  /** Wspólny bufor z miejscem na `v` wierzchołków i `i` indeksów na końcu: w razie potrzeby powiększenie ×1,5. */
-  private reserve(v: number, i: number): THREE.BatchedMesh {
-    if (!this.batch) {
-      this.capV = Math.max(BATCH_VERTS, v);
-      this.capI = Math.max(BATCH_INDICES, i);
-      const b = new THREE.BatchedMesh(BATCH_INSTANCES, this.capV, this.capI, this.material);
-      b.frustumCulled = false; // obwiednia całej paczki nie nadąża za przebudową; instancje są odrzucane po kolei (`perObjectFrustumCulled`)
-      b.sortObjects = false; // nieprzezroczyste; GPU kafelkowe i tak usuwa niewidoczne piksele
-      b.castShadow = true;
-      b.receiveShadow = true;
-      this.group.add(b);
-      this.batch = b;
-      return b;
-    }
-    const b = this.batch;
-    if (b.unusedVertexCount >= v && b.unusedIndexCount >= i) return b;
-    const usedV = this.capV - b.unusedVertexCount, usedI = this.capI - b.unusedIndexCount;
-    this.capV = Math.max(Math.ceil(this.capV * 1.5), usedV + v);
-    this.capI = Math.max(Math.ceil(this.capI * 1.5), usedI + i);
-    const t = performance.now();
-    b.setGeometrySize(this.capV, this.capI);
-    note(`chunki: bufor powiększony do ${(this.capV / 1e6).toFixed(2)} mln wierzchołków (${(performance.now() - t).toFixed(0)} ms, przesłanie na GPU w najbliższym renderze)`);
-    return b;
+  /** Kwadrat mapy, do którego należy chunk (numer w siatce kwadratów). */
+  private regionOf(key: number): number {
+    const cx = key % this.ncx, cz = Math.floor(key / (this.ncx * this.ncy));
+    return Math.floor(cx / REGION) + Math.ceil(this.ncx / REGION) * Math.floor(cz / REGION);
   }
 
-  /** Wspólny bufor chunków (wierzchołki): pojemność, zajęte do końca, wolne miejsca w środku i ich liczba. */
-  get bufferStats(): { capV: number; usedV: number; freeV: number; free: number; parts: number } {
-    const b = this.batch;
-    return { capV: this.capV, usedV: b ? this.capV - b.unusedVertexCount : 0, freeV: this.free.reduce((a, f) => a + f.resV, 0), free: this.free.length, parts: this.parts.length };
+  /** Część bufora kwadratu `region` z miejscem na `v` wierzchołków i `i` indeksów na końcu; pełne zostają, dochodzi nowa. */
+  private reserve(region: number, v: number, i: number): Page {
+    for (const p of this.pages) if (p.region === region && p.mesh.unusedVertexCount >= v && p.mesh.unusedIndexCount >= i) return p;
+    const capV = Math.max(PAGE_VERTS, v), capI = Math.max(PAGE_INDICES, i);
+    const mesh = new THREE.BatchedMesh(PAGE_INSTANCES, capV, capI, this.material);
+    mesh.frustumCulled = false; // obwiednia całej części nie nadąża za przebudową; instancje są odrzucane po kolei (`perObjectFrustumCulled`)
+    mesh.sortObjects = false; // nieprzezroczyste; GPU kafelkowe i tak usuwa niewidoczne piksele
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+    const p: Page = { mesh, capV, capI, region, free: [] };
+    this.pages.push(p);
+    return p;
+  }
+
+  /** Bufory chunków (wierzchołki): pojemność, zajęte do końca, wolne miejsca w środku i ich liczba, liczba części. */
+  /** Bajty buforów siatek terenu trzymane w JS. */
+  get bufferBytes(): number {
+    let b = 0;
+    for (const p of this.pages) {
+      const g = p.mesh.geometry;
+      for (const k in g.attributes) b += (g.attributes[k] as THREE.BufferAttribute).array.byteLength;
+      b += g.index?.array.byteLength ?? 0;
+    }
+    return b;
+  }
+  get bufferStats(): { capV: number; usedV: number; freeV: number; free: number; parts: number; pages: number } {
+    let capV = 0, usedV = 0, freeV = 0, free = 0;
+    for (const p of this.pages) {
+      capV += p.capV; usedV += p.capV - p.mesh.unusedVertexCount; free += p.free.length;
+      for (const f of p.free) freeV += f.resV;
+    }
+    return { capV, usedV, freeV, free, parts: this.parts.length, pages: this.pages.length };
   }
 
   /** Trójkąty i części nieprzezroczystych chunków w polu widzenia (diagnostyka `draw`; szyby liczy zwykły przegląd siatek). */
@@ -779,7 +795,7 @@ export class ChunkManager {
     const box = new THREE.Box3();
     let tris = 0, parts = 0;
     for (const s of this.solids.values()) {
-      if (this.batch && !this.batch.getVisibleAt(s.inst)) continue;
+      if (!s.page.mesh.getVisibleAt(s.inst)) continue;
       box.min.set(...s.part.lo); box.max.set(...s.part.hi);
       if (!frustum.intersectsBox(box)) continue;
       tris += s.tris;

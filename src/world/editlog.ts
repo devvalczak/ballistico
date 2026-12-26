@@ -28,7 +28,7 @@ const intersects = (a: Bounds, b: Bounds): boolean =>
 export class FieldEditLog {
   private readonly ring: FieldEdit[] = [];
   private next = 0;
-  constructor(private readonly capacity = 4096) {}
+  constructor(private readonly capacity = 16_384) {}
 
   /** Numer, który dostanie następna zmiana (zapamiętaj go na starcie analizy). */
   get seq(): number { return this.next; }

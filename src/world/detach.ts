@@ -137,6 +137,7 @@ export function pickSamples(surface: number[], max = MAX_SAMPLES, cover = 0): Fl
  */
 export const STRONG_SOLID_COUNT = 36;
 
+/** Stany węzłów `findFloating` (0–4), po dwa w bajcie: na mapie miasta 109 zamiast 218 MB. */
 interface Scratch {
   st: Uint8Array;
 }
@@ -145,13 +146,13 @@ const scratch = new WeakMap<DensityField, Scratch>();
 function scratchFor(f: DensityField): Scratch {
   let sc = scratch.get(f);
   if (!sc) {
-    sc = { st: new Uint8Array(f.nx * f.ny * f.nz) };
+    sc = { st: new Uint8Array((f.nx * f.ny * f.nz + 1) >> 1) };
     scratch.set(f, sc);
   }
   return sc;
 }
 
-/** Alokuje bufor roboczy z góry (136 MB na scenie poligonu), żeby pierwszy strzał nie powodował zacięcia. */
+/** Alokuje bufor roboczy z góry (68 MB na scenie poligonu), żeby pierwszy strzał nie powodował zacięcia. */
 export function warmDetach(f: DensityField): void {
   scratchFor(f);
 }
@@ -235,6 +236,8 @@ function boxCount5(f: DensityField, i0: number, j0: number, k0: number, wx: numb
  */
 export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH, strong = STRONG_SOLID_COUNT, islands = true): Int32Array[] {
   const { st } = scratchFor(f);
+  const sg = (n: number): number => (st[n >>> 1]! >>> ((n & 1) << 2)) & 15;
+  const ss = (n: number, v: number): void => { const h = (n & 1) << 2, q = n >>> 1; st[q] = (st[q]! & (240 >>> h)) | (v << h); };
   const wk = new Map<number, number>(); // pamięć podręczna wytrzymałości poza oknem (na jedno wywołanie; dawna tablica na całe pole kosztowała 136 MB)
   // Stany st: 0 nieodwiedzony, 1 w bieżącym przeszukiwaniu, 2 podparty, 3 oderwany (zebrany), 4 przypisany do kawałka.
   // wk: 0 nieznane, 1 wytrzymały, 2 słaby (pamięć podręczna, czyszczona na końcu).
@@ -268,25 +271,25 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
     for (let k = k0; k <= k1; k++)
       for (let i = i0; i <= i1; i++) {
         const n = i + nx * (j + ny * k);
-        if (dens[n]! < ISO_D || st[n] !== 0 || !isStrong(i, j, k, n)) continue;
+        if (dens[n]! < ISO_D || sg(n) !== 0 || !isStrong(i, j, k, n)) continue;
         // Szybka ścieżka: wytrzymały punkt przylegający do podpartego jest podparty (bez przeszukiwania).
         let adj = false;
         for (let d = 0; d < 6; d++) {
           const ni = i + DI[d]!, nj = j + DJ[d]!, nk = k + DK[d]!;
           if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
-          if (st[ni + nx * (nj + ny * nk)] === 2) {
+          if (sg(ni + nx * (nj + ny * nk)) === 2) {
             adj = true;
             break;
           }
         }
         if (adj) {
-          st[n] = 2;
+          ss(n, 2);
           touched.push(n);
           continue;
         }
         const visited: number[] = [n];
         const stack: number[] = [n];
-        st[n] = 1;
+        ss(n, 1);
         touched.push(n);
         let anchored = false;
         search: while (stack.length > 0) {
@@ -304,20 +307,20 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
             if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
             const m = ni + nx * (nj + ny * nk);
             if (dens[m]! < ISO_D) continue;
-            const s = st[m]!;
+            const s = sg(m);
             if (s === 2) {
               anchored = true;
               break search;
             }
             if (s !== 0) continue; // mostek słaby też przewodzi łączność: o jego nośności rozstrzyga analiza przekrojów (`detachOverloaded`), nie próg liczby węzłów
-            st[m] = 1;
+            ss(m, 1);
             touched.push(m);
             visited.push(m);
             stack.push(m);
           }
         }
         const code = anchored ? 2 : 3;
-        for (const v of visited) st[v] = code;
+        for (const v of visited) ss(v, code);
         if (!anchored) comps.push(visited);
       }
 
@@ -337,20 +340,20 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
           const ni = ci + DI[d]!, nj = cj + DJ[d]!, nk = ck + DK[d]!;
           if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
           const m = ni + nx * (nj + ny * nk);
-          if (dens[m]! < ISO_D || st[m] !== 0 || isStrong(ni, nj, nk, m)) continue;
+          if (dens[m]! < ISO_D || sg(m) !== 0 || isStrong(ni, nj, nk, m)) continue;
           // Przylega do wytrzymałego punktu spoza tego kawałka (podparty teren lub inny kawałek)? Wtedy zostaje tam.
           let other = false;
           for (let e = 0; e < 6; e++) {
             const qi = ni + DI[e]!, qj = nj + DJ[e]!, qk = nk + DK[e]!;
             if (qi < 0 || qj < 0 || qk < 0 || qi >= nx || qj >= ny || qk >= nz) continue;
             const q = qi + nx * (qj + ny * qk);
-            if (dens[q]! >= ISO_D && st[q] !== 3 && st[q] !== 4 && isStrong(qi, qj, qk, q)) {
+            if (dens[q]! >= ISO_D && sg(q) !== 3 && sg(q) !== 4 && isStrong(qi, qj, qk, q)) {
               other = true;
               break;
             }
           }
           if (other) continue;
-          st[m] = 4;
+          ss(m, 4);
           touched.push(m);
           comp.push(m);
           next.push(m);
@@ -367,22 +370,22 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
     for (let k = k0; k <= k1; k++)
       for (let i = i0; i <= i1; i++) {
         const n = i + nx * (j + ny * k);
-        if (dens[n]! < ISO_D || st[n] !== 0 || isStrong(i, j, k, n)) continue;
+        if (dens[n]! < ISO_D || sg(n) !== 0 || isStrong(i, j, k, n)) continue;
         let touchesStrong = false;
         for (let d = 0; d < 6 && !touchesStrong; d++) {
           const ni = i + DI[d]!, nj = j + DJ[d]!, nk = k + DK[d]!;
           if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
           const m = ni + nx * (nj + ny * nk);
-          if (dens[m]! >= ISO_D && (st[m] === 2 || st[m] === 3 || st[m] === 4 || isStrong(ni, nj, nk, m))) touchesStrong = true;
+          if (dens[m]! >= ISO_D && (sg(m) === 2 || sg(m) === 3 || sg(m) === 4 || isStrong(ni, nj, nk, m))) touchesStrong = true;
         }
         if (touchesStrong) {
-          st[n] = 2;
+          ss(n, 2);
           touched.push(n);
           continue;
         }
         const visited: number[] = [n];
         const stack: number[] = [n];
-        st[n] = 1;
+        ss(n, 1);
         touched.push(n);
         let attached = false;
         search2: while (stack.length > 0) {
@@ -400,23 +403,23 @@ export function findFloating(f: DensityField, b: Bounds, maxSearch = MAX_SEARCH,
             if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
             const m = ni + nx * (nj + ny * nk);
             if (dens[m]! < ISO_D) continue;
-            const s = st[m]!;
+            const s = sg(m);
             if (s === 2 || s === 3 || s === 4 || isStrong(ni, nj, nk, m)) {
               attached = true; // dotyka wytrzymałej bryły albo kawałka: to nie drobina
               break search2;
             }
             if (s !== 0) continue;
-            st[m] = 1;
+            ss(m, 1);
             touched.push(m);
             visited.push(m);
             stack.push(m);
           }
         }
-        for (const v of visited) st[v] = attached ? 2 : 3;
+        for (const v of visited) ss(v, attached ? 2 : 3);
         if (!attached) comps.push(visited);
       }
 
-  for (const t of touched) st[t] = 0;
+  for (const t of touched) ss(t, 0);
   return comps.map((c) => Int32Array.from(c));
 }
 
@@ -635,6 +638,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
   const pI = new Int32Array(nPts), pJ = new Int32Array(nPts), pK = new Int32Array(nPts), pM = new Float64Array(nPts);
   let q = 0;
   for (const n of idxs) {
+    if ((q & (EXTRACT_SLICE_POINTS - 1)) === EXTRACT_SLICE_POINTS - 1) yield;
     const k = Math.floor(n / nxy);
     const rem = n - k * nxy;
     const j = Math.floor(rem / nx);
@@ -899,11 +903,56 @@ export function surfaceSamples(f: DensityField, comLocal: { x: number; y: number
  * i punkty powierzchni liczone z jego punktów bryły. `origin` ustawia wywołujący (położenie początku pola w świecie).
  */
 export function fragmentFromField(mini: DensityField, materials: Map<string, Material>): Fragment {
+  const g = fragmentFromFieldGen(mini, materials);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+
+/**
+ * Spójne części bryły (sąsiedztwo 6): najniższy indeks węzła i liczba węzłów każdej, rosnąco wg tego indeksu. Łączy odcinki materiału wzdłuż x
+ * zamiast zalewać węzeł po węźle (bryła 650 tys. węzłów: ok. 30 ms → kilka ms), a prawie każda bryła ma jedną część.
+ */
+export function componentSizes(f: DensityField): Array<{ first: number; size: number }> {
+  const { nx, ny, nz, dens } = f;
+  const s0: number[] = [], s1: number[] = [], parent: number[] = [];
+  const row = new Int32Array(ny * nz + 1);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]!]!; x = parent[x]!; } return x; };
+  // Odcinki dwóch sąsiednich rzędów na wspólnej pozycji x stykają się węzłami; korzeniem zostaje odcinek wcześniejszy (niższy indeks węzła).
+  const join = (a: number, aEnd: number, b: number, bEnd: number, shift: number): void => {
+    while (a < aEnd && b < bEnd) {
+      if (s1[a]! < s0[b]! + shift) { a++; continue; }
+      if (s1[b]! + shift < s0[a]!) { b++; continue; }
+      const x = find(a), y = find(b);
+      if (x < y) parent[y] = x; else if (y < x) parent[x] = y;
+      if (s1[a]! < s1[b]! + shift) a++; else b++;
+    }
+  };
+  for (let r = 0; r < ny * nz; r++) {
+    row[r] = s0.length;
+    for (let n = r * nx, end = n + nx; n < end; n++) {
+      if (dens[n]! < ISO_D) continue;
+      const a = n;
+      while (n + 1 < end && dens[n + 1]! >= ISO_D) n++;
+      parent.push(s0.length); s0.push(a); s1.push(n);
+    }
+    if (r % ny > 0) join(row[r]!, s0.length, row[r - 1]!, row[r]!, nx);
+    if (r >= ny) join(row[r]!, s0.length, row[r - ny]!, row[r - ny + 1]!, nx * ny);
+  }
+  const size = new Float64Array(s0.length);
+  for (let q = 0; q < s0.length; q++) size[find(q)]! += s1[q]! - s0[q]! + 1;
+  const out: Array<{ first: number; size: number }> = [];
+  for (let q = 0; q < s0.length; q++) if (size[q]! > 0) out.push({ first: s0[q]!, size: size[q]! });
+  return out;
+}
+
+/** `fragmentFromField` w plastrach (gra: duża bryła to kilkadziesiąt ms). */
+export function* fragmentFromFieldGen(mini: DensityField, materials: Map<string, Material>): Generator<void, Fragment, void> {
   const c = mini.cell;
   const matCount = new Map<number, number>();
   const pts: number[] = [];
   let mass = 0, cx = 0, cy = 0, cz = 0, points = 0;
-  for (let k = 0; k < mini.nz; k++)
+  let lastYield = 0;
+  for (let k = 0; k < mini.nz; k++) {
+    if (points - lastYield > 40_000) { lastYield = points; yield; }
     for (let j = 0; j < mini.ny; j++)
       for (let i = 0; i < mini.nx; i++) {
         const n = mini.idx(i, j, k);
@@ -917,6 +966,8 @@ export function fragmentFromField(mini: DensityField, materials: Map<string, Mat
         points++;
         pts.push(i, j, k, w);
       }
+  }
+  yield;
   if (points === 0) throw new Error("Puste pole: brak bryły do utworzenia ciała");
   cx /= mass; cy /= mass; cz /= mass;
   let ixx = 0, iyy = 0, izz = 0;
@@ -930,6 +981,7 @@ export function fragmentFromField(mini: DensityField, materials: Map<string, Mat
   for (const [m, cnt] of matCount) if (cnt > best) { best = cnt; dominant = m; }
   const comLocal = { x: cx, y: cy, z: cz };
   const floor = mass * c * c;
+  yield;
   return {
     field: mini,
     origin: { x: 0, y: 0, z: 0 },

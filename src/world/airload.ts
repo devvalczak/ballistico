@@ -122,6 +122,12 @@ export function bendingDominant(counts: Map<number, number>, materials: Map<stri
 }
 
 export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis: number, materials?: Map<string, Material>): number[][] {
+  const g = yieldLinePiecesGen(f, nodes, axis, materials);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+/** To samo w plastrach (gra: panel 24 tys. węzłów to kilkadziesiąt ms w jednej klatce). */
+export function* yieldLinePiecesGen(f: DensityField, nodes: ArrayLike<number>, axis: number, materials?: Map<string, Material>): Generator<void, number[][], void> {
+  const SLICE = 4095; // przerwa co 4096 węzłów
   const nx = f.nx, nxy = f.nx * f.ny;
   const uv = (q: number): [number, number] => {
     const k = Math.floor(q / nxy), j = Math.floor((q - k * nxy) / nx), i = q - k * nxy - j * nx;
@@ -134,6 +140,7 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
   if (materials) {
     const counts = new Map<number, number>(), grains = new Map<number, number>();
     for (let n = 0; n < nodes.length; n++) {
+      if ((n & SLICE) === SLICE) yield;
       const q = nodes[n]!, m = f.material[q]!;
       counts.set(m, (counts.get(m) ?? 0) + 1);
       const gk = m * 8 + f.grain.get(q);
@@ -169,6 +176,7 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
   }
   const part = new Int8Array(nodes.length);
   for (let n = 0; n < nodes.length; n++) {
+    if ((n & SLICE) === SLICE) yield;
     const [u, v] = uv(nodes[n]!);
     const d = [(u - u0) * su, (u1 - u) * su, (v - v0) * sv, (v1 - v) * sv];
     let best = 0;
@@ -177,17 +185,19 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
   }
   if (unit >= 0) {
     const at = new Map<number, number>();
-    for (let n = 0; n < nodes.length; n++) at.set(nodes[n]!, n);
+    for (let n = 0; n < nodes.length; n++) { if ((n & SLICE) === SLICE) yield; at.set(nodes[n]!, n); }
     const size = [0, 0, 0, 0];
     for (let n = 0; n < nodes.length; n++) size[part[n]!]!++;
     const steps = [1, -1, nx, -nx, nxy, -nxy];
     const seen = new Uint8Array(nodes.length);
     const stack: number[] = [], comp: number[] = [];
+    let visited = 0;
     for (let s0 = 0; s0 < nodes.length; s0++) {
       if (seen[s0] || f.material[nodes[s0]!] !== unit) continue;
       comp.length = 0; stack.push(s0); seen[s0] = 1;
       while (stack.length) {
         const a = stack.pop()!; comp.push(a);
+        if ((++visited & SLICE) === SLICE) yield;
         for (const st of steps) {
           const b = at.get(nodes[a]! + st);
           if (b === undefined || seen[b] || f.material[nodes[b]!] !== unit) continue;
@@ -203,6 +213,7 @@ export function yieldLinePieces(f: DensityField, nodes: ArrayLike<number>, axis:
     }
     // Spoina (słabszy materiał) idzie z przyległym elementem: pęknięcie biegnie przez nią, a nie przez element.
     for (let n = 0; n < nodes.length; n++) {
+      if ((n & SLICE) === SLICE) yield;
       if (f.material[nodes[n]!] === unit) continue;
       const votes = [0, 0, 0, 0];
       let any = false;

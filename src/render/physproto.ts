@@ -60,7 +60,7 @@ export function regionOf(f: DensityField, b: Bounds): RegionMsg {
     r.dens.set(f.dens.subarray(src, src + nx), dst);
     r.material.set(f.material.subarray(src, src + nx), dst);
     f.grain.copyInto(src, nx, () => r.grain, dst);
-    f.damage?.copyInto(src, nx, () => (r.damage ??= new DamageStore()), dst);
+    f.damage?.copyInto(src, nx, () => (r.damage ??= new DamageStore(r.dens.length)), dst);
     if (f.heat?.size) for (let i = 0; i < nx; i++) {
       const h = f.heat.get(src + i);
       if (h !== undefined) (r.heat ??= new Map()).set(dst + i, h);

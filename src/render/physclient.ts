@@ -1,7 +1,9 @@
 /**
  * Klient fizyki brył w workerze (docs/PHYSICS-WORKER.md, F1): wysyła polecenia `FragmentSystem` w trybie lalki (`link`) i co klatkę zleca
- * krok. Naraz w drodze jest najwyżej jeden krok: gdy worker nie nadąża, czas klatek się sumuje (krok dostaje dłuższe dt, a budżet kroków
- * w workerze, `stepBudgetMs`, decyduje o tempie). Wynik stosuje się na początku następnej klatki: pozy są o jedną klatkę za symulacją.
+ * krok. W drodze są najwyżej `MAX_IN_FLIGHT` zlecenia: gdy worker nie nadąża, czas klatek się sumuje (krok dostaje dłuższe dt), a budżet kroków
+ * rośnie z czasem klatki (`BUDGET_SHARE`), żeby worker nie stał między klatkami: przy klatce 41 ms i stałym budżecie 14 ms liczył jeden krok
+ * 16 ms i czekał, więc gruz spadał 7× wolniej (logi 2026-12-26 02:26). Wynik stosuje się na początku następnej klatki: pozy są o klatkę lub dwie
+ * za symulacją.
  */
 import type { FragmentSystem } from "./fragments";
 import type { DensityField } from "../world/field";
@@ -10,6 +12,10 @@ import type { AirPanelOpts, PanelHit } from "../world/airload";
 import type { PanelMsg, PhysCmd, PhysStepResult } from "./physproto";
 
 const SLOW_APPLY_MS = 20;
+/** Zlecenia kroku w drodze: drugie czeka w kolejce workera, więc zaczyna je od razu po pierwszym. */
+const MAX_IN_FLIGHT = 2;
+/** Część czasu klatki na kroki fizyki w workerze i górna granica budżetu (ms). */
+const BUDGET_SHARE = 0.85, BUDGET_MAX_MS = 40;
 
 /** Analiza paneli pod falą liczona w workerze: te same pola co `AirPanelJob`, wypełniane wiadomościami. */
 export class RemotePanels {
@@ -36,15 +42,19 @@ export class PhysicsClient {
   private panelRuns = new Map<number, RemotePanels>();
   private nextPanel = 1;
   private worker: Worker;
-  private inFlight = false;
+  private inFlight = 0;
+  /** Średni czas klatki gry (ms) i ostatnio ustawiony budżet kroków w workerze. */
+  private frameMs = 16;
+  private budgetSent = 0;
+  private baseBudget = 14;
   private pendingDt = 0;
-  private ready: PhysStepResult | null = null;
+  private ready: PhysStepResult[] = [];
   /** Czas kroku w workerze (ms, ostatni) i opóźnienie odpowiedzi (ms, od zlecenia do przyjścia). */
   stepMs = 0;
   latencyMs = 0;
-  private sentAt = 0;
+  private sentAt: number[] = [];
   /** Wynik kroku zleconego przed `init` (stary świat) jest odrzucany. */
-  private drop = false;
+  private drop = 0;
   /** Błędy z workera (etap i komunikat): `main.ts` kieruje je do crashlogu. */
   onError: ((message: string, stack?: string) => void) | null = null;
   /** Wolne przyjęcie wyniku kroku (> `SLOW_APPLY_MS`): `main.ts` zapisuje okruszek z rozbiciem wg rodzaju zdarzenia. */
@@ -62,11 +72,12 @@ export class PhysicsClient {
       }
       if (e.data.error) this.onError?.(e.data.error, e.data.stack);
       if (e.data.result) {
-        if (this.drop) { this.drop = false; this.inFlight = false; return; }
-        this.ready = e.data.result;
-        this.inFlight = false;
+        const at = this.sentAt.shift() ?? performance.now();
+        this.inFlight--;
+        if (this.drop > 0) { this.drop--; return; }
+        this.ready.push(e.data.result);
         this.stepMs = e.data.result.stepMs;
-        this.latencyMs = performance.now() - this.sentAt;
+        this.latencyMs = performance.now() - at;
       }
     };
   }
@@ -94,16 +105,20 @@ export class PhysicsClient {
     this.panelRuns.clear(); // analizy starego świata: worker je porzuca, spóźnione wyniki nie mają odbiorcy
     this.send({ t: "init", field: snap, stepHz: sys.stepHz, substeps: sys.substeps, stepBudgetMs }, snapshotBuffers(snap));
     sys.linkResend();
-    this.ready = null;
+    this.ready = [];
     this.pendingDt = 0;
     this.drop = this.inFlight;
+    this.baseBudget = this.budgetSent = stepBudgetMs;
   }
+
+  /** Najmniejszy budżet kroków na klatkę (ms; suwak w devtools); przy długiej klatce `frame` go podnosi. */
+  setBudget(ms: number): void { this.baseBudget = ms; }
 
   /** Co klatkę: stosuje gotowy wynik kroku i zleca następny (albo odkłada czas, gdy poprzedni jeszcze trwa). */
   frame(sys: FragmentSystem, dt: number, viewer: { x: number; y: number; z: number } | null): void {
-    const r = this.ready;
-    this.ready = null;
-    if (r) {
+    const list = this.ready;
+    this.ready = [];
+    for (const r of list) {
       const t0 = performance.now();
       sys.applyStep(r.events, r.poses, r.clock);
       sys.applyExtra(r);
@@ -112,9 +127,14 @@ export class PhysicsClient {
     }
     sys.smoothStep(dt);
     this.pendingDt += dt;
-    if (this.inFlight || this.pendingDt <= 0) return;
-    this.inFlight = true;
-    this.sentAt = performance.now();
+    if (dt > 0) this.frameMs += (Math.min(dt, 0.1) * 1000 - this.frameMs) * 0.1;
+    // Panele pod falą liczą się w przerwach między krokami tego samego workera: dopóki trwają, worker dostaje jeden krok ze zwykłym budżetem.
+    const panels = this.panelRuns.size > 0;
+    if (this.inFlight >= (panels ? 1 : MAX_IN_FLIGHT) || this.pendingDt <= 0) return;
+    const budget = panels ? this.baseBudget : Math.round(Math.max(this.baseBudget, Math.min(BUDGET_MAX_MS, this.frameMs * BUDGET_SHARE)));
+    if (Math.abs(budget - this.budgetSent) >= 2) { this.budgetSent = budget; this.send({ t: "set", stepBudgetMs: budget }); }
+    this.inFlight++;
+    this.sentAt.push(performance.now());
     this.send({ t: "step", dt: this.pendingDt, viewer: viewer ? [viewer.x, viewer.y, viewer.z] : null });
     this.pendingDt = 0;
   }

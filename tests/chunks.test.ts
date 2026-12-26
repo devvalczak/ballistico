@@ -46,13 +46,13 @@ describe("przebudowa chunków", () => {
     cm.rebuildDirty();
     expect(cm.pending).toBe(0);
   });
-  it("nieprzezroczyste chunki w jednym BatchedMesh: przebudowa w miejscu, licznik trójkątów zgodny, bufor rośnie", () => {
+  it("nieprzezroczyste chunki we wspólnym BatchedMesh: przebudowa w miejscu, licznik trójkątów zgodny", () => {
     const f = new DensityField(160, 64, 64, CELL);
     f.fillBox(1, 1, 1, 159, 20, 63, "concrete");
     const cm = new ChunkManager(f, createTerrainMaterial());
     cm.markAll();
     cm.rebuildDirty();
-    expect(cm.batch).not.toBeNull();
+    expect(cm.pages.length).toBe(1);
     expect(cm.group.children.length).toBe(1); // bez szkła: tylko paczka
     const total = cm.triangles, parts = cm.parts.length;
     expect(parts).toBeGreaterThan(1);
@@ -69,5 +69,28 @@ describe("przebudowa chunków", () => {
     expect(cm.triangles).toBe(fresh.triangles);
     // Części mają spójne indeksy na liście (usuwanie przez zamianę z ostatnim).
     cm.parts.forEach((p, i) => expect(p.slot).toBe(i));
+  });
+  // Zmiana bufora, z którego karta rysuje, kopiuje go w sterowniku w całości: krater ma ruszać tylko bufor swojego kwadratu mapy.
+  it("krater zmienia tylko bufor swojego kwadratu mapy, a chunk większy od zapasu trafia w wolne miejsce tego samego kwadratu", () => {
+    const f = new DensityField(3 * 256, 64, 64, CELL);
+    f.fillBox(1, 1, 1, 767, 20, 63, "concrete");
+    const cm = new ChunkManager(f, createTerrainMaterial());
+    cm.markAll();
+    cm.rebuildDirty();
+    const ver = () => cm.pages.map((p) => (p.mesh.geometry.attributes.position as { version: number }).version);
+    expect(new Set(cm.pages.map((p) => p.region)).size).toBe(3);
+    const before = ver(), used = cm.bufferStats.usedV;
+    for (let n = 0; n < 12; n++) {
+      const b = f.carveSphere((290 + n * 6) * CELL, 20 * CELL, 30 * CELL, 4 * CELL)!;
+      cm.markBounds(b);
+      cm.rebuildDirty();
+    }
+    ver().forEach((v, i) => { if (cm.pages[i]!.region === 1) expect(v).toBeGreaterThan(before[i]!); else expect(v).toBe(before[i]); });
+    expect(cm.bufferStats.usedV).toBeLessThan(used * 2); // zwolnione miejsca są używane ponownie
+    const fresh = new ChunkManager(f, createTerrainMaterial());
+    fresh.markAll();
+    fresh.rebuildDirty();
+    expect(cm.triangles).toBe(fresh.triangles);
+    expect(cm.parts.length).toBe(fresh.parts.length);
   });
 });

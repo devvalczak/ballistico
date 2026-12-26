@@ -3,7 +3,7 @@ import type { Material, SurfaceHit, TraceEvent } from "../core";
 import { dirToLocal, pointToLocal, type BodyPose } from "../world/composite";
 import type { SolidBody } from "../world/bodysolids";
 import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRotationCapacity, ductileRupture, hardeningFactor, hingeOmega, plasticRatio, sectionStresses } from "../core/section";
-import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
+import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, componentSizes, fragmentFromField, fragmentFromFieldGen, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
 import { DensityField, ISO, materialIdFromIndex, type Bounds, ISO_D } from "../world/field";
@@ -655,6 +655,8 @@ interface Body {
   sampleN?: Float32Array;
   /** Czas (s), przez który sąsiad ma ≥ PENETRATION_SAMPLES próbek głęboko w tej (dużej) bryle (`checkBigOverlap`). */
   overlapS?: number;
+  /** W tym kroku ciało bierze udział w rozpychaniu pary (`pbias`), więc styki z podłożem ograniczają też pseudo-prędkość. */
+  pushed?: boolean;
   sampleNFor?: THREE.Vector3[];
   /** Kubełki przestrzenne pierwszych `COARSE_SAMPLES` próbek (lokalnie) do styku z innymi ciałami (`pairBuckets`), liczone dla zestawu `pairIdxFor`. */
   pairIdx?: PairBuckets;
@@ -673,6 +675,21 @@ interface Body {
  */
 export class FragmentSystem {
   private bodies: Body[] = [];
+  /** Pamięć ciał w tym wątku (MB): pola i tablice siatek (diagnostyka zgłoszeń). */
+  memoryMB(): { pola: number; siatki: number } {
+    let f = 0, g = 0;
+    for (const b of this.bodies) {
+      const d = b.frag.field;
+      f += d.dens.byteLength + d.material.byteLength + d.grain.bytes + (d.damage?.bytes ?? 0);
+      for (const m of b.group.children) {
+        const geo = (m as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+        if (!geo) continue;
+        for (const k in geo.attributes) g += (geo.attributes[k] as THREE.BufferAttribute).array.byteLength;
+        g += geo.index?.array.byteLength ?? 0;
+      }
+    }
+    return { pola: Math.round(f / 1e6), siatki: Math.round(g / 1e6) };
+  }
   /** Siatki dużych kawałków budowane po jednym chunku na plaster budżetu (panel ściany to ok. 80–100 ms naraz): ciało już działa, siatka dochodzi w kolejnych klatkach. */
   private meshJobs: Array<{ group: THREE.Group; gen: Generator<void, void, void>; done?: () => void; t?: number }> = [];
   /** Kolejka siatek w plastrach (diagnostyka znikania): liczba zadań i wiek najstarszego (s). */
@@ -1045,10 +1062,11 @@ export class FragmentSystem {
   }
 
   /** Dodaje oderwany kawałek; `v0` to prędkość początkowa (np. od pocisku). Zwraca false, gdy nie ma czego rysować. */
-  add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3(), blast?: { c: [number, number, number]; energyJ: number }): boolean {
+  /** `parts`: kawałek już podzielony na spójne części (`connectedFragmentsGen`). */
+  add(frag: Fragment, v0: THREE.Vector3 = new THREE.Vector3(), blast?: { c: [number, number, number]; energyJ: number }, parts?: Fragment[]): boolean {
     let ok = false;
     const sent: Array<{ id: number; frag: Fragment }> = [];
-    for (const part of this.connectedFragments(frag)) { const b = this.addBody(part, v0.clone()); if (b !== null) { ok = true; sent.push({ id: b.id, frag: part }); } }
+    for (const part of parts ?? this.connectedFragments(frag)) { const b = this.addBody(part, v0.clone()); if (b !== null) { ok = true; sent.push({ id: b.id, frag: part }); } }
     if (this.link && sent.length > 0) this.sendAdd(sent, v0, false, blast);
     return ok;
   }
@@ -2397,34 +2415,31 @@ export class FragmentSystem {
    * spadają osobno, a okruchy poniżej MIN_FRAGMENT_POINTS są pyłem.
    */
   private components(f: DensityField): number[][] {
+    return componentSizes(f).map((c) => this.floodFrom(f, c.first));
+  }
+
+  /** Węzły spójnej części zawierającej `first` (kolejność zalewania: od niej zależy kolejność sumowania masy części). */
+  private floodFrom(f: DensityField, first: number): number[] {
     const { nx, ny, nz } = f;
     const nxy = nx * ny;
-    const label = new Uint8Array(nx * ny * nz);
-    const comps: number[][] = [];
-    const stack: number[] = [];
-    const dens = f.dens;
-    for (let n0 = 0; n0 < label.length; n0++) {
-      if (label[n0] || dens[n0]! < ISO_D) continue;
-      const members: number[] = [];
-      label[n0] = 1;
-      stack.push(n0);
-      while (stack.length > 0) {
-        const n = stack.pop()!;
-        members.push(n);
-        const k = (n / nxy) | 0, rem = n - k * nxy, j = (rem / nx) | 0, i = rem - j * nx;
-        const inner = i > 0 && j > 0 && k > 0 && i < nx - 1 && j < ny - 1 && k < nz - 1;
-        for (let d = 0; d < 6; d++) {
-          const di = SPLIT_DI[d]!, dj = SPLIT_DJ[d]!, dk = SPLIT_DK[d]!;
-          if (!inner && (i + di < 0 || j + dj < 0 || k + dk < 0 || i + di >= nx || j + dj >= ny || k + dk >= nz)) continue;
-          const m = n + di + nx * dj + nxy * dk;
-          if (label[m] || dens[m]! < ISO_D) continue;
-          label[m] = 1;
-          stack.push(m);
-        }
+    const seen = new Uint8Array(nx * ny * nz);
+    const dens = f.dens, members: number[] = [], stack = [first];
+    seen[first] = 1;
+    while (stack.length > 0) {
+      const n = stack.pop()!;
+      members.push(n);
+      const k = (n / nxy) | 0, rem = n - k * nxy, j = (rem / nx) | 0, i = rem - j * nx;
+      const inner = i > 0 && j > 0 && k > 0 && i < nx - 1 && j < ny - 1 && k < nz - 1;
+      for (let d = 0; d < 6; d++) {
+        const di = SPLIT_DI[d]!, dj = SPLIT_DJ[d]!, dk = SPLIT_DK[d]!;
+        if (!inner && (i + di < 0 || j + dj < 0 || k + dk < 0 || i + di >= nx || j + dj >= ny || k + dk >= nz)) continue;
+        const m = n + di + nx * dj + nxy * dk;
+        if (seen[m] || dens[m]! < ISO_D) continue;
+        seen[m] = 1;
+        stack.push(m);
       }
-      comps.push(members);
     }
-    return comps;
+    return members;
   }
 
   /**
@@ -2434,10 +2449,11 @@ export class FragmentSystem {
   private looseParts(b: Body, materials: Map<string, Material>, oldCom: { x: number; y: number; z: number }): Array<{ frag: Fragment; rel: THREE.Vector3 }> | null {
     const f = b.frag.field;
     const nx = f.nx, nxy = f.nx * f.ny;
-    const comps = this.components(f);
-    if (comps.length === 0) return null;
+    const sizes = componentSizes(f);
+    if (sizes.length === 0) return null;
     const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
-    if (comps.length === 1) return children;
+    if (sizes.length === 1) return children;
+    const comps = sizes.map((c) => this.floodFrom(f, c.first));
     // Główna część: ta, w której leży punkt zawieszenia/zawiasu (współrzędne pola = względem środka masy + comLocal), inaczej największa.
     const com = oldCom;
     const hold = b.tether ? b.tether.attach : b.joint ? b.joint.rl : null;
@@ -2470,23 +2486,30 @@ export class FragmentSystem {
    * 3 kg o promieniu 3 m stykało się ze wszystkim wokół i wisiało na pojedynczych węzłach (ulica, OG-7V, 2026-12-24).
    */
   private connectedFragments(frag: Fragment): Fragment[] {
+    const g = this.connectedFragmentsGen(frag);
+    for (;;) { const r = g.next(); if (r.done) return r.value; }
+  }
+  /** To samo w plastrach: gra dzieli dużą bryłę przed `addFromBlast` (`parts`), bo naraz kosztuje to do ok. 100 ms. */
+  *connectedFragmentsGen(frag: Fragment): Generator<void, Fragment[], void> {
     const mats = this.materials;
     if (!mats) return [frag];
     const f = frag.field;
-    const comps = this.components(f);
+    const comps = componentSizes(f);
     if (comps.length <= 1) return [frag];
     let main = 0;
-    for (let q = 1; q < comps.length; q++) if (comps[q]!.length > comps[main]!.length) main = q;
+    for (let q = 1; q < comps.length; q++) if (comps[q]!.size > comps[main]!.size) main = q;
     const out: Fragment[] = [];
     for (let q = 0; q < comps.length; q++) {
       if (q === main) continue;
-      const r = detachPoints(f, Int32Array.from(comps[q]!), mats, "część rozłączna nowego kawałka");
+      yield;
+      const r = detachPoints(f, Int32Array.from(this.floodFrom(f, comps[q]!.first)), mats, "część rozłączna nowego kawałka");
       if (r.kind !== "fragment") continue; // okruch: pył (usunięty z pola kawałka)
       const fr = r.fragment;
       fr.origin = { x: frag.origin.x + fr.origin.x, y: frag.origin.y + fr.origin.y, z: frag.origin.z + fr.origin.z };
       out.push(fr);
     }
-    const fresh = fragmentFromField(f, mats);
+    yield;
+    const fresh = yield* fragmentFromFieldGen(f, mats);
     if (fresh.points > 0) out.unshift({ ...fresh, origin: { ...frag.origin } });
     return out;
   }
@@ -2623,11 +2646,11 @@ export class FragmentSystem {
   onSlowAdd: ((msg: string) => void) | null = null;
 
   /** Dodaje kawałek oderwany przez wybuch: dostaje pęd od fali tym samym wzorem co ciała w jej zasięgu. */
-  addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number): boolean {
-    if (this.link) return this.add(frag, new THREE.Vector3(), { c: [center.x, center.y, center.z], energyJ: blastEnergyJ }); // pęd od fali liczy worker (`blastPush`)
+  addFromBlast(frag: Fragment, center: THREE.Vector3, blastEnergyJ: number, shield?: (from: THREE.Vector3, to: THREE.Vector3, selfId?: number) => number, parts?: Fragment[]): boolean {
+    if (this.link) return this.add(frag, new THREE.Vector3(), { c: [center.x, center.y, center.z], energyJ: blastEnergyJ }, parts); // pęd od fali liczy worker (`blastPush`)
     const t0 = performance.now();
     const bodies: Body[] = [];
-    for (const part of this.connectedFragments(frag)) { const body = this.addBody(part, new THREE.Vector3()); if (body) bodies.push(body); }
+    for (const part of parts ?? this.connectedFragments(frag)) { const body = this.addBody(part, new THREE.Vector3()); if (body) bodies.push(body); }
     const t1 = performance.now();
     if (bodies.length === 0) return false;
     for (const body of bodies) this.applyBlastImpulse(body, center, blastEnergyJ, shield);
@@ -3396,7 +3419,12 @@ export class FragmentSystem {
     let maxIters = 0, constrained = false;
     for (const b of active) { maxIters = Math.max(maxIters, b.iters ?? ITERATIONS); if (b.joint || b.tether) constrained = true; }
     const nc = this.nContacts;
-    for (let c = 0; c < nc; c++) this.prepareJacobian(this.contacts[c]!);
+    for (const b of active) b.pushed = false;
+    for (let c = 0; c < nc; c++) {
+      const ct = this.contacts[c]!;
+      this.prepareJacobian(ct);
+      if (ct.pbias > 0) { ct.body!.pushed = true; if (ct.oLive) ct.oLive.pushed = true; }
+    }
     for (let it = 0; it < maxIters; it++) {
       for (const b of active) {
         if (it >= (b.iters ?? ITERATIONS)) continue;
@@ -3409,7 +3437,9 @@ export class FragmentSystem {
         const b = ct.body!;
         if (it >= (b.iters ?? ITERATIONS)) continue;
         change = Math.max(change, this.solveContact(b, ct) * (ct.fixA ? ct.other!.invMass : b.invMass));
-        if (ct.pbias > 0) this.solvePseudo(b, ct);
+        // Bryła rozpychana przez sąsiada opiera się o grunt i o leżące ciała: bez tego ogranicznika korekta par wciskała ją w ziemię
+        // (ulica, TBG-7V, 2026-12-26: 456 kg bez prędkości schodziło po 3–8 mm na krok, a przenikanie w teren trwało 3,5 s).
+        if (ct.pbias > 0 || (!ct.oLive && b.pushed)) this.solvePseudo(b, ct);
       }
       // Zbieżność: żaden kontakt nie zmienił już prędkości ciała o więcej niż CONVERGED_DV. Więzy (zawias, lina) liczą pełną liczbę iteracji.
       if (!constrained && it >= 1 && change < CONVERGED_DV) { this.lastIters = it + 1; break; }
@@ -4083,7 +4113,16 @@ export class FragmentSystem {
         if (lcz - ez > oz1 || lcz + ez < oz0) continue;
         for (let j = PB.start[k]!; j < PB.start[k + 1]!; j++) { const i = PB.members[j]!; if (i < last) sorted = false; last = i; cand[nCand++] = i; }
       }
-      if (!sorted) cand.subarray(0, nCand).sort();
+      // Zwykle kilka–kilkadziesiąt próbek w prawie rosnących odcinkach: wstawianie w miejscu zamiast nowego widoku tablicy i `sort` na każdą parę.
+      if (!sorted) {
+        if (nCand > 96) cand.subarray(0, nCand).sort();
+        else for (let u = 1; u < nCand; u++) {
+          const v = cand[u]!;
+          let w = u - 1;
+          while (w >= 0 && cand[w]! > v) { cand[w + 1] = cand[w]!; w--; }
+          cand[w + 1] = v;
+        }
+      }
     }
     for (let ci = 0; ci < nCand; ci++) {
       const i = cand[ci]!;
@@ -4399,7 +4438,8 @@ export class FragmentSystem {
     const pvA = b.pv ??= new THREE.Vector3(), pwA = b.pw ??= new THREE.Vector3();
     let pvB: THREE.Vector3 | null = null, pwB: THREE.Vector3 | null = null;
     if (o) { pvB = o.pv ??= new THREE.Vector3(); pwB = o.pw ??= new THREE.Vector3(); }
-    const lam = (c.pbias - FragmentSystem.jVel(c.J, 0, c.n, pvA, pwA, pvB, pwB)) / c.kN;
+    const goal = c.pbias > 0 ? c.pbias : Math.min(0, c.depth) / this.stepDt; // podpora: najwyżej zamknięcie szczeliny
+    const lam = (goal - FragmentSystem.jVel(c.J, 0, c.n, pvA, pwA, pvB, pwB)) / c.kN;
     const acc = Math.max(c.accP + lam, 0);
     const d = acc - c.accP;
     c.accP = acc;

@@ -75,6 +75,24 @@ const APPLY_LAG = 3;
 const union = (a: Bounds | null, b: Bounds): Bounds =>
   a ? { i0: Math.min(a.i0, b.i0), j0: Math.min(a.j0, b.j0), k0: Math.min(a.k0, b.k0), i1: Math.max(a.i1, b.i1), j1: Math.max(a.j1, b.j1), k1: Math.max(a.k1, b.k1) } : b;
 
+/** Zbiór węzłów pola jako bity w stronach po 4096 węzłów: pytanie o 27 sąsiadów każdego węzła krateru jest tu tańsze niż w `Set`. */
+class NodeFlags {
+  private pages: Array<Uint32Array | undefined> = [];
+  get(n: number): number {
+    const p = this.pages[n >>> 12];
+    return p === undefined ? 0 : (p[(n & 4095) >>> 5]! >>> (n & 31)) & 1;
+  }
+  add(n: number): void { (this.pages[n >>> 12] ??= new Uint32Array(128))[(n & 4095) >>> 5]! |= 1 << (n & 31); }
+}
+/** Rozszerza granice o węzeł (w miejscu, bez nowych obiektów: wołane dla każdego zmienionego węzła). */
+const grow = (b: Bounds, i: number, j: number, k: number): void => {
+  if (i < b.i0) b.i0 = i; if (i > b.i1) b.i1 = i;
+  if (j < b.j0) b.j0 = j; if (j > b.j1) b.j1 = j;
+  if (k < b.k0) b.k0 = k; if (k > b.k1) b.k1 = k;
+};
+/** Promieni i węzłów między punktami przerwania (ułamek ms). */
+const MARCH_SLICE = 256, APPLY_SLICE = 256;
+
 export class BlastJob {
   done = false;
   destroyed = 0;
@@ -104,7 +122,13 @@ export class BlastJob {
   /** Indeks następnej próbki wzdłuż promienia (odległość = s·krok), wspólny dla wszystkich promieni. */
   private s = 1;
   private win = 0;
-  private readonly flag = new Set<number>();
+  private readonly flag = new NodeFlags();
+  /**
+   * Zmiany od ostatniego `takeTiles`, osobno w każdej kostce 32³ węzłów (rozmiar chunka): granice zmienionych węzłów z marginesem 1 i czy ubyło
+   * materiału. Jeden prostopadłościan na cały wybuch obejmował głównie nietkniętą przestrzeń: TBG-7V w mieście zmienia 118 chunków, a oznaczał 645.
+   */
+  private readonly tiles = new Map<number, { b: Bounds; removed: boolean }>();
+  private lastTile: { key: number; t: { b: Bounds; removed: boolean } } | null = null;
   private readonly byWindow: number[][] = [];
   private readonly orig = new Map<number, number>();
   /** Uszkodzenie węzłów (0..1) zebrane z promieni pękających; nakładane na pole razem z oknem, w którym je znaleziono. */
@@ -147,6 +171,24 @@ export class BlastJob {
     this.s = Math.max(1, Math.floor(dBox / this.stepLen) - 1);
   }
 
+  /** Węzeł zmieniony (`removed` = przestał być materiałem). */
+  private touch(i: number, j: number, k: number, removed: boolean): void {
+    const key = (i >> 5) + 4096 * ((j >> 5) + 4096 * (k >> 5));
+    let t = this.lastTile?.key === key ? this.lastTile.t : this.tiles.get(key);
+    if (!t) { t = { b: { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k }, removed }; this.tiles.set(key, t); }
+    if (this.lastTile?.key !== key) this.lastTile = { key, t };
+    grow(t.b, i, j, k);
+    if (removed) t.removed = true;
+  }
+  /** Zmienione obszary od poprzedniego wywołania (granice z marginesem 1 węzła, przycięte do pola). */
+  takeTiles(): Array<{ b: Bounds; removed: boolean }> {
+    const f = this.f;
+    const out = [...this.tiles.values()].map(({ b, removed }) => ({ removed, b: { i0: Math.max(0, b.i0 - 1), j0: Math.max(0, b.j0 - 1), k0: Math.max(0, b.k0 - 1), i1: Math.min(f.nx - 1, b.i1 + 1), j1: Math.min(f.ny - 1, b.j1 + 1), k1: Math.min(f.nz - 1, b.k1 + 1) } }));
+    this.tiles.clear();
+    this.lastTile = null;
+    return out;
+  }
+
   private strengthOf(mi: number): number {
     let s = this.strength.get(mi);
     if (s === undefined) {
@@ -158,7 +200,7 @@ export class BlastJob {
 
   private destroyNode(n: number, flagged: number[]): void {
     const f = this.f, c = this.cell;
-    if (this.flag.has(n)) return;
+    if (this.flag.get(n)) return;
     this.flag.add(n);
     flagged.push(n);
     const mi = f.material[n]!;
@@ -169,12 +211,13 @@ export class BlastJob {
   }
 
   /** Marsz wszystkich żywych promieni przez jedno okno odległości. */
-  private marchWindow(): void {
+  private *marchWindow(): Generator<void, void, void> {
     const f = this.f, c = this.cell;
     const sEnd = this.s + WINDOW_SAMPLES;
     const flagged: number[] = [];
     const dmgNodes: number[] = [];
     for (let d = 0; d < this.rays; d++) {
+      if (d % MARCH_SLICE === MARCH_SLICE - 1) yield;
       if (!this.alive[d]) continue;
       const dx = this.dirs[d * 3]!, dy = this.dirs[d * 3 + 1]!, dz = this.dirs[d * 3 + 2]!;
       let e = this.energy[d]!;
@@ -204,7 +247,7 @@ export class BlastJob {
               if (e < tc) break;
               e -= tc;
               this.rayUsedJ += tc;
-              if (!this.flag.has(node)) this.spalled++;
+              if (this.flag.get(node) === 0) this.spalled++;
               this.destroyNode(node, flagged);
             }
             dead = true;
@@ -256,17 +299,29 @@ export class BlastJob {
   private crackFl = new Map<number, number>();
 
   /** Nakłada wynik dla węzłów zniszczonych w oknie `w` (i ich sąsiadów) na pole. */
-  private apply(w: number): Bounds | null {
+  private *apply(w: number): Generator<void, void, void> {
     const f = this.f;
     const nodes = this.byWindow[w] ?? [];
     const dnodes = this.dmgByWindow[w] ?? [];
-    if (nodes.length === 0 && dnodes.length === 0) return null;
+    if (nodes.length === 0 && dnodes.length === 0) return;
     this.byWindow[w] = [];
     this.dmgByWindow[w] = [];
     const nx = f.nx, ny = f.ny;
-    let b: Bounds | null = null;
+    // Przy każdym przerwaniu zmiany dotąd trafiają do granic kroku (`stepBounds`), żeby gra pokazała je od razu.
+    let b: Bounds | null = null, rb: Bounds | null = null, cnt0 = 0;
+    const at = (i: number, j: number, k: number): Bounds => ({ i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
+    const flush = (): void => {
+      if (rb) { this.removedBounds = union(this.removedBounds, rb); this.lastRemoved = union(this.lastRemoved, rb); rb = null; }
+      if (!b) return;
+      // Granice z marginesem 1: chunki sąsiadujące z węzłem też zależą od jego gęstości.
+      const g = { i0: Math.max(0, b.i0 - 1), j0: Math.max(0, b.j0 - 1), k0: Math.max(0, b.k0 - 1), i1: Math.min(f.nx - 1, b.i1 + 1), j1: Math.min(f.ny - 1, b.j1 + 1), k1: Math.min(f.nz - 1, b.k1 + 1) };
+      this.bounds = union(this.bounds, g);
+      this.stepBounds = union(this.stepBounds, g);
+      b = null;
+    };
     const seen = new Set<number>();
     for (const n0 of nodes) {
+      if (++cnt0 % APPLY_SLICE === 0) { flush(); yield; }
       const k0 = Math.floor(n0 / (nx * ny)), rem = n0 - k0 * nx * ny, j0 = Math.floor(rem / nx), i0 = rem - j0 * nx;
       for (let dk = -1; dk <= 1; dk++)
         for (let dj = -1; dj <= 1; dj++)
@@ -285,21 +340,20 @@ export class BlastJob {
             let cnt = 0;
             for (let ek = -1; ek <= 1; ek++)
               for (let ej = -1; ej <= 1; ej++)
-                for (let ei = -1; ei <= 1; ei++) if (f.inRange(i + ei, j + ej, k + ek) && this.flag.has(f.idx(i + ei, j + ej, k + ek))) cnt++;
+                for (let ei = -1; ei <= 1; ei++) if (f.inRange(i + ei, j + ej, k + ek) && 0 !== this.flag.get(f.idx(i + ei, j + ej, k + ek))) cnt++;
             let v = old * (1 - cnt / 27);
-            if (this.flag.has(n)) v = Math.min(v, ISO - 0.05);
+            if (0 !== this.flag.get(n)) v = Math.min(v, ISO - 0.05);
             if (v < f.dAt(n)) {
               f.setD(n, v);
-              b = union(b, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
-              if (v < ISO) {
-                this.removedBounds = union(this.removedBounds, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
-                this.lastRemoved = union(this.lastRemoved, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
-              }
+              if (b) grow(b, i, j, k); else b = at(i, j, k);
+              this.touch(i, j, k, v < ISO);
+              if (v < ISO) { if (rb) grow(rb, i, j, k); else rb = at(i, j, k); }
             }
           }
     }
     // Uszkodzenie (strefa spękań): węzeł dostaje swoje, a sąsiedzi 70% (luki między promieniami); zniszczone węzły nie.
     for (const n0 of dnodes) {
+      if (++cnt0 % (4 * APPLY_SLICE) === 0) { flush(); yield; }
       const dm0 = this.dmg.get(n0) ?? 0;
       const k0 = Math.floor(n0 / (nx * ny)), rem = n0 - k0 * nx * ny, j0 = Math.floor(rem / nx), i0 = rem - j0 * nx;
       for (let dk = -1; dk <= 1; dk++)
@@ -308,66 +362,52 @@ export class BlastJob {
             const i = i0 + di, j = j0 + dj, k = k0 + dk;
             if (!f.inRange(i, j, k)) continue;
             const n = f.idx(i, j, k);
-            if (this.flag.has(n) || f.dens[n]! < ISO_D) continue;
+            if (0 !== this.flag.get(n) || f.dens[n]! < ISO_D) continue;
             const before = f.getDamage(n);
             const v = di === 0 && dj === 0 && dk === 0 ? dm0 : 0.7 * dm0;
             if (v >= DAMAGE_MIN && v > before + 0.01) {
               if (before === 0) this.damaged++;
               f.raiseDamage(n, v);
-              b = union(b, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
+              this.touch(i, j, k, false);
+              if (b) grow(b, i, j, k); else b = at(i, j, k);
             }
           }
     }
-    if (b) {
-      // Granice z marginesem 1: chunki sąsiadujące z węzłem też zależą od jego gęstości.
-      b = { i0: Math.max(0, b.i0 - 1), j0: Math.max(0, b.j0 - 1), k0: Math.max(0, b.k0 - 1), i1: Math.min(f.nx - 1, b.i1 + 1), j1: Math.min(f.ny - 1, b.j1 + 1), k1: Math.min(f.nz - 1, b.k1 + 1) };
-      this.bounds = union(this.bounds, b);
-    }
-    return b;
+    flush();
   }
+  private stepBounds: Bounds | null = null;
+
+  /** Etap 1 (promienie): okno marszu, potem nałożenie okna sprzed `APPLY_LAG`; po marszu reszta okien po kolei. Przerywany w środku okna. */
+  private *rayStage(): Generator<void, void, void> {
+    while (this.marching) {
+      yield* this.marchWindow();
+      const w = this.win++ - APPLY_LAG;
+      if (w >= 0) yield* this.apply(w);
+      yield;
+    }
+    for (let q = Math.max(this.win - APPLY_LAG, 0); q < this.byWindow.length; q++) { yield* this.apply(q); yield; }
+  }
+  private readonly gen = this.rayStage();
 
   /**
-   * Postęp o jedno lub więcej okien w granicach budżetu czasu (ms; co najmniej jedno okno). Zwraca prostopadłościan pola
+   * Postęp o jedno lub więcej okien w granicach budżetu czasu (ms; przerywany także w środku okna). Zwraca prostopadłościan pola
    * zmieniony w tym wywołaniu (do `markBounds`) albo null.
    */
   step(budgetMs: number = Infinity): Bounds | null {
     this.lastRemoved = null;
     if (this.done) return null;
     const t0 = performance.now();
-    let changed: Bounds | null = null;
     if (this.stage === 2) {
       const r = this.surfaceBatch(budgetMs);
       this.growRemoved();
       return r;
     }
+    this.stepBounds = null;
     do {
-      if (this.marching) {
-        this.marchWindow();
-        const w = this.win - APPLY_LAG;
-        this.win++;
-        if (w >= 0) {
-          const b = this.apply(w);
-          if (b) changed = union(changed, b);
-        }
-      } else {
-        // Marsz skończony: nakładamy resztę okien po kolei.
-        const w = Math.max(this.win - APPLY_LAG, 0);
-        let any = false;
-        for (let q = w; q < this.byWindow.length; q++) {
-          if (this.byWindow[q]!.length === 0 && this.dmgByWindow[q]!.length === 0) continue;
-          const b = this.apply(q);
-          if (b) changed = union(changed, b);
-          any = true;
-          if (performance.now() - t0 >= budgetMs) break;
-        }
-        if (!any || (this.byWindow.every((l) => l.length === 0) && this.dmgByWindow.every((l) => l.length === 0))) {
-          this.stage = 2; // koniec kruszenia: teraz fluencja fali na powierzchniach (w następnych wywołaniach)
-          break;
-        }
-      }
+      if (this.gen.next().done) { this.stage = 2; break; } // koniec kruszenia: teraz fluencja fali na powierzchniach (w następnych wywołaniach)
     } while (performance.now() - t0 < budgetMs);
     this.growRemoved();
-    return changed;
+    return this.stepBounds;
   }
 
   /** Margines 1 węzła: chunki sąsiadujące z usuniętym węzłem też zależą od jego gęstości. */
@@ -500,6 +540,7 @@ export class BlastJob {
                 this.removedBounds = union(this.removedBounds, { i0: ii, j0: jj, k0: kk, i1: ii, j1: jj, k1: kk });
                 this.lastRemoved = union(this.lastRemoved, { i0: ii, j0: jj, k0: kk, i1: ii, j1: jj, k1: kk });
                 touch(ii, jj, kk);
+                this.touch(ii, jj, kk, true);
               } else {
                 const before = f.getDamage(q);
                 const v = pressureDamage(ratio);
@@ -507,6 +548,7 @@ export class BlastJob {
                   if (before === 0) this.damaged++;
                   f.raiseDamage(q, v);
                   touch(ii, jj, kk);
+                  this.touch(ii, jj, kk, false);
                 }
               }
             }

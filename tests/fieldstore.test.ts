@@ -16,14 +16,17 @@ describe("zapis pola 16-bitowy", () => {
   it("strony: pełna, przycięta i nieistniejąca wracają takie same, a duża strona bez kopii", () => {
     const s = new ByteStore(), n = 3 * 65536 + 100;
     s.set(5, 7); s.set(65535, 9); s.set(3 * 65536 + 99, 4);
-    const p = s.pack(n)!, r = ByteStore.unpack(p);
+    const p = s.pack(n)!, r = ByteStore.unpack(p, n);
     expect([...p.keys]).toEqual([0, 3]);
     expect(p.data.length).toBe(65536 + 100);
     let diff = 0;
     for (let q = 0; q < n; q++) if (s.get(q) !== r.get(q)) diff++;
     expect(diff).toBe(0);
-    r.set(3 * 65536 + 500, 1); // przycięta strona ma po odtworzeniu pełny rozmiar
-    expect(r.get(3 * 65536 + 500)).toBe(1);
+    r.set(3 * 65536 + 50, 1); r.set(2 * 65536 + 1, 2); // zapis po odtworzeniu: w stronie przyciętej do pola i w nowej
+    expect([r.get(3 * 65536 + 50), r.get(2 * 65536 + 1), r.get(3 * 65536 + 99)]).toEqual([1, 2, 4]);
+    expect(r.get(3 * 65536 + 500)).toBe(0); // za polem
+    const small = new ByteStore(200); small.set(199, 3);
+    expect([small.bytes, small.get(199), small.get(5000)]).toEqual([200, 3, 0]); // okruch nie trzyma całej strony
     expect(new ByteStore().pack(n)).toBeNull();
   });
 

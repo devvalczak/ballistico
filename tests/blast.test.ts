@@ -417,3 +417,23 @@ describe("fala w powietrzu", () => {
     expect(blastBodyImpulse(E, 4, 0.05)).toBeLessThan(0.5 * blastBodyImpulse(E, 2, 0.05));
   });
 });
+
+it("kostki zmian z krateru (`takeTiles`) obejmują każdy zmieniony węzeł i mówią, gdzie ubyło materiału", () => {
+  const f = slab("brick", 0.25), dens = f.dens.slice();
+  const job = new BlastJob(f, mats, 2, 1.25, 0.95, E);
+  const seen = new Uint8Array(f.dens.length);
+  let steps = 0;
+  for (; !job.done && steps < 20_000; steps++) {
+    job.step(1);
+    for (const { b, removed } of job.takeTiles())
+      for (let k = b.k0; k <= b.k1; k++) for (let j = b.j0; j <= b.j1; j++) for (let i = b.i0; i <= b.i1; i++) seen[f.idx(i, j, k)]! |= removed ? 3 : 1;
+  }
+  let missedD = 0, missedDamage = 0, changed = 0;
+  for (let n = 0; n < dens.length; n++) {
+    if (f.dens[n] !== dens[n]) { changed++; if (!(seen[n]! & 2)) missedD++; }
+    if (f.getDamage(n) > 0 && !seen[n]) missedDamage++;
+  }
+  expect(changed).toBeGreaterThan(500);
+  expect([missedD, missedDamage]).toEqual([0, 0]);
+  expect(job.takeTiles()).toEqual([]);
+});
