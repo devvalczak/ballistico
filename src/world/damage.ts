@@ -301,9 +301,17 @@ function supportFraction(f: DensityField, center: Vec3, dir: Vec3, R: number): n
  */
 function skinSpall(ctx: Ctx, p: Vec3, outward: Vec3, energyJ: number, materials: Map<string, Material>): Bounds | null {
   const { f, c } = ctx;
-  const probe = f.materialAt(p.x + outward.x * 0.75 * c, p.y + outward.y * 0.75 * c, p.z + outward.z * 0.75 * c);
-  const g = probe > 0 ? materials.get(materialIdFromIndex(probe))?.bondEnergyJPerM2 : undefined;
-  if (!g || f.sample(p.x + outward.x * 0.75 * c, p.y + outward.y * 0.75 * c, p.z + outward.z * 0.75 * c) < 0.5) return null;
+  // Od strony wlotu tunel jest już wycięty w samej warstwie, więc gdy na osi jest pusto, sondujemy tuż obok otworu.
+  const [t1, t2] = tangents(outward);
+  let probe = 0, g: number | undefined;
+  for (const [a, b] of [[0, 0], [2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]] as const) {
+    const q = add(add(add(p, outward, 0.75 * c), t1, a * c), t2, b * c);
+    if (f.sample(q.x, q.y, q.z) < 0.5) continue;
+    probe = f.materialAt(q.x, q.y, q.z);
+    g = probe > 0 ? materials.get(materialIdFromIndex(probe))?.bondEnergyJPerM2 : undefined;
+    break;
+  }
+  if (!g) return null;
   const R = Math.min(0.5, Math.sqrt(Math.max(0, energyJ) / (Math.PI * g)));
   if (R < c) return null;
   const reach = R + 2 * c;

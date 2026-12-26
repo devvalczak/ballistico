@@ -23,8 +23,9 @@ describe("L8 penetracja w tarczy", () => {
     const b = L.evaluate("wood", { ...base, angle: 45 }).checks[0]!.measured;
     expect(b).toBeLessThan(a);
   });
-  it("AF18: literatura (FM 3-06.11): 7.62 w betonie z 25/100/200 m zgodne ±30%; znane rozjazdy (piasek, sosna, drzwi stalowe, 2″ betonu dla 5.56) wciąż są rozjazdami", () => {
+  it("AF18: literatura (FM 3-06.11): 7.62 w betonie z 25/100/200 m zgodne ±30%; 5.56 staje w 2″ betonu, drzwi 3/8″ przebite; znane rozjazdy (sosna z 200 m, piasek ze 100 m) wciąż są rozjazdami", () => {
     for (const c of literatureChecks("762_fmj", "concrete").checks) expect(c.ok, c.name).toBe(true);
+    for (const [a, m] of [["556_fmj", "concrete"], ["556_fmj", "steel"], ["762_fmj", "steel"]] as const) { const ch = literatureChecks(a, m).checks; expect(ch.length).toBeGreaterThan(0); for (const c of ch) expect(c.ok, c.name).toBe(true); }
     for (const key of Object.keys(LITERATURE_GAPS)) {
       const [ammo, mat] = key.split("/") as [string, string];
       const ch = literatureChecks(ammo, mat).checks;

@@ -74,10 +74,10 @@ describe("OKNO: dwie szyby z ramą", () => {
 });
 
 describe("BELKA ZBROJONA: beton ze stalą", () => {
-  it("te same trzy strzały w nasadę: wspornik z samego betonu ma wyraźnie wyższy iloraz obciążenia (odpada) niż zbrojony, który jest na granicy", () => {
+  it("te same cztery strzały w nasadę: wspornik z samego betonu ma wyraźnie wyższy iloraz obciążenia (odpada) niż zbrojony, który jest na granicy", () => {
     const f = buildRangeLab();
-    for (const x of [28, 27, 26]) shoot(f, "rc_beam", "762_ap", x, 56); // lewy (beton)
-    for (const x of [43, 44, 45]) shoot(f, "rc_beam", "762_ap", x, 56); // prawy (zbrojony)
+    for (const x of [28, 27, 26, 25]) shoot(f, "rc_beam", "762_ap", x, 56); // lewy (beton)
+    for (const x of [43, 44, 45, 46]) shoot(f, "rc_beam", "762_ap", x, 56); // prawy (zbrojony)
     const res = [...detachFloating(f, bounds("rc_beam"), mats), ...detachOverloaded(f, bounds("rc_beam"), mats)].filter((r) => r.kind === "fragment");
     // Pole przekroju liczone z ułamków wypełnienia węzłów przy kraterze (nie z liczby węzłów). Strzały trafiają w dolną (ściskaną) warstwę wspornika:
     // od 2026-12-23 moduł przekroju po stronie rozciąganej liczy się z odległości do górnego, nietkniętego włókna (S = I/c_t), więc beton jest

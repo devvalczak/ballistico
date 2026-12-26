@@ -1,3 +1,4 @@
+// UWAGA: stary model sprzed AF7 (bez deformacji pocisku); nie używać do zapisu danych, zastępuje go tools/af7fit.ts.
 // Wyznacza penResistMPa: kalibrowane materiały z ponceletfit, reszta tak, by 5.56 FMJ miał tę samą głębokość co stary model liniowy.
 import { readFileSync, writeFileSync } from "node:fs";
 import { AMMO, penetrationStopDepth } from "../src/core";

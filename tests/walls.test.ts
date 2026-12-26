@@ -65,12 +65,13 @@ describe("ściana amerykańska (sklejka + słupki + wełna + płyta g-k)", () =>
     expect(seq(shoot(usField(), "556_fmj", STUD, Y))).toEqual(["plywood", "wood", "gypsum"]);
   });
 
-  it("9 mm przechodzi między słupkami, ale grzęźnie w słupku", () => {
+  it("9 mm przechodzi między słupkami, a w słupku (10 cm drewna) traci ponad połowę energii (CLT: 120 mm przebite, 160 mm zatrzymuje)", () => {
     const bay = impacts(shoot(usField(), "9x19_fmj", BAY, Y));
     expect(bay.every((e) => e.result.outcome === "penetrate")).toBe(true);
     const stud = impacts(shoot(usField(), "9x19_fmj", STUD, Y));
-    expect(stud.at(-1)!.hit.materialId).toBe("wood");
-    expect(stud.at(-1)!.result.outcome).toBe("stop");
+    const wood = stud.find((e) => e.hit.materialId === "wood")!;
+    expect(wood.result.outcome).toBe("penetrate");
+    expect(wood.result.energyAfter).toBeLessThan(0.5 * wood.result.energyBefore);
   });
 
   it("5.56 przebija ścianę na wylot także przez słupek", () => {
@@ -86,7 +87,9 @@ describe("ściana europejska (pustak + tynk cementowy)", () => {
   const RIB_X = 10 * CELL; // komórka 0: żebro poprzeczne
 
   it("w komorze: tynk → ścianka zew. → 2 ścianki wewn. → ścianka zew. → tynk, z pustką między nimi", () => {
-    const events = shoot(euField(), "556_fmj", CAVITY_X, Y0);
+    // 5.56 FMJ grzybkuje i zostaje w ceramice (FM 3-06.11: okładzina z cegły zatrzymuje 5.56); przez całą ścianę przechodzi rdzeń AP.
+    expect(impacts(shoot(euField(), "556_fmj", CAVITY_X, Y0)).at(-1)!.result.outcome).toBe("stop");
+    const events = shoot(euField(), "762_ap", CAVITY_X, Y0);
     expect(seq(events)).toEqual(["mortar", "brick", "brick", "brick", "brick", "mortar"]);
     const im = impacts(events);
     expect(im[1]!.hit.entryInterface).toBe(true); // tynk → ścianka: bez wolnej powierzchni

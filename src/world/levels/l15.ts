@@ -1,4 +1,4 @@
-import { AMMO, MANNEQUIN_REGIONS, speedAtRange, TargetState, createBullet, frontalArea, kineticEnergy, penetrationExitSpeed, resistPa, simulateShot } from "../../core";
+import { AMMO, MANNEQUIN_REGIONS, speedAtRange, TargetState, createBullet, kineticEnergy, penetrate, simulateShot } from "../../core";
 import { makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { buildMannequin } from "../scene";
 import { FieldWorld } from "../raycast";
@@ -33,7 +33,7 @@ function theory(p: P15) {
   const v = speedAtRange(a, a.muzzleVelocityMs, p.distance);
   const t = reg.max[2] - reg.min[2];
   const m = matOf(z.mat);
-  const vOut = penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, v, resistPa(m, a), m.densityKgM3, t);
+  const vOut = penetrate(a, a, m, v, t).vExit;
   const dep = kineticEnergy(a.massKg, v) - kineticEnergy(a.massKg, vOut);
   return { v, dep, hits: reg.downJ > 0 ? Math.ceil(reg.downJ / Math.max(dep, 1e-9)) : Infinity, downJ: reg.downJ };
 }
@@ -74,13 +74,13 @@ function evaluate(_s: string, params: Params): LevelEval {
 
 const SCENES: LevelScene[] = [
   { id: "head", title: "Głowa (próg 120 J)", hint: "9 mm powala jednym trafieniem", preset: { zone: "head", ammo: "9x19_fmj", distance: 10 } },
-  { id: "torso", title: "Tułów (próg 450 J)", hint: "9 mm nie powala jednym trafieniem, 7.62 tak", preset: { zone: "torso", ammo: "9x19_fmj", distance: 10 } },
+  { id: "torso", title: "Tułów (próg 550 J)", hint: "9 mm nie powala jednym trafieniem, 7.62 tak", preset: { zone: "torso", ammo: "9x19_fmj", distance: 10 } },
   { id: "leg", title: "Noga (próg 700 J)", hint: "wymaga karabinu", preset: { zone: "legL", ammo: "556_fmj", distance: 50 } },
 ];
 export const L15: LevelDef = {
   id: "l15",
   title: "L15 Cele i manekiny",
-  what: "Strzał w strefę ciała manekina: energia oddana strefie sumuje się do progu powalenia (głowa 120 J, tułów 450 J, noga 700 J). Sprawdza podział na strefy, energię oddaną i spadek prędkości z dystansem. Progi powalenia to umowa gry, nie wynik z literatury.",
+  what: "Strzał w strefę ciała manekina: energia oddana strefie sumuje się do progu powalenia (głowa 120 J, tułów 550 J, noga 700 J). Sprawdza podział na strefy, energię oddaną i spadek prędkości z dystansem. Progi powalenia to umowa gry, nie wynik z literatury.",
   formula: "v = v0·exp(−ρC_dA·d/2m);  E_oddana = E_przed − E_po (Poncelet);  trafień = ⌈próg/E⌉",
   scenes: SCENES,
   params(): ParamSpec[] {

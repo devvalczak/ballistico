@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { MATERIALS } from "../src/core/data";
 import texJson from "../data/textures.json";
 import credits from "../data/credits.json";
-import { MAX_MATERIALS, textureTable } from "../src/render/textures";
+import { culledLightLoop } from "../src/render/chunks";
+import { MAX_MATERIALS, NOISE_SIZE, noiseCube, textureTable } from "../src/render/textures";
 
 const CFG = texJson as unknown as { textures: Record<string, { sizeM: [number, number] }>; materials: Record<string, { tex: string; scale?: number }> };
 
@@ -37,5 +38,29 @@ describe("tekstury materiałów (data/textures.json)", () => {
     });
     const glass = MATERIALS.findIndex((m) => m.id === "glass") + 1;
     expect(t.layerOf[glass]).toBe(-1);
+  });
+
+  it("`hex: false` wyłącza kafelkowanie heksagonalne tylko temu materiałowi", () => {
+    const t = textureTable(), idx = (id: string) => MATERIALS.findIndex((m) => m.id === id) + 1;
+    expect(t.rotate[idx("mortar")]).toBe(-1);
+    expect(t.rotate[idx("brick")]).toBe(1);
+    expect(t.rotate[idx("wood")]).toBe(0);
+  });
+
+  it("losy szumu: powtarzalne i równomierne (średnia i odchylenie jak rozkład jednostajny 0..255)", () => {
+    const a = noiseCube();
+    expect(a.length).toBe(NOISE_SIZE ** 3);
+    expect(noiseCube()).toEqual(a);
+    const mean = a.reduce((s, v) => s + v, 0) / a.length;
+    const sd = Math.sqrt(a.reduce((s, v) => s + (v - mean) ** 2, 0) / a.length);
+    expect(Math.abs(mean - 127.5)).toBeLessThan(2);
+    expect(Math.abs(sd - 256 / Math.sqrt(12))).toBeLessThan(2);
+  });
+
+  it("pętla świateł three.js: każde światło za warunkiem wkładu (pilnuje po aktualizacji biblioteki)", () => {
+    const s = culledLightLoop();
+    const all = s.match(/RE_Direct\( directLight,/g)!.length;
+    expect(all).toBeGreaterThanOrEqual(3); // punktowe, latarka, kierunkowe
+    expect(s.match(/> 0\.0\)\) RE_Direct\( directLight,/g)!.length).toBe(all);
   });
 });

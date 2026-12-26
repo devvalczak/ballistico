@@ -8,7 +8,7 @@ import type { Material } from "./types";
  * uszkodzenie kruche: przy odkształceniu ε > ε_t sztywność i nośność spadają jak ε_t/ε; Mazars 1984, Lemaitre). Forrestal i Tzou (1997)
  * opisują tę samą strefę (sproszkowaną i spękaną) w teorii rozszerzania wnęki dla betonu.
  *
- * Beton (p = 750 MPa, f_t = 3 MPa): c ≈ 16·a, dla 5.56 (a ≈ 3 mm) ok. 5 cm; drewno w poprzek włókien (55 / 2,5 MPa): c ≈ 4,7·a.
+ * Beton (p = 168 MPa, f_t = 3 MPa): c ≈ 7,5·a, dla zgrzybkowanego 5.56 (a ≈ 4,5 mm) ok. 3,4 cm; drewno w poprzek włókien (33 / 2,5 MPa): c ≈ 3,6·a.
  */
 export function crackZoneRadiusM(tunnelRadiusM: number, cavityPa: number, tensilePa: number): number {
   if (!(tunnelRadiusM > 0) || !(tensilePa > 0) || !(cavityPa > tensilePa)) return 0;
@@ -22,8 +22,8 @@ export function crackZoneDamage(r: number, c: number): number {
 }
 
 /** Ciśnienie rozszerzania wnęki (Pa) i wytrzymałość na rozciąganie (Pa, słabszy kierunek: pęknięcia promieniowe biegną wzdłuż słojów). */
-export function crackZoneStrengths(m: Pick<Material, "penResistMPa" | "flexMPa" | "crossFlexMPa" | "holdMPa">): { cavityPa: number; tensilePa: number } {
+export function crackZoneStrengths(m: Pick<Material, "penResistMPa" | "solidFraction" | "flexMPa" | "crossFlexMPa" | "holdMPa">): { cavityPa: number; tensilePa: number } {
   const flex = m.flexMPa ?? m.holdMPa ?? 0;
   const ft = Math.min(flex, m.crossFlexMPa ?? flex) || (m.holdMPa ?? 0);
-  return { cavityPa: (m.penResistMPa ?? 0) * 1e6, tensilePa: ft * 1e6 };
+  return { cavityPa: (m.penResistMPa ?? 0) * (m.solidFraction ?? 1) * 1e6, tensilePa: ft * 1e6 };
 }

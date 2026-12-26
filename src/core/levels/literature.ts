@@ -35,11 +35,8 @@ export const PERFORATION_POINTS: PerforationPoint[] = [
  * Klucz: `amunicja/materiał`.
  */
 export const LITERATURE_GAPS: Record<string, string> = {
-  "762_fmj/wood": "pocisk nieodkształcalny: z bliska za głęboko, z 200 m za płytko (AF7: deformacja pocisku, reżim Tate)",
-  "762_fmj/sand": "pocisk nieodkształcalny: w piasku 3–4× za głęboko (AF7)",
-  "556_fmj/concrete": "2″ = 5,08 cm w siatce 2,5 cm to płyta 5 cm, a model daje głębokość 5,5 cm: pocisk wychodzi z małą prędkością (granica rozdzielczości, AF4)",
-  "556_fmj/steel": "płyta liczona jak ośrodek gruby, bez ścięcia korka (AF8)",
-  "762_fmj/steel": "płyta liczona jak ośrodek gruby, bez ścięcia korka (AF8)",
+  "762_fmj/wood": "FM podaje 104 cm z 200 m, a 33 cm z 25 m: model (koziołkowanie w drewnie) daje 34–37 cm niezależnie od odległości; pomiary w CLT z bliska 34–43 cm",
+  "762_fmj/sand": "z 100 m 16 cm zamiast 11 cm (+39%); z 25 i 200 m w granicach 10%. Tabela FM nie jest tu monotoniczna (12,7 / 11,4 / 17,8 cm)",
 };
 
 /**

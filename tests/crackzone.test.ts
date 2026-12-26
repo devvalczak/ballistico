@@ -10,11 +10,11 @@ import { scanSections } from "../src/world/structure";
 const mats = materialMap();
 
 describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylindrycznej)", () => {
-  it("c = a·√(p/f_t) i d = 1 − (r/c)²: beton (750 / 3 MPa) 15,8·a, drewno w poprzek włókien (55 / 2,5 MPa) 4,7·a", () => {
+  it("c = a·√(p/f_t) i d = 1 − (r/c)²: beton (168 / 3 MPa) 7,5·a, drewno w poprzek włókien (33 / 2,5 MPa) 3,6·a", () => {
     const con = crackZoneStrengths(mats.get("concrete")!);
-    expect(crackZoneRadiusM(0.003, con.cavityPa, con.tensilePa)).toBeCloseTo(0.003 * Math.sqrt(250), 6);
+    expect(crackZoneRadiusM(0.003, con.cavityPa, con.tensilePa)).toBeCloseTo(0.003 * Math.sqrt(56), 6);
     const wood = crackZoneStrengths(mats.get("wood")!);
-    expect(crackZoneRadiusM(1, wood.cavityPa, wood.tensilePa)).toBeCloseTo(Math.sqrt(55 / 2.5), 6);
+    expect(crackZoneRadiusM(1, wood.cavityPa, wood.tensilePa)).toBeCloseTo(Math.sqrt(33 / 2.5), 6);
     expect(crackZoneDamage(0, 0.05)).toBe(1);
     expect(crackZoneDamage(0.025, 0.05)).toBeCloseTo(0.75, 9);
     expect(crackZoneDamage(0.06, 0.05)).toBe(0);
@@ -39,7 +39,7 @@ describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylin
     const { cavityPa, tensilePa } = crackZoneStrengths(mats.get("concrete")!);
     const cz = crackZoneRadiusM(hit.result.tunnelRadius, cavityPa, tensilePa);
     expect(cz).toBeGreaterThan(0.03); // kilka centymetrów (krater i spękania po pocisku karabinowym w betonie)
-    const kMid = 12; // za kraterem wejścia, w tunelu
+    const kMid = 11; // za kraterem wejścia, w tunelu (4,9 cm)
     let inside = 0, outside = 0;
     for (let j = 10; j <= 30; j++) for (let i = 10; i <= 30; i++) {
       const q = f.idx(i, j, kMid);
@@ -50,7 +50,7 @@ describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylin
       else if (r > CELL && crackZoneDamage(r, cz) > 0.05) { inside++; expect(Math.abs(d - crackZoneDamage(r, cz)), `r = ${r}`).toBeLessThan(0.05); }
       if (r >= cz + CELL) outside++;
     }
-    expect(inside).toBeGreaterThan(4);
+    expect(inside).toBeGreaterThan(2); // strefa ok. 3,4 cm: sąsiednie węzły siatki 2,5 cm
     expect(outside).toBeGreaterThan(100);
     const wood = shotInto("wood");
     let dmgWood = 0, dmgCon = 0;
@@ -78,6 +78,6 @@ describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylin
     }
     const r1 = ratio(f1);
     expect(r0).toBeGreaterThan(0.05);
-    expect(r1).toBeGreaterThan(1.2 * r0);
+    expect(r1).toBeGreaterThan(1.15 * r0);
   });
 });

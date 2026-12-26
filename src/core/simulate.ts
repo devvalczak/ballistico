@@ -89,7 +89,7 @@ export function simulateShot(world: World, ammo: Ammo, start: BulletState, opts:
     const cdNow = dragCoefficientAt(next, length(next.vel));
     const drag = result.outcome === "penetrate" ? Math.min(2.0, cdNow * (1 + 1.2 * lossFrac)) : cdNow;
     const ba = result.bulletAfter;
-    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag, g7Form: undefined, ...(ba ? { massKg: ba.massKg, mediumPathM: ba.mediumPathM, mediumEntryMs: ba.mediumEntryMs, yawed: ba.yawed, fragmented: ba.fragmented } : {}) };
+    b = { ...next, pos: exitPos, vel: result.velAfter, dragCoefficient: drag, g7Form: undefined, ...(ba ?? {}) };
     path.push(b.pos);
     void dirAfter;
     if (length(b.vel) < minSpeed) {

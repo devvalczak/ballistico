@@ -3,11 +3,22 @@ import { note } from "./crashlog";
 import type { Bounds, DensityField } from "../world/field";
 import { snapshotChunk } from "../world/meshjob";
 import { CHUNK, meshChunk, type MeshData, chunkIsUniform } from "../world/surfaceNets";
-import { MAX_MATERIALS, TERRAIN_TEX_GLSL, TERRAIN_TEX_UNIFORMS } from "./textures";
+import { MAX_MATERIALS, NOISE_SIZE, TERRAIN_TEX_GLSL, TERRAIN_TEX_UNIFORMS } from "./textures";
 
 export interface RebuildStats {
   chunks: number;
   ms: number;
+}
+
+/**
+ * Pętla świateł three.js z pominięciem świateł bez wkładu: zgaszone, poza zasięgiem albo za płaszczyzną ściany (N·L ≤ 0) i tak są mnożone
+ * przez zero, a model odbicia GGX był dla nich liczony w całości (lochy: 7 świateł punktowych i latarka na piksel). Obraz bez zmian.
+ */
+export function culledLightLoop(): string {
+  return THREE.ShaderChunk.lights_fragment_begin.replaceAll(
+    "RE_Direct( directLight,",
+    "if (uGpuTest2.x > 0.5 || (directLight.visible && dot(geometryNormal, directLight.direction) > 0.0)) RE_Direct( directLight,",
+  );
 }
 
 /** Materiał terenu: kolory z wierzchołków + proceduralny szum 3D (bez tekstur, brak rozciągnięć). */
@@ -41,12 +52,18 @@ vec2 voronoiEdge(vec3 p){
   }
   return vec2(sqrt(d2) - sqrt(d1), h31(i + best + 13.1));
 }
-float vnoise(vec3 x){
+float vnoiseHash(vec3 x){
   vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
   return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),f.x),
                  mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
              mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),
                  mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);
+}
+// Ten sam szum wartościowy (losy w węzłach, wygładzone f²(3−2f)), ale losy z tekstury 3D: interpolację robi filtr karty.
+float vnoise(vec3 x){
+  if (uGpuTest2.z > 0.5) return vnoiseHash(x);
+  vec3 i = floor(x); vec3 f = x - i; f = f*f*(3.0-2.0*f);
+  return textureLod(uNoise, (i + f + 0.5) / ${NOISE_SIZE.toFixed(1)}, 0.0).r;
 }`,
       )
       .replace(
@@ -131,6 +148,7 @@ if (vDmg > 0.02 && uGpuTest.x < 0.5) {
   diffuseColor.rgb *= 1.0 - 0.75 * tCrackLine;
 }`,
       )
+      .replace("#include <lights_fragment_begin>", culledLightLoop())
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
@@ -143,7 +161,7 @@ roughnessFactor = mix(roughnessFactor, 1.0, max(tCrackLine, 0.5 * clamp(vDmg, 0.
 if (tLayer >= 0.0 && uNormStr[tMi] > 0.0) normal = normalize(normalMatrix * tObjN) * faceDirection;`,
       );
   };
-  mat.customProgramCacheKey = () => "terrain-tex-v13";
+  mat.customProgramCacheKey = () => "terrain-tex-v14";
   return mat;
 }
 

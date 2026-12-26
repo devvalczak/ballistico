@@ -39,7 +39,7 @@ describe("szkło: dziura, pęknięcia i odpadające odłamki", () => {
   it("strzał z karabinu robi dziurę i pęknięcia, ale szyba zostaje w ramie (bez odłamków)", () => {
     for (const idx of [0, 1, 2]) {
       const r = shoot("556_fmj", idx);
-      expect(r.left).toBeGreaterThan(0.8);
+      expect(r.left).toBeGreaterThan(0.55); // AF7: pocisk spłaszcza się już w szybie i oddaje jej więcej energii (dawniej > 0,8)
       expect(r.left).toBeLessThan(1);
       expect(r.shards).toBe(0);
     }

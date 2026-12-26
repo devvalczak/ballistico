@@ -14,7 +14,7 @@ export interface TargetRegion {
 /** Wymiary manekina (m): wysokość 1,75 m. Zgodne z `buildMannequin` w scene.ts (komórka 2,5 cm). */
 export const MANNEQUIN_REGIONS: readonly TargetRegion[] = [
   { id: "head", name: "głowa", min: [-0.1, 1.5, -0.1], max: [0.1, 1.7, 0.1], downJ: 120 },
-  { id: "torso", name: "tułów", min: [-0.2, 0.85, -0.1], max: [0.2, 1.4, 0.1], downJ: 450 },
+  { id: "torso", name: "tułów", min: [-0.2, 0.85, -0.1], max: [0.2, 1.4, 0.1], downJ: 550 },
   { id: "legL", name: "lewa noga", min: [-0.2, 0, -0.06], max: [-0.025, 0.85, 0.06], downJ: 700 },
   { id: "legR", name: "prawa noga", min: [0.025, 0, -0.06], max: [0.2, 0.85, 0.06], downJ: 700 },
   { id: "armL", name: "lewa ręka", min: [-0.3, 0.85, -0.05], max: [-0.2, 1.4, 0.05], downJ: 0 },

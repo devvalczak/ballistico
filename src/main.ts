@@ -1815,6 +1815,7 @@ syncUi(); // ekran startowy
     TERRAIN_TEX_UNIFORMS.uGpuTest.value[key] = v ? 1 : 0;
     note(`test GPU: ${label} ${v ? "wł." : "wył."}`);
   });
+  debug.check("Teren: bez kafelkowania heksagonalnego", false, (v) => { TERRAIN_TEX_UNIFORMS.uGpuTest2.value.w = v ? 1 : 0; });
   debug.slider("Mapy normalnych terenu: zasięg [m]", 2, 40, 1, TERRAIN_TEX_UNIFORMS.uNormRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uNormRange.value = v; });
   debug.slider("Rysy: zasięg szczegółu [m] (drobne do połowy)", 2, 30, 1, TERRAIN_TEX_UNIFORMS.uCrackRange.value, (v) => { TERRAIN_TEX_UNIFORMS.uCrackRange.value = v; });
   debug.button("Pomiar GPU: wszystkie warianty po kolei (1–2 min)", () => { void gpuBench(); }, "stój przed gruzem bez ruchu; wynik w logs/ (bench) i w konsoli");
@@ -2717,6 +2718,9 @@ async function gpuBench(): Promise<void> {
     ["teren: bez map normalnych", () => { U.uGpuTest.value.z = 1; }, () => { U.uGpuTest.value.z = 0; }],
     ["teren: bez plam szumu", () => { U.uGpuTest.value.w = 1; }, () => { U.uGpuTest.value.w = 0; }],
     ["teren: bez tekstur i szumu", () => { U.uGpuTest2.value.y = 1; }, () => { U.uGpuTest2.value.y = 0; }],
+    ["teren: światła bez wkładu liczone (jak dawniej)", () => { U.uGpuTest2.value.x = 1; }, () => { U.uGpuTest2.value.x = 0; }],
+    ["teren: szum z haszy (jak dawniej)", () => { U.uGpuTest2.value.z = 1; }, () => { U.uGpuTest2.value.z = 0; }],
+    ["teren: bez heksagonów", () => { U.uGpuTest2.value.w = 1; }, () => { U.uGpuTest2.value.w = 0; }],
     ["teren: bez cieni", () => setShadows(false), () => setShadows(true)],
     [`teren: anizotropia 4 (jest ${aniso0})`, () => setAniso(4), () => setAniso(aniso0)],
     ["teren: anizotropia 2", () => setAniso(2), () => setAniso(aniso0)],

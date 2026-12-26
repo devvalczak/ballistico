@@ -60,6 +60,15 @@ Używa L9 (`RETENTION_POINTS`, ułamek v/v0). Dla M855 nie znalazłem pełnej ta
 - Kommandoblog, *Practical Material Penetration of M855 and M193* (M193 i M855 przebijają 1/4″, M855 nie przebija 1/2″): https://kommandoblog.com/?p=8726
 - Ammoman, *M855 vs M193* (A36 ze 100 yd; grubość nie podana): https://www.ammoman.com/blog/?p=1922
 
+### Deformacja pocisku, rdzeń AP, drewno i cienka blacha (AF7, AF8, dostęp 2026-12-26)
+- **Børvik, Dey, Olovsson, „Penetration of granular materials by small-arms bullets”** (NTNU, wersja autorska, CC BY-NC-ND). Rekord: https://hdl.handle.net/11250/2464942. Kopia: `docs/sources/Borvik-Dey-Olovsson-granular-small-arms.pdf`. Ocena [A]. Tab. 2: 7.62 ball 9,5 g (rdzeń Pb-Sb); 7.62 AP 10,5 g, rdzeń stalowy 5,0 g, Ø6,1 mm, HRC 63. Tab. 4: 902 i 917 m/s. Tab. 5, suchy piasek 1726 kg/m³: ball 98 mm, AP 202 mm; 12.7 AP 505 mm przy 829 m/s i 498 mm przy 673 m/s.
+- **Durmuş, Güden, Gülçimen, Ülkü, Musa, „Experimental investigations on the ballistic impact performances of cold rolled sheet metals”**, Materials & Design 32 (2011) 1356–1366. URL: https://gcris.iyte.edu.tr/handle/11147/4368. Kopii nie zapisano (licencja niesprawdzona). Ocena [A]. Stal H320LA, 9×19 FMJ 8 g: granica przebicia 97 m/s (1 mm), 332 m/s (2 mm), 306 m/s (2 × 1 mm); prędkości przed i za blachą w `tools/af7fit.ts`; pocisk grzybkuje do 9–15 mm.
+- **Viessmann, Barbu, Kristak**, BioResources 22(1), 874–894 (2027), CLT i LVL. URL: https://bioresources.cnr.ncsu.edu/resources/layer-resolved-ballistic-outcomes-and-observed-perforation-arrest-brackets-in-clt-and-lvl-based-timber-wall-assemblies/. Kopii nie zapisano. Ocena [A]. Świerk 480 kg/m³: 9 mm FMJ 312 m/s przebija 120 mm, staje w 160 mm; .223 (971 m/s) 250, 340, 360 mm; .308 (828 m/s) 340, 390, 430 mm.
+- **Lo Ricco i in., WCTE 2023**, CLT. URL: https://doi.org/10.52202/069179-0010. Kopii nie zapisano. Ocena [A]. SPF 248 mm przebijają M80, M193 i M855; płyta miękkiej stali 12,5 mm zatrzymuje te pociski. Użyte jako kontrola.
+- **Jones, Barnes-Warden, Fielden, „Determination of the Cause of the Differing Ballistic Performance of 9mm DM11 Bullets from Two Manufacturers”** (14th Personal Armour Systems Symposium, 2018, wersja autorska). URL: https://shura.shu.ac.uk/23219/. Kopii nie zapisano. Próg deformacji o twardą płytę ok. 130–136 m/s. Z niego Y ≈ ½·10500·133² = 93 MPa. Ocena [B].
+- **Równanie Tate'a** (½ρ_p(v−u)² + Y = ½ρu² + S), gęstość pocisku 10 500 kg/m³ i ciśnienie rozszerzania wnęki stali 1100 MPa: **[P]**, z pamięci.
+- Nie udało się otworzyć: Børvik i in. 2009 (płyty stalowe, płatny), Stewart i Netherton 2020 (AP w miękkiej stali), preprint o betonie 120 mm (dostęp zablokowany).
+
 ## 2. Materiały i nośność
 
 ### Mur: wytrzymałość na zginanie (Eurokod 6) [A/B]

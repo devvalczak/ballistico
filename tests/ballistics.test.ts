@@ -65,8 +65,8 @@ describe("penetracja", () => {
   });
 
   it("AP przebija stal, której FMJ nie przebija", () => {
-    expect(shoot("762_fmj", "steel", 0.012)?.outcome).toBe("stop");
-    expect(shoot("762_ap", "steel", 0.012)?.outcome).toBe("penetrate");
+    expect(shoot("762_fmj", "steel", 0.0127)?.outcome).toBe("stop");
+    expect(shoot("762_ap", "steel", 0.0127)?.outcome).toBe("penetrate");
   });
 
   it("energia nigdy nie rośnie po zderzeniu", () => {

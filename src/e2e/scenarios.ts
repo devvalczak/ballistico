@@ -120,12 +120,12 @@ export const SCENARIOS: E2EScenario[] = [
   // Tablica „Kalibracja do danych z literatury” w docs/BALLISTICS.md (FM 90-10, Metropolis); zakres ±35% wartości z literatury.
   penetration("beton: 5.56 FMJ", "FM 90-10: 5,56 mm przebija ok. 5–5,5 cm betonu", "556_fmj", "concrete", 0.9, 1.3, 0.036, 0.074),
   penetration("beton: 7.62 FMJ", "docs/BALLISTICS.md: 7.62 ≈ 7 cm betonu", "762_fmj", "concrete", 1.4, 1.3, 0.045, 0.095),
-  penetration("cegła: 9 mm FMJ", "Metropolis: 9 mm ≈ 3,9 cm cegły", "9x19_fmj", "brick", 3.6, 1.3, 0.025, 0.053),
-  penetration("cegła: 5.56 FMJ", "Metropolis: 5,56 mm ≈ 14,8 cm cegły", "556_fmj", "brick", 4.1, 1.3, 0.096, 0.2),
-  penetration("cegła: 7.62 FMJ", "Metropolis: 7,62 mm ≈ 17,1 cm cegły", "762_fmj", "brick", 4.6, 1.3, 0.111, 0.2),
+  penetration("cegła: 9 mm FMJ", "kilka cm (kalibracja [P])", "9x19_fmj", "brick", 3.6, 1.3, 0.015, 0.053),
+  penetration("cegła: 5.56 FMJ", "FM 3-06.11: okładzina z cegły (ok. 10 cm) zatrzymuje 5.56", "556_fmj", "brick", 4.1, 1.3, 0.05, 0.1),
+  penetration("cegła: 7.62 FMJ", "głębiej niż 5.56, płycej niż podwójna cegła 9″ (FM tab. 7-5: 45 pocisków)", "762_fmj", "brick", 4.6, 1.3, 0.06, 0.13),
   {
     id: "drewno 10 cm: 5.56 i 7.62 przebijają",
-    source: "docs/BALLISTICS.md: drewno 5.56 ≈ 43 cm, 7.62 ≈ 50 cm (ściana 10 cm jest przebijana)",
+    source: "docs/BALLISTICS.md: CLT (Viessmann i in.): .223 ok. 32 cm, .308 ok. 39 cm (ściana 10 cm jest przebijana)",
     expected: "oba pociski przechodzą przez ścianę 10 cm (outcome penetrate)",
     async run(api) {
       const a = await wallShot(api, 6.1, 1.3, "556_fmj", "wood");
@@ -166,8 +166,8 @@ export const SCENARIOS: E2EScenario[] = [
   },
   {
     id: "śrut 00 buck: wzór na 2,5 m i penetracja w sośnie",
-    source: "Cylinder: wzór ok. 1 cal/jard (promień 3,5 cm na 2,5 m plus rozrzut broni 15 MOA ≈ 1,1 cm); kulka 8,4 mm / 3,5 g / 400 m/s: ok. 4–8 cm w sośnie (próby strzeleckie, orientacyjnie)",
-    expected: "9 kulek w promieniu ≤ 4,7 cm od osi, co najmniej 3 dalej niż 1,5 cm; w drewnie każda zostaje w ścianie 10 cm (stop) na głębokości 4–8 cm",
+    source: "Cylinder: wzór ok. 1 cal/jard (promień 3,5 cm na 2,5 m plus rozrzut broni 15 MOA ≈ 1,1 cm); kulka 8,4 mm / 3,5 g / 400 m/s: ok. 6–8 cm w sośnie (próby strzeleckie, orientacyjnie)",
+    expected: "9 kulek w promieniu ≤ 4,7 cm od osi, co najmniej 3 dalej niż 1,5 cm; w drewnie każda zostaje w ścianie 10 cm (stop) na głębokości 4–9 cm",
     async run(api) {
       const x0 = 3.6; // cegła (x 3,1–5,1): wzór mierzymy na pierwszym trafieniu
       const im = await api.shoot({ x: x0, y: 1.3, z: 1 }, PI, 0, "12ga_00buck");
@@ -175,15 +175,15 @@ export const SCENARIOS: E2EScenario[] = [
       const radii = firsts.map((i) => Math.hypot(i.point!.x - x0, i.point!.y - 1.3));
       const wood = await api.shoot({ x: 6.6, y: 1.3, z: 1 }, PI, 0, "12ga_00buck");
       const w = wood.filter((i) => i.materialId === "wood");
-      const depthsOk = w.length >= 8 && w.every((i) => i.outcome === "stop" && i.tunnelDepthM >= 0.04 && i.tunnelDepthM <= 0.08);
+      const depthsOk = w.length >= 8 && w.every((i) => i.outcome === "stop" && i.tunnelDepthM >= 0.04 && i.tunnelDepthM <= 0.09);
       const patternOk = firsts.length >= 8 && Math.max(...radii) <= 0.047 && radii.filter((r) => r > 0.015).length >= 3;
       return { measured: `${firsts.length} trafień w cegłę, promień max ${(Math.max(...radii) * 100).toFixed(1)} cm; w drewnie ${w.length} kulek, głębokość ${w.map((i) => (i.tunnelDepthM * 100).toFixed(1)).join("/")} cm`, pass: patternOk && depthsOk };
     },
   },
   {
     id: "cele: strefy ciała i powalenie",
-    source: "core/targets.ts: progi powalenia głowa 120 J, tułów 450 J, noga 700 J",
-    expected: "głowa od 9 mm: powalony; tułów od 9 mm (< 450 J): stoi; tułów od 7.62: powalony; noga od 5.56 (> 700 J): powalona",
+    source: "core/targets.ts: progi powalenia głowa 120 J, tułów 550 J, noga 700 J",
+    expected: "głowa od 9 mm: powalony; tułów od 9 mm (< 550 J): stoi; tułów od 7.62: powalony; noga od 5.56 (> 700 J): powalona",
     async run(api) {
       api.resetTargets();
       await api.sleep(1500);

@@ -1,5 +1,5 @@
 {
-  "comment": "Faktury materiałów (shader terenu, src/render/textures.ts). Pliki w public/textures/<id>_{color,normal,rough}.jpg: ambientCG, CC0, przeskalowane do 512 px. sizeM: ile metrów [szer., wys.] obejmuje jedna kafla tekstury. Kolor zostaje z palety materiału (world/palette.ts): tekstura daje tylko fakturę (jasność względem średniej podniesiona do potęgi detail: 1 = pełny kontrast, 0,5 = ściśnięty), relief (normalne, normalStrength) i chropowatość. Materiały spoza listy: dotychczasowy szum proceduralny. Kafelkowanie heksagonalne (losowe przesunięcie kafla w komórkach; rotate: true = także losowy obrót, tylko dla materiałów bez kierunku) usuwa powtarzanie. Mapa wysokości (<id>_height.jpg, displacement) decyduje o mieszaniu kafli na styku komórek i ciemni zagłębienia (cavity: siła, 0 = brak).",
+  "comment": "Faktury materiałów (shader terenu, src/render/textures.ts). Pliki w public/textures/<id>_{color,normal,rough}.jpg: ambientCG, CC0, przeskalowane do 512 px. sizeM: ile metrów [szer., wys.] obejmuje jedna kafla tekstury. Kolor zostaje z palety materiału (world/palette.ts): tekstura daje tylko fakturę (jasność względem średniej podniesiona do potęgi detail: 1 = pełny kontrast, 0,5 = ściśnięty), relief (normalne, normalStrength) i chropowatość. Materiały spoza listy: dotychczasowy szum proceduralny. Kafelkowanie heksagonalne (losowe przesunięcie kafla w komórkach; rotate: true = także losowy obrót, tylko dla materiałów bez kierunku) usuwa powtarzanie; materiał z hex: false ma zwykłe kafelkowanie (taniej; tylko tam, gdzie powtórzeń nie widać, np. spoiny). Mapa wysokości (<id>_height.jpg, displacement) decyduje o mieszaniu kafli na styku komórek i ciemni zagłębienia (cavity: siła, 0 = brak).",
   "textures": {
     "Concrete034": {
       "sizeM": [
@@ -115,12 +115,14 @@
     },
     "mortar": {
       "tex": "Concrete034",
+      "hex": false,
       "detail": 0.42,
       "normalStrength": 0.42,
       "cavity": 0.6
     },
     "masonry_mortar": {
       "tex": "Concrete034",
+      "hex": false,
       "detail": 0.42,
       "normalStrength": 0.42,
       "cavity": 0.6

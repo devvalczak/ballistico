@@ -19,7 +19,7 @@ describe("cele: strefy i reguły powalenia (czyste)", () => {
     const t = new TargetState();
     t.hit({ x: 0, y: 1.1, z: 0 }, 200);
     expect(t.status().down).toBe(false);
-    t.hit({ x: 0, y: 1.1, z: 0 }, 300); // razem 500 ≥ 450
+    t.hit({ x: 0, y: 1.1, z: 0 }, 400); // razem 600 ≥ 550
     expect(t.status()).toEqual({ down: true, cause: "tułów" });
     const arm = new TargetState();
     arm.hit({ x: 0.25, y: 1.1, z: 0 }, 5000);

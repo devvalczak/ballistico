@@ -9,7 +9,7 @@ describe("L15 cele: energia oddana strefie i próg powalenia", () => {
       for (const c of ev.checks) expect(c.ok, `${c.name}: teoria ${c.theory}, pomiar ${c.measured}`).toBe(true);
     });
   }
-  it("9 mm: głowa powalona jednym trafieniem (120 J), tułów dopiero drugim (450 J); ręka nigdy nie powala", () => {
+  it("9 mm: głowa powalona jednym trafieniem (120 J), tułów dopiero drugim (550 J); ręka nigdy nie powala", () => {
     const hits = (zone: string) => L.evaluate("torso", { zone, ammo: "9x19_fmj", distance: 10 }).checks.find((c) => c.name.includes("trafień"))?.measured;
     expect(hits("head")).toBe(1);
     expect(hits("torso")).toBe(2);

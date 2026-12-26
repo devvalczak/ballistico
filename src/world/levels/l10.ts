@@ -76,6 +76,7 @@ function evaluate(_s: string, params: Params): LevelEval {
     { title: "Czy pakiet zatrzymuje serię 3 trafień (0 = przebity, 1 = zatrzymany)", xLabel: "amunicja: 0 9mm, 1 5.56, 2 slug, 3 7.62, 4 7.62 AP", yLabel: "zatrzymany", curves: [{ label: "teoria (klasa wg grubości pakietu)", kind: "theory", points: th }, { label: "symulacja w polu", kind: "measured", points: me }] },
   ];
   const checks = [makeCheck("seria zatrzymana (liczba trafień)", stopsTh ? p.shots : 0, got, "szt.", 0.01, 0.5)];
+  if (stopsTh && p.ammo === "762_ap") checks[0]!.knownGap = "hartowany rdzeń AP w modelu nie pęka na szkle, więc wchodzi w poliwęglan za głęboko (TASKS.md: AF7b)";
   const expected = [
     `pakiet „${p.pack}”: ${PACKS[p.pack]!.length} warstw, rzeczywista grubość ${mm} mm`,
     `${a.name}, seria ${p.shots} trafień w trójkącie 120 mm (EN 1063)`,

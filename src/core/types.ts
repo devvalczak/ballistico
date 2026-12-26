@@ -16,6 +16,15 @@ export interface Material {
    * czy cegle jest hamowany głównie bezwładnością materiału, nie jego wytrzymałością.
    */
   penResistMPa?: number;
+  /** Współczynnik C oporu bezwładnościowego tego ośrodka (domyślnie `PONCELET_C`); piasek ma większy, bo ziarna odrzucane na boki niosą więcej pędu. */
+  penDragC?: number;
+  /**
+   * Przebicie cienkiej blachy (AF8): praca = `platePerfGPa`·d·t² (wycięcie korka z wygięciem wokół). Drugi mechanizm obok Ponceleta, liczy się
+   * łatwiejszy, bez progu grubości. Tylko metale.
+   */
+  platePerfGPa?: number;
+  /** Część grubości trafienia, którą naprawdę zajmuje metal (blacha 1 mm rozmyta na komórkę 2,5 cm: 0,04); opór i gęstość liczone jak dla litego metalu. */
+  solidFraction?: number;
   /** Typowa grubość tafli z tego materiału (m) przy budowaniu scen (`DensityField.fillPane`): szyba 4 mm jest blachą cieńszą niż komórka siatki, a nie płytą 2,5 cm z przeskalowaną masą. */
   typicalThicknessM?: number;
   /** 0..1 – jak bardzo materiał „niweluje” przewagę amunicji AP. */
@@ -130,6 +139,10 @@ export interface Ammo {
    */
   lengthM?: number;
   yawDepthM?: number;
+  /** Ciśnienie (MPa), od którego miękki pocisk (płaszcz i ołów) grzybkuje, a z pocisku AP schodzi płaszcz (AF7); brak = pocisk się nie odkształca. */
+  deformMPa?: number;
+  /** Twardy rdzeń AP: po zdarciu płaszcza dalej wchodzi tylko on (masa, średnica), bez deformacji. */
+  core?: { massKg: number; diameterM: number };
   fragmentMs?: number;
   fragmentKeep?: number;
   /** Śrut: liczba kulek w naboju (każda z masą `massKg`, średnicą `diameterM`) i średnica wzoru na metr odległości (m/m); patrz `core/pellets.ts`. */
@@ -197,6 +210,9 @@ export interface BulletState {
   mediumEntryMs?: number;
   yawed?: boolean;
   fragmented?: boolean;
+  /** Mnożnik pola czoła po zgrzybkowaniu (≥ 1, nie maleje) i czy z pocisku AP został sam rdzeń. */
+  deform?: number;
+  stripped?: boolean;
 }
 
 /** Trafienie w powierzchnię zwrócone przez świat. */
@@ -252,8 +268,8 @@ export interface ImpactResult {
   tunnelRadius: number;
   /** Promień krateru/odprysku od strony wyjścia (m); 0 gdy brak przebicia. */
   exitCraterRadius: number;
-  /** Stan pocisku po zdarzeniu, gdy się zmienił (koziołkowanie, rozpad na kanelurze): masa i droga w ośrodku miękkim. */
-  bulletAfter?: { massKg: number; mediumPathM: number; mediumEntryMs: number; yawed: boolean; fragmented: boolean };
+  /** Stan pocisku po zdarzeniu, gdy się zmienił (koziołkowanie, rozpad na kanelurze, grzybkowanie, zdarcie płaszcza). */
+  bulletAfter?: Pick<BulletState, "massKg" | "diameterM" | "mediumPathM" | "mediumEntryMs" | "yawed" | "fragmented" | "deform" | "stripped">;
   /** Promień krateru od strony wejścia (m). */
   entryCraterRadius: number;
   grazingAngleDeg: number;

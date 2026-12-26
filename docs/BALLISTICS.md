@@ -16,13 +16,11 @@ Wejście: stan pocisku, amunicja, `SurfaceHit` (punkt, normalna, grubość wzdł
 2. Rykoszet: jeśli kąt ślizgowy < `material.ricochetAngleDeg × ammo.ricochetFactor`,
    prawdopodobieństwo p = 1 − kąt/krytyczny. Odbicie lustrzane, zachowana część energii
    `material.ricochetRetention`, niewielkie losowe odchylenie
-3. Penetracja (model Ponceleta, `penetrationStopDepth`, `penetrationExitSpeed` w `core/impact.ts`): ciśnienie hamujące na przekrój pocisku
-   p = S + ½·C·ρ·v², gdzie S = `penResistMPa` materiału / (1 + (penetracja amunicji − 1) × twardość) (AP pomaga tylko przeciw twardym
-   materiałom), ρ = gęstość materiału (rzeczywista; tafla cieńsza niż komórka jest blachą z ułamkowym węzłem, `fillSheet`, więc grubość z raycastu jest prawdziwa), C = `PONCELET_C` = 1,15 (jedna stała dla
-   wszystkich materiałów), pole = π r² × `ammo.expansion` (HP się rozpłaszcza → większy opór). Rozwiązanie zamknięte:
-   głębokość zatrzymania x = m/(C·ρ·A) · ln(1 + C·ρ·v²/(2·S)), prędkość po warstwie grubości h: v² = 2/(Cρ)·[(S + ½Cρv₀²)·e^(−CρA·h/m) − S].
-   Opór rośnie z v², więc szybki pocisk rzadko zatrzymuje się na wytrzymałości (piasek, ziemia), a wolny (pistolet) na niej; przy C → 0 wraca model
-   liniowy (strata = S·A·grubość). Energia oddana materiałowi = ½m(v₀² − v₁²) (steruje pęknięciami i odpryskiem).
+3. Penetracja (`penetrate` w `core/impact.ts`, wspólna dla gry, poziomów i narzędzi): Poncelet p = S + ½·C·ρ·v² na przekrój pocisku,
+   S = `penResistMPa`, ρ = gęstość materiału, C = `PONCELET_C` = 1,15 (piasek i grunt mają własne `penDragC` 2,9). Pole czoła rośnie, gdy pocisk
+   się odkształca; w metalu liczy się też przebicie blachy (patrz „Deformacja pocisku i cienkie płyty”). Rozwiązanie zamknięte:
+   x = m/(C·ρ·A) · ln(1 + C·ρ·v²/(2·S)), v² = 2/(Cρ)·[(S + ½Cρv₀²)·e^(−CρA·h/m) − S]. Energia oddana = strata energii kinetycznej (steruje
+   pęknięciami i odpryskiem). `Ammo.penetration` ≠ 1 ma już tylko strumień kumulacyjny i pociski RPG.
 4. Jeśli grubość warstwy ≥ głębokość zatrzymania: pocisk zatrzymany, głębokość tunelu = x
 5. Inaczej: wylot z prędkością v₁, tor odchylony proporcjonalnie do utraconej energii
 
@@ -44,16 +42,43 @@ tuż za granicą, już wewnątrz następnej warstwy). Dzięki temu energia jest 
 Granica warstw nie ma wolnej powierzchni, więc nie powstaje tam wgłębienie ani odprysk (`damage.ts`).
 
 ## Znane uproszczenia (do ewentualnej kalibracji po MVP)
-- Brak fragmentacji i koziołkowania pocisku
-- Brak koziołkowania, odkształcenia i fragmentacji pocisku (5.56 w drewnie i tkance koziołkuje, więc realna relacja karabin/pistolet jest mniejsza niż w modelu: 1,5–2,5× vs 3–4×)
-- Jeden współczynnik C dla wszystkich materiałów; strumień kumulacyjny to hydrodynamika, więc ma osobne dane (patrz niżej), nie prawdziwy model strumienia
+- Rozpad pocisku tylko na kanelurze przy obrocie; odłamki pocisku nie lecą osobno, a hartowany rdzeń AP nie pęka (na szkle powinien)
+- Wartości S bez pomiarów są przyjęte (patrz „Deformacja pocisku i cienkie płyty”)
 - Strzelba: tylko slug, bez śrutu
 
 ## Kalibracja
 `npm run lab` wypisuje tabelę maks. penetracji. Zmieniamy wyłącznie `data/*.json`; zmiany w modelu
 wymagają aktualizacji testów w `tests/ballistics.test.ts` i `tests/calibration.test.ts`.
 
+## Deformacja pocisku i cienkie płyty (AF7, AF8, 2026-12-26)
+Miękki pocisk (płaszcz i ołów) przy dużym ciśnieniu grzybkuje, więc szybki pocisk wchodzi w piasek czy beton płycej, niż wynika z samej energii. Kolejność w `penetrate`:
+1. **Ciśnienie przy wejściu** p = S + ½ρv². Powyżej Y (`Ammo.deformMPa`) pole czoła rośnie: f = min(2,46, (p/Y)^1,3) (`DEFORM`). Zostaje po wyjściu z warstwy (`BulletState.deform`).
+2. **Tempo spłaszczania** z równania Tate'a: ½ρ_p(v−u)² + Y = ½ρu² + S daje prędkość u, z jaką cel ustępuje (`interfaceSpeed`). Pocisk skraca się o t·(v−u)/u; pełne f osiąga, gdy skróci się o swoją średnicę. Stal nie ustępuje pistoletowi (u = 0), więc spłaszcza go od razu; szyba 4 mm tylko częściowo.
+3. **Pocisk AP** (`Ammo.core`): powyżej `deformMPa` schodzi płaszcz i dalej wchodzi sam hartowany rdzeń (7.62: 5,0 g, 6,1 mm), bez deformacji. Zastępuje dawny mnożnik `penetration × hardness`.
+4. **Koziołkowanie** także w drewnie i sklejce (`tumbles`), po tej samej masie na drodze co w żelatynie (`YAW_MEDIUM_DENSITY`).
+5. **Blacha** (`platePerfGPa` K = 10 GPa): praca K·d·t². Liczy się łatwiejszy z mechanizmów, bez progu grubości.
+6. `sheet_steel` ma `solidFraction` 0,04: liczy się jak lita blacha 1 mm rozmyta na komórkę 2,5 cm.
+
+Jeden zestaw stałych (`tools/af7fit.ts`), dopasowany do pomiarów; stałe w grze są zaokrąglone:
+
+| ośrodek | pomiar | model |
+|---|---|---|
+| piasek suchy, 7.62 ball / AP (Børvik) | 98 / 202 mm | 98 / 201 mm |
+| CLT świerk, 9 mm / .223 / .308 (Viessmann) | 120–160 / 317 / 387 mm | 134 / 317 / 436 mm |
+| 7.62 z 25 / 100 / 200 m w betonie (FM 7-3) | 51 / 51 / 51 mm | 55 / 52 / 48 mm |
+| 7.62 z 25 / 100 / 200 m w piasku (FM 7-3) | 127 / 114 / 178 mm | 117 / 135 / 165 mm |
+| 7.62 z 25 / 100 / 200 m w sośnie (FM 7-3) | 330 / 457 / 1041 mm | 437 / 426 / 412 mm |
+| stal: 5.56 i 7.62 FMJ | 3/8″ tak, 1/2″ nie | tak, nie |
+| 9 mm za blachą 1 mm przy 377 / 300 / 211 m/s (Durmuş) | 339 / 262 / 158 m/s | 346 / 260 / 148 m/s |
+| 9 mm za blachą 2 mm przy 371 / 363 / 338 m/s (nie użyte przy dopasowaniu f i Y) | 224 / 209 / 125 m/s | 218 / 204 / 155 m/s |
+
+**Rozjazdy:** sosna z 200 m (104 cm wobec ok. 40), piasek ze 100 m w grze +39%; granica przebicia blachy 1 mm ok. 150 m/s wobec 97, a 2 mm ok. 290 wobec 332; podwójny pakiet pancerny 116 mm nie zatrzymuje pewnie 7.62 AP (AF7b).
+
+**Skąd S:** beton, drewno, piasek z dopasowania; stal 1100 MPa z ciśnienia rozszerzania wnęki cylindrycznej (granica plastyczności ok. 300 MPa) [P]; cegła, zaprawy, tynki, szamot, dachówka i asfalt 5,6·f_c, bo tyle wyszło dla betonu [P]; sklejka jak drewno [P]; poliwęglan 312 MPa z klas EN 1063 (między 5.56 zatrzymanym a 7.62 przebijającym jest wąskie okno: ok. 306–312). Y: karabin 365 MPa z dopasowania, 9 mm 93 MPa z progu deformacji ok. 133 m/s o twardą płytę; śrut i breneka jak 9 mm [P]; AP 600 MPa [P]; rdzeń 5.56 AP przeskalowany z 7.62 [P].
+
 ## Kalibracja do danych z literatury (otwarte źródła)
+**Tabela i opis poniżej to stan sprzed AF7 (2026-12-26); aktualne wartości wyżej.**
+
 Punkty odniesienia (głębokość zatrzymania przy prędkości wylotowej) i to, co daje model (`tools/ponceletfit.ts` dopasowuje C i S, `tools/penresist.ts` wylicza `penResistMPa`, `tests/calibration.test.ts` pilnuje przedziałów):
 
 | materiał | źródło (wartość) | 9 mm | 5.56 FMJ | 7.62 FMJ |
@@ -191,7 +216,7 @@ Osłanianie między ciałami: `world/blast.ts: bodiesTransmission` odejmuje od e
 Materiał `plaster` (45 J/cm³, kruszy się) kładziony jako warstwa 1 komórki na licach muru (`buildBrickWall(..., plaster)`; domek WYBUCHY ma tynk). `bondEnergyJPerM2` (40 kJ/m²): uderzenie w podłoże pod tynkiem (`applyImpact`, wlot przez granicę warstw albo wylot) odspaja krąg o polu E/G (`skinSpall`), więc tynk odpada na 10–20 cm wokół otworu, a cegła pęka osobno. Od tyłu z połową energii. `tools/plaster.ts` drukuje ubytek tynku dla kilku amunicji.
 
 ## Cele (manekiny)
-`core/targets.ts`: strefy ciała (`MANNEQUIN_REGIONS`: głowa 120 J, tułów 450 J, noga 700 J powalają; ręka nie), `TargetState` sumuje energię oddaną strefie, powala też ubytek materiału strefy (> 50%). Manekin jest w polu gęstości (`buildMannequin`: drewno i sklejka), więc przestrzelona noga odcina resztę od gruntu i manekin przewraca się zwykłym odrywaniem. Stoisko CELE za STOSEM, H ustawia manekiny od nowa; HUD ma linię `cele`.
+`core/targets.ts`: strefy ciała (`MANNEQUIN_REGIONS`: głowa 120 J, tułów 550 J, noga 700 J powalają; ręka nie), `TargetState` sumuje energię oddaną strefie, powala też ubytek materiału strefy (> 50%). Manekin jest w polu gęstości (`buildMannequin`: drewno i sklejka), więc przestrzelona noga odcina resztę od gruntu i manekin przewraca się zwykłym odrywaniem. Stoisko CELE za STOSEM, H ustawia manekiny od nowa; HUD ma linię `cele`.
 
 Dyfrakcja (`world/blast.ts: airRoute`): droga fali do tafli jest prostą tylko, gdy nic jej nie zasłania; inaczej szukamy objazdu przez punkt pośredni obok linii (3 odcinki × 8 kierunków × 3 odległości 1–5 m), z utratą połowy ciśnienia na załamaniu i dłuższą drogą (ciśnienie z długości drogi). Cel drogi leży tuż przed licem tafli, żeby szyba nie osłaniała samej siebie. Wcześniej wybuch za betonową ścianą w ogóle nie tłukł szyb (przepuszczalność 0), mimo że fala w powietrzu opływa ścianę.
 
@@ -208,10 +233,10 @@ Krater `crumble` (beton, cegła) to `carveSphere` z szumem wartościowym. Przy p
 Pocisk może się zatrzymać (`outcome: "stop"`, np. 5.56 w cegle na 14,8 cm), a ściana i tak mieć przelotowy otwór: odprysk od tyłu (`world/blast.ts`, `core/collision.ts`) usuwa resztę, gdy grubość ściany jest rzędu 1–1,5 × głębokość penetracji (cegła 20 cm). To zamierzone; przy kalibracji nie traktować „stop” jako „ściana szczelna”.
 
 ## Szyba pancerna: kalibracja do EN 1063 / UL 752
-Pakiet w grze (`buildArmoredGlass`, warstwy co 2 komórki = 5 cm z pustą warstwą węzłów między nimi, `ARMOR_PITCH`): szkło (4 mm, prawdziwa blacha z `typicalThicknessM`), poliwęglan (25 mm), szkło, poliwęglan; razem ok. 58 mm materiału. Typowe grubości pakietów szkło–poliwęglan: BR2 ok. 25–30 mm, BR5 ok. 55–60 mm, BR6 ok. 70 mm, BR7 ok. 80 mm (EN 1063; UL 752 poz. 3–5 podobnie). Zgodnie z tym pakiet zatrzymuje 9 mm (BR2), 5.56 FMJ (BR5) i slug 12 ga, także w serii trzech trafień w trójkącie 120 mm (EN 1063), a przepuszcza 7.62 FMJ (BR6) i 7.62 AP (BR7), do których potrzebny byłby grubszy pakiet. Pojedyncza (4 mm) i klejona (7 mm) szyba nie zatrzymują nikogo. Tylna warstwa poliwęglanowa nie pęka na odłamki (klasa NS, bez odprysków po stronie chronionej). Testy: tests/presets.test.ts, e2e „szyba pancerna”. **Nie modelujemy** geometrycznego rozwarstwienia (szczelina między warstwami po trafieniu): warstwy zostają sklejone, a pęknięcia szkła tworzy `crackCohesive`.
+Pakiet w grze (`buildArmoredGlass`, warstwy co 2 komórki = 5 cm z pustą warstwą węzłów między nimi, `ARMOR_PITCH`): szkło (4 mm, prawdziwa blacha z `typicalThicknessM`), poliwęglan (25 mm), szkło, poliwęglan; razem ok. 58 mm materiału. Typowe grubości pakietów szkło–poliwęglan: BR2 ok. 25–30 mm, BR5 ok. 55–60 mm, BR6 ok. 70 mm, BR7 ok. 80 mm (EN 1063; UL 752 poz. 3–5 podobnie). (Poliwęglan S = 312 MPa od AF7; podwójny pakiet 116 mm przepuszcza część 7.62 AP: znany rozjazd.) Zgodnie z tym pakiet zatrzymuje 9 mm (BR2), 5.56 FMJ (BR5) i slug 12 ga, także w serii trzech trafień w trójkącie 120 mm (EN 1063), a przepuszcza 7.62 FMJ (BR6) i 7.62 AP (BR7), do których potrzebny byłby grubszy pakiet. Pojedyncza (4 mm) i klejona (7 mm) szyba nie zatrzymują nikogo. Tylna warstwa poliwęglanowa nie pęka na odłamki (klasa NS, bez odprysków po stronie chronionej). Testy: tests/presets.test.ts, e2e „szyba pancerna”. **Nie modelujemy** geometrycznego rozwarstwienia (szczelina między warstwami po trafieniu): warstwy zostają sklejone, a pęknięcia szkła tworzy `crackCohesive`.
 
 ## Śrut 12 ga 00 buck (`core/pellets.ts`, amunicja `12ga_00buck`)
-Nabój to 9 ołowianych kulek 8,4 mm (0,33″, 3,5 g z gęstości ołowiu, ok. 400 m/s, 280 J na kulkę); każda leci własnym torem (`simulateShot` na kulkę), więc ma własną penetrację, rykoszet i trafienia. Wzór: cylinder ≈ 1 cal na jard odległości (średnica 2,78 cm na metr, półkąt stożka 13,9 mrad), kulki równomiernie na tarczy wzoru (promień ∝ √u, rozrzut z wstrzykniętego `rng`), do tego zwykły rozrzut broni (15 MOA). Penetracja pojedynczej kulki: sosna 5,9 cm (próby strzeleckie: 3–4 deski ¾″, 5,7–7,6 cm, orientacyjnie), cegła 2,0 cm, beton i stal zatrzymują na powierzchni. Testy: tests/pellets.test.ts, e2e „śrut 00 buck”. Ograniczenia: bez dławienia i zmiany wzoru z odległością poza geometrią stożka; kulki nie zderzają się w locie; dane z prób strzeleckich są orientacyjne, więc wartość w sośnie to zakres, nie punkt.
+Nabój to 9 ołowianych kulek 8,4 mm (0,33″, 3,5 g z gęstości ołowiu, ok. 400 m/s, 280 J na kulkę); każda leci własnym torem (`simulateShot` na kulkę), więc ma własną penetrację, rykoszet i trafienia. Wzór: cylinder ≈ 1 cal na jard odległości (średnica 2,78 cm na metr, półkąt stożka 13,9 mrad), kulki równomiernie na tarczy wzoru (promień ∝ √u, rozrzut z wstrzykniętego `rng`), do tego zwykły rozrzut broni (15 MOA). Penetracja pojedynczej kulki: sosna 9,0 cm (próby strzeleckie: 3–4 deski ¾″, 5,7–7,6 cm, orientacyjnie; model trochę za głęboko), cegła 1,5 cm, beton i stal zatrzymują na powierzchni. Testy: tests/pellets.test.ts, e2e „śrut 00 buck”. Ograniczenia: bez dławienia i zmiany wzoru z odległością poza geometrią stożka; kulki nie zderzają się w locie; dane z prób strzeleckich są orientacyjne, więc wartość w sośnie to zakres, nie punkt.
 
 ### Kalibracja po zejściu na prawdziwą grubość szkła (krok 2d)
 `penDensityKgM3` i `plateThicknessM` zniknęły: szyba 4 mm to blacha (węzeł 0,54), a opór pochodzi z rzeczywistej grubości i gęstości. Praca oporu liczy się teraz po 4 mm zamiast po 25, więc `penResistMPa` szkła (46 → 290), hartowanego (60 → 375) i klejonego (19 → 62) przeskalowano ×25/t, a poliwęglan 1000 → 1015 (okno kalibracji: 5.56 stoi 3/3 w trójkącie 120 mm, 7.62 FMJ przebija). Okno jest wąskie: 5.56 zatrzymuje się z marginesem rzędu 20 J, a 7.62 FMJ wychodzi z resztką rzędu 40 J. Warstwy pakietu muszą być rozdzielone pustą warstwą węzłów (interpolacja zlewa blachę z pełnym sąsiednim węzłem). Zasięg wybrzuszenia plastycznego rośnie z √(grubość/`bendThickRef`) (cienka tafla nie wybrzusza się na 28 cm); stare zachowanie przy grubości 5 cm bez zmian.
@@ -233,7 +258,7 @@ Nabój to 9 ołowianych kulek 8,4 mm (0,33″, 3,5 g z gęstości ołowiu, ok. 4
 Ciało zombie to żelatyna balistyczna 10% jako zamiennik mięśni (docs/SOURCES.md „Tkanka i żelatyna balistyczna”): ρ = 1030 kg/m³ [P], `penResistMPa` = 0,2 dobrane w tym samym modelu Ponceleta (C = 1,15) do kalibracji FBI/INS: kulka BB .177 (stal, 0,37 g) przy 183 m/s wchodzi na 9,15 cm (norma 8,3–9,5 cm). Bez osobnych stałych dla tkanki. Wynik modelu (test `tissue`): 9 mm JHP (rozszerzenie 1,8) 35 cm, a pomiar Brassfetcher dla 124 gr JHP to 27–32 cm, dla 147 gr 35–38 cm (pociski rozszerzają się do 3,3–3,9 × przekroju, model ma stałe 1,8); 9 mm FMJ 63 cm; śrut 00 33 cm; breneka 47 cm. Tkanka nie leży w polu gęstości: zombie to cel analityczny (`render/zombies.ts`), więc trafienie nie wycina tunelu w terenie.
 
 
-### Koziołkowanie w tkance (`Material.tumbles`, `Ammo.yawDepthM`, `core/impact.ts: tumblingPenetration`)
+### Koziołkowanie w tkance (`Material.tumbles`, `Ammo.yawDepthM`, `core/impact.ts: penetrate`)
 Pocisk stabilizowany obrotem leci w ośrodku miękkim ostrzem do przodu tylko przez pewną drogę; potem obraca się bokiem (ośrodek ~800 razy gęstszy od powietrza przekracza zapas stabilności). Model:
 - Do drogi `yawDepthM` (liczonej łącznie przez wszystkie warstwy tkanki, stan `BulletState.mediumPathM`) zwykły Poncelet z przekrojem czołowym.
 - Dalej ten sam Poncelet z **średnim przekrojem koziołkującego walca**: A = (2/π)·(L·d + πd²/4) (średnia z |sin θ| i |cos θ| po kącie obrotu = 2/π; L = `lengthM`). Dla 5.56 (L 23 mm) to 3,3 × przekrój czołowy.

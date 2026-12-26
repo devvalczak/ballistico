@@ -1,4 +1,4 @@
-import { AMMO, frontalArea, speedAtRange, penetrationExitSpeed, penetrationStopDepth, resistPa, createRng, createBullet, simulateShot } from "../../core";
+import { AMMO, speedAtRange, maxPenetrationDepth, penetrate, createRng, createBullet, simulateShot } from "../../core";
 import { DEPTH_POINTS, LITERATURE_GAPS, PERFORATION_POINTS } from "../../core/levels/literature";
 import { linspace, makeCheck, type ChartSpec, type Check, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { FieldWorld } from "../raycast";
@@ -6,8 +6,8 @@ import { C, MATS, matOf, n, newField } from "./kit";
 import type { BuiltLevel, LevelDef, LevelScene } from "./types";
 
 /**
- * L8: penetracja pocisku w tarczy. Tarcza (płyta grubości t) z jednego materiału, strzał pod kątem. Teoria: rozwiązanie zamknięte modelu Ponceleta
- * (v_wylot(t/cos θ)) oraz punkty z literatury (docs/BALLISTICS.md „Kalibracja do danych”); pomiar: `simulateShot` na polu gęstości (marsz promienia,
+ * L8: penetracja pocisku w tarczy. Tarcza (płyta grubości t) z jednego materiału, strzał pod kątem. Teoria: `penetrate` dla jednej warstwy (Poncelet z deformacją pocisku,
+ * v_wylot(t/cos θ)) oraz punkty z literatury (docs/BALLISTICS.md „Kalibracja do danych”); pomiar: `simulateShot` na polu gęstości (marsz promienia,
  * rozdzielczość 2,5 cm). Rykoszet losowy wyłączony (stały rng), więc pomiar dotyczy przebicia.
  */
 const MATERIALS: Array<[string, string]> = [["wood", "drewno"], ["brick", "cegła"], ["concrete", "beton"], ["steel", "stal"], ["sand", "piasek"], ["soil", "grunt"], ["plywood", "sklejka"], ["pvc", "PVC"]];
@@ -33,11 +33,11 @@ function buildGeometry(p: P8): BuiltLevel & { tM: number } {
 function theoryExit(p: P8, tM: number): number {
   const a = AMMO.find((x) => x.id === p.ammo)!, m = matOf(p.mat);
   const cos = Math.cos((p.angle * Math.PI) / 180);
-  return penetrationExitSpeed(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), m.densityKgM3, tM / cos);
+  return penetrate(a, a, m, a.muzzleVelocityMs, tM / cos).vExit;
 }
 function stopDepth(p: P8): number {
   const a = AMMO.find((x) => x.id === p.ammo)!, m = matOf(p.mat);
-  return penetrationStopDepth(a.massKg, frontalArea(a.diameterM) * a.expansion, a.muzzleVelocityMs, resistPa(m, a), m.densityKgM3) * Math.cos((p.angle * Math.PI) / 180);
+  return maxPenetrationDepth(a, m, a.muzzleVelocityMs) * Math.cos((p.angle * Math.PI) / 180);
 }
 /** Prędkość pocisku po locie na odległość `rangeM` (opór kwadratowy gry, lot płaski): v = v0·e^(−k·d), k = ½ρC_dA/m. */
 export function velocityAtRange(ammoId: string, rangeM: number): number {
@@ -121,14 +121,14 @@ const SCENES: LevelScene[] = [
   { id: "concrete", title: "5.56 w ścianie betonowej", hint: "FM 90-10: 2″ betonu zatrzymuje 5.56", preset: { ammo: "556_fmj", mat: "concrete", tCm: 5, angle: 0 } },
   { id: "wood", title: "7.62 w drewnie", hint: "kilkadziesiąt cm drewna", preset: { ammo: "762_fmj", mat: "wood", tCm: 30, angle: 0 } },
   { id: "angle", title: "9 mm w cegle pod kątem", hint: "kąt padania wydłuża drogę o 1/cos θ", preset: { ammo: "9x19_fmj", mat: "brick", tCm: 5, angle: 30 } },
-  { id: "fm-sand", title: "FM 3-06.11: 7.62 w piasku", hint: "literatura: 13 cm z 25 m, 18 cm z 200 m (pocisk się odkształca; znany rozjazd AF7)", preset: { ammo: "762_fmj", mat: "sand", tCm: 50, angle: 0 } },
-  { id: "fm-steel", title: "FM 3-06.11: drzwi stalowe 3/8″", hint: "literatura: 1 pocisk 5.56 przebija 9,5 mm miękkiej stali (znany rozjazd AF8)", preset: { ammo: "556_fmj", mat: "steel", tCm: 2.5, angle: 0 } },
+  { id: "fm-sand", title: "FM 3-06.11: 7.62 w piasku", hint: "literatura: 13 cm z 25 m, 18 cm z 200 m (pocisk się odkształca, AF7)", preset: { ammo: "762_fmj", mat: "sand", tCm: 50, angle: 0 } },
+  { id: "fm-steel", title: "FM 3-06.11: drzwi stalowe 3/8″", hint: "literatura: 1 pocisk 5.56 przebija 9,5 mm miękkiej stali", preset: { ammo: "556_fmj", mat: "steel", tCm: 2.5, angle: 0 } },
 ];
 export const L8: LevelDef = {
   id: "l8",
   title: "L8 Penetracja",
   what: "Pocisk w tarczy z jednego materiału: opór statyczny + bezwładnościowy (Poncelet). Sprawdza głębokość zatrzymania względem danych z literatury, prędkość za tarczą i wpływ kąta padania.",
-  formula: "x_stop = m/(C·ρ·A) · ln(1 + C·ρ·v²/(2S)); v_wylot z rozwiązania m·v·dv/dx = −A(S + ½Cρv²)",
+  formula: "p = S + ½ρv²; p > Y: pole czoła A·min(2,46, (p/Y)^1,3); x_stop = m/(C·ρ·A) · ln(1 + C·ρ·v²/(2S)); v_wylot z rozwiązania m·v·dv/dx = −A(S + ½Cρv²)",
   scenes: SCENES,
   params(): ParamSpec[] {
     return [

@@ -1,6 +1,6 @@
 /* Interfejs gracza (src/ui): HUD, wybór broni, menu pauzy. Devtools i edytor mają własne style. */
 :root {
-  --ui-bg: rgba(12, 16, 22, 0.72);
+  --ui-bg: rgba(12, 16, 22, 0.78); /* bez backdrop-filter: rozmycie tła nad płótnem kosztowało ok. 3 ms na klatkę */
   --ui-bg-solid: rgba(12, 16, 22, 0.94);
   --ui-line: rgba(255, 255, 255, 0.12);
   --ui-text: #e6edf3;
@@ -16,7 +16,7 @@
 .ui-root .num { font-family: var(--ui-mono); font-variant-numeric: tabular-nums; }
 
 /* --- wydajność (lewy górny róg) --- */
-.ui-perf { position: absolute; top: 40px; left: 10px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 6px; padding: 6px 10px; font-size: 11px; line-height: 1.5; min-width: 190px; backdrop-filter: blur(4px); }
+.ui-perf { position: absolute; top: 40px; left: 10px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 6px; padding: 6px 10px; font-size: 11px; line-height: 1.5; min-width: 190px; }
 .ui-perf .fps { font-size: 18px; font-weight: 700; letter-spacing: 0.02em; }
 .ui-perf .fps small { font-size: 11px; font-weight: 500; color: var(--ui-dim); margin-left: 4px; }
 .ui-perf .row { display: flex; justify-content: space-between; gap: 12px; color: var(--ui-dim); }
@@ -26,7 +26,7 @@
 .ui-perf .bad { color: var(--ui-bad) !important; }
 
 /* --- broń i magazynek (prawy dolny róg) --- */
-.ui-weapon { position: absolute; right: 18px; bottom: 18px; width: 300px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 8px; padding: 10px 14px 12px; backdrop-filter: blur(4px); }
+.ui-weapon { position: absolute; right: 18px; bottom: 18px; width: 300px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 8px; padding: 10px 14px 12px; }
 .ui-weapon .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ui-dim); text-transform: uppercase; letter-spacing: 0.08em; }
 .ui-weapon .key { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border: 1px solid var(--ui-dim); border-radius: 3px; font-size: 11px; color: var(--ui-text); font-family: var(--ui-mono); }
 .ui-weapon .ammo { font-size: 20px; font-weight: 700; margin: 4px 0 2px; }

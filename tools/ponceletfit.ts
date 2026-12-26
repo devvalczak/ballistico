@@ -1,3 +1,4 @@
+// UWAGA: stary model sprzed AF7 (bez deformacji pocisku); nie używać do zapisu danych, zastępuje go tools/af7fit.ts.
 // Dopasowanie modelu Ponceleta (p = S + ½·C·ρ·v²) do punktów z literatury (głębokość zatrzymania przy prędkości wylotowej).
 // Punkty [cm]: FM 90-10 / CALL / USAMU (patrz docs/BALLISTICS.md „Kalibracja do danych”). Przybliżone; służą do rzędu wielkości.
 import { AMMO, MATERIALS } from "../src/core";

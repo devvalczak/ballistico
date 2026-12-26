@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { MATERIALS } from "../core/data";
+import { createRng } from "../core/rng";
 import texJson from "../../data/textures.json";
 
 /**
@@ -12,7 +13,7 @@ export const MAX_MATERIALS = 48;
 export const TEX_SIZE = 512;
 
 interface TexCfg { sizeM: [number, number]; source: string; rotate?: boolean }
-interface MatCfg { tex: string; detail: number; normalStrength: number; scale?: number; cavity?: number }
+interface MatCfg { tex: string; detail: number; normalStrength: number; scale?: number; cavity?: number; hex?: boolean }
 const CFG = texJson as unknown as { textures: Record<string, TexCfg>; materials: Record<string, MatCfg> };
 
 export interface TextureTable {
@@ -24,7 +25,7 @@ export interface TextureTable {
   scale: Float32Array;
   detail: Float32Array;
   normalStrength: Float32Array;
-  /** Per indeks materiału: 1 = losowy obrót kafla (materiał bez kierunku), 0 = tylko przesunięcie (słoje, splot, fale). */
+  /** Per indeks materiału: 1 = losowy obrót kafla (materiał bez kierunku), 0 = tylko przesunięcie (słoje, splot, fale), −1 = zwykłe kafelkowanie bez heksagonów (`hex: false`: cienkie spoiny, powtórzeń nie widać). */
   rotate: Float32Array;
   /** Per indeks materiału: siła zacienienia zagłębień z mapy wysokości (0 = brak). */
   cavity: Float32Array;
@@ -52,7 +53,7 @@ export function textureTable(materialIds: readonly string[] = MATERIALS.map((m) 
     scale[mi * 2 + 1] = 1 / (t.sizeM[1] * k);
     detail[mi] = m.detail;
     normalStrength[mi] = m.normalStrength;
-    rotate[mi] = t.rotate ? 1 : 0;
+    rotate[mi] = m.hex === false ? -1 : t.rotate ? 1 : 0;
     cavity[mi] = m.cavity ?? 0;
   });
   return { layers, layerOf, scale, detail, normalStrength, rotate, cavity };
@@ -65,6 +66,24 @@ const placeholder = (): THREE.DataArrayTexture => {
 };
 
 const TABLE = textureTable();
+
+/** Bok kostki szumu (komórki); wzór powtarza się co tyle komórek (przy plamach 0,31 komórki/m: co ok. 100 m). */
+export const NOISE_SIZE = 32;
+/** Losy węzłów szumu 3D (0..255), stałe ziarno: obraz jest ten sam przy każdym uruchomieniu (czysta: test `textures`). */
+export function noiseCube(n = NOISE_SIZE): Uint8Array {
+  const rng = createRng(20261226), out = new Uint8Array(n * n * n);
+  for (let i = 0; i < out.length; i++) out[i] = Math.floor(rng() * 256);
+  return out;
+}
+const noiseTexture = (): THREE.Data3DTexture => {
+  const t = new THREE.Data3DTexture(noiseCube(), NOISE_SIZE, NOISE_SIZE, NOISE_SIZE);
+  t.format = THREE.RedFormat;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  return t;
+};
 
 /** Uniformy wspólne dla wszystkich materiałów terenu (siatki chunków i ciał). Wartości podmieniane po wczytaniu obrazów. */
 export const TERRAIN_TEX_UNIFORMS = {
@@ -81,7 +100,9 @@ export const TERRAIN_TEX_UNIFORMS = {
    * Mapy normalnych to ok. 3 ms GPU przy gruzie w widoku (pomiar 2026-12-24, render 75%). Devtools: „Mapy normalnych terenu: zasięg”.
    */
   uNormRange: { value: 8 },
-  /** Test kosztu GPU, część 2: y = bez tekstur i szumu (sam kolor wierzchołka). */
+  /** Losy szumu wartościowego 3D: jeden odczyt filtrowany sprzętowo zamiast 8 haszy na wywołanie `vnoise`. */
+  uNoise: { value: noiseTexture() },
+  /** Test kosztu GPU, część 2: x = pełne liczenie także świateł bez wkładu, y = bez tekstur i szumu (sam kolor wierzchołka), z = szum z haszy (jak przed 2026-12-26), w = bez kafelkowania heksagonalnego. */
   uGpuTest2: { value: new THREE.Vector4(0, 0, 0, 0) },
   uColorArr: { value: placeholder() as THREE.DataArrayTexture },
   uNormArr: { value: placeholder() as THREE.DataArrayTexture },
@@ -181,6 +202,7 @@ uniform vec4 uGpuTest;
 uniform float uCrackRange;
 uniform float uNormRange;
 uniform vec4 uGpuTest2;
+uniform highp sampler3D uNoise;
 uniform sampler2DArray uColorArr;
 uniform sampler2DArray uNormArr;
 uniform sampler2DArray uRoughArr;
@@ -207,6 +229,14 @@ vec2 hexHash(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973
 // Jeden rzut (2026-12-24): jedna pętla po węzłach siatki heksagonalnej. Waga geometryczna w^8 z odciętym ogonem, więc we wnętrzu komórki
 // liczy się i czyta tylko jeden węzeł (hasz, obrót, trzy odczyty), a dwa lub trzy tylko w wąskim pasie na styku; tam nadal rozstrzyga wysokość.
 void hexProj(vec2 uv, vec2 dx, vec2 dy, float l, float rotAmt, vec2 hs, bool wantN, out vec2 rh, out vec3 col, out vec3 nrm) {
+  if (rotAmt < 0.0 || uGpuTest2.w > 0.5) {
+    vec3 q = vec3(uv, l);
+    vec2 a = textureGrad(uRoughArr, q, dx, dy).rg;
+    rh = vec2(a.x, clamp((a.y - hs.x) / hs.y, -3.0, 3.0));
+    col = textureGrad(uColorArr, q, dx, dy).rgb;
+    nrm = wantN ? normalize(textureGrad(uNormArr, q, dx, dy).xyz * 2.0 - 1.0) : vec3(0.0, 0.0, 1.0);
+    return;
+  }
   vec2 st = uv * HEX_RATE;
   vec2 sk = vec2(st.x, -0.57735027 * st.x + 1.15470054 * st.y);
   vec2 base = floor(sk);

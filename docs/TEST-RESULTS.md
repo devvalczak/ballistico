@@ -596,3 +596,9 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - 4 × 155 mm w domu z cegły: pomiar w grze sprzed poprawek kolejności 44 t; bez gry jeden pocisk zdejmuje 138 → 105 t.
 - „Odbuduj dolinę”, wejście do domu pieszo i powrót na poligon działają. Zero wyjątków.
 - Ekstrema bez gry: „duża bryła przenika przez sąsiada”, „przenikanie w teren”, tempo poniżej 0,7. Nie sprawdzono: ustawień domyślnych użytkownika, dłuższej gry, dźwięku.
+
+## Deformacja pocisku, cienkie płyty i shader ścian (AF7, AF8, Z6; 2026-12-26, Chrome, port 5210)
+- Vitest: 1041 z 1041 w trzech częściach równolegle, build i typecheck bez błędów.
+- E2e, pełny przebieg: 29 z 32. L11: znany krater W1b (38,9 l). „Śrut 00 buck”: 8,8 cm w drewnie przy granicy 8 cm; zakres poszerzony do 9 cm (próby strzeleckie: 5,7–7,6 cm, model za głęboko o ok. 16%). „Cegła: 9 mm”: głębokość dobra (2,8 cm), oblana przez zgłoszenie „ciało: przenikanie w teren” od 5-kilogramowego ciała w (20,96; 0,55; 4,24), które pojawia się przy starcie poligonu od 2026-12-23. Powtórka na świeżej scenie: śrut i cegła zaliczone; „luźna cegła” raz oblana przez to samo zgłoszenie, raz zaliczona (4,3 cm wobec 4,2).
+- Oczekiwania e2e dla cegły zmienione: wcześniej wpisane były wyniki starego modelu (5.56: 14,8 cm), teraz FM 3-06.11 (okładzina z cegły zatrzymuje 5.56): zmierzone 8,2 cm (5.56) i 10,0 cm (7.62).
+- Błędów i zawieszeń: 0. Nie oceniono: wyglądu dziur, szyb i bloomu (do oceny użytkownika).
