@@ -43,7 +43,7 @@ export function airBlastPlates(
   const seen = new Set<number>();
   const out: PlateHit[] = [];
   const isPlate = (n: number): boolean => {
-    if (f.density[n]! < 0.4) return false; // pęknięte szkło (0,46) nadal należy do tafli
+    if (f.dAt(n) < 0.4) return false; // pęknięte szkło (0,46) nadal należy do tafli
     const mi = f.material[n]!;
     return mi > 0 && materials.get(materialIdFromIndex(mi))?.fracture === "shatter";
   };

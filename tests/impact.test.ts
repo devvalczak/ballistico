@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { AXIAL_MASS_FACTOR, BEND_MASS_FACTOR, axialStiffness, cantileverBendStiffness, contactStiffness, impactForce, materialMap, plasticBendAngle, plasticMoment } from "../src/core";
 import { FragmentSystem } from "../src/render/fragments";
 import { fragmentFromField } from "../src/world/detach";
-import { DensityField, ISO } from "../src/world/field";
+import { DensityField, ISO, ISO_D } from "../src/world/field";
 import { CELL, IMPACT_FENCE, buildImpactPiece, buildRangeLab, impactDropPoints, impactFenceTop } from "../src/world/scene";
 
 const mats = materialMap();
@@ -24,7 +24,7 @@ function drop(material: string, side: number, length: number, height: number, on
   if (onFence) f.fillBox(50, 10, 78, 90, 50, 84, "concrete");
   const fenceSolid = () => {
     let n = 0;
-    for (let k = 78; k <= 84; k++) for (let j = 10; j <= 50; j++) for (let i = 50; i <= 90; i++) if (f.density[f.idx(i, j, k)]! >= ISO) n++;
+    for (let k = 78; k <= 84; k++) for (let j = 10; j <= 50; j++) for (let i = 50; i <= 90; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++;
     return n;
   };
   const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
@@ -91,7 +91,7 @@ describe("udar: słup spada na płot", () => {
     expect(log.some((s) => s.effect === "cut")).toBe(false);
     const fl = r.bodies()[0]!.frag.field;
     let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
-    for (let k = 0; k < fl.nz; k++) for (let j = 0; j < fl.ny; j++) for (let i = 0; i < fl.nx; i++) if (fl.density[fl.idx(i, j, k)]! >= ISO) { lo = [Math.min(lo[0]!, i), Math.min(lo[1]!, j)]; hi = [Math.max(hi[0]!, i), Math.max(hi[1]!, j)]; }
+    for (let k = 0; k < fl.nz; k++) for (let j = 0; j < fl.ny; j++) for (let i = 0; i < fl.nx; i++) if (fl.dens[fl.idx(i, j, k)]! >= ISO_D) { lo = [Math.min(lo[0]!, i), Math.min(lo[1]!, j)]; hi = [Math.max(hi[0]!, i), Math.max(hi[1]!, j)]; }
     // Prosty pręt ma ~5 cm w poprzek (układ ciała bywa obrócony wokół osi pręta); po zgięciu końce wychodzą wyraźnie poza ten pas.
     expect(Math.max(hi[0]! - lo[0]!, hi[1]! - lo[1]!) * CELL).toBeGreaterThan(0.07);
   });

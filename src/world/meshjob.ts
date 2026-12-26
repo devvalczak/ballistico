@@ -16,7 +16,8 @@ export interface ChunkSnapshot {
   cy: number;
   cz: number;
   cell: number;
-  density: Float32Array;
+  /** Gęstość w zapisie pola (`D_ONE`). */
+  dens: Uint16Array;
   material: Uint8Array;
   /** Uszkodzenie 0..255 per węzeł wycinka albo null (pole nie ma uszkodzeń w tym wycinku). */
   damage: Uint8Array | null;
@@ -25,7 +26,7 @@ export interface ChunkSnapshot {
 /** Kopia wycinka pola wokół chunku (poza polem: puste węzły, jak `DensityField.get`). */
 export function snapshotChunk(f: DensityField, key: number, cx: number, cy: number, cz: number): ChunkSnapshot {
   const N = SNAP_SIZE;
-  const density = new Float32Array(N * N * N);
+  const dens = new Uint16Array(N * N * N);
   const material = new Uint8Array(N * N * N);
   let damage: Uint8Array | null = null;
   const wx = cx * CHUNK - SNAP_MARGIN, wy = cy * CHUNK - SNAP_MARGIN, wz = cz * CHUNK - SNAP_MARGIN;
@@ -40,9 +41,9 @@ export function snapshotChunk(f: DensityField, key: number, cx: number, cy: numb
         const gx = wx + i;
         if (gx < 0 || gx >= nx) continue;
         const q = gx + nx * (gy + ny * gz), l = i + N * (j + N * k);
-        const d = f.density[q]!;
+        const d = f.dens[q]!;
         if (d === 0) continue;
-        density[l] = d;
+        dens[l] = d;
         material[l] = f.material[q]!;
         if (f.damage) {
           const dm = f.damage.get(q);
@@ -51,14 +52,14 @@ export function snapshotChunk(f: DensityField, key: number, cx: number, cy: numb
       }
     }
   }
-  return { key, cx, cy, cz, cell: f.cell, density, material, damage };
+  return { key, cx, cy, cz, cell: f.cell, dens, material, damage };
 }
 
 /** Siatka chunku z wycinka: pole pomocnicze o rozmiarze wycinka, początek siatkowania na marginesie, pozycje przesunięte do współrzędnych świata. */
 export function meshSnapshot(s: ChunkSnapshot): MeshData | null {
   const N = SNAP_SIZE;
   const sub = new DensityField(N, N, N, s.cell);
-  sub.density.set(s.density);
+  sub.dens.set(s.dens);
   sub.material.set(s.material);
   if (s.damage) {
     sub.damage = new DamageStore();

@@ -7,7 +7,7 @@ const wh = getWarhead("pg7");
 const f = buildRangeLab();
 const scan = (label: string, merge: boolean): void => {
   let bad = 0, tot = 0, badDens = 0;
-  for (let q = 0; q < f.density.length; q++) if (!Number.isFinite(f.density[q]!)) badDens++;
+  for (let q = 0; q < f.dens.length; q++) if (!Number.isFinite(f.dAt(q))) badDens++;
   for (let cz = 0; cz < Math.ceil(f.nz / CHUNK); cz++) for (let cy = 0; cy < Math.ceil(f.ny / CHUNK); cy++) for (let cx = 0; cx < Math.ceil(f.nx / CHUNK); cx++) {
     const m = meshChunk(f, cx, cy, cz, { mergeFlat: merge });
     if (!m) continue;

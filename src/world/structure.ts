@@ -4,7 +4,7 @@ import { extreme } from "../core/extremes";
 import { connectionSpec } from "../core/connection";
 import { fireStrengthFactor, fireYoungFactor } from "../core/fire";
 import { FIELD_DAMAGE_TENSION_LOSS, bucklingStressPa, compositeTensionPa, sectionCheck, sectionCompStrengthPa } from "../core/section";
-import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./field";
+import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds, D_ONE, ISO_D } from "./field";
 import type { Neck } from "./detach";
 
 /**
@@ -115,7 +115,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
   const loc = ownsPrimary ? sc.loc : sc.loc2!;
   let work = 0;
   const c = f.cell;
-  const dens = f.density, mat = f.material, grn = f.grain;
+  const dens = f.dens, mat = f.material, grn = f.grain;
   const nxy = nx * ny;
   const soilIdx = materialIndex("soil");
   const rho = new Float64Array(64);
@@ -149,7 +149,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           const i = bi * BS + di;
           if (i >= nx) break;
           const n = i + nx * (j + ny * k);
-          if (dens[n]! >= ISO) {
+          if (dens[n]! >= ISO_D) {
             cnt++;
             if (mat[n] === soilIdx) soil++;
           }
@@ -272,9 +272,9 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
           if (i >= nx || j >= ny || k >= nz) continue;
           const q = i + nx * (j + ny * k);
-          if (dens[q]! >= ISO) {
+          if (dens[q]! >= ISO_D) {
             // Ułamek objętości komórki (1 dla pełnych węzłów; blacha 2 mm w komórce 2,5 cm ma 0,08): pole przekroju, masa i uszkodzenia liczą się z niego.
-            const fl = dens[q]! >= 1 ? 1 : f.nodeFill(i, j, k);
+            const fl = dens[q]! >= D_ONE ? 1 : f.nodeFill(i, j, k);
             cn += fl;
             ms += cellMass(q) * fl;
             if (dmgArr) dsum += (dmgArr.get(q) / 255) * fl;
@@ -430,7 +430,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           for (let di = 0; di < BS; di++) {
             const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
             if (i >= nx || j >= ny || k >= nz) continue;
-            const q = k * nx * ny + j * nx + i, dv = dens[q]!;
+            const q = k * nx * ny + j * nx + i, dv = dens[q]! / D_ONE;
             if (dv < ISO) continue;
             const w = dv >= 1 ? 1 : f.nodeFill(i, j, k);
             const pu = (i * u[0]! + j * u[1]! + k * u[2]!) * c, pv = (i * v[0]! + j * v[1]! + k * v[2]!) * c;
@@ -473,7 +473,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
         const i2 = i + di, j2 = j + dj, k2 = k + dk;
         if (i >= nx || j >= ny || k >= nz || i2 < 0 || j2 < 0 || k2 < 0 || i2 >= nx || j2 >= ny || k2 >= nz) continue;
         const q = i + nx * (j + ny * k), q2 = i2 + nx * (j2 + ny * k2);
-        if (dens[q]! < ISO || dens[q2]! < ISO) continue;
+        if (dens[q]! < ISO_D || dens[q2]! < ISO_D) continue;
         st.faces.push(q, e);
       }
   };
@@ -501,7 +501,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           const a = i0 + sg * t * di, b = j0 + sg * t * dj, cc = k0 + sg * t * dk;
           if (a < 0 || b < 0 || cc < 0 || a >= nx || b >= ny || cc >= nz) return;
           const qq = a + nx * (b + ny * cc);
-          if (dens[qq]! < ISO) return;
+          if (dens[qq]! < ISO_D) return;
           if (mat[qq] !== ref) {
             // Styk w zasięgu lica (do `depth`): połączenie przekroju jak dotąd. Dalej, w osadzeniu: osobne kryterium wyrwania (tylko siła osiowa),
             // bo moment pręta wbitego w ścianę przenosi docisk do betonu, a nie przyczepność.
@@ -516,7 +516,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             const la = a + DI[s2]!, lb = b + DJ[s2]!, lc = cc + DK[s2]!;
             if (la < 0 || lb < 0 || lc < 0 || la >= nx || lb >= ny || lc >= nz) continue;
             const lq = la + nx * (lb + ny * lc);
-            if (dens[lq]! < ISO || mat[lq] === ref) continue;
+            if (dens[lq]! < ISO_D || mat[lq] === ref) continue;
             bond += bondPa(ref, mat[lq]!);
             embedded = true;
           }
@@ -571,7 +571,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
           for (let di = 0; di < BS; di++) {
             const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
             if (i >= nx || j >= ny || k >= nz) continue;
-            const v = dens[k * nx * ny + j * nx + i]!;
+            const v = dens[k * nx * ny + j * nx + i]! / D_ONE;
             if (v < ISO) continue;
             if (v < 1) partial = true;
             ds.push(i * dx[0]! + j * dx[1]! + k * dx[2]!);
@@ -1106,7 +1106,7 @@ export function* scanSectionsGen(f: DensityField, b: Bounds, materials: Map<stri
             const i = bi * BS + di, j = bj * BS + dj, k = bk * BS + dk;
             if (i >= nx || j >= ny || k >= nz) continue;
             const q = i + nx * (j + ny * k);
-            if (dens[q]! < ISO) continue;
+            if (dens[q]! < ISO_D) continue;
             if (cut) {
               // Linia przecięcia w bloku przekroju: nierówna (płaszczyzna prostopadła do normalnej, przesunięta o ±½ komórki wg położenia).
               const t = (i - (bi * BS + (BS - 1) / 2)) * nrm.x + (j - (bj * BS + (BS - 1) / 2)) * nrm.y + (k - (bk * BS + (BS - 1) / 2)) * nrm.z;

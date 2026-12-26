@@ -3,7 +3,7 @@ import { friedlanderImpulse, rockingCollapseImpulse, plateBeta, reflectedPressur
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { plasticPlateResponse } from "../src/core/blast";
 import { airRoute, blastTransmission } from "../src/world/blast";
-import { DamageStore, DensityField, GRAIN, materialIdFromIndex } from "../src/world/field";
+import { DamageStore, DensityField, GRAIN, materialIdFromIndex, ISO_D } from "../src/world/field";
 const materialIdOf = (f: DensityField, q: number): string => materialIdFromIndex(f.material[q]! || 1);
 import { buildBrickWall } from "../src/world/builders";
 import { buildUsWall } from "../src/world/scene";
@@ -82,7 +82,7 @@ describe("fala w powietrzu a panele ścienne", () => {
     expect(hitsAt(f, E3, d0, 0.01).hits).toHaveLength(0);
     const g = solid((q) => q.fillBox(n(2.5), n(0.2), n(6), n(5.5), n(2.7), n(6.2), "concrete"));
     g.damage = new DamageStore();
-    for (let q = 0; q < g.density.length; q++) g.damage.set(q, 200); // pęknięty beton
+    for (let q = 0; q < g.dens.length; q++) g.damage.set(q, 200); // pęknięty beton
     expect(failPaAt(g, E3, 6)).toBeLessThan(failPaAt(f, E3, 6));
   });
 
@@ -132,7 +132,7 @@ describe("analiza paneli na żywym polu (gra wycina panel w trakcie)", () => {
       while (!g.next().done) {
         steps++;
         for (; taken < job.hits.length; taken++) due.push({ at: steps + delay, i: taken });
-        for (const d of due.filter((x) => x.at === steps)) for (const q of job.hits[d.i]!.nodes() ?? []) f.density[q] = 0;
+        for (const d of due.filter((x) => x.at === steps)) for (const q of job.hits[d.i]!.nodes() ?? []) f.dens[q] = 0;
       }
       counts.push(job.hits.length);
     }
@@ -339,7 +339,7 @@ describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)
     const f = new DensityField(n(4), n(3), n(1), CELL);
     build(f);
     const nodes: number[] = [];
-    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! >= ISO_D) nodes.push(q);
     return { f, nodes };
   };
   it("stal (ciągliwa): linie załomów to przeguby plastyczne, płyta zostaje jednym kawałkiem (Menkes i Opat 1973: ugięcie albo oderwanie od podpór w całości)", () => {
@@ -368,7 +368,7 @@ describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)
     const f = new DensityField(n(3), n(3), 8, CELL);
     buildUsWall(f, 4, 4, 1, 80, 100);
     const nodes: number[] = [];
-    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! >= ISO_D) nodes.push(q);
     const parts = yieldLinePieces(f, nodes, 2, mats).sort((a, b) => b.length - a.length);
     for (const p of parts.slice(0, 2)) {
       let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
@@ -381,7 +381,7 @@ describe("linia załomu zależy od materiału (ten sam podział, bez wyjątków)
     const f = new DensityField(n(4), n(3), n(1), CELL);
     buildBrickWall(f, n(0.5), n(0.25), 0, n(3), n(2.5), n(0.2), false, false);
     const nodes: number[] = [];
-    for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) nodes.push(q);
+    for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! >= ISO_D) nodes.push(q);
     const parts = yieldLinePieces(f, nodes, 2, mats);
     expect(parts.length).toBe(4);
     const pieceOf = new Map<number, number>();
@@ -444,7 +444,7 @@ describe("płyta ciągliwa: odpowiedź sprężysto-plastyczna i granica obrotu p
     expect(bend.bends[0]!.permanentM).toBeLessThan(ymax);
     expect(bend.bends[0]!.dir).toBe(-1); // kierunek obciążenia panelu poziomego w modelu (`uw`): w dół
     // Zastosowane do pola (jak w grze, `DensityField.warp`): środek płyty przesuwa się, podpory nie.
-    const bd = bend.bends[0]!, fy = (y: number) => { let n = 0; for (let k = n0(bd.center.z); k <= n0(bd.center.z); k++) for (let j = 0; j < bend.f.ny; j++) if (bend.f.density[bend.f.idx(n0(bd.center.x), j, k)]! >= 0.5) n += j; return n; };
+    const bd = bend.bends[0]!, fy = (y: number) => { let n = 0; for (let k = n0(bd.center.z); k <= n0(bd.center.z); k++) for (let j = 0; j < bend.f.ny; j++) if (bend.f.dens[bend.f.idx(n0(bd.center.x), j, k)]! >= ISO_D) n += j; return n; };
     const before = fy(0);
     bend.f.warp(bd.center.x, bd.center.y, bd.center.z, bd.radiusM, 0, bd.dir * bd.permanentM, 0);
     expect(fy(0)).not.toBe(before);

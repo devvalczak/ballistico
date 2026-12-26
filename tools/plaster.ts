@@ -1,7 +1,7 @@
 import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
 import { applyImpact } from "../src/world/damage";
 import { crumbleThin, detachFloating } from "../src/world/detach";
-import { DensityField, materialIdFromIndex } from "../src/world/field";
+import { DensityField, materialIdFromIndex, ISO_D } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL, buildBrickWall } from "../src/world/scene";
 
@@ -13,7 +13,7 @@ for (const plaster of [false, true]) {
     f.fillBox(0, 0, 0, 200, 4, 80, "concrete");
     buildBrickWall(f, 20, 4, 30, 140, 90, 6, false, plaster);
     const ammo = AMMO.find((a) => a.id === id)!;
-    const count = (mat: string) => { let n = 0; const mi = materials().indexOf(mat) + 1; for (let k = 30; k < 36; k++) for (let j = 4; j < 94; j++) for (let i = 20; i < 160; i++) if (f.density[f.idx(i, j, k)]! >= 0.5 && f.getMaterial(i, j, k) === mi) n++; return n; };
+    const count = (mat: string) => { let n = 0; const mi = materials().indexOf(mat) + 1; for (let k = 30; k < 36; k++) for (let j = 4; j < 94; j++) for (let i = 20; i < 160; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D && f.getMaterial(i, j, k) === mi) n++; return n; };
     const p0 = count("plaster");
     const b = createBullet(ammo, { x: 90 * CELL, y: 50 * CELL, z: 0.2 }, { x: 0, y: 0, z: 1 }, ammo.muzzleVelocityMs);
     const tr = simulateShot(new FieldWorld(f), ammo, b, { rng: createRng(5), materials: mats, maxTime: 0.05 });

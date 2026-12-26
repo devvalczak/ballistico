@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createRng } from "../src/core";
 import { pickSamples, SAMPLE_COVER_CELLS, surfaceSamples } from "../src/world/detach";
-import { DensityField, ISO } from "../src/world/field";
+import { DensityField, ISO, ISO_D } from "../src/world/field";
 
 /** Dawna wersja (dwa przebiegi na próbkę): wzorzec, z którym szybsza musi się zgadzać co do bitu. */
 function reference(pts: number[], max: number, cover: number): Float32Array {
@@ -46,7 +46,7 @@ describe("surfaceSamples: odczyt sąsiadów wprost z tablicy", () => {
   const surfaceRef = (f: DensityField, com: { x: number; y: number; z: number }): number[] => {
     const c = f.cell, out: number[] = [];
     for (let k = 0; k < f.nz; k++) for (let j = 0; j < f.ny; j++) for (let i = 0; i < f.nx; i++) {
-      if (f.density[f.idx(i, j, k)]! < ISO) continue;
+      if (f.dens[f.idx(i, j, k)]! < ISO_D) continue;
       const ex = (f.get(i + 1, j, k) < ISO ? 1 : 0) - (f.get(i - 1, j, k) < ISO ? 1 : 0);
       const ey = (f.get(i, j + 1, k) < ISO ? 1 : 0) - (f.get(i, j - 1, k) < ISO ? 1 : 0);
       const ez = (f.get(i, j, k + 1) < ISO ? 1 : 0) - (f.get(i, j, k - 1) < ISO ? 1 : 0);
@@ -61,7 +61,7 @@ describe("surfaceSamples: odczyt sąsiadów wprost z tablicy", () => {
     const rng = createRng(7);
     for (let t = 0; t < 12; t++) {
       const f = new DensityField(4 + Math.floor(rng() * 20), 4 + Math.floor(rng() * 20), 4 + Math.floor(rng() * 20), 0.025);
-      for (let q = 0; q < f.density.length; q++) f.density[q] = rng() < 0.6 ? 1 : rng() < 0.5 ? ISO * 0.99 : 0;
+      for (let q = 0; q < f.dens.length; q++) f.setD(q, rng() < 0.6 ? 1 : rng() < 0.5 ? ISO * 0.99 : 0);
       const com = { x: rng() * 0.2, y: rng() * 0.2, z: rng() * 0.2 };
       expect(Array.from(surfaceSamples(f, com))).toEqual(Array.from(pickSamples(surfaceRef(f, com), 512, SAMPLE_COVER_CELLS * f.cell)));
     }

@@ -1,4 +1,5 @@
 // Stoisko SZKŁO: strzały różną amunicją w szyby; ile odłamków odpada, czy tafla zostaje w ramie, rozkład pęknięć.
+import { ISO_D } from "../src/world/field";
 import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
 import { applyImpact } from "../src/world/damage";
 import { detachFloating } from "../src/world/detach";
@@ -10,7 +11,7 @@ const f = buildRangeLab();
 const world = new FieldWorld(f);
 const panes = glassPanes();
 let crackedOf = 0;
-const count = (g: (typeof panes)[number]) => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.density[f.idx(i, j, k)]! >= 0.5) n++; return n; };
+const count = (g: (typeof panes)[number]) => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++; return n; };
 for (const ammo of AMMO.filter((a) => a.id !== AMMO.find((x) => x.warhead)?.id)) {
   for (let pi = 0; pi < panes.length; pi++) {
     rebuildGlassPanes(f);

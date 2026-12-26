@@ -5,7 +5,7 @@ import { getAmmo } from "../src/core/data";
 import { projectileImpulse } from "../src/core/collision";
 import { FragmentSystem } from "../src/render/fragments";
 import { fragmentFromField, type Fragment } from "../src/world/detach";
-import { DensityField, materialIndex } from "../src/world/field";
+import { DensityField, materialIndex, ISO_D } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 // D1–D3 (docs/DEBRIS-ANALYSIS.md): kawałki nie są wtapiane w pole, limit dotyczy tylko uśpionych, ślizg hamuje tarcie Coulomba (μ = 0,7).
@@ -39,12 +39,12 @@ const run = (sys: FragmentSystem, s: number) => { for (let t = 0; t < s; t += 1 
 describe("gruz jako ciała (D1–D3)", () => {
   it("cegła na podłodze po 10 s jest uśpionym ciałem, a nie częścią pola", () => {
     const { f, sys } = floor();
-    const solidBefore = f.density.reduce((a, d) => a + (d >= 0.5 ? 1 : 0), 0);
+    const solidBefore = f.dens.reduce((a, d) => a + (d >= ISO_D ? 1 : 0), 0);
     sys.add(block(0.25, 0.075, 0.125, "brick", 1, GROUND + 0.05, 1));
     run(sys, 10);
     expect(sys.count).toBe(1);
     expect(bodies(sys)[0]!.asleep).toBe(true);
-    expect(f.density.reduce((a, d) => a + (d >= 0.5 ? 1 : 0), 0)).toBe(solidBefore);
+    expect(f.dens.reduce((a, d) => a + (d >= ISO_D ? 1 : 0), 0)).toBe(solidBefore);
   });
 
   it("uśpiona cegła trafiona pociskiem 5.56 budzi się i przesuwa o s = v²/(2μg)", () => {
@@ -82,7 +82,7 @@ describe("gruz jako ciała (D1–D3)", () => {
             const h = Math.max(5 * CELL, top - t * i * CELL);
             const d = Math.max(0, Math.min(1, 0.5 + (h - j * CELL) / CELL));
             const n = f.idx(i, j, k);
-            f.density[n] = d;
+            f.setD(n, d);
             if (d > 0) f.material[n] = mi;
           }
       const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});

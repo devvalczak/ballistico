@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { materialMap } from "../src/core";
 import { FragmentSystem } from "../src/render/fragments";
 import { fragmentFromField } from "../src/world/detach";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 const mats = materialMap();
@@ -21,7 +21,7 @@ if (target !== "soil") {
   f.fillBox(50, 10, 78, 90, 50, 84, target); // płot 1 m × 1 m × 15 cm wzdłuż x
   top = 50 * CELL;
 }
-const solid = () => { let n = 0; for (let i = 0; i < f.density.length; i++) if (f.density[i]! >= 0.5) n++; return n; };
+const solid = () => { let n = 0; for (let i = 0; i < f.dens.length; i++) if (f.dens[i]! >= ISO_D) n++; return n; };
 const before = solid();
 const bakedBounds: unknown[] = [];
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, (b) => bakedBounds.push(b));
@@ -53,7 +53,7 @@ for (const b of bodies()) {
   // kąt zgięcia: różnica kierunków końców względem osi (z bryły: punkty pola o skrajnych z)
   const fl = b.frag.field;
   let zmin = Infinity, zmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-  for (let k = 0; k < fl.nz; k++) for (let j = 0; j < fl.ny; j++) for (let i = 0; i < fl.nx; i++) if (fl.density[fl.idx(i, j, k)]! >= 0.5) { zmin = Math.min(zmin, k); zmax = Math.max(zmax, k); ymin = Math.min(ymin, j); ymax = Math.max(ymax, j); }
+  for (let k = 0; k < fl.nz; k++) for (let j = 0; j < fl.ny; j++) for (let i = 0; i < fl.nx; i++) if (fl.dens[fl.idx(i, j, k)]! >= ISO_D) { zmin = Math.min(zmin, k); zmax = Math.max(zmax, k); ymin = Math.min(ymin, j); ymax = Math.max(ymax, j); }
   console.log(`  ciało: masa ${b.frag.mass.toFixed(0)} kg, punktów ${b.frag.points}, rozpiętość z ${((zmax - zmin) * CELL).toFixed(2)} m, y ${((ymax - ymin) * CELL).toFixed(2)} m, v ${b.v.length().toFixed(2)} m/s, pozycja y ${b.pos.y.toFixed(2)}`);
 }
 for (const r of sys.impactLog) console.log(`  udar t=${r.clock.toFixed(2)}: ciało ${r.bodyId}${r.otherId ? "/" + r.otherId : ""}, v ${r.closing.toFixed(2)} m/s, E ${r.energy.toFixed(0)} J, sekcje: ` + (r.sections.filter((s) => s.ratio > 0.5).slice(0, 8).map((s) => `${(s.ratio * 100).toFixed(0)}% ${s.mode} ${s.mass.toFixed(0)}kg→${s.effect}${s.bendDeg ? " " + s.bendDeg.toFixed(1) + "°" : ""}`).join("; ") || "brak"));

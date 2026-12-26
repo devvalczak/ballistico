@@ -3,7 +3,7 @@
  * (`physhost.ts`), a główny wątek trzyma ich kopie tylko do rysowania i raycastu (`FragmentSystem.link`, tryb „lalki”).
  * Wszystko tu przechodzi przez `postMessage` (klon strukturalny; duże tablice przenoszone).
  */
-import { fieldFromSnapshot, snapshotField, type FieldSnapshot } from "../world/scanjob";
+import { fieldFromSnapshot, snapshotBuffers, snapshotField, type FieldSnapshot } from "../world/scanjob";
 import { DensityField, type Bounds } from "../world/field";
 import type { Fragment } from "../world/detach";
 import type { BlastResult } from "../world/blast";
@@ -39,12 +39,8 @@ export function fragFromMsg(m: FragMsg): Fragment {
 
 /** Bufory do przeniesienia razem z kawałkiem (bez kopii w `postMessage`). */
 export function fragTransfer(m: FragMsg, out: ArrayBuffer[] = []): ArrayBuffer[] {
-  const f = m.field;
-  out.push(f.density.buffer as ArrayBuffer, f.material.buffer as ArrayBuffer, m.samples.buffer as ArrayBuffer);
-  if (f.grain) out.push(f.grain.buffer as ArrayBuffer);
-  if (f.damage) out.push(f.damage.buffer as ArrayBuffer);
-  if (f.heat) out.push(f.heat.buffer as ArrayBuffer);
-  return out;
+  out.push(m.samples.buffer as ArrayBuffer);
+  return snapshotBuffers(m.field, out);
 }
 
 /** Wycinek pola świata (węzły [i0..i1] × [j0..j1] × [k0..k1] włącznie, jak `Bounds`) po zmianie po jednej stronie. */
@@ -60,7 +56,7 @@ export function regionOf(f: DensityField, b: Bounds): RegionMsg {
   const r = new DensityField(nx, ny, nz, f.cell);
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) {
     const src = f.idx(i0, j0 + j, k0 + k), dst = r.idx(0, j, k);
-    r.density.set(f.density.subarray(src, src + nx), dst);
+    r.dens.set(f.dens.subarray(src, src + nx), dst);
     r.material.set(f.material.subarray(src, src + nx), dst);
     for (let i = 0; i < nx; i++) {
       const g = f.grain.get(src + i);
@@ -79,7 +75,7 @@ export function applyRegion(f: DensityField, m: RegionMsg): void {
   const r = fieldFromSnapshot(m.snap), { i0, j0, k0 } = m.b;
   for (let k = 0; k < r.nz; k++) for (let j = 0; j < r.ny; j++) {
     const dst = f.idx(i0, j0 + j, k0 + k), src = r.idx(0, j, k);
-    f.density.set(r.density.subarray(src, src + r.nx), dst);
+    f.dens.set(r.dens.subarray(src, src + r.nx), dst);
     f.material.set(r.material.subarray(src, src + r.nx), dst);
     for (let i = 0; i < r.nx; i++) {
       f.grain.set(dst + i, r.grain.get(src + i));

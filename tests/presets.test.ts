@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
 import { applyImpact } from "../src/world/damage";
 import { detachFloating, detachOverloaded } from "../src/world/detach";
-import { DensityField, ISO, materialIndex } from "../src/world/field";
+import { DensityField, ISO, materialIndex, ISO_D } from "../src/world/field";
 import { ARMOR_PITCH, PRESETS, PRESET_W } from "../src/world/presets";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL, buildPresets, buildRangeLab, standIndex, standOrigin } from "../src/world/scene";
@@ -36,7 +36,7 @@ const solid = (f: DensityField, id: string, x0: number, y0: number, z0: number, 
   let c = 0;
   for (let k = z0; k < z1; k++) for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) {
     const q = f.idx(X0(id) + i, Y0 + j, Z0(id) + k);
-    if (f.density[q]! >= ISO && (!m || f.material[q] === m)) c++;
+    if (f.dens[q]! >= ISO_D && (!m || f.material[q] === m)) c++;
   }
   return c;
 };
@@ -178,7 +178,7 @@ describe("SZYBA PANCERNA: kalibracja do EN 1063 / UL 752", () => {
     shoot(f, "armor_glass", "556_fmj", 58, 48);
     const k = Z0("armor_glass") + 3 * ARMOR_PITCH; // tylna warstwa pakietu
     let pc = 0;
-    for (let j = 28; j < 68; j++) for (let i = 50; i < 70; i++) if (f.material[f.idx(X0("armor_glass") + i, Y0 + j, k)] === materialIndex("polycarbonate") && f.density[f.idx(X0("armor_glass") + i, Y0 + j, k)]! >= ISO) pc++;
+    for (let j = 28; j < 68; j++) for (let i = 50; i < 70; i++) if (f.material[f.idx(X0("armor_glass") + i, Y0 + j, k)] === materialIndex("polycarbonate") && f.dens[f.idx(X0("armor_glass") + i, Y0 + j, k)]! >= ISO_D) pc++;
     expect(pc).toBeGreaterThan(0.9 * 20 * 40); // tylna warstwa została praktycznie cała
   });
 });
@@ -206,7 +206,7 @@ describe("MUR Z NADPROŻEM", () => {
 describe("STROP ŻELBETOWY", () => {
   const clearBox = (f: DensityField, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
     const ox = X0("slab");
-    for (let k = z0; k < z1; k++) for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) { const q = f.idx(ox + i, Y0 + j, Z0("slab") + k); f.density[q] = 0; f.material[q] = 0; }
+    for (let k = z0; k < z1; k++) for (let j = y0; j < y1; j++) for (let i = x0; i < x1; i++) { const q = f.idx(ox + i, Y0 + j, Z0("slab") + k); f.dens[q] = 0; f.material[q] = 0; }
   };
   const pieces = (reinforced: boolean) => {
     const f = buildRangeLab();
@@ -252,7 +252,7 @@ describe("KOMIN", () => {
     const f = buildRangeLab();
     const ox = X0("chimney");
     expect(detachFloating(f, bounds("chimney"), mats)).toHaveLength(0);
-    for (let k = 0; k < 24; k++) for (let j = 0; j < 4; j++) for (let i = 20; i < 52; i++) { const q = f.idx(ox + i, Y0 + j, Z0("chimney") + k); f.density[q] = 0; f.material[q] = 0; }
+    for (let k = 0; k < 24; k++) for (let j = 0; j < 4; j++) for (let i = 20; i < 52; i++) { const q = f.idx(ox + i, Y0 + j, Z0("chimney") + k); f.dens[q] = 0; f.material[q] = 0; }
     const res = detachFloating(f, bounds("chimney"), mats).filter((r) => r.kind === "fragment");
     expect(res).toHaveLength(1);
     expect(res[0]!.kind === "fragment" && res[0]!.fragment.mass).toBeGreaterThan(1000);

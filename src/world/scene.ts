@@ -295,7 +295,7 @@ export function emptyBox(f: DensityField, i0: number, j0: number, k0: number, i1
     for (let j = j0; j < j1; j++)
       for (let i = i0; i < i1; i++) {
         const q = f.idx(i, j, k);
-        f.density[q] = 0;
+        f.dens[q] = 0;
         f.material[q] = 0;
         f.grain.set(q, 0);
         // Pusty obszar nie pamięta pęknięć ani temperatury: bez tego odbudowa presetu (np. szyby pancernej) dziedziczyła uszkodzenia po poprzednich

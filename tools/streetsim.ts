@@ -14,7 +14,7 @@ import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { BlastJob, airRoute, blastTransmission } from "../src/world/blast";
 import { crumbleThin, detachFloating, detachOverloaded, detachPoints, setDetachProbe, type DetachResult } from "../src/world/detach";
 import { detachReport } from "../src/render/replay";
-import { ISO, materialIdFromIndex, type Bounds } from "../src/world/field";
+import { ISO, materialIdFromIndex, type Bounds, ISO_D } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 import { buildStreet } from "../src/world/street";
 import { buildMapField } from "../src/world/maps";
@@ -100,7 +100,7 @@ setDetachProbe((pf, idxs, bb, why) => {
         if (!f.inRange(i, j, k)) continue;
         const n = f.idx(i, j, k);
         if (set.has(n)) hit++;
-        if (f.density[n]! >= ISO) solid++;
+        if (f.dens[n]! >= ISO_D) solid++;
       }
       if (hit > 0 || solid > 0) console.log(`  [sonda t=${simT.toFixed(3)}] wycinane ${idxs.length} węzłów (${why}): próbki #${a} na węzłach bryły ${hit}, na materiale pola ${solid} z ${A.world.length}`);
     }
@@ -305,12 +305,12 @@ points.forEach(([x0, y0, z0], idx) => {
   for (const h of air.hits.sort((a, b) => a.distance - b.distance).slice(0, 40)) {
     const all = h.nodes();
     if (!all) continue;
-    const alive = all.filter((q) => f.density[q]! >= ISO);
+    const alive = all.filter((q) => f.dens[q]! >= ISO_D);
     if (alive.length < 0.4 * all.length) continue;
     const pieces = h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [Array.from(alive)];
     console.log(`  panel ${h.materialId} ${(h.thicknessM * 100).toFixed(0)} cm, rozpiętość ${h.spanM.toFixed(2)} m, ${h.mode}, ${(h.pressurePa / 1000).toFixed(0)} kPa (próg ${(h.failPa / 1000).toFixed(0)} kPa): ${pieces.length} części (${pieces.map((p) => p.length).join(", ")} węzłów)`);
     for (const p of pieces) {
-      const part = Int32Array.from(p).filter((q) => f.density[q]! >= ISO);
+      const part = Int32Array.from(p).filter((q) => f.dens[q]! >= ISO_D);
       if (part.length === 0) continue;
       const r = detachPoints(f, part, mats);
       if (r.kind === "fragment") { spawn([r], at, E, "panel"); union = grow(union, r.bounds); }
@@ -337,10 +337,10 @@ if (process.env.SPARSE) {
     if (b.radius < 1 || b.frag.mass > 50) continue;
     const fl = b.frag.field, seen = new Uint8Array(fl.nx * fl.ny * fl.nz); const sizes: number[] = [];
     for (let n = 0; n < seen.length; n++) {
-      if (seen[n] || fl.density[n]! < ISO) continue;
+      if (seen[n] || fl.dens[n]! < ISO_D) continue;
       let cnt = 0; const st = [n]; seen[n] = 1;
       while (st.length) { const q = st.pop()!; cnt++; const k = Math.floor(q / (fl.nx * fl.ny)), j = Math.floor((q % (fl.nx * fl.ny)) / fl.nx), i = q % fl.nx;
-        for (const [di, dj, dk] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]] as const) { const a = i + di, bb = j + dj, c = k + dk; if (a < 0 || bb < 0 || c < 0 || a >= fl.nx || bb >= fl.ny || c >= fl.nz) continue; const m = fl.idx(a, bb, c); if (!seen[m] && fl.density[m]! >= ISO) { seen[m] = 1; st.push(m); } } }
+        for (const [di, dj, dk] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]] as const) { const a = i + di, bb = j + dj, c = k + dk; if (a < 0 || bb < 0 || c < 0 || a >= fl.nx || bb >= fl.ny || c >= fl.nz) continue; const m = fl.idx(a, bb, c); if (!seen[m] && fl.dens[m]! >= ISO_D) { seen[m] = 1; st.push(m); } } }
       sizes.push(cnt);
     }
     sizes.sort((x, y) => y - x);

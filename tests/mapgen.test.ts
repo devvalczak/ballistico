@@ -5,7 +5,7 @@ import { FieldMemory } from "../src/world/gen/memory";
 import { buildSector, sectorLayout } from "../src/world/gen/sector";
 import { DUNGEON_THEME as T } from "../src/world/gen/themes/dungeon";
 import { TOWN_THEME } from "../src/world/gen/themes/town";
-import { DensityField, GRAIN } from "../src/world/field";
+import { DensityField, GRAIN, D_ONE } from "../src/world/field";
 import { MapRaster, RASTER } from "../src/world/mapraster";
 import { NavGrid, WalkColumns } from "../src/world/navgrid";
 
@@ -41,9 +41,9 @@ describe("pędzel presetu", () => {
       const f = new DensityField(80, 40, 80, 0.025), b = new Brush(f, 1, 0.5, rot, 0.5, 0.5, 0.2, 0.7);
       b.box(0.1, 0, 0.1, 0.4, 0.2, 0.2, "wood", GRAIN.x);
       const p = b.point(0.25 - 0.0125, 0.1, 0.15 - 0.0125), n = f.idx(Math.round(p.x / 0.025), Math.round(p.y / 0.025), Math.round(p.z / 0.025));
-      expect(f.density[n], `obrót ${rot}`).toBe(1);
+      expect(f.dAt(n), `obrót ${rot}`).toBe(1);
       expect(f.grain.get(n)).toBe(rot % 2 ? GRAIN.z : GRAIN.x);
-      expect(f.density.reduce((s, v) => s + v, 0)).toBe(12 * 8 * 4);
+      expect((f.dens.reduce((s, v) => s + v, 0) / D_ONE)).toBe(12 * 8 * 4);
     }
   });
 });
@@ -72,8 +72,8 @@ describe("sektor", () => {
     const a = buildSector(T, sectorLayout(T, 5, 1), 5, 1).field, mem = new FieldMemory();
     const dirty = buildSector(T, sectorLayout(T, 6, 1), 6, 1).field;
     const b = buildSector(T, sectorLayout(T, 5, 1), 5, 1, dirty).field;
-    expect(b.density).toBe(dirty.density);
-    const same = (p: DensityField, q: DensityField) => { for (let n = 0; n < p.density.length; n++) if (p.density[n] !== q.density[n] || p.material[n] !== q.material[n] || p.grain.get(n) !== q.grain.get(n)) return n; return -1; };
+    expect(b.dens).toBe(dirty.dens);
+    const same = (p: DensityField, q: DensityField) => { for (let n = 0; n < p.dens.length; n++) if (p.dAt(n) !== q.dAt(n) || p.material[n] !== q.material[n] || p.grain.get(n) !== q.grain.get(n)) return n; return -1; };
     expect(same(a, b)).toBe(-1);
     const box = { i0: 200, j0: 20, k0: 200, i1: 260, j1: 90, k1: 250 };
     b.clearBox(box.i0, box.j0, box.k0, box.i1, box.j1, box.k1); b.raiseDamage(b.idx(199, 30, 210), 0.5); mem.mark(box);

@@ -1,3 +1,4 @@
+import { ISO_D } from "./field";
 import type { Bounds, DensityField } from "./field";
 
 /**
@@ -36,7 +37,7 @@ export class OcclusionGrid {
           for (let l = l0; l < l1 && full; l++)
             for (let j = j0; j < j1 && full; j++) {
               const row = f.idx(0, j, l);
-              for (let i = i0; i < i1; i++) if (f.density[row + i]! < 0.5) { full = 0; break; }
+              for (let i = i0; i < i1; i++) if (f.dens[row + i]! < ISO_D) { full = 0; break; }
             }
           this.solid[cx + this.nx * (cy + this.ny * cz)] = full;
         }

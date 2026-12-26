@@ -222,7 +222,7 @@ describe("ubytek materiału bez oddzielenia części: masa, środek masy i bezw�
     const m0 = b.frag.mass, com0 = b.pos.clone();
     b.v.set(0, 0, 0); b.w.set(0, 0, 2); // obrót wokół osi z
     const fld = b.frag.field;
-    for (let k = 0; k < fld.nz; k++) for (let j = 0; j < fld.ny; j++) for (let i = 22; i < fld.nx; i++) fld.density[fld.idx(i, j, k)] = 0; // prawa połowa znika
+    for (let k = 0; k < fld.nz; k++) for (let j = 0; j < fld.ny; j++) for (let i = 22; i < fld.nx; i++) fld.dens[fld.idx(i, j, k)] = 0; // prawa połowa znika
     expect(sys.split(b.id, mats)).toBe(true);
     expect(b.frag.mass).toBeCloseTo(m0 / 2, 0);
     expect(b.invMass).toBeCloseTo(1 / b.frag.mass, 6);

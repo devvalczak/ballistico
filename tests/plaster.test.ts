@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
 import { applyImpact } from "../src/world/damage";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL, buildBrickWall } from "../src/world/scene";
 
@@ -13,7 +13,7 @@ function shoot(ammoId: string, plaster: boolean): { plasterLeft: number; plaster
   f.fillBox(0, 0, 0, 200, 4, 80, "concrete");
   buildBrickWall(f, 20, 4, 30, 140, 90, 6, false, plaster);
   const pi = ids.indexOf("plaster") + 1;
-  const count = (mi: number) => { let n = 0; for (let k = 30; k < 36; k++) for (let j = 4; j < 94; j++) for (let i = 20; i < 160; i++) if (f.density[f.idx(i, j, k)]! >= 0.5 && f.getMaterial(i, j, k) === mi) n++; return n; };
+  const count = (mi: number) => { let n = 0; for (let k = 30; k < 36; k++) for (let j = 4; j < 94; j++) for (let i = 20; i < 160; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D && f.getMaterial(i, j, k) === mi) n++; return n; };
   const total = count(pi);
   const brick0 = count(ids.indexOf("brick") + 1);
   const ammo = AMMO.find((a) => a.id === ammoId)!;

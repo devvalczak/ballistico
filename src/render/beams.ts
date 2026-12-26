@@ -1,7 +1,7 @@
 import type { Material } from "../core";
 import { sectionStrengthPa, sectionStress } from "../core/section";
 import { detachPoints, fragmentFromField, type DetachResult, type Fragment } from "../world/detach";
-import { GRAIN, ISO, materialIdFromIndex, type Bounds, type DensityField } from "../world/field";
+import { GRAIN, ISO, materialIdFromIndex, type Bounds, type DensityField, ISO_D } from "../world/field";
 import { buildSteelCube, type BeamSpec } from "../world/scene";
 import type { FragmentSystem } from "./fragments";
 
@@ -94,7 +94,7 @@ export class BeamSystem {
       const strength = sectionStrengthPa(m, s.grain, { x: 1, y: 0, z: 0 });
       const rows = 5, w = s.i1 - s.i0, d = s.k1 - s.k0;
       const snap = new Float32Array(w * rows * d);
-      for (let k = 0; k < d; k++) for (let r = 0; r < rows; r++) for (let i = 0; i < w; i++) snap[i + w * (r + rows * k)] = f.density[f.idx(s.i0 + i, s.j - 2 + r, s.k0 + k)]!;
+      for (let k = 0; k < d; k++) for (let r = 0; r < rows; r++) for (let i = 0; i < w; i++) snap[i + w * (r + rows * k)] = f.dAt(f.idx(s.i0 + i, s.j - 2 + r, s.k0 + k));
       const ref = new Float32Array(w * d);
       for (let k = 0; k < d; k++)
         for (let i = 0; i < w; i++) {
@@ -137,7 +137,7 @@ export class BeamSystem {
       const shift = this.shiftOf(bm, i, bm.applied);
       for (let k = 0; k < d; k++)
         for (let r = 0; r < rows; r++) {
-          const act = f.density[f.idx(s.i0 + i, s.j - 2 + r, s.k0 + k)]!;
+          const act = f.dAt(f.idx(s.i0 + i, s.j - 2 + r, s.k0 + k));
           const jf = r + shift;
           const j0 = Math.floor(jf), fr = jf - j0;
           const a = j0 >= 0 && j0 < rows ? bm.snap[i + w * (j0 + rows * k)]! : 0;
@@ -249,7 +249,7 @@ export class BeamSystem {
           const b = j0 + 1 >= 0 && j0 + 1 < rows ? bm.snap[i + w * (j0 + 1 + rows * k)]! : 0;
           const v = a * (1 - fr) + b * fr;
           const n = f.idx(s.i0 + i, s.j - 2 + r, s.k0 + k);
-          f.density[n] = v;
+          f.setD(n, v);
           if (v > 0.001) {
             f.material[n] = bm.materialIdx;
             f.grain.set(n, s.grain);
@@ -272,7 +272,7 @@ export class BeamSystem {
       for (let j = s.j - 2; j <= s.j + 2; j++)
         for (let i = s.i0; i < s.i1; i++) {
           const n = f.idx(i, j, k);
-          if (f.density[n]! < ISO) continue;
+          if (f.dens[n]! < ISO_D) continue;
           // Linia złamania wędruje (włókna rwą się nierówno); przy słojach wzdłuż pęknięcie biegnie dłużej wzdłuż włókien.
           const jitter = ((((i * 0 + k * 73856093) ^ (j * 19349663)) >>> 0) % 5) - 2;
           (i + 0.5 < mid + jitter ? left : right).push(n);

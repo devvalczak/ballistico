@@ -1,7 +1,7 @@
 // Katalog edytora: każdy preset (z domyślną długością) na gruncie – czy coś odpada albo jest przeciążone bez trafienia, ile komórek, czy mieści się w `box`.
 import { materialMap } from "../src/core";
 import { detachFloating, detachOverloaded } from "../src/world/detach";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { CATALOG } from "../src/world/catalog";
 import { CELL } from "../src/world/scene";
 
@@ -16,7 +16,7 @@ for (const p of CATALOG) {
   p.build(f, 20, 16, 20, L);
   const ms = performance.now() - t0;
   let n = 0, i0 = 1e9, j0 = 1e9, k0 = 1e9, i1 = -1, j1 = -1, k1 = -1;
-  for (let k = 18; k < f.nz - 1; k++) for (let j = 17; j < f.ny - 1; j++) for (let i = 1; i < f.nx - 1; i++) if (f.density[f.idx(i, j, k)]! >= 0.5) { n++; i0 = Math.min(i0, i); j0 = Math.min(j0, j); k0 = Math.min(k0, k); i1 = Math.max(i1, i); j1 = Math.max(j1, j); k1 = Math.max(k1, k); }
+  for (let k = 18; k < f.nz - 1; k++) for (let j = 17; j < f.ny - 1; j++) for (let i = 1; i < f.nx - 1; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) { n++; i0 = Math.min(i0, i); j0 = Math.min(j0, j); k0 = Math.min(k0, k); i1 = Math.max(i1, i); j1 = Math.max(j1, j); k1 = Math.max(k1, k); }
   const dims = [i1 - i0 + 1, j1 - j0 + 1, k1 - k0 + 1];
   const b = { i0: 10, j0: 17, k0: 10, i1: 290, j1: 215, k1: 235 };
   const fl = detachFloating(f, b, mats);

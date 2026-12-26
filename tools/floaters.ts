@@ -2,7 +2,7 @@
 import { getWarhead, materialMap } from "../src/core";
 import { BlastJob } from "../src/world/blast";
 import { crumbleThin, detachFloating } from "../src/world/detach";
-import { ISO, materialIdFromIndex } from "../src/world/field";
+import { ISO, materialIdFromIndex, ISO_D } from "../src/world/field";
 import { CELL, HOUSE, HOUSE_ORIGIN, buildRangeLab } from "../src/world/scene";
 
 const target = process.argv[3] ?? "house"; // house | eu (ściana EU: pustak + tynk, stoisko 5)
@@ -31,12 +31,12 @@ const win = target === "eu" ? { i0: Math.round((euX - 1.5) / CELL), j0: 0, k0: M
 const report = (label: string): void => {
   // Składowe (6-sąsiedztwo) wszystkich pełnych węzłów w oknie; „podparta” = dotyka gruntu (j ≤ ANCHOR_J) albo wychodzi poza okno.
   const { nx, ny } = f, nxy = nx * ny;
-  const seen = new Uint8Array(f.density.length);
+  const seen = new Uint8Array(f.dens.length);
   const sizes: number[] = [];
   let first: { size: number; at: string; mat: string } | null = null;
   for (let k = win.k0; k <= win.k1; k++) for (let j = win.j0; j <= win.j1; j++) for (let i = win.i0; i <= win.i1; i++) {
     const n = i + nx * (j + ny * k);
-    if (seen[n] || f.density[n]! < ISO) continue;
+    if (seen[n] || f.dens[n]! < ISO_D) continue;
     const stack = [n]; seen[n] = 1;
     let size = 0, grounded = false, edge = false;
     let si = 0, sj = 0, sk = 0, mat = 0;
@@ -51,7 +51,7 @@ const report = (label: string): void => {
         const ni = ci + di, nj = cj + dj, nk = ck + dk;
         if (!f.inRange(ni, nj, nk)) continue;
         const m = ni + nx * (nj + ny * nk);
-        if (!seen[m] && f.density[m]! >= ISO) { seen[m] = 1; stack.push(m); }
+        if (!seen[m] && f.dens[m]! >= ISO_D) { seen[m] = 1; stack.push(m); }
       }
     }
     if (!grounded && !edge) {

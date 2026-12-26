@@ -1,3 +1,4 @@
+import { ISO_D } from "../world/field";
 import type { Vec3 } from "../core";
 import type { SolidBody } from "../world/bodysolids";
 import type { DensityField } from "../world/field";
@@ -13,10 +14,10 @@ export interface Landing { at: Vec3; massKg: number; energyJ: number; materialId
 
 /** Materiał, którego jest w bryle najwięcej (indeks w polu); próbkowanie co kilka węzłów dla dużych pól. */
 export function mainMaterial(f: DensityField): number {
-  const n = f.density.length, step = Math.max(1, Math.floor(n / 4000)), count = new Map<number, number>();
+  const n = f.dens.length, step = Math.max(1, Math.floor(n / 4000)), count = new Map<number, number>();
   let best = 0, top = 0;
   for (let i = 0; i < n; i += step) {
-    if (f.density[i]! < 0.5) continue;
+    if (f.dens[i]! < ISO_D) continue;
     const m = f.material[i]!, c = (count.get(m) ?? 0) + 1;
     count.set(m, c);
     if (c > top) { top = c; best = m; }

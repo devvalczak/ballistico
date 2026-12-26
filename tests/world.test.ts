@@ -2,7 +2,7 @@ import { buildBrickWall } from "../src/world/builders";
 import { describe, expect, it } from "vitest";
 import { createBullet, createRng, getAmmo, materialMap, simulateShot, v3 } from "../src/core";
 import { applyImpact, applyTrace } from "../src/world/damage";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { buildRangeLab } from "../src/world/scene";
 import { CHUNK, meshChunk, type MeshData } from "../src/world/surfaceNets";
@@ -47,7 +47,7 @@ function edgeUse(meshes: MeshData[]): Map<string, number> {
 function sphereField(cx: number, cy: number, cz: number, rCells: number): DensityField {
   const f = new DensityField(CHUNK * 3, CHUNK * 3, CHUNK * 3, CELL);
   f.fillBox(1, 1, 1, 2, 2, 2, "concrete"); // żeby materiał istniał
-  f.density.fill(0);
+  f.dens.fill(0);
   f.material.fill(0);
   // Pole gęstości kuli (gładkie, jak po wygryzaniu) o promieniu rCells.
   for (let k = 0; k < f.nz; k++)
@@ -56,7 +56,7 @@ function sphereField(cx: number, cy: number, cz: number, rCells: number): Densit
         const d = Math.hypot(i - cx, j - cy, k - cz);
         const v = Math.min(1, Math.max(0, 0.5 - (d - rCells)));
         const n = f.idx(i, j, k);
-        f.density[n] = v;
+        f.setD(n, v);
         if (v > 0) f.material[n] = 3;
       }
   return f;
@@ -296,7 +296,7 @@ describe("wygięcie plastyczne (warp)", () => {
       }
     }
     let bare = 0;
-    for (let n = 0; n < field.density.length; n++) if (field.density[n]! >= 0.5 && field.material[n] === 0) bare++;
+    for (let n = 0; n < field.dens.length; n++) if (field.dens[n]! >= ISO_D && field.material[n] === 0) bare++;
     expect(bare).toBe(0);
   });
 });
@@ -360,7 +360,7 @@ describe("siatka: pęknięte szkło obok niskiej gęstości (regresja NaN)", () 
     const f = new DensityField(40, 40, 40, CELL);
     f.fillBox(10, 10, 10, 20, 20, 20, "concrete");
     f.fillBox(20, 10, 10, 30, 20, 20, "glass");
-    for (let k = 10; k < 20; k++) for (let j = 10; j < 20; j++) { f.density[f.idx(19, j, k)] = 0.45; f.density[f.idx(20, j, k)] = 0.45; f.density[f.idx(18, j, k)] = 0.45; }
+    for (let k = 10; k < 20; k++) for (let j = 10; j < 20; j++) { f.setD(f.idx(19, j, k), 0.45); f.setD(f.idx(20, j, k), 0.45); f.setD(f.idx(18, j, k), 0.45); }
     const m = meshChunk(f, 0, 0, 0);
     expect(m).not.toBeNull();
     for (const a of [m!.positions, m!.normals]) for (const v of a) expect(Number.isFinite(v)).toBe(true);

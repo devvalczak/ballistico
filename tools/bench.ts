@@ -7,7 +7,7 @@ import { CHUNK, meshChunk } from "../src/world/surfaceNets";
 
 let t = performance.now();
 const f = buildRangeLab();
-console.log(`siatka ${f.nx}x${f.ny}x${f.nz} (${(f.nx * f.ny * f.nz / 1e6).toFixed(1)} M punktów, ${((f.density.byteLength + f.material.byteLength) / 1e6).toFixed(0)} MB), budowa ${(performance.now() - t).toFixed(0)} ms`);
+console.log(`siatka ${f.nx}x${f.ny}x${f.nz} (${(f.nx * f.ny * f.nz / 1e6).toFixed(1)} M punktów, ${((f.dens.byteLength + f.material.byteLength) / 1e6).toFixed(0)} MB), budowa ${(performance.now() - t).toFixed(0)} ms`);
 
 const ncx = Math.ceil(f.nx / CHUNK), ncy = Math.ceil(f.ny / CHUNK), ncz = Math.ceil(f.nz / CHUNK);
 t = performance.now();

@@ -33,3 +33,10 @@ Stara linia ścian i stoiska (x 0,6–44,8 m, z ≤ 5,3 m): ściany, słupy, wah
 
 ## Ogień
 `FireField` (`let fire` w `main.ts`, odtwarzany w `resetScene`), etap `guard("ogień")`, skala czasu 60×, krok gry 2 s, podkroki ≤ 30 s, audyt przeciążeń co 6 s. Zwęglone węzły zmieniają materiał na `char` (izolator). Wytrzymałość: `fireStrengthFactor` w `scanSections`.
+
+## Zapis pola (2026-12-26)
+- `DensityField.dens` to `Uint16Array`, 1,0 = `D_ONE` = 32768 (potęga dwójki: 0, ISO i 1 dokładne). Progi porównuj z `ISO_D`, wartości 0–1 czytaj przez `dAt(n)` / `get`, zapisuj przez `setD(n, v)`. Krok zapisu to najwyżej 1,5 µm grubości blachy.
+- Dlaczego nie inaczej (Chrome 159, tablica 109 M węzłów): `Float16Array` czyta się 3–9× wolniej niż `Float32Array`, `Uint16Array` tak samo szybko; 8 bitów daje błąd grubości blachy do ok. 0,2 mm.
+- Migawka (`snapshotField` → `snapshotBuffers` → `fieldFromSnapshot`): słoje i uszkodzenia idą stronami (`ByteStore.pack`), a odbiorca przejmuje tablice bez kopii, więc migawki użyj tylko raz.
+- Zrzuty w `logs/` nadal trzymają ułamki 32-bitowe, więc stare odtwarzają się bez zmian.
+- Pomiar: `npx tsx tools/fieldmem.ts [baza]`.

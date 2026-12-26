@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
 import { FragmentSystem } from "../src/render/fragments";
 import { fragmentFromField, type Fragment } from "../src/world/detach";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 const mats = materialMap();
@@ -127,7 +127,7 @@ describe("duże ciało na cienkiej ścianie (LOG-T1: dach przenikający przez ś
     const inv = b.q.clone().invert(), v = new THREE.Vector3();
     let inside = 0;
     for (let k = 10; k < nz - 10; k++) for (let j = 10; j <= 70; j++) for (let i = wx; i <= wx + tw; i++) {
-      if (f.density[f.idx(i, j, k)]! < 0.5) continue;
+      if (f.dens[f.idx(i, j, k)]! < ISO_D) continue;
       v.set(i * CELL, j * CELL, k * CELL).sub(b.pos).applyQuaternion(inv);
       if (fr.field.sample(v.x + fr.comLocal.x, v.y + fr.comLocal.y, v.z + fr.comLocal.z) >= 0.5) inside++;
     }

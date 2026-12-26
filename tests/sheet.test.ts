@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { v3 } from "../src/core";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D, D_ONE } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { materialMap } from "../src/core";
 import { scanSections } from "../src/world/structure";
@@ -21,7 +21,8 @@ describe("cienka blacha: grubość mniejsza niż komórka", () => {
       expect(hit).not.toBeNull();
       expect(hit!.thickness * 1000).toBeGreaterThan(tMm * 0.9);
       expect(hit!.thickness * 1000).toBeLessThan(tMm * 1.1 + 0.2);
-      expect(f.nodeFill(10, 6, 10)).toBeCloseTo(tMm / 1000 / C, 6);
+      // Dokładność z kroku zapisu pola: δ(t/c) = δv/v² ≤ (0,5/D_ONE)/0,25, czyli ok. 1,5 µm grubości.
+      expect(Math.abs(f.nodeFill(10, 6, 10) - tMm / 1000 / C)).toBeLessThanOrEqual(2 / D_ONE);
     });
   }
   it("pełny węzeł ma ułamek 1, pusty 0, a powierzchnia litej bryły od 0,5 do 1", () => {
@@ -29,7 +30,7 @@ describe("cienka blacha: grubość mniejsza niż komórka", () => {
     f.fillBox(0, 0, 0, 10, 5, 10, "concrete");
     expect(f.nodeFill(5, 2, 5)).toBe(1);
     expect(f.nodeFill(5, 8, 5)).toBe(0);
-    f.density[f.idx(5, 5, 5)] = 0.75; // węzeł nad powierzchnią, pod nim pełny
+    f.setD(f.idx(5, 5, 5), 0.75); // węzeł nad powierzchnią, pod nim pełny
     expect(f.nodeFill(5, 5, 5)).toBeGreaterThan(0.1);
     expect(f.nodeFill(5, 5, 5)).toBeLessThan(1);
   });
@@ -175,7 +176,7 @@ describe("blacha w edytorze: prefab (RLE) zachowuje grubość", () => {
     const p = decodePrefab(encodePrefab(capturePrefab(f, { i0: 0, j0: 0, k0: 0, i1: 30, j1: 40, k1: 20 })));
     const g = new DensityField(40, 40, 20, C);
     pastePrefab(g, p, 0, 0, 0, true);
-    expect(g.density[g.idx(10, 10, 5)]).toBeCloseTo(f.density[f.idx(10, 10, 5)]!, 2);
+    expect(g.dAt(g.idx(10, 10, 5))).toBeCloseTo(f.dAt(f.idx(10, 10, 5)), 2);
     const hit = new FieldWorld(g).raycast(v3(10 * C, 10 * C, 0.05), v3(0, 0, 1), 1);
     expect(hit!.thickness * 1000).toBeGreaterThan(1.7);
     expect(hit!.thickness * 1000).toBeLessThan(2.3);
@@ -183,7 +184,7 @@ describe("blacha w edytorze: prefab (RLE) zachowuje grubość", () => {
 });
 
 describe("warp: cienka warstwa nie rozmywa się przy przesunięciu o ułamek komórki", () => {
-  const countSolid = (f: DensityField): number => { let n = 0; for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= 0.5) n++; return n; };
+  const countSolid = (f: DensityField): number => { let n = 0; for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! >= ISO_D) n++; return n; };
   for (const shift of [0.3, 0.6, 1.4]) {
     it(`blacha 4 mm, przesunięcie ${shift} komórki: liczba węzłów powierzchni zachowana, grubość z promienia nadal 4 mm`, () => {
       const f = new DensityField(40, 20, 40, C);
@@ -202,7 +203,7 @@ describe("warp: cienka warstwa nie rozmywa się przy przesunięciu o ułamek kom
     f.fillBox(2, 6, 2, 38, 9, 38, "steel");
     f.warp(20 * C, 7 * C, 20 * C, 0.3, 0, 0.4 * C, 0);
     let frac = 0;
-    for (let j = 5; j < 12; j++) { const d = f.density[f.idx(20, j, 20)]!; if (d > 0.05 && d < 0.95) frac++; }
+    for (let j = 5; j < 12; j++) { const d = f.dAt(f.idx(20, j, 20)); if (d > 0.05 && d < 0.95) frac++; }
     expect(frac).toBeGreaterThan(0);
   });
 });

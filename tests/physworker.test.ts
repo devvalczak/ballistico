@@ -130,9 +130,9 @@ describe("fizyka brył w workerze (F1)", () => {
     host.handle({ t: "field", region: m });
     const w = host.field!;
     let diff = 0;
-    for (let q = 0; q < a.density.length; q++) if (w.density[q] !== a.density[q] || w.material[q] !== a.material[q]) diff++;
+    for (let q = 0; q < a.dens.length; q++) if (w.dAt(q) !== a.dAt(q) || w.material[q] !== a.material[q]) diff++;
     expect(diff).toBe(0);
-    expect(Array.from(a.density).some((v, q) => v !== b.density[q])).toBe(true); // wycięcie naprawdę zmieniło pole
+    expect(Array.from(a.dens).some((v, q) => v !== b.dens[q])).toBe(true); // wycięcie naprawdę zmieniło pole
     expect(w.getDamage(a.idx(20, 10, 20))).toBe(a.getDamage(a.idx(20, 10, 20)));
     expect(w.grain.get(a.idx(21, 10, 20))).toBe(2);
   });

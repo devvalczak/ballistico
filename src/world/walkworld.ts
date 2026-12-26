@@ -1,3 +1,4 @@
+import { ISO_D } from "./field";
 import type { WalkWorld } from "../core/walker";
 import type { DensityField } from "./field";
 
@@ -6,7 +7,7 @@ import type { DensityField } from "./field";
  * po zniszczeniu. Materiał = gęstość ≥ 0,5; powierzchnia pół węzła nad ostatnim pełnym. Poza mapą jest ściana; pod mapą podłoga na y = 0.
  */
 export function fieldWalk(f: DensityField): WalkWorld {
-  const c = f.cell, { nx, ny, nz, density: d } = f;
+  const c = f.cell, { nx, ny, nz, dens: d } = f;
   /** Węzły w kole; `fn` dostaje indeks kolumny (węzeł j = 0) albo −1 poza mapą. */
   const disc = (x: number, z: number, r: number, fn: (col: number) => void): void => {
     const i0 = Math.ceil((x - r) / c), i1 = Math.floor((x + r) / c), k0 = Math.ceil((z - r) / c), k1 = Math.floor((z + r) / c);
@@ -22,7 +23,7 @@ export function fieldWalk(f: DensityField): WalkWorld {
       let best = -1;
       disc(x, z, r, (col) => {
         if (col < 0) return;
-        for (let j = jt; j > best; j--) if (d[col + nx * j]! >= 0.5) { best = j; break; }
+        for (let j = jt; j > best; j--) if (d[col + nx * j]! >= ISO_D) { best = j; break; }
       });
       return best >= 0 ? (best + 0.5) * c : 0;
     },
@@ -31,7 +32,7 @@ export function fieldWalk(f: DensityField): WalkWorld {
       let n = 0;
       disc(x, z, r, (col) => {
         if (col < 0) { n += 1000; return; }
-        for (let j = j0; j <= j1; j++) if (d[col + nx * j]! >= 0.5) n++;
+        for (let j = j0; j <= j1; j++) if (d[col + nx * j]! >= ISO_D) n++;
       });
       return n;
     },

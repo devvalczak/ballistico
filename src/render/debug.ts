@@ -312,7 +312,7 @@ export class DebugOverlay {
       `punkt  ${hit.point.x.toFixed(3)}, ${hit.point.y.toFixed(3)}, ${hit.point.z.toFixed(3)} m\n` +
       `komórka ${i}, ${j}, ${k}   odl. ${hit.point.distanceTo(this.d.camera.position).toFixed(2)} m\n` +
       `materiał (promień) ${hit.materialId}${hit.body !== undefined ? `   ciało #${hit.body}` : "   świat"}   grubość ${(hit.thickness * 100).toFixed(1)} cm\n` +
-      (n >= 0 ? `pole: ${mat}, gęstość ${f.density[n]!.toFixed(2)}, słoje ${GR[f.grain.get(n)] ?? f.grain.get(n)}\n` : "") +
+      (n >= 0 ? `pole: ${mat}, gęstość ${f.dAt(n).toFixed(2)}, słoje ${GR[f.grain.get(n)] ?? f.grain.get(n)}\n` : "") +
       `masa 5×5×5 komórek wokół: ${this.solidAround(f, i, j, k)}/125 punktów bryły`;
     this.inspected = { point: hit.point.clone(), text };
     this.inspectMarker.position.copy(hit.point);

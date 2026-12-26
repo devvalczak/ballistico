@@ -2,7 +2,7 @@
 // dlaczego bryła została uznana za oderwaną: czym jeszcze stykała się z resztą (materiały, uszkodzenia, wytrzymałe punkty), czy przez
 // resztę da się dojść do gruntu i czy dzisiejsze `findFloating` na tym samym polu też ją odcina. Czyste (bez DOM i Three.js).
 import type { Material } from "../core";
-import { ISO, materialIdFromIndex, type DensityField } from "./field";
+import { ISO, materialIdFromIndex, type DensityField, ISO_D } from "./field";
 import { ANCHOR_J, findFloating, STRONG_SOLID_COUNT, solidCount5 } from "./detach";
 
 export interface DetachAnalysis {
@@ -44,7 +44,7 @@ export function analyzeDetach(f: DensityField, piece: Uint8Array, materials: Map
       const a = i + DI[d]!, b = j + DJ[d]!, c = k + DK[d]!;
       if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
       const m = a + nx * (b + ny * c);
-      if (piece[m] || f.density[m]! < ISO) continue;
+      if (piece[m] || f.dens[m]! < ISO_D) continue;
       pairs++;
       const om = materialIdFromIndex(f.material[m]!) ?? "?";
       byMaterial[om] = (byMaterial[om] ?? 0) + 1;
@@ -64,7 +64,7 @@ export function analyzeDetach(f: DensityField, piece: Uint8Array, materials: Map
       const a = i + DI[d]!, b = j + DJ[d]!, c = k + DK[d]!;
       if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
       const m = a + nx * (b + ny * c);
-      if (seen[m] || piece[m] || f.density[m]! < ISO) continue;
+      if (seen[m] || piece[m] || f.dens[m]! < ISO_D) continue;
       seen[m] = 1;
       front.push(m);
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getWarhead, materialMap, sectionCheck } from "../src/core";
 import { BlastJob } from "../src/world/blast";
 import { detachFloating } from "../src/world/detach";
-import { DensityField, ISO, materialIndex } from "../src/world/field";
+import { DensityField, ISO, materialIndex, ISO_D } from "../src/world/field";
 import { CELL, HOUSE_ORIGIN, buildRangeLab } from "../src/world/scene";
 
 const mats = materialMap();
@@ -29,7 +29,7 @@ describe("uszkodzenie materiału (pole damage)", () => {
     // Wzdłuż lica od krawędzi krateru: uszkodzenie największe przy krawędzi, dalej maleje do zera (strefa spękań nie sięga metrów).
     const at = (d: number) => f.getDamage(f.idx(80 + d, 50, 40));
     let d0 = 0;
-    while (d0 < 60 && f.density[f.idx(80 + d0, 50, 40)]! < 0.5) d0++;
+    while (d0 < 60 && f.dens[f.idx(80 + d0, 50, 40)]! < ISO_D) d0++;
     expect(at(d0)).toBeGreaterThan(0);
     expect(at(d0)).toBeGreaterThan(at(d0 + 10));
     expect(at(d0 + 30)).toBe(0);
@@ -56,7 +56,7 @@ describe("wybuch przyrostowy w zmieniającym się świecie", () => {
           for (let j = 40; j < 60; j++)
             for (let i = 70 + n; i < 80 + n && i < 160; i++) {
               const q = f.idx(i, j, k);
-              f.density[q] = 0; f.material[q] = 0; f.grain.set(q, 0);
+              f.dens[q] = 0; f.material[q] = 0; f.grain.set(q, 0);
               if (f.damage) f.damage.set(q, 0);
             }
       }
@@ -77,7 +77,7 @@ describe("mur z cegieł na zaprawie", () => {
     // Dawniej oczekiwane > 3 luźne cegły: dawał je zasięg spękań 1,5–2 m (kryterium energii, błędne). Luźne cegły na krawędzi wyłomu: TASKS „wyłom”.
     for (const r of found) if (r.kind === "fragment") expect(r.fragment.mass).toBeLessThan(40); // cegły, nie płyty
     let intactBricks = 0;
-    for (let i = ix; i < ix + 160; i++) if (f.density[f.idx(i, 20, iz + 4)]! >= ISO && f.material[f.idx(i, 20, iz + 4)] === brick) intactBricks++;
+    for (let i = ix; i < ix + 160; i++) if (f.dens[f.idx(i, 20, iz + 4)]! >= ISO_D && f.material[f.idx(i, 20, iz + 4)] === brick) intactBricks++;
     expect(intactBricks).toBeGreaterThan(50);
   });
 });
@@ -153,8 +153,8 @@ describe("zasięg spękań po wybuchu PG-7 (ciśnienie odbite vs wytrzymałość
     const job = new BlastJob(f, mats, x, y, z, getWarhead("pg7").blastEnergyJ);
     while (!job.done) job.step(Infinity);
     let far = 0, near = 0;
-    for (let q = 0; q < f.density.length; q++) {
-      if (f.density[q]! < ISO || f.getDamage(q) < 0.5) continue;
+    for (let q = 0; q < f.dens.length; q++) {
+      if (f.dens[q]! < ISO_D || f.getDamage(q) < 0.5) continue;
       const i = q % f.nx, j = Math.floor(q / f.nx) % f.ny, k = Math.floor(q / (f.nx * f.ny));
       if (Math.hypot(i * CELL - x, j * CELL - y, k * CELL - z) > 1.2) far++; else near++;
     }

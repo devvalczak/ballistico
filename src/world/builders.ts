@@ -19,7 +19,7 @@ export function buildBrickWall(f: DensityField, ix: number, iy: number, iz: numb
       for (let v = v0; v < v1; v++)
         for (let u = u0; u < u1; u++) {
           const [i, j, k] = alongZ ? [ix + w, iy + v, iz + u] : [ix + u, iy + v, iz + w];
-          if (f.inRange(i, j, k)) f.density[f.idx(i, j, k)] = 0.6;
+          if (f.inRange(i, j, k)) f.setD(f.idx(i, j, k), 0.6);
         }
     }
   };

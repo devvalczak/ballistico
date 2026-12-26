@@ -38,7 +38,7 @@ describe("cele: stoisko CELE w polu gęstości", () => {
       const ox = Math.round(t.x / CELL), oy = Math.round(t.y / CELL), oz = Math.round(t.z / CELL);
       for (const r of MANNEQUIN_REGIONS) {
         const mid = [(r.min[0] + r.max[0]) / 2, (r.min[1] + r.max[1]) / 2, (r.min[2] + r.max[2]) / 2];
-        expect(f.density[f.idx(ox + Math.round(mid[0]! / CELL), oy + Math.round(mid[1]! / CELL), oz + Math.round(mid[2]! / CELL))]).toBeGreaterThanOrEqual(0.5);
+        expect(f.dAt(f.idx(ox + Math.round(mid[0]! / CELL), oy + Math.round(mid[1]! / CELL), oz + Math.round(mid[2]! / CELL)))).toBeGreaterThanOrEqual(0.5);
       }
     }
     expect(f0.nx).toBeGreaterThan(1600);
@@ -49,7 +49,7 @@ describe("cele: stoisko CELE w polu gęstości", () => {
     const t = TARGETS()[0]!;
     const ox = Math.round(t.x / CELL), oy = Math.round(t.y / CELL), oz = Math.round(t.z / CELL);
     // Obie nogi przecięte na wysokości kolan (usunięcie przekroju, jak po wielu trafieniach 12 ga).
-    for (let k = oz - 2; k < oz + 3; k++) for (let j = oy + 14; j < oy + 18; j++) for (let i = ox - 8; i < ox + 9; i++) f.density[f.idx(i, j, k)] = 0;
+    for (let k = oz - 2; k < oz + 3; k++) for (let j = oy + 14; j < oy + 18; j++) for (let i = ox - 8; i < ox + 9; i++) f.dens[f.idx(i, j, k)] = 0;
     const parts = detachFloating(f, { i0: ox - 14, j0: oy, k0: oz - 6, i1: ox + 14, j1: oy + 72, k1: oz + 7 }, mats);
     expect(parts.some((p) => p.kind === "fragment" && p.fragment.mass > 15)).toBe(true); // tułów z głową i rękami (kilkadziesiąt kg)
   });

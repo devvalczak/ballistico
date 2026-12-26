@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createBullet, createRng, getAmmo, materialMap, simulateShot, v3, type Material } from "../src/core";
 import { applyTrace } from "../src/world/damage";
-import { DensityField, GRAIN, type Grain } from "../src/world/field";
+import { DensityField, GRAIN, type Grain, ISO_D, D_ONE } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL, buildEuWall } from "../src/world/scene";
 
@@ -23,16 +23,16 @@ function shootInto(f: DensityField, ammoId: string, materials: Map<string, Mater
 function study(mat: string, thickCells: number, grain: Grain, ammoId = "556_fmj", materials = materialMap()) {
   const f = new DensityField(120, 120, 60, CELL);
   f.fillBox(5, 5, 20, 115, 115, 20 + thickCells, mat, grain);
-  const before = f.density.slice();
+  const before = Float32Array.from(f.dens, (v) => v / D_ONE);
   shootInto(f, ammoId, materials, v3(M * CELL, M * CELL, 0.2), v3(0, 0, 1));
   const pts: [number, number][] = [];
   let removed = 0;
-  for (let i = 0; i < before.length; i++) removed += Math.max(0, before[i]! - f.density[i]!);
+  for (let i = 0; i < before.length; i++) removed += Math.max(0, before[i]! - f.dAt(i));
   for (let k = 20; k <= 21; k++)
     for (let j = 0; j < f.ny; j++)
       for (let i = 0; i < f.nx; i++) {
         const n = f.idx(i, j, k);
-        if (before[n]! >= 0.5 && f.density[n]! < 0.5) pts.push([(i - M) * CELL, (j - M) * CELL]);
+        if (before[n]! >= 0.5 && f.dens[n]! < ISO_D) pts.push([(i - M) * CELL, (j - M) * CELL]);
       }
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
@@ -98,7 +98,7 @@ describe("zniszczenia zależne od materiału", () => {
   it("zniszczenia są deterministyczne: ten sam strzał daje identyczne pole", () => {
     const a = study("concrete", 12, GRAIN.none);
     const b = study("concrete", 12, GRAIN.none);
-    expect(Buffer.from(a.field.density.buffer).equals(Buffer.from(b.field.density.buffer))).toBe(true);
+    expect(Buffer.from(a.field.dens.buffer).equals(Buffer.from(b.field.dens.buffer))).toBe(true);
   });
 });
 
@@ -106,13 +106,13 @@ describe("zniszczenia a kąt padania (ściana EU)", () => {
   const volumeAt = (deg: number) => {
     const f = new DensityField(160, 120, 80, CELL);
     buildEuWall(f, 40, 5, 20);
-    const before = f.density.slice();
+    const before = Float32Array.from(f.dens, (v) => v / D_ONE);
     const th = (deg * Math.PI) / 180;
     const dir = v3(Math.sin(th), 0, Math.cos(th));
     const target = { x: 40 * CELL + 1.0, y: 0.4, z: 20 * CELL };
     shootInto(f, "556_fmj", materialMap(), v3(target.x - dir.x * 1.5, target.y, target.z - dir.z * 1.5), dir);
     let removed = 0;
-    for (let i = 0; i < before.length; i++) removed += Math.max(0, before[i]! - f.density[i]!);
+    for (let i = 0; i < before.length; i++) removed += Math.max(0, before[i]! - f.dAt(i));
     return removed * CELL ** 3 * 1e6;
   };
 
@@ -135,7 +135,7 @@ describe("wygięcie plastyczne i odchylenie po przebiciu", () => {
   };
   const maxBack = (f: DensityField, cx: number, cy: number) => {
     let m = 0;
-    for (let k = 0; k < f.nz; k++) for (let j = cy - 8; j <= cy + 8; j++) for (let i = cx - 8; i <= cx + 8; i++) if (f.density[f.idx(i, j, k)]! >= 0.5) m = Math.max(m, k);
+    for (let k = 0; k < f.nz; k++) for (let j = cy - 8; j <= cy + 8; j++) for (let i = cx - 8; i <= cx + 8; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) m = Math.max(m, k);
     return m;
   };
   const shoot = (f: DensityField, cx: number, cy: number) => {
@@ -146,10 +146,10 @@ describe("wygięcie plastyczne i odchylenie po przebiciu", () => {
 
   it("stal, która przyjęła pocisk, wybrzusza się z tyłu (plastycznie, bez ubytku masy)", () => {
     const f = plate();
-    const m0 = f.density.reduce((s, v) => s + v, 0);
+    const m0 = (f.dens.reduce((s, v) => s + v, 0) / D_ONE);
     shoot(f, 60, 40);
     expect(maxBack(f, 60, 40)).toBeGreaterThan(31);
-    expect(Math.abs(f.density.reduce((s, v) => s + v, 0) / m0 - 1)).toBeLessThan(0.005);
+    expect(Math.abs((f.dens.reduce((s, v) => s + v, 0) / D_ONE) / m0 - 1)).toBeLessThan(0.005);
   });
 
   it("róg płyty wygina się mocniej niż jej środek (mniej oparcia)", () => {

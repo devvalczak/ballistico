@@ -6,9 +6,9 @@ import { DEFAULT_FRICTION, DEFAULT_ULTIMATE_RATIO, RECT_SHAPE_FACTOR, ductileRot
 import { MIN_FRAGMENT_POINTS, crumbleThin, detachPoints, fragmentFromField, surfaceSamples, type Fragment, type Neck } from "../world/detach";
 import { VerletChain, LINK_PITCH } from "../world/chain";
 import { FieldWorld } from "../world/raycast";
-import { DensityField, ISO, materialIdFromIndex, type Bounds } from "../world/field";
+import { DensityField, ISO, materialIdFromIndex, type Bounds, ISO_D } from "../world/field";
 import { scanSections, scanSectionsGen, type ScanOptions, type Section } from "../world/structure";
-import { snapshotField, type ScanRequest } from "../world/scanjob";
+import { snapshotBuffers, snapshotField, type ScanRequest } from "../world/scanjob";
 import { blastBodyVelocity, blastReach, compressiveStrengthPa } from "../core/blast";
 import { projectileImpulse } from "../core/collision";
 import { extreme } from "../core/extremes";
@@ -2375,8 +2375,7 @@ export class FragmentSystem {
     if (this.link) {
       // Lalka: pole ciała zmienione tutaj (trafienie) idzie do workera; on dzieli ciało i odsyła części (`reshaped`, `added`).
       const snap = snapshotField(b.frag.field);
-      const tr = [snap.density.buffer, snap.material.buffer] as ArrayBuffer[];
-      this.link.send({ t: "hit", id, field: snap }, tr);
+      this.link.send({ t: "hit", id, field: snap }, snapshotBuffers(snap));
       return true;
     }
     const oldCom = { ...b.frag.comLocal };
@@ -2398,9 +2397,9 @@ export class FragmentSystem {
     const label = new Uint8Array(nx * ny * nz);
     const comps: number[][] = [];
     const stack: number[] = [];
-    const dens = f.density;
+    const dens = f.dens;
     for (let n0 = 0; n0 < label.length; n0++) {
-      if (label[n0] || dens[n0]! < ISO) continue;
+      if (label[n0] || dens[n0]! < ISO_D) continue;
       const members: number[] = [];
       label[n0] = 1;
       stack.push(n0);
@@ -2412,7 +2411,7 @@ export class FragmentSystem {
           const ni = i + SPLIT_DI[d]!, nj = j + SPLIT_DJ[d]!, nk = k + SPLIT_DK[d]!;
           if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
           const m = ni + nx * (nj + ny * nk);
-          if (label[m] || dens[m]! < ISO) continue;
+          if (label[m] || dens[m]! < ISO_D) continue;
           label[m] = 1;
           stack.push(m);
         }
@@ -2496,7 +2495,7 @@ export class FragmentSystem {
     const children: Array<{ frag: Fragment; rel: THREE.Vector3 }> = [];
     // Reszta musi coś zachować: ciało bez materiału nie ma masy.
     let total = 0;
-    for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO) total++;
+    for (let n = 0; n < f.dens.length; n++) if (f.dens[n]! >= ISO_D) total++;
     let cut = 0;
     for (const piece of pieces) cut += piece.length;
     if (total - cut < MIN_FRAGMENT_POINTS) return 0;
@@ -2599,7 +2598,7 @@ export class FragmentSystem {
       const cell2 = f.cell * f.cell;
       const px = new Uint8Array(f.ny * f.nz), py = new Uint8Array(f.nx * f.nz), pz = new Uint8Array(f.nx * f.ny);
       for (let k = 0; k < f.nz; k++) for (let j = 0; j < f.ny; j++) for (let i = 0; i < f.nx; i++) {
-        if (f.density[f.idx(i, j, k)]! < ISO) continue;
+        if (f.dens[f.idx(i, j, k)]! < ISO_D) continue;
         px[j + f.ny * k] = 1; py[i + f.nx * k] = 1; pz[i + f.nx * j] = 1;
       }
       const sum = (a: Uint8Array) => { let n = 0; for (let q = 0; q < a.length; q++) n += a[q]!; return n * cell2; };
@@ -2678,7 +2677,7 @@ export class FragmentSystem {
       // najsłabszego materiału (te same progi co w zadaniu). Dalej sam pęd, od razu (przy 300 ciałach w zasięgu 6 m kolejka miała 363 zadania
       // po ≥ 4 plastry, a większość nie zmieniała w polu nic; logs/ 2026-12-23 23:0x).
       lap();
-      if (!b.mats && !b.frag.materials) { tm.scannedBodies++; tm.scannedCells += b.frag.field.density.length; }
+      if (!b.mats && !b.frag.materials) { tm.scannedBodies++; tm.scannedCells += b.frag.field.dens.length; }
       const mats = this.bodyMaterials(b, materials);
       const key = mats.map((m) => m.id).join(",");
       let range = ranges.get(key);
@@ -2836,7 +2835,7 @@ export class FragmentSystem {
     if (b.mats) return b.mats;
     const f = b.frag.field, seen = new Set<number>(b.frag.materials ?? []);
     // Lista z tworzenia kawałka (`fragmentFromField`) wystarcza: przegląd pola tylko dla kawałków bez niej (4 mln komórek przy 200 ciałach: 25 ms).
-    if (!b.frag.materials) for (let n = 0; n < f.density.length; n++) if (f.density[n]! >= ISO && f.material[n]! > 0) seen.add(f.material[n]!);
+    if (!b.frag.materials) for (let n = 0; n < f.dens.length; n++) if (f.dens[n]! >= ISO_D && f.material[n]! > 0) seen.add(f.material[n]!);
     const out: Material[] = [];
     for (const mi of seen) {
       let m: Material | undefined;
@@ -3026,14 +3025,14 @@ export class FragmentSystem {
     const { nx, ny, nz } = f, c = f.cell;
     let smax = -Infinity;
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (f.dens[i + nx * (j + ny * k)]! < ISO_D) continue;
       const s = i * dirLocal.x + j * dirLocal.y + k * dirLocal.z;
       if (s > smax) smax = s;
     }
     if (smax === -Infinity) return undefined;
     let cnt = 0;
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (f.dens[i + nx * (j + ny * k)]! < ISO_D) continue;
       if (i * dirLocal.x + j * dirLocal.y + k * dirLocal.z >= smax - 1) cnt++;
     }
     return maxSoilContactForce(soilBearingCapacityPa(m.compMPa * 1e6), cnt * c * c);
@@ -3059,14 +3058,14 @@ export class FragmentSystem {
     const { nx, ny, nz } = f, c = f.cell;
     let smax = -Infinity;
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (f.dens[i + nx * (j + ny * k)]! < ISO_D) continue;
       const s0 = i * dirLocal.x + j * dirLocal.y + k * dirLocal.z;
       if (s0 > smax) smax = s0;
     }
     if (smax === -Infinity) return 0;
     let cnt = 0;
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      if (f.density[i + nx * (j + ny * k)]! < ISO) continue;
+      if (f.dens[i + nx * (j + ny * k)]! < ISO_D) continue;
       if (i * dirLocal.x + j * dirLocal.y + k * dirLocal.z >= smax - 1) cnt++;
     }
     return cnt * c * c;
@@ -3200,7 +3199,7 @@ export class FragmentSystem {
     const c = f.cell;
     const { nx, ny, nz } = f;
     const nxy = nx * ny;
-    const label = new Int16Array(f.density.length).fill(-1);
+    const label = new Int16Array(f.dens.length).fill(-1);
     items.forEach((it, q) => {
       for (const n of it.points) label[n] = q;
     });
@@ -3220,9 +3219,9 @@ export class FragmentSystem {
       for (let j = 0; j < ny; j++)
         for (let i = 0; i < nx; i++) {
           const n = i + nx * (j + ny * k);
-          if (f.density[n]! <= 0 || label[n]! >= 0) continue;
+          if (f.dens[n]! <= 0 || label[n]! >= 0) continue;
           const m = nf.idx(i + pad, j + pad, k + pad);
-          nf.density[m] = f.density[n]!;
+          nf.setD(m, f.dAt(n));
           nf.material[m] = f.material[n]!;
           nf.grain.set(m, f.grain.get(n));
           if (f.damage && f.damage.get(n)) nf.raiseDamage(m, f.damage.get(n) / 255);
@@ -3254,8 +3253,8 @@ export class FragmentSystem {
             if (label[on] !== q) continue;
             const d = f.sample(v.x, v.y, v.z);
             const m = nf.idx(i, j, k);
-            if (d <= nf.density[m]!) continue;
-            nf.density[m] = d;
+            if (d <= nf.dAt(m)) continue;
+            nf.setD(m, d);
             nf.material[m] = f.material[on]!;
             nf.grain.set(m, f.grain.get(on));
             if (f.damage && f.damage.get(on)) nf.raiseDamage(m, f.damage.get(on) / 255);
@@ -4516,7 +4515,7 @@ export class FragmentSystem {
     const f = b.frag.field;
     if (b.boxOf === f) return b.box;
     let i0 = Infinity, j0 = Infinity, k0 = Infinity, i1 = -Infinity, j1 = -Infinity, k1 = -Infinity;
-    const d = f.density;
+    const d = f.dens;
     for (let k = 0, n = 0; k < f.nz; k++)
       for (let j = 0; j < f.ny; j++)
         for (let i = 0; i < f.nx; i++, n++) {

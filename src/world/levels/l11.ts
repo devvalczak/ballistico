@@ -1,7 +1,7 @@
 import { TNT_J_PER_KG, airOverpressurePa, airPositiveDurationS, materialMap } from "../../core";
 import { linspace, makeCheck, type ChartSpec, type LevelEval, type ParamSpec, type Params } from "../../core/levels/types";
 import { blastField } from "../blast";
-import { ISO } from "../field";
+import { ISO, ISO_D } from "../field";
 import { C, MATS, n } from "./kit";
 import { DensityField } from "../field";
 import type { BuiltLevel, LevelDef, LevelScene } from "./types";
@@ -23,7 +23,7 @@ function field(mat: string): DensityField {
   f.fillBox(1, 1, FACE, 159, 99, FACE + 40, mat);
   return f;
 }
-const solid = (f: DensityField): number => { let c = 0; for (let i = 0; i < f.density.length; i++) if (f.density[i]! >= ISO) c++; return c; };
+const solid = (f: DensityField): number => { let c = 0; for (let i = 0; i < f.dens.length; i++) if (f.dens[i]! >= ISO_D) c++; return c; };
 const centre = { x: 2.0, y: 1.25, z: (FACE - 1) * C };
 
 function build(p: P11): BuiltLevel {

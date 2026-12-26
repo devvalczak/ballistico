@@ -1,14 +1,14 @@
 // Wybuch głowicy PG-7 na ścianach range lab: promień krateru i ubytek objętości dla każdego materiału.
 import { materialMap, getWarhead } from "../src/core";
 import { blastField } from "../src/world/blast";
-import { ISO } from "../src/world/field";
+import { ISO, ISO_D } from "../src/world/field";
 import { CELL, buildRangeLab } from "../src/world/scene";
 
 const mats = materialMap();
 const wh = getWarhead("pg7");
 const names = ["BETON", "CEGŁA", "DREWNO", "STAL", "USA", "EU"];
 const WALL_X0 = (i: number) => 0.6 + i * 2.5;
-const solid = (f: ReturnType<typeof buildRangeLab>) => { let n = 0; for (let i = 0; i < f.density.length; i++) if (f.density[i]! >= ISO) n++; return n; };
+const solid = (f: ReturnType<typeof buildRangeLab>) => { let n = 0; for (let i = 0; i < f.dens.length; i++) if (f.dens[i]! >= ISO_D) n++; return n; };
 for (let i = 0; i < 6; i++) {
   const f = buildRangeLab();
   const before = solid(f);

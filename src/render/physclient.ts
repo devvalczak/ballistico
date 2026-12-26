@@ -5,7 +5,7 @@
  */
 import type { FragmentSystem } from "./fragments";
 import type { DensityField } from "../world/field";
-import { snapshotField } from "../world/scanjob";
+import { snapshotBuffers, snapshotField } from "../world/scanjob";
 import type { PhysCmd, PhysStepResult } from "./physproto";
 
 const SLOW_APPLY_MS = 20;
@@ -52,10 +52,7 @@ export class PhysicsClient {
   /** Nowe pole świata (start, zmiana sceny): worker zaczyna od zera, wynik kroku w drodze jest nieaktualny. */
   init(field: DensityField, sys: FragmentSystem, stepBudgetMs: number): void {
     const snap = snapshotField(field);
-    const tr = [snap.density.buffer, snap.material.buffer] as ArrayBuffer[];
-    if (snap.grain) tr.push(snap.grain.buffer as ArrayBuffer);
-    if (snap.damage) tr.push(snap.damage.buffer as ArrayBuffer);
-    this.send({ t: "init", field: snap, stepHz: sys.stepHz, substeps: sys.substeps, stepBudgetMs }, tr);
+    this.send({ t: "init", field: snap, stepHz: sys.stepHz, substeps: sys.substeps, stepBudgetMs }, snapshotBuffers(snap));
     sys.linkResend();
     this.ready = null;
     this.pendingDt = 0;

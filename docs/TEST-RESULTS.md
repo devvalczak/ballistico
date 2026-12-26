@@ -568,3 +568,10 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Walka: mediana 16,9 ms, 99% 44 ms, najgorsza 119 ms. Sterta karty 1,7–2,0 GB, szczyt 2,7 GB przy zmianie mapy.
 - Powtórka przy wolnym komputerze (load ok. 3): walka 3 na 3 przez 120 s. Idący na stanowisko nie dają się już odciągnąć hałasem: na schodach i piętrze ok. 1% czasu (wcześniej 0). Mediana 17,1 ms, 95% 30 ms, 99% 52 ms, najgorsza 518 ms: pęknięcia pochyłej szyby samochodu.
 - Poprawka `fractureTube` (przegląd tylko przy osi pęknięcia, wynik co do węzła ten sam, test `fracture-tube`): ten sam strzał 5,56 w szybę hartowaną 125 → 5,7 ms (pomiar w Node).
+
+## Oszczędny zapis pola (2026-12-26, Node i Chrome, port 5199)
+- Miasto (218 M węzłów) w Node: bufory procesu z migawką dla workera 3804 → 1625 MB, migawka i odtworzenie 2251 → 305 ms. Poligon 2238 → 874 MB, lochy 2356 → 970 MB, ulica 1481 → 602 MB.
+- Chrome, miasto: proces karty 3,3 → 1,65 GB (po jednym odczycie `ps`).
+- Szybkość starego i nowego kodu na przemian w Node (3 pary): próbkowanie pola, siatkowanie i wycinanie kul bez różnicy ponad rozrzut, przekroje najlepiej 79 → 68 ms.
+- Chrome, jedna para na przemian, walka 3 na 3 w mieście, 25–43 s: najdłuższy postój przy wczytaniu 5,8 → 2,6 s; mediana klatki 18,3 → 16,7 ms, 95% 78 → 20 ms. Komputer był obciążony drugą kartą i innymi programami, więc to potwierdza tylko brak pogorszenia. Wcześniejsza próba nowej wersji przy load 12 dała medianę 26 ms.
+- Bez wyjątków. Nie sprawdzone: długa gra z wieloma wybuchami i przejściami między sektorami.

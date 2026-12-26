@@ -35,7 +35,7 @@ describe("jedna analiza nośności dla wszystkiego, co jest w polu", () => {
   function euWithStrip(strip: number) {
     const f = buildRangeLab();
     const x0 = n(0.6 + 5 * 2.5), zA = n(3.5), gy = n(0.25), J = gy + n(1.3);
-    for (let k = zA - 2; k < zA + 16; k++) for (let j = gy + 1; j < J; j++) for (let i = x0 + strip; i < x0 + n(2.0); i++) f.density[f.idx(i, j, k)] = 0;
+    for (let k = zA - 2; k < zA + 16; k++) for (let j = gy + 1; j < J; j++) for (let i = x0 + strip; i < x0 + n(2.0); i++) f.dens[f.idx(i, j, k)] = 0;
     const b = { i0: x0 - 2, j0: J - 10, k0: zA - 4, i1: x0 + strip + 10, j1: J + 10, k1: zA + 16 };
     return detachOverloaded(f, b, mats).filter((r) => r.kind === "fragment" && r.fragment.mass > 300);
   }
@@ -79,7 +79,7 @@ describe("cienkie pionowe deski (stoisko DESKI PIONOWE)", () => {
       const f = buildRangeLab();
       const x0 = n(0.6 + 9 * 2.5) + n(off), iy = n(0.25), iz = n(3.5) + 20;
       const hy = iy + n(0.8);
-      for (let k = iz; k < iz + 1; k++) for (let j = hy - 1; j <= hy + 1; j++) for (let i = x0 + 3; i < x0 + 5; i++) f.density[f.idx(i, j, k)] = 0; // otwór po pocisku
+      for (let k = iz; k < iz + 1; k++) for (let j = hy - 1; j <= hy + 1; j++) for (let i = x0 + 3; i < x0 + 5; i++) f.dens[f.idx(i, j, k)] = 0; // otwór po pocisku
       const res = detachOverloaded(f, { i0: x0 - 10, j0: hy - 10, k0: iz - 10, i1: x0 + 20, j1: hy + 10, k1: iz + 12 }, mats).filter((r) => r.kind === "fragment" && r.fragment.mass > 3);
       expect(res.length, name).toBe(1);
       const r = res[0]!;
@@ -94,7 +94,7 @@ describe("cienkie pionowe deski (stoisko DESKI PIONOWE)", () => {
     const run = (off: number) => {
       const f = buildRangeLab();
       const x0 = n(0.6 + 9 * 2.5) + n(off), iy = n(0.25), iz = n(3.5) + 20, hy = iy + n(0.8);
-      for (let j = hy - 1; j <= hy + 1; j++) for (let i = x0 + 3; i < x0 + 5; i++) f.density[f.idx(i, j, iz)] = 0;
+      for (let j = hy - 1; j <= hy + 1; j++) for (let i = x0 + 3; i < x0 + 5; i++) f.dens[f.idx(i, j, iz)] = 0;
       const r = detachOverloaded(f, { i0: x0 - 10, j0: hy - 10, k0: iz - 10, i1: x0 + 20, j1: hy + 10, k1: iz + 12 }, mats).filter((q) => q.kind === "fragment" && q.fragment.mass > 3)[0]!;
       if (r.kind !== "fragment" || !r.neck) throw new Error("oczekiwano deski na zawiasie");
       const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});

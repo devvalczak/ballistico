@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
 import { charDepthM, fireStrengthFactor, interpTable, iso834C, lumpedHeatingStepK, fireYoungFactor, specificHeatAt } from "../src/core/fire";
-import { DensityField, materialIndex } from "../src/world/field";
+import { DensityField, materialIndex, ISO_D } from "../src/world/field";
 import { FireField } from "../src/world/fire";
 
 const mats = materialMap();
@@ -68,7 +68,7 @@ describe("FireField: przewodzenie ciepła w polu", () => {
     const fire = new FireField(f, mats);
     fire.ignite(0.02, 0.02, 0.02, 0.06);
     // Powietrze po lewej (x < 10 komórek): źródło ognia tam; drewno zaczyna się w komórce 10, a zwęglenie liczymy wzdłuż rzędu środkowego.
-    for (let i = 0; i < 10; i++) for (let j = 0; j < 8; j++) for (let k = 0; k < 8; k++) { f.density[f.idx(i, j, k)] = 0; f.material[f.idx(i, j, k)] = 0; }
+    for (let i = 0; i < 10; i++) for (let j = 0; j < 8; j++) for (let k = 0; k < 8; k++) { f.dens[f.idx(i, j, k)] = 0; f.material[f.idx(i, j, k)] = 0; }
     const ch = materialIndex("char");
     for (let s = 0; s < 360; s++) fire.step(5);
     let n = 0;
@@ -128,7 +128,7 @@ describe("ogień w analizie nośności: wytrzymałość spada z temperaturą (ws
       s.f.heat = new Map();
       for (let k = 0; k < s.f.nz; k++) for (let j = 0; j < s.f.ny; j++) for (let i = 0; i < s.f.nx; i++) {
         const q = s.f.idx(i, j, k);
-        if (s.f.density[q]! >= 0.5 && s.f.material[q] === materialIndex("steel")) s.f.heat.set(q, tempC);
+        if (s.f.dens[q]! >= ISO_D && s.f.material[q] === materialIndex("steel")) s.f.heat.set(q, tempC);
       }
     }
     const res = detachOverloaded(s.f, s.box, mats).filter((r) => r.kind === "fragment");

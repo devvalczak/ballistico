@@ -12,6 +12,17 @@ export interface Bounds {
 }
 
 export const ISO = 0.5;
+/**
+ * Zapis gęstości w polu: liczba całkowita 16-bitowa, `D_ONE` = 1,0 (potęga dwójki, więc 0, ISO i 1 są dokładne, a przeliczenie nie wnosi błędu).
+ * Krok 1/32768 to dla blachy ok. 3 µm grubości. Pełna tablica 32-bitowa miała 872 MB na mapie miasta, a pole istnieje w dwóch kopiach (gra i worker
+ * fizyki). `Float16Array` czyta się w Chrome 3–9× wolniej, 8 bitów daje błąd grubości blachy do ok. 0,2 mm.
+ */
+export const D_ONE = 32768;
+/** ISO w zapisie pola: porównuj `dens[n] >= ISO_D`, a nie `dens[n] >= ISO`. */
+export const ISO_D = ISO * D_ONE;
+const D_INV = 1 / D_ONE;
+/** Gęstość (0–1) → zapis pola. */
+export const toD = (v: number): number => (v <= 0 ? 0 : v >= 1.99 ? 65208 : Math.round(v * D_ONE));
 /** Gęstość węzła pojedynczej warstwy blachy o grubości `t` w siatce o komórce `cell` (obie strony puste): powierzchnia ISO leży ±t/2 od węzła. */
 export const sheetNodeDensity = (t: number, cell: number): number => 1 / (2 - Math.min(1, Math.max(1e-6, t / cell)));
 
@@ -59,6 +70,7 @@ export function materialIdFromIndex(idx: number): string {
   if (!m) throw new Error(`Unknown material index: ${idx}`);
   return m.id;
 }
+export interface PackedBytes { keys: Uint32Array; data: Uint8Array }
 /**
  * Rzadka tablica bajtów indeksowana węzłem pola: strony po 64 Ki węzłów alokowane przy pierwszym zapisie wartości niezerowej
  * (odczyt z nieistniejącej strony daje 0). Pełna tablica miała tyle bajtów co pole (136 MB na scenie poligonu); uszkodzenia
@@ -94,6 +106,32 @@ export class ByteStore {
       a = end;
     }
   }
+  /**
+   * Kopia do przesłania (`FieldSnapshot`): numery stron i ich zawartość w jednej tablicy; `n` = liczba węzłów pola (ostatnia strona, a w małym polu
+   * ciała jedyna, jest przycięta do pola). null = same zera. Gęsta tablica całego pola kosztowała na mapie miasta ok. 1 s po każdej stronie.
+   */
+  pack(n: number): PackedBytes | null {
+    if (this.count === 0) return null;
+    const size = 1 << ByteStore.SHIFT, keys: number[] = [];
+    let len = 0;
+    this.pages.forEach((p, k) => { if (p) { keys.push(k); len += Math.min(size, n - k * size); } });
+    const data = new Uint8Array(len);
+    let o = 0;
+    for (const k of keys) { const l = Math.min(size, n - k * size); data.set(l === size ? this.pages[k]! : this.pages[k]!.subarray(0, l), o); o += l; }
+    return { keys: Uint32Array.from(keys), data };
+  }
+  /** Odtwarza zawartość z `pack`; pełne strony przejmuje bez kopii (nadawca nie może już używać `p.data`). */
+  static unpack(p: PackedBytes): ByteStore {
+    const s = new ByteStore(), size = 1 << ByteStore.SHIFT;
+    let o = 0;
+    for (const k of p.keys) {
+      const part = p.data.subarray(o, o + size);
+      if (part.length === size) s.pages[k] = part; else { const full = new Uint8Array(size); full.set(part); s.pages[k] = full; }
+      s.count++;
+      o += size;
+    }
+    return s;
+  }
   /** Liczba zaalokowanych stron (diagnostyka pamięci). */
   get pageCount(): number { return this.count; }
 }
@@ -107,10 +145,11 @@ export type DamageStore = ByteStore;
  * Poza siatką pole jest puste.
  */
 export class DensityField {
-  readonly density: Float32Array;
+  /** Gęstość w zapisie 16-bitowym (`D_ONE`); wartości 0–1 czytaj przez `dAt`/`get`, zapisuj przez `setD`. */
+  readonly dens: Uint16Array;
   readonly material: Uint8Array;
   /** Kierunek słojów per punkt (patrz Grain). */
-  readonly grain: ByteStore;
+  grain: ByteStore;
   /**
    * Uszkodzenie materiału (0..255 ↔ 0..1): pęknięcia po wybuchu, które nie usunęły materiału, ale obniżają jego wytrzymałość
    * w analizie nośności (`structure.ts`) i przyciemniają siatkę. Tworzone leniwie (większość pól nigdy go nie ma).
@@ -129,12 +168,19 @@ export class DensityField {
     readonly cell: number,
     /** Pole, którego nikt już nie używa: przy tym samym rozmiarze oddaje swoje tablice (setki MB mniej w chwili zmiany mapy). */
     reuse?: DensityField,
+    /** Gotowe tablice (z migawki): pole je przejmuje bez kopii. */
+    adopt?: { dens: Uint16Array; material: Uint8Array },
   ) {
-    const take = reuse && reuse.density.length === nx * ny * nz ? reuse : null;
-    this.density = take ? take.density.fill(0) : new Float32Array(nx * ny * nz);
-    this.material = take ? take.material.fill(0) : new Uint8Array(nx * ny * nz);
+    const take = reuse && reuse.dens.length === nx * ny * nz ? reuse : null;
+    if (adopt && adopt.dens.length !== nx * ny * nz) throw new Error("DensityField: tablica o złym rozmiarze");
+    this.dens = adopt ? adopt.dens : take ? take.dens.fill(0) : new Uint16Array(nx * ny * nz);
+    this.material = adopt ? adopt.material : take ? take.material.fill(0) : new Uint8Array(nx * ny * nz);
     this.grain = new ByteStore();
   }
+
+  /** Gęstość węzła n (0–1). */
+  dAt(n: number): number { return this.dens[n]! * D_INV; }
+  setD(n: number, v: number): void { this.dens[n] = toD(v); }
 
   /** Uszkodzenie węzła n (0..1). */
   getDamage(n: number): number {
@@ -158,7 +204,7 @@ export class DensityField {
   }
 
   get(i: number, j: number, k: number): number {
-    return this.inRange(i, j, k) ? this.density[this.idx(i, j, k)]! : 0;
+    return this.inRange(i, j, k) ? this.dens[this.idx(i, j, k)]! * D_INV : 0;
   }
 
   getMaterial(i: number, j: number, k: number): number {
@@ -172,13 +218,13 @@ export class DensityField {
    */
   fillSheet(i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, thicknessM: number, materialId: string, grain: Grain = 0): void {
     if (Math.min(i1 - i0, j1 - j0, k1 - k0) !== 1) throw new Error("fillSheet: jedna z osi musi mieć jedną warstwę węzłów");
-    const v = sheetNodeDensity(thicknessM, this.cell);
+    const v = toD(sheetNodeDensity(thicknessM, this.cell));
     const m = materialIndex(materialId);
     for (let k = Math.max(k0, 0); k < Math.min(k1, this.nz); k++)
       for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++)
         for (let i = Math.max(i0, 0); i < Math.min(i1, this.nx); i++) {
           const n = this.idx(i, j, k);
-          this.density[n] = v;
+          this.dens[n] = v;
           this.material[n] = m;
           this.grain.set(n, grain);
         }
@@ -235,7 +281,7 @@ export class DensityField {
       for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++) {
         const a = this.idx(Math.max(i0, 0), j, k), b = this.idx(Math.min(i1, this.nx), j, k);
         if (b <= a) return;
-        this.density.fill(1, a, b);
+        this.dens.fill(D_ONE, a, b);
         this.material.fill(m, a, b);
         this.grain.fill(a, b, grain);
       }
@@ -245,7 +291,7 @@ export class DensityField {
   setNode(i: number, j: number, k: number, v: number, materialId: string | null, grain: Grain = 0): void {
     if (i < 0 || j < 0 || k < 0 || i >= this.nx || j >= this.ny || k >= this.nz) return;
     const n = this.idx(i, j, k);
-    this.density[n] = materialId ? v : 0;
+    this.dens[n] = materialId ? toD(v) : 0;
     this.material[n] = materialId ? materialIndex(materialId) : 0;
     this.grain.set(n, materialId ? grain : 0);
   }
@@ -253,10 +299,10 @@ export class DensityField {
   /** Węzeł kształtu krzywego: dokłada materiał o gęstości `v` (nie osłabia gęstszego, `v` = 1 zastępuje), a `null` wycina o `v`. */
   roundNode(i: number, j: number, k: number, v: number, materialId: string | null, grain: Grain = 0): void {
     if (i < 0 || j < 0 || k < 0 || i >= this.nx || j >= this.ny || k >= this.nz) return;
-    const old = this.density[this.idx(i, j, k)]!;
+    const old = this.dAt(this.idx(i, j, k));
     if (materialId) { if (v >= 1 || v > old) this.setNode(i, j, k, Math.min(1, v), materialId, grain); }
     else if (v >= 1) this.setNode(i, j, k, 0, null);
-    else this.density[this.idx(i, j, k)] = Math.min(old, 1 - v);
+    else this.setD(this.idx(i, j, k), Math.min(old, 1 - v));
   }
 
   /** Opróżnia węzły [i0, i1) × [j0, j1) × [k0, k1). */
@@ -265,7 +311,7 @@ export class DensityField {
       for (let j = Math.max(j0, 0); j < Math.min(j1, this.ny); j++) {
         const a = this.idx(Math.max(i0, 0), j, k), b = this.idx(Math.min(i1, this.nx), j, k);
         if (b <= a) return;
-        this.density.fill(0, a, b);
+        this.dens.fill(0, a, b);
         this.material.fill(0, a, b);
         this.grain.fill(a, b, 0);
       }
@@ -286,13 +332,13 @@ export class DensityField {
     const nx = this.nx, ny = this.ny;
     if (i >= 0 && j >= 0 && k >= 0 && i + 1 < nx && j + 1 < ny && k + 1 < this.nz) {
       // Szybka ścieżka (cały sześcian w siatce): bez sprawdzania zakresu i bez domknięć; to najgorętsza funkcja pola (raycast, bake, siatki ciał).
-      const d = this.density;
+      const d = this.dens;
       const o = i + nx * (j + ny * k), sy = nx, sz = nx * ny;
       const a00 = d[o]! * (1 - tx) + d[o + 1]! * tx;
       const a10 = d[o + sy]! * (1 - tx) + d[o + sy + 1]! * tx;
       const a01 = d[o + sz]! * (1 - tx) + d[o + sz + 1]! * tx;
       const a11 = d[o + sz + sy]! * (1 - tx) + d[o + sz + sy + 1]! * tx;
-      return (a00 * (1 - ty) + a10 * ty) * (1 - tz) + (a01 * (1 - ty) + a11 * ty) * tz;
+      return ((a00 * (1 - ty) + a10 * ty) * (1 - tz) + (a01 * (1 - ty) + a11 * ty) * tz) * D_INV;
     }
     // Sześcian całkiem poza siatką: pusto (częste przy kontaktach ciało–ciało, gdy próbki leżą poza małym polem kawałka).
     if (i + 1 < 0 || j + 1 < 0 || k + 1 < 0 || i >= nx || j >= ny || k >= this.nz) return 0;
@@ -448,7 +494,7 @@ export class DensityField {
           const n = this.idx(i, j, k);
           const t = Math.hypot(x - cx, y - cy, z - cz) / R;
           if (t >= 1) {
-            nd[o] = this.density[n]!;
+            nd[o] = this.dAt(n);
             nm[o] = this.material[n]!;
             ng[o] = this.grain.get(n);
             continue;
@@ -470,11 +516,11 @@ export class DensityField {
           if (this.get(ri, rj, rk) >= ISO && run <= 2) {
             const qi = i - Math.round((ux * w) / c), qj = j - Math.round((uy * w) / c), qk = k - Math.round((uz * w) / c);
             const inside = this.inRange(qi, qj, qk);
-            nd[o] = inside ? this.density[this.idx(qi, qj, qk)]! : 0;
+            nd[o] = inside ? this.dAt(this.idx(qi, qj, qk)) : 0;
             nm[o] = inside ? this.material[this.idx(qi, qj, qk)]! : this.material[n]!;
             ng[o] = inside ? this.grain.get(this.idx(qi, qj, qk)) : this.grain.get(n);
             if (nd[o]! < ISO && nd[o] !== 0) nm[o] = this.material[n]!;
-            if (Math.abs(nd[o]! - this.density[n]!) > 1e-4) changed = true;
+            if (Math.abs(nd[o]! - this.dAt(n)) > 1e-4) changed = true;
             continue;
           }
           const v = this.sample(sx, sy, sz);
@@ -506,14 +552,14 @@ export class DensityField {
               ng[o] = gr;
             } else if (nm[o] === 0) nd[o] = 0; // nie ma skąd wziąć materiału: punkt zostaje pusty
           }
-          if (Math.abs(nd[o]! - this.density[n]!) > 1e-4) changed = true;
+          if (Math.abs(nd[o]! - this.dAt(n)) > 1e-4) changed = true;
         }
     for (let k = k0; k <= k1; k++)
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const o = i - i0 + ni * (j - j0 + nj * (k - k0));
           const n = this.idx(i, j, k);
-          this.density[n] = nd[o]!;
+          this.setD(n, nd[o]!);
           this.material[n] = nm[o]!;
           this.grain.set(n, ng[o]!);
         }
@@ -549,12 +595,12 @@ export class DensityField {
           const y = j * c;
           const z = k * c;
           if ((x - px) * nx + (y - py) * ny + (z - pz) * nz < -c * 0.5) continue;
-          const v = Math.min(1, Math.max(0, ISO + (r - Math.hypot(x - cx, y - cy, z - cz)) / c));
+          const v = toD(Math.min(1, ISO + (r - Math.hypot(x - cx, y - cy, z - cz)) / c));
           const n = this.idx(i, j, k);
-          const old = this.density[n]!;
+          const old = this.dens[n]!;
           if (v > old) {
-            this.density[n] = v;
-            if (old < ISO) this.material[n] = materialIdx;
+            this.dens[n] = v;
+            if (old < ISO_D) this.material[n] = materialIdx;
             changed = true;
           }
         }
@@ -573,7 +619,7 @@ export class DensityField {
     const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - r) / c)), i1 = Math.min(this.nx - 1, Math.ceil((Math.max(ax, bx) + r) / c));
     const j0 = Math.max(0, Math.floor((Math.min(ay, by) - r) / c)), j1 = Math.min(this.ny - 1, Math.ceil((Math.max(ay, by) + r) / c));
     const k0 = Math.max(0, Math.floor((Math.min(az, bz) - r) / c)), k1 = Math.min(this.nz - 1, Math.ceil((Math.max(az, bz) + r) / c));
-    const cracked = ISO - 0.04;
+    const cracked = toD(ISO - 0.04);
     // Obwiednia zmienionych węzłów (nie całej rury): pęknięcie promieniste szyby hartowanej ma długość z energii (1500 J: ok. 12 m), ale pęka
     // tylko tafla (`onlyMaterial`). Obwiednia rury szła do kruszenia, odrywania, analizy przeciążeń i przebudowy siatki: pas 14,6 m × cała
     // wysokość świata, ponad 1 s w jednej klatce (poligon, 5,56 w szybę hartowaną, logs/ 2026-12-25 01:22).
@@ -593,12 +639,12 @@ export class DensityField {
         const xa = ax + dx * t0, xb = ax + dx * t1, ia = Math.max(i0, Math.floor((Math.min(xa, xb) - r) / c)), ib = Math.min(i1, Math.ceil((Math.max(xa, xb) + r) / c));
         for (let i = ia; i <= ib; i++) {
           const n = this.idx(i, j, k);
-          if (this.density[n]! < (cohesive ? ISO : cracked)) continue;
+          if (this.dens[n]! < (cohesive ? ISO_D : cracked)) continue;
           if (onlyMaterial > 0 && this.material[n] !== onlyMaterial) continue; // pęknięcie nie przechodzi do ramy ani sąsiedniej tafli
           const x = i * c, y = j * c, z = k * c;
           const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / len2));
           if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) > r) continue;
-          if (!cohesive) this.density[n] = cracked;
+          if (!cohesive) this.dens[n] = cracked;
           if (!this.damage) this.damage = new DamageStore();
           this.damage.set(n, 255);
           changed = true;
@@ -634,12 +680,12 @@ export class DensityField {
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const n = this.idx(i, j, k);
-          const old = this.density[n]!;
+          const old = this.dens[n]!;
           if (old === 0) continue;
           const d = dist(i * c, j * c, k * c);
-          const v = Math.min(1, Math.max(0, ISO + (d - r) / c));
+          const v = toD(Math.min(1, ISO + (d - r) / c));
           if (v < old) {
-            this.density[n] = v;
+            this.dens[n] = v;
             changed = true;
           }
         }

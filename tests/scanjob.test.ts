@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { FragmentSystem } from "../src/render/fragments";
 import { fragmentFromField } from "../src/world/detach";
 import { materialMap } from "../src/core";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { runScan, snapshotField, type ScanRequest } from "../src/world/scanjob";
 import { scanSections } from "../src/world/structure";
 
@@ -14,7 +14,7 @@ function body(): DensityField {
   const f = new DensityField(40, 30, 12, 0.025);
   f.fillBox(2, 2, 2, 37, 6, 9, "concrete");
   f.fillBox(4, 6, 3, 9, 27, 8, "wood", 1);
-  for (let n = 0; n < f.density.length; n += 7) if (f.density[n]! > 0.5) f.raiseDamage(n, 0.4);
+  for (let n = 0; n < f.dens.length; n += 7) if (f.dens[n]! > ISO_D) f.raiseDamage(n, 0.4);
   f.heat = new Map([[f.idx(6, 20, 5), 420], [f.idx(6, 21, 5), 380]]);
   return f;
 }

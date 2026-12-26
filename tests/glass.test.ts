@@ -1,3 +1,4 @@
+import { ISO_D } from "../src/world/field";
 import { describe, expect, it } from "vitest";
 import { AMMO, createBullet, createRng, materialMap, simulateShot } from "../src/core";
 import { applyImpact } from "../src/world/damage";
@@ -11,7 +12,7 @@ function shoot(ammoId: string, paneIdx: number): { left: number; shards: number;
   const f = buildRangeLab();
   const world = new FieldWorld(f);
   const g = glassPanes()[paneIdx]!;
-  const count = () => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.density[f.idx(i, j, k)]! >= 0.5) n++; return n; };
+  const count = () => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++; return n; };
   const full = count();
   const ammo = AMMO.find((a) => a.id === ammoId)!;
   const x = ((g.i0 + g.i1) / 2 + 0.3) * CELL, y = ((g.j0 + g.j1) / 2) * CELL;
@@ -30,8 +31,8 @@ describe("szkło: dziura, pęknięcia i odpadające odłamki", () => {
     expect(panes).toHaveLength(5);
     for (const g of panes) {
       const mid = f.idx(Math.floor((g.i0 + g.i1) / 2), Math.floor((g.j0 + g.j1) / 2), g.k0);
-      expect(f.density[mid]).toBeGreaterThanOrEqual(0.5);
-      expect(f.density[f.idx(g.i0 - 1, g.j0 + 2, g.k0)]).toBeGreaterThanOrEqual(0.5); // rama obok szyby
+      expect(f.dAt(mid)).toBeGreaterThanOrEqual(0.5);
+      expect(f.dAt(f.idx(g.i0 - 1, g.j0 + 2, g.k0))).toBeGreaterThanOrEqual(0.5); // rama obok szyby
     }
   });
 
@@ -54,9 +55,9 @@ describe("szkło: dziura, pęknięcia i odpadające odłamki", () => {
     const f = buildRangeLab();
     const g = glassPanes()[1]!;
     f.carveSphere(((g.i0 + g.i1) / 2) * CELL, ((g.j0 + g.j1) / 2) * CELL, g.k0 * CELL, 0.2);
-    expect(f.density[f.idx(Math.floor((g.i0 + g.i1) / 2), Math.floor((g.j0 + g.j1) / 2), g.k0)]).toBeLessThan(0.5);
+    expect(f.dAt(f.idx(Math.floor((g.i0 + g.i1) / 2), Math.floor((g.j0 + g.j1) / 2), g.k0))).toBeLessThan(0.5);
     rebuildGlassPanes(f);
-    expect(f.density[f.idx(Math.floor((g.i0 + g.i1) / 2), Math.floor((g.j0 + g.j1) / 2), g.k0)]).toBeGreaterThanOrEqual(0.5);
+    expect(f.dAt(f.idx(Math.floor((g.i0 + g.i1) / 2), Math.floor((g.j0 + g.j1) / 2), g.k0))).toBeGreaterThanOrEqual(0.5);
   });
 
   it("szkło hartowane po jednym strzale z karabinu rozsypuje się w całej tafli, klejone pęka, ale trzyma się razem", () => {

@@ -73,7 +73,7 @@ Wartości gry [P] w `data/deathmatch.json`. Każdy przeciw każdemu: gracz i 5 p
 - **Nawigacja** (`world/navgrid.ts`): kolumna ma do 3 podłóg (tylko w polach wyższych niż 5 m), komórki sąsiednich kolumn łączą się po wysokości podłogi (stopień ≤ 0,42 m), więc schody i dziury w stropie wynikają z pola, bez opisu mapy. Zapytania przyjmują wysokość `y` (stopy albo oczy); bez niej najniższy poziom, a w lochach wszystko jest jak dawniej.
 - **Kamienica** (`themes/town.ts`): 1 lub 2 w każdym kwartale; parter, schody betonowe 15 × 20/25 cm, piętro z 4 oknami, taras z attyką 0,9 m nad tylną izbą. Nośność tym samym testem co reszta presetów.
 - **Stanowiska** (`MapMeta.posts`): okna i taras; patrolujący przeciwnik wybiera je z szansą `postChance` i zostaje tam kilka sekund.
-- Pole miasta urosło z 693 do 1089 MB (wyższe, ten sam rzut 6 × 5 modułów). Powiększenie rzutu wymaga najpierw oszczędniejszego pola (gęstość to 4 bajty na węzeł).
+- Pole miasta urosło z 693 do 1089 MB (wyższe, ten sam rzut 6 × 5 modułów). Od zapisu 16-bitowego (docs/ARCHITECTURE.md „Zapis pola”) to 654 MB i strony słojów 159 MB; pole ma drugą kopię w workerze fizyki.
 
 ## Osłony, granaty i drużyny (2026-12-26)
 Liczby gry [P] w `data/deathmatch.json` (`tactics`, `grenade`, `teams`).

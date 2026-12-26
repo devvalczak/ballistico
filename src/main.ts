@@ -36,7 +36,7 @@ import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
 import { DEFAULT_ULTIMATE_RATIO, fieldCompStrengthPa, fieldStrengthPa } from "./core/section";
 import { crumbleThin, detachFloating, detachOverloadedGen, grainFactor, fragmentFromField, detachPointsGen, hangingComponents, hangingComponentsGen, inspectSolid, setDetachProbe, warmDetach, OVERLOAD_REACH_BLOCKS, type DetachResult, type StaleCheck } from "./world/detach";
-import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./world/field";
+import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds, ISO_D } from "./world/field";
 import { FieldEditLog } from "./world/editlog";
 import { colorOf } from "./world/palette";
 import { FireField } from "./world/fire";
@@ -901,7 +901,7 @@ function processAirPanels(): void {
           // Część panelu mogła zniknąć w kraterze; jeśli została mniej niż 40%, to nie ma czego wyrywać.
           const all = h.nodes();
           if (!all) return;
-          const alive = all.filter((q) => field.density[q]! >= ISO);
+          const alive = all.filter((q) => field.dens[q]! >= ISO_D);
           if (alive.length < 0.4 * all.length) return;
           // Płyta zniszczona zginaniem rozpada się wzdłuż linii załomów (dwa trapezy i dwa trójkąty, `yieldLinePieces`); panel zerwany na połączeniu
           // odchodzi w całości. Części wycinamy po kolei, a odrywanie pozostałości i audyt spójności dopiero po ostatniej.
@@ -919,7 +919,7 @@ function processAirPanels(): void {
               work.push(() => releaseFloating(ub, ev, true, undefined, () => auditRegion(ub, ev.blast)));
               return;
             }
-            const part = pieces[n]!.filter((q) => field.density[q]! >= ISO);
+            const part = pieces[n]!.filter((q) => field.dens[q]! >= ISO_D);
             if (part.length === 0) { next(n + 1); return; }
             // Wycięcie części (do kilkudziesięciu tysięcy punktów) idzie w plastrach w budżecie klatki.
             const pre = nodeBounds(part);
@@ -1820,7 +1820,7 @@ function regionSolid(t: { x: number; y: number; z: number }, r: TargetRegion): n
   const i0 = Math.round((t.x + r.min[0]) / c), i1 = Math.round((t.x + r.max[0]) / c);
   const j0 = Math.round((t.y + r.min[1]) / c), j1 = Math.round((t.y + r.max[1]) / c);
   const k0 = Math.round((t.z + r.min[2]) / c), k1 = Math.round((t.z + r.max[2]) / c);
-  for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (field.inRange(i, j, k) && field.density[field.idx(i, j, k)]! >= 0.5) n++;
+  for (let k = k0; k <= k1; k++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (field.inRange(i, j, k) && field.dens[field.idx(i, j, k)]! >= ISO_D) n++;
   return n;
 }
 function measureTargets(): void {
@@ -2761,7 +2761,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => {
 });
 const countSolid = (p: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number }): number => {
   let n = 0;
-  for (let k = p.k0; k < p.k1; k++) for (let j = p.j0; j < p.j1; j++) for (let i = p.i0; i < p.i1; i++) if (field.density[field.idx(i, j, k)]! >= ISO) n++;
+  for (let k = p.k0; k < p.k1; k++) for (let j = p.j0; j < p.j1; j++) for (let i = p.i0; i < p.i1; i++) if (field.dens[field.idx(i, j, k)]! >= ISO_D) n++;
   return n;
 };
 let glassBase: number[] = [];
@@ -2795,7 +2795,7 @@ const e2eApi: E2EApi = {
   },
   surfaceZ(x, y) {
     const c = field.cell, i = Math.round(x / c), j = Math.round(y / c);
-    for (let k = 0; k < field.nz; k++) if (field.density[field.idx(i, j, k)]! >= ISO && field.material[field.idx(i, j, k)] !== 0 && k * c > 0.5) return k * c;
+    for (let k = 0; k < field.nz; k++) if (field.dens[field.idx(i, j, k)]! >= ISO_D && field.material[field.idx(i, j, k)] !== 0 && k * c > 0.5) return k * c;
     return -1;
   },
   ignite: (x, y, z, r) => fire.ignite(x, y, z, r),
@@ -2814,7 +2814,7 @@ const e2eApi: E2EApi = {
   dropBrick(x, z) {
     const c = field.cell, i = Math.round(x / c), k = Math.round(z / c);
     let top = 0;
-    for (let j = field.ny - 1; j >= 0; j--) if (field.density[field.idx(i, j, k)]! >= ISO) { top = (j + 0.5) * c; break; }
+    for (let j = field.ny - 1; j >= 0; j--) if (field.dens[field.idx(i, j, k)]! >= ISO_D) { top = (j + 0.5) * c; break; }
     const frag = fragmentFromField(buildBrickBody(), materials);
     const cl = frag.comLocal;
     frag.origin = { x: x - cl.x, y: top + 0.01 - 1.5 * c, z: z - cl.z }; // spód bryły leży 1,5 komórki nad początkiem pola cegły
@@ -2845,7 +2845,7 @@ const e2eApi: E2EApi = {
     let headlessRatio = 0;
     for (const w of fresh.windows) for (const sec of scanSections(fresh.field, w, materials, 1e-3, 1, 0, { spanMinRatio: 1e-3 })) headlessRatio = Math.max(headlessRatio, sec.neck.ratio);
     fragments.impactLog.length = 0;
-    const solidCount = (): number => { let c = 0; for (let i = 0; i < field.density.length; i++) if (field.density[i]! >= ISO) c++; return c; };
+    const solidCount = (): number => { let c = 0; for (let i = 0; i < field.dens.length; i++) if (field.dens[i]! >= ISO_D) c++; return c; };
     const solid0 = solidCount();
     startLevel();
     const lastPanelNote = (): string | undefined => recentNotes(200).filter((x) => x.includes("paneli ściennych")).pop();
@@ -2858,7 +2858,7 @@ const e2eApi: E2EApi = {
     // Trzyma: końcówka nadal w polu albo wisi na zawiasie (ciało „hinged”); pęka: końcówki nie ma w polu i żadne ciało nie wisi na zawiasie.
     const w = activeLevel.built!.windows[0] ?? { i0: 0, j0: 0, k0: 0, i1: 0, j1: 0, k1: 0 };
     let tip = 0;
-    for (let k = w.k0; k < w.k1; k++) for (let j = w.j0; j < w.j1; j++) for (let i = w.i0; i < w.i1; i++) if (field.density[field.idx(i, j, k)]! > 0.5) tip++;
+    for (let k = w.k0; k < w.k1; k++) for (let j = w.j0; j < w.j1; j++) for (let i = w.i0; i < w.i1; i++) if (field.dens[field.idx(i, j, k)]! > ISO_D) tip++;
     const info = fragments.debugInfo();
     const kinds = info.map((b) => b.kind);
     const bend = Math.max(0, ...info.filter((b) => b.kind === "hinged").map((b) => b.bend));

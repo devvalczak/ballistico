@@ -19,10 +19,10 @@ for (let k = 0; k < f.nz; k++) for (let j = 0; j < f.ny; j++) for (let i = 0; i 
   const sd = (h - y) * Math.cos((deg * Math.PI) / 180); // odległość od płaszczyzny (dodatnia pod powierzchnią)
   const d = Math.max(0, Math.min(1, 0.5 + sd / CELL));
   if (d <= 0 || k === 0 || k === f.nz - 1 || i === 0 || i === f.nx - 1) continue;
-  const q = f.idx(i, j, k); f.density[q] = d; f.material[q] = f.material[f.idx(1, 1, 1)] || 0;
+  const q = f.idx(i, j, k); f.setD(q, d); f.material[q] = f.material[f.idx(1, 1, 1)] || 0;
 }
 f.fillBox(1, 1, 1, f.nx - 1, 2, f.nz - 1, "soil");
-for (let q = 0; q < f.density.length; q++) if (f.density[q]! > 0) f.material[q] = f.material[f.idx(2, 1, 2)]!;
+for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! > 0) f.material[q] = f.material[f.idx(2, 1, 2)]!;
 const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});
 sys.materials = mats;
 if (process.env.STEP_HZ) sys.stepHz = Number(process.env.STEP_HZ);

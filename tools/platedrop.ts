@@ -5,7 +5,7 @@ import { setExtremeSink } from "../src/core/extremes";
 import { materialMap } from "../src/core";
 import { FragmentSystem } from "../src/render/fragments";
 import { detachPoints } from "../src/world/detach";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 const mats = materialMap(); const CELL = 0.025; const n = (m: number) => Math.round(m / CELL);
 const mat = process.argv[2] ?? "wood", W = Number(process.argv[3] ?? 3), H = Number(process.argv[4] ?? 2.4), T = Number(process.argv[5] ?? 0.05);
 const worst = { w: 0, v: 0 };
@@ -15,7 +15,7 @@ for (const tilt of [0, 0.3, 0.8, 1.4]) {
   f.fillBox(0, 0, 0, n(10), n(0.4), n(10), "soil");
   f.fillBox(n(2), n(3), n(2), n(2) + n(W), n(3) + n(T), n(2) + n(H), mat);
   const idxs: number[] = [];
-  for (let k = 0; k < f.nz; k++) for (let j = n(2.9); j < f.ny; j++) for (let i = 0; i < f.nx; i++) { const q = f.idx(i, j, k); if (f.density[q]! >= 0.5) idxs.push(q); }
+  for (let k = 0; k < f.nz; k++) for (let j = n(2.9); j < f.ny; j++) for (let i = 0; i < f.nx; i++) { const q = f.idx(i, j, k); if (f.dens[q]! >= ISO_D) idxs.push(q); }
   const r = detachPoints(f, Int32Array.from(idxs), mats);
   if (r.kind !== "fragment") continue;
   const sys = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => f, () => {});

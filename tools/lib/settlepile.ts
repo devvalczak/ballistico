@@ -26,7 +26,7 @@ export function settlePile(N: number, seed: number, stepHz?: number): FragmentSy
     // Nieregularność: wycięty narożnik w co drugim kawałku (gruz nie jest prostopadłościanem).
     if (rng() < 0.5) {
       const cw = Math.max(1, Math.floor(n(w) / 2)), ch = Math.max(1, Math.floor(n(h) / 2)), cd = Math.max(1, Math.floor(n(d) / 2));
-      for (let k = 2; k < 2 + cd; k++) for (let j = 2; j < 2 + ch; j++) for (let i = 2; i < 2 + cw; i++) { const q = mini.idx(i, j, k); mini.density[q] = 0; mini.material[q] = 0; }
+      for (let k = 2; k < 2 + cd; k++) for (let j = 2; j < 2 + ch; j++) for (let i = 2; i < 2 + cw; i++) { const q = mini.idx(i, j, k); mini.dens[q] = 0; mini.material[q] = 0; }
     }
     const fr = fragmentFromField(mini, mats);
     const x = 3 + (rng() - 0.5) * 1.2, z = 3 + (rng() - 0.5) * 1.2, y = 0.7 + i * 0.06 + rng() * 0.3;

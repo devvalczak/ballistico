@@ -1,5 +1,5 @@
 import type { DensityField } from "./field";
-import { ISO } from "./field";
+import { ISO, ISO_D } from "./field";
 import { MATERIALS } from "../core/data";
 import { colorOf } from "./palette";
 
@@ -56,14 +56,14 @@ export interface MeshOptions {
  * powietrze albo wnętrze bryły). Tanie, więc woła je też kolejka przebudowy, zanim wyśle chunk do workera.
  */
 export function chunkIsUniform(f: DensityField, ox: number, oy: number, oz: number): boolean {
-  const { nx, ny, nz, density } = f, S = CHUNK;
+  const { nx, ny, nz, dens: density } = f, S = CHUNK;
   const inside = ox > 0 && oy > 0 && oz > 0 && ox + S < nx && oy + S < ny && oz + S < nz;
   const first = f.get(ox - 1, oy - 1, oz - 1) >= ISO;
   for (let k = oz - 1; k <= oz + S; k++)
     for (let j = oy - 1; j <= oy + S; j++) {
       if (inside) {
         const a = ox - 1 + nx * (j + ny * k);
-        for (let q = a; q <= a + S + 1; q++) if (density[q]! >= ISO !== first) return false;
+        for (let q = a; q <= a + S + 1; q++) if (density[q]! >= ISO_D !== first) return false;
       } else for (let i = ox - 1; i <= ox + S; i++) if (f.get(i, j, k) >= ISO !== first) return false;
     }
   return true;

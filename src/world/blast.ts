@@ -11,7 +11,7 @@
 import { SPALL_FACTOR } from "../core/collision";
 import { BLAST_COUPLING, BLAST_CRUSH_RATIO, BLAST_RAYS, CRACK_COST_RATIO, DAMAGE_MIN, MICROCRACK_ONSET, airOverpressurePa, blastDirections, blastStepCost, compressiveStrengthPa, energyPerRay, pressureDamage, reflectedPressurePa, surfacePressureRatio, tensileRatio } from "../core/blast";
 import type { Material } from "../core/types";
-import { DensityField, ISO, materialIdFromIndex, type Bounds } from "./field";
+import { DensityField, ISO, materialIdFromIndex, type Bounds, ISO_D } from "./field";
 
 export interface BlastResult {
   bounds: Bounds | null;
@@ -191,7 +191,7 @@ export class BlastJob {
         }
         entered = true;
         const n = f.idx(i, j, k);
-        const dens = f.density[n]!;
+        const dens = f.dAt(n);
         if (dens < ISO) {
           // Fala pękająca dotarła do wolnej powierzchni z energią: odprysk od tyłu (rozciąganie po odbiciu).
           const ck = this.crack[d];
@@ -199,7 +199,7 @@ export class BlastJob {
             for (let t = ck.nodes.length - 1; t >= 0; t--) {
               const node = ck.nodes[t]!;
               // Świat zmienia się w trakcie przyrostowego wybuchu (kruszenie, odrywanie): węzeł mógł już zniknąć (materiał 0).
-              if (f.density[node]! < ISO || f.material[node] === 0) continue;
+              if (f.dens[node]! < ISO_D || f.material[node] === 0) continue;
               const tc = ck.costs[t]! * tensileRatio(this.materials.get(materialIdFromIndex(f.material[node]!)));
               if (e < tc) break;
               e -= tc;
@@ -278,7 +278,7 @@ export class BlastJob {
             seen.add(n);
             let old = this.orig.get(n);
             if (old === undefined) {
-              old = f.density[n]!;
+              old = f.dAt(n);
               this.orig.set(n, old);
             }
             if (old === 0) continue;
@@ -288,8 +288,8 @@ export class BlastJob {
                 for (let ei = -1; ei <= 1; ei++) if (f.inRange(i + ei, j + ej, k + ek) && this.flag.has(f.idx(i + ei, j + ej, k + ek))) cnt++;
             let v = old * (1 - cnt / 27);
             if (this.flag.has(n)) v = Math.min(v, ISO - 0.05);
-            if (v < f.density[n]!) {
-              f.density[n] = v;
+            if (v < f.dAt(n)) {
+              f.setD(n, v);
               b = union(b, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
               if (v < ISO) {
                 this.removedBounds = union(this.removedBounds, { i0: i, j0: j, k0: k, i1: i, j1: j, k1: k });
@@ -308,7 +308,7 @@ export class BlastJob {
             const i = i0 + di, j = j0 + dj, k = k0 + dk;
             if (!f.inRange(i, j, k)) continue;
             const n = f.idx(i, j, k);
-            if (this.flag.has(n) || f.density[n]! < ISO) continue;
+            if (this.flag.has(n) || f.dens[n]! < ISO_D) continue;
             const before = f.getDamage(n);
             const v = di === 0 && dj === 0 && dk === 0 ? dm0 : 0.7 * dm0;
             if (v >= DAMAGE_MIN && v > before + 0.01) {
@@ -405,7 +405,7 @@ export class BlastJob {
       for (let j = j0; j <= j1; j++)
         for (let i = i0; i <= i1; i++) {
           const n = f.idx(i, j, k);
-          if (f.density[n]! < ISO) continue;
+          if (f.dens[n]! < ISO_D) continue;
           const dx = i * c - this.cx, dy = j * c - this.cy, dz = k * c - this.cz;
           const r = Math.hypot(dx, dy, dz);
           if (r > R) continue;
@@ -416,7 +416,7 @@ export class BlastJob {
           for (let q = step; q < r - c * 1.2; q += step) {
             const t = q / r;
             const ni = Math.round((this.cx + dx * t) / c), nj = Math.round((this.cy + dy * t) / c), nk = Math.round((this.cz + dz * t) / c);
-            if (f.inRange(ni, nj, nk) && f.density[f.idx(ni, nj, nk)]! >= ISO) { blocked = true; break; }
+            if (f.inRange(ni, nj, nk) && f.dens[f.idx(ni, nj, nk)]! >= ISO_D) { blocked = true; break; }
           }
           if (!blocked) { this.surfNodes.push(n); this.surfDist.push(r); }
         }
@@ -478,7 +478,7 @@ export class BlastJob {
               const ii = i + di, jj = j + dj, kk = k + dk;
               if (!f.inRange(ii, jj, kk)) continue;
               const q = f.idx(ii, jj, kk);
-              if (f.density[q]! < ISO) continue;
+              if (f.dens[q]! < ISO_D) continue;
               const mq = f.material[q]!;
               const ratio = surfacePressureRatio(pressure, this.compOf(mq), x);
               if (ratio < MICROCRACK_ONSET) continue;
@@ -491,7 +491,7 @@ export class BlastJob {
               // Sypki materiał (grunt, piasek) pod ciśnieniem fali jest ściskany i zagęszczany, a nie rozkruszany: krater w nim robią tylko promienie.
               if (ratio >= BLAST_CRUSH_RATIO && (frac === "crumble" || frac === "shatter") && this.surfaceBudgetJ >= nodeCost) {
                 this.surfaceBudgetJ -= nodeCost;
-                f.density[q] = 0;
+                f.dens[q] = 0;
                 if (f.damage) f.damage.set(q, 0);
                 if (mq > 0) this.byMaterial.set(mq, (this.byMaterial.get(mq) ?? 0) + 1);
                 this.destroyed++;
@@ -563,7 +563,7 @@ export function blastTransmission(f: DensityField, materials: Map<string, Materi
     const i = Math.round((from.x + dx * t) / c), j = Math.round((from.y + dy * t) / c), k = Math.round((from.z + dz * t) / c);
     if (!f.inRange(i, j, k)) continue;
     const n = f.idx(i, j, k);
-    const dens = f.density[n]!;
+    const dens = f.dAt(n);
     if (dens < ISO) continue;
     const mi = f.material[n]!;
     const strength = (mi === 0 ? undefined : materials.get(materialIdFromIndex(mi)))?.strengthJPerCm3 ?? 100;

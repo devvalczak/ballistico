@@ -1,3 +1,4 @@
+import { ISO_D } from "../src/world/field";
 import { describe, expect, it } from "vitest";
 import { materialMap } from "../src/core";
 import { airBlastPlates } from "../src/world/airblast";
@@ -12,7 +13,7 @@ function setup() {
   const g = panes[1]!; // średnia szyba 0,7 × 1,0
   const mid = { x: ((g.i0 + g.i1) / 2) * CELL, y: ((g.j0 + g.j1) / 2) * CELL, z: g.k0 * CELL };
   const seeds = panes.map((p) => ({ x: ((p.i0 + p.i1) / 2) * CELL, y: ((p.j0 + p.j1) / 2) * CELL, z: p.k0 * CELL }));
-  const count = () => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.density[f.idx(i, j, k)]! >= 0.5) n++; return n; };
+  const count = () => { let n = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++; return n; };
   return { f, g, mid, seeds, count };
 }
 
@@ -62,7 +63,7 @@ describe("fala wybuchu w powietrzu a szyby", () => {
     const hits = airBlastPlates(f, mats, { x: tm.x, y: tm.y, z: tm.z - 3 }, E, seeds, () => 1);
     expect(hits.length).toBe(5);
     for (const h of hits) h.apply();
-    const left = (g: typeof tg) => { let n = 0, tot = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) { tot++; if (f.density[f.idx(i, j, k)]! >= 0.5) n++; } return n / tot; };
+    const left = (g: typeof tg) => { let n = 0, tot = 0; for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) { tot++; if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++; } return n / tot; };
     expect(left(tg)).toBeLessThan(0.7); // hartowane: siatka pęknięć w całej tafli
     expect(left(lg)).toBeGreaterThan(0.95); // klejone: pęknięcia tylko osłabiają
   });
@@ -148,7 +149,7 @@ describe("D7: tafla już pęknięta (gęstość 0,46) a fala w powietrzu", () =>
     let n = 0;
     for (let k = g.k0; k < g.k1; k++) for (let j = g.j0; j < g.j1; j++) for (let i = g.i0; i < g.i1; i++) {
       const q = f.idx(i, j, k);
-      if (f.density[q]! >= 0.5 && n++ % every === 0) f.density[q] = 0.46; // pęknięty węzeł zostaje w tafli, ale nie ma już materiału (< ISO)
+      if (f.dens[q]! >= ISO_D && n++ % every === 0) f.setD(q, 0.46); // pęknięty węzeł zostaje w tafli, ale nie ma już materiału (< ISO)
     }
   };
   it("całkiem pęknięta tafla nie „pęka” ponownie z progiem 0 i DLF = NaN (log 2026-12-22 11:17)", () => {

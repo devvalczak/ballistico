@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DensityField, GRAIN, ISO, materialIndex } from "../src/world/field";
+import { DensityField, GRAIN, ISO, materialIndex, ISO_D } from "../src/world/field";
 import { MapHistory, applyOp, capturePrefab, decodePrefab, encodePrefab, newMapFile, parseMapFile, pastePrefab, placementBox, replayOps, transformPrefab, trimPrefab, type Op } from "../src/world/mapedit";
 import { buildMapField } from "../src/world/maps";
 import { PRESETS, PRESET_W } from "../src/world/presets";
@@ -13,7 +13,7 @@ const mk = () => {
 const solid = (f: DensityField, mat?: string): number => {
   let c = 0;
   const m = mat ? materialIndex(mat) : 0;
-  for (let q = 0; q < f.density.length; q++) if (f.density[q]! >= ISO && (!m || f.material[q] === m)) c++;
+  for (let q = 0; q < f.dens.length; q++) if (f.dens[q]! >= ISO_D && (!m || f.material[q] === m)) c++;
   return c;
 };
 const box = (i0: number, j0: number, k0: number, i1: number, j1: number, k1: number, mat = "concrete", grain = 0): Op => ({ t: "fill", shape: { k: "box", i0, j0, k0, i1, j1, k1 }, mat, grain });
@@ -37,24 +37,24 @@ describe("edytor mapy: operacje", () => {
   it("walec ma pionową oś i płaskie podstawy, a mur z cegieł powstaje w zadanej orientacji", () => {
     const f = mk();
     applyOp(f, { t: "fill", shape: { k: "cyl", cx: 30, cz: 30, j0: 10, j1: 30, r: 5 }, mat: "brick", grain: 0 });
-    expect(f.density[f.idx(30, 10, 30)]).toBe(1);
-    expect(f.density[f.idx(30, 29, 30)]).toBe(1);
-    expect(f.density[f.idx(30, 30, 30)]).toBeLessThan(0.5);
-    expect(f.density[f.idx(36, 20, 30)]).toBe(0);
+    expect(f.dAt(f.idx(30, 10, 30))).toBe(1);
+    expect(f.dAt(f.idx(30, 29, 30))).toBe(1);
+    expect(f.dAt(f.idx(30, 30, 30))).toBeLessThan(0.5);
+    expect(f.dAt(f.idx(36, 20, 30))).toBe(0);
     applyOp(f, { t: "brick", i: 5, j: 10, k: 50, L: 20, H: 12, T: 8, alongZ: false, plaster: false });
     expect(f.material[f.idx(10, 15, 52)]).toBeGreaterThan(0);
-    expect(f.density[f.idx(10, 15, 60)]).toBe(0); // grubość 8 komórek w osi z
+    expect(f.dAt(f.idx(10, 15, 60))).toBe(0); // grubość 8 komórek w osi z
     applyOp(f, { t: "brick", i: 50, j: 10, k: 5, L: 20, H: 12, T: 8, alongZ: true, plaster: false });
-    expect(f.density[f.idx(52, 15, 15)]).toBeGreaterThan(0);
-    expect(f.density[f.idx(60, 15, 15)]).toBe(0);
+    expect(f.dAt(f.idx(52, 15, 15))).toBeGreaterThan(0);
+    expect(f.dAt(f.idx(60, 15, 15))).toBe(0);
   });
 
   it("operacje są przycinane do wnętrza pola (brzeg siatki zostaje zamknięty)", () => {
     const f = mk();
     applyOp(f, box(-10, 10, -10, 200, 20, 200));
-    expect(f.density[f.idx(0, 12, 40)]).toBe(0);
-    expect(f.density[f.idx(79, 12, 40)]).toBe(0);
-    expect(f.density[f.idx(1, 12, 40)]).toBe(1);
+    expect(f.dAt(f.idx(0, 12, 40))).toBe(0);
+    expect(f.dAt(f.idx(79, 12, 40))).toBe(0);
+    expect(f.dAt(f.idx(1, 12, 40))).toBe(1);
     expect(applyOp(f, box(-50, 10, 5, -2, 20, 9))).toBeNull();
   });
 });
@@ -113,9 +113,9 @@ describe("edytor mapy: prefaby", () => {
     applyOp(f, box(10, 10, 10, 40, 40, 14));
     const p = capturePrefab(mk(), { i0: 0, j0: 30, k0: 0, i1: 4, j1: 34, k1: 4 }); // pusty kawałek
     pastePrefab(f, p, 20, 20, 10, false);
-    expect(f.density[f.idx(21, 21, 11)]).toBe(1);
+    expect(f.dAt(f.idx(21, 21, 11))).toBe(1);
     pastePrefab(f, p, 20, 20, 10, true);
-    expect(f.density[f.idx(21, 21, 11)]).toBe(0);
+    expect(f.dAt(f.idx(21, 21, 11))).toBe(0);
   });
 });
 
@@ -146,12 +146,12 @@ describe("edytor mapy: historia i plik", () => {
     const f = mk();
     const h = new MapHistory(f);
     h.do(box(10, 10, 10, 30, 30, 30));
-    const after1 = Float32Array.from(f.density);
+    const after1 = Uint16Array.from(f.dens);
     h.do({ t: "erase", shape: { k: "sphere", cx: 20, cy: 20, cz: 20, r: 8 } });
     h.do(box(15, 15, 15, 25, 25, 25, "steel"));
     expect(h.count).toBe(3);
     h.undo(); h.undo();
-    expect(Float32Array.from(f.density)).toEqual(after1);
+    expect(Uint16Array.from(f.dens)).toEqual(after1);
     expect(h.count).toBe(1);
     expect(h.canRedo).toBe(true);
     h.redo(); h.redo();
@@ -176,7 +176,7 @@ describe("edytor mapy: historia i plik", () => {
     expect(typeof parsed).toBe("object");
     const g = buildMapField(parsed as typeof file);
     let diff = 0;
-    for (let q = 0; q < f.density.length; q++) if (f.density[q] !== g.density[q] || f.material[q] !== g.material[q]) diff++;
+    for (let q = 0; q < f.dens.length; q++) if (f.dAt(q) !== g.dAt(q) || f.material[q] !== g.material[q]) diff++;
     expect(diff).toBe(0);
     expect(text.length).toBeLessThan(5000);
     expect(parseMapFile("nie json")).toMatch(/JSON/);

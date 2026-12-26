@@ -50,7 +50,7 @@ Kolejność: najpierw to, co psuje grę i jest tanie, potem błędy kodu w nośn
 - [x] Z17. Różnorodność walki (2026-12-25): krzykacz, opancerzone, wabienie kamieniem (X), cichy atak (V), tryby Ucieczka i Polowanie. Zostaje ocena balansu po grze.
 - [x] Z20. Samochód od nowa (`world/vehicle.ts`), przegląd wszystkich elementów katalogu i tryb Deathmatch (2026-12-25; docs/DUNGEON.md „Deathmatch”).
 - [x] Z22. Gracz: leżenie i wychylanie; przeciwnicy: osłony, postawy, granaty; tryb Drużynowy 3 na 3 (2026-12-26).
-- [~] Z23. Miasto z piętrami (2026-12-26; w walce przeciwnicy rzadko docierają na piętro, ok. 1% czasu): nawigacja wielopoziomowa, kamienica, stanowiska przy oknach. Zostało: większy rzut mapy (blokuje pamięć: pole 1089 MB; potrzebna gęstość w 1 bajcie albo pole w blokach, zmiana wspólna z agentem fizyki).
+- [~] Z23. Miasto z piętrami (2026-12-26; w walce przeciwnicy rzadko docierają na piętro, ok. 1% czasu): nawigacja wielopoziomowa, kamienica, stanowiska przy oknach. Zostało: większy rzut mapy (pole po zapisie 16-bitowym: 813 MB ze słojami, razy dwie kopie; każde +50% rzutu to ok. +0,8 GB; dalej pomogłyby słoje i materiał w blokach jednorodnych).
 - [ ] Z21. Deathmatch po ocenie użytkownika: obrażenia, celność i liczba przeciwników; możliwe dalej: granaty przeciwników, osłony, drużyny. Gdy pełna mapa się wczytuje, a strzela kilku naraz, zdarzają się klatki po 80–100 ms.
 - [x] Z13. Lochy generowane z presetów: sektory, ziarno, minimapa, HUD w ustawieniach, przełącznik zombie (2026-12-25; docs/DUNGEON.md). Naprawione: niskie stropy, łuki zasłonięte sklepieniem, błąd audytu wiszącego materiału po zmianie mapy tuż po wybuchu.
 - [ ] Z14. Sektory, dalej: leżący gruz i ciała po powrocie, krótsze wczytywanie (3400 siatek na 3 workery; pomiar w spokoju).
@@ -273,7 +273,7 @@ Pozostałe punkty listy K są w AF2, AF4, AF17 i AF19 albo zostały naprawione.
   Pomysły: plasterkowanie solvera, szybsze kopiowanie wycinków, `blastShield` z cache, mniejszy limit zadań w locie (sprawdzić, czy `maxInFlight = 4·workery` to regres).
 - [ ] Analiza przeciążeń (`scanSections`) wznawialna w porcjach (50–150 ms po wybuchu w domek).
 - [ ] `FragmentSystem.blast` ok. 7 ms na małe ciało (marsz 1500 promieni + `split`/`remesh`): ograniczyć marsz do okolicy ładunku.
-- [ ] B1: `grain` w stronach jak `damage`; gęstość w mniejszym typie; cel < 1500 MB po serii wybuchów; pole sceny 136 M komórek (w razie kłopotów: jeden rząd na grupę albo rzadsze pole).
+- [~] B1 (2026-12-26: słoje w stronach, gęstość 16-bitowa, migawki stronami; sterty po serii wybuchów nie zmierzono): `grain` w stronach jak `damage`; gęstość w mniejszym typie; cel < 1500 MB po serii wybuchów; pole sceny 136 M komórek (w razie kłopotów: jeden rząd na grupę albo rzadsze pole).
 - [ ] Nieskończona pętla w kodzie synchronicznym jest tylko wykrywana (watchdog), nie przerywana: limity iteracji w `BlastJob` i `detach`.
 - [ ] Profilowanie: cel 60 FPS przy intensywnym ostrzale, budżet najgorszej klatki 8,3 ms.
 

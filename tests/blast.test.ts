@@ -4,7 +4,7 @@ import { AIR_SOUND_SPEED, AMMO, BLAST_COUPLING, blastIncidentEnergy, WEAPONS, bl
 import { FragmentSystem, type BodyBlastDone } from "../src/render/fragments";
 import { BlastJob, blastDamageRange, blastField, blastTransmission } from "../src/world/blast";
 import { fragmentFromField } from "../src/world/detach";
-import { DensityField, ISO, materialIdFromIndex } from "../src/world/field";
+import { DensityField, ISO, materialIdFromIndex, ISO_D, D_ONE } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 const mats = materialMap();
@@ -19,7 +19,7 @@ function slab(material: string, thick: number, extra?: (f: DensityField) => void
 }
 const solid = (f: DensityField) => {
   let n = 0;
-  for (let i = 0; i < f.density.length; i++) if (f.density[i]! >= ISO) n++;
+  for (let i = 0; i < f.dens.length; i++) if (f.dens[i]! >= ISO_D) n++;
   return n;
 };
 const lostCm3 = (f: DensityField, before: number) => (before - solid(f)) * CELL ** 3 * 1e6;
@@ -95,7 +95,7 @@ describe("wybuch w polu gęstości", () => {
   });
   it("osłanianie: ściana za pierwszą ścianą nie jest niszczona, gdy pierwsza ją osłania", () => {
     const f = slab("concrete", 0.3, (g) => g.fillBox(1, 1, 80, 159, 99, 82, "brick"));
-    const back = () => { let n = 0; for (let k = 80; k < 82; k++) for (let j = 1; j < 99; j++) for (let i = 1; i < 159; i++) if (f.density[f.idx(i, j, k)]! >= ISO) n++; return n; };
+    const back = () => { let n = 0; for (let k = 80; k < 82; k++) for (let j = 1; j < 99; j++) for (let i = 1; i < 159; i++) if (f.dens[f.idx(i, j, k)]! >= ISO_D) n++; return n; };
     const b0 = back();
     blastField(f, mats, 2.0, 2.0, 40 * CELL - CELL, E);
     expect(back()).toBe(b0);
@@ -104,7 +104,7 @@ describe("wybuch w polu gęstości", () => {
     const f = slab("concrete", 0.5);
     blastField(f, mats, 2.0, 2.0, 40 * CELL - CELL, E);
     let mid = 0;
-    for (let i = 0; i < f.density.length; i++) if (f.density[i]! > 0.05 && f.density[i]! < 0.95) mid++;
+    for (let i = 0; i < f.dens.length; i++) if (f.dAt(i) > 0.05 && f.dAt(i) < 0.95) mid++;
     expect(mid).toBeGreaterThan(50);
   });
   it("wybuch w pustce niczego nie niszczy", () => {
@@ -116,7 +116,7 @@ describe("wybuch w polu gęstości", () => {
 });
 
 describe("wybuch przyrostowy (BlastJob)", () => {
-  const densities = (f: DensityField) => Array.from(f.density);
+  const densities = (f: DensityField) => Array.from(f.dens);
   it("wynik po wielu małych krokach jest identyczny z wybuchem jednorazowym", () => {
     const a = slab("concrete", 0.5), b = slab("concrete", 0.5);
     blastField(a, mats, 2.0, 2.0, 40 * CELL - CELL, E);
@@ -140,7 +140,7 @@ describe("wybuch przyrostowy (BlastJob)", () => {
   });
   it("zgłoszone granice obejmują wszystkie zmienione węzły", () => {
     const f = slab("brick", 0.4);
-    const before = Array.from(f.density);
+    const before = Array.from(f.dens, (v) => v / D_ONE);
     const job = new BlastJob(f, mats, 2.0, 2.0, 40 * CELL - CELL, E);
     let box: { i0: number; j0: number; k0: number; i1: number; j1: number; k1: number } | null = null;
     while (!job.done) {
@@ -148,7 +148,7 @@ describe("wybuch przyrostowy (BlastJob)", () => {
       if (b) box = box ? { i0: Math.min(box.i0, b.i0), j0: Math.min(box.j0, b.j0), k0: Math.min(box.k0, b.k0), i1: Math.max(box.i1, b.i1), j1: Math.max(box.j1, b.j1), k1: Math.max(box.k1, b.k1) } : b;
     }
     for (let k = 0; k < f.nz; k++) for (let j = 0; j < f.ny; j++) for (let i = 0; i < f.nx; i++) {
-      if (f.density[f.idx(i, j, k)] !== before[f.idx(i, j, k)]) {
+      if (f.dAt(f.idx(i, j, k)) !== before[f.idx(i, j, k)]) {
         expect(box).not.toBeNull();
         expect(i >= box!.i0 && i <= box!.i1 && j >= box!.j0 && j <= box!.j1 && k >= box!.k0 && k <= box!.k1).toBe(true);
       }
@@ -242,7 +242,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
       body.v.set(0, 0, 0); body.w.set(0, 0, 0);
       return { sys, body };
     };
-    const solid = (fl: DensityField) => { let n = 0; for (let q = 0; q < fl.density.length; q++) if (fl.density[q]! >= ISO) n++; return n; };
+    const solid = (fl: DensityField) => { let n = 0; for (let q = 0; q < fl.dens.length; q++) if (fl.dens[q]! >= ISO_D) n++; return n; };
     const c = new THREE.Vector3(0.75, 3, 3); // tuż przy ścianie bloku (x ≈ 0,85–1,55)
     const a = build();
     const before = solid(a.body.frag.field);
@@ -312,11 +312,11 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
     // Ta sama daleka kostka w pełnym zadaniu wybuchu (BlastJob w jej polu) nie traci materiału: bramka niczego nie gubi.
     const g = new DensityField(16, 16, 16, CELL);
     g.fillBox(2, 2, 2, 12, 12, 12, "brick");
-    const before = g.density.reduce((n, v) => n + (v >= ISO ? 1 : 0), 0);
+    const before = g.dens.reduce((n, v) => n + (v >= ISO_D ? 1 : 0), 0);
     const res = blastField(g, mats, 2 * CELL - (range + 0.6), 7 * CELL, 7 * CELL, E);
     expect(res.destroyed).toBe(0);
     expect(res.damaged).toBe(0);
-    expect(g.density.reduce((n, v) => n + (v >= ISO ? 1 : 0), 0)).toBe(before);
+    expect(g.dens.reduce((n, v) => n + (v >= ISO_D ? 1 : 0), 0)).toBe(before);
   });
 
   it("ładunek poza polem: marsz od granicy pola daje ten sam wynik co od środka wybuchu", () => {
@@ -326,7 +326,7 @@ describe("wybuch: odporność na materiał 0 i odroczone zniszczenia ciał", () 
       const job = new BlastJob(g, mats, -0.15, 14 * CELL, 14 * CELL, E); // 0,15 m przed polem
       if (fromZero) (job as unknown as { s: number }).s = 1;
       while (!job.done) job.step(Infinity);
-      return { r: job.result(), d: Array.from(g.density), m: Array.from(g.density, (_, n) => g.getDamage(n)) };
+      return { r: job.result(), d: Array.from(g.dens), m: Array.from(g.dens, (_, n) => g.getDamage(n)) };
     };
     const a = run(false), b = run(true);
     expect(a.r.destroyed).toBeGreaterThan(0);

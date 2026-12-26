@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createBullet, createRng, getAmmo, materialMap, simulateShot } from "../src/core";
 import { crackZoneDamage, crackZoneRadiusM, crackZoneStrengths } from "../src/core/crackzone";
 import { applyImpact } from "../src/world/damage";
-import { DensityField } from "../src/world/field";
+import { DensityField, ISO_D } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 import { CELL } from "../src/world/scene";
 import { scanSections } from "../src/world/structure";
@@ -43,7 +43,7 @@ describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylin
     let inside = 0, outside = 0;
     for (let j = 10; j <= 30; j++) for (let i = 10; i <= 30; i++) {
       const q = f.idx(i, j, kMid);
-      if (f.density[q]! < 0.5) continue;
+      if (f.dens[q]! < ISO_D) continue;
       const r = Math.hypot(i * CELL - hit.hit.point.x, j * CELL - hit.hit.point.y);
       const d = f.getDamage(q);
       if (r >= cz + CELL) expect(d).toBe(0);
@@ -54,7 +54,7 @@ describe("AF2: strefa spękań wokół tunelu pocisku (rozszerzanie wnęki cylin
     expect(outside).toBeGreaterThan(100);
     const wood = shotInto("wood");
     let dmgWood = 0, dmgCon = 0;
-    for (let q = 0; q < f.density.length; q++) { dmgCon += f.getDamage(q); dmgWood += wood.f.getDamage(q); }
+    for (let q = 0; q < f.dens.length; q++) { dmgCon += f.getDamage(q); dmgWood += wood.f.getDamage(q); }
     expect(dmgWood).toBeLessThan(0.5 * dmgCon);
   });
 

@@ -5,7 +5,7 @@
  */
 import type { Material } from "../core/types";
 import { AMBIENT_C, interpTable, iso834C, surfaceHeatFlux } from "../core/fire";
-import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds } from "./field";
+import { DensityField, ISO, materialIdFromIndex, materialIndex, type Bounds, ISO_D } from "./field";
 
 export interface FireSource {
   x: number;
@@ -74,7 +74,7 @@ export class FireField {
   }
 
   private solid(q: number): boolean {
-    return this.f.density[q]! >= ISO && this.f.material[q]! !== 0;
+    return this.f.dens[q]! >= ISO_D && this.f.material[q]! !== 0;
   }
 
   /** Krok w plastrach (generator; gra wykonuje go w budżecie klatki): `dtGame` s czasu gry × `timeScale`, podkroki do 30 s (krok niejawny jest stabilny). Zwraca obszar zmienionych (zwęglonych) węzłów albo null. */
@@ -118,7 +118,7 @@ export class FireField {
         for (let e = 0; e < 6; e++) {
           const a = i + DI[e]!, b = j + DJ[e]!, d = k + DK[e]!;
           if (a < 0 || b < 0 || d < 0 || a >= nx || b >= ny || d >= nz) continue;
-          if (f.density[a + nx * (b + ny * d)]! >= ISO) continue;
+          if (f.dens[a + nx * (b + ny * d)]! >= ISO_D) continue;
           const tg = this.gasAt((a + 0.5) * c, (b + 0.5) * c, (d + 0.5) * c);
           if (tg > AMBIENT_C) { exposed.set(q, Math.max(exposed.get(q) ?? 0, tg)); break; }
         }
@@ -167,7 +167,7 @@ export class FireField {
         const a = i + DI[e]!, b = j + DJ[e]!, d = k + DK[e]!;
         if (a < 0 || b < 0 || d < 0 || a >= nx || b >= ny || d >= nz) continue;
         const qn = a + nx * (b + ny * d);
-        if (f.density[qn]! >= ISO && f.material[qn]! !== 0) {
+        if (f.dens[qn]! >= ISO_D && f.material[qn]! !== 0) {
           const pn = this.props[f.material[qn]!];
           if (!pn) continue;
           // Pole przekroju przewodzenia to ułamek wypełnienia węzłów po obu stronach (blacha przewodzi w płaszczyźnie przez swoją grubość).
@@ -214,7 +214,7 @@ export class FireField {
       const pq = this.props[f.material[q]!];
       if (pq && t >= pq.charC) {
         // Zwęglenie: węzeł zostaje (warstwa węgla izoluje i niczego nie niesie); bez `charTo` materiał spala się całkiem.
-        if (pq.charTo) f.material[q] = pq.charTo; else { f.density[q] = 0; f.material[q] = 0; heat.delete(q); }
+        if (pq.charTo) f.material[q] = pq.charTo; else { f.dens[q] = 0; f.material[q] = 0; heat.delete(q); }
         const i = q % nx, j = Math.floor(q / nx) % ny, k = Math.floor(q / (nx * ny));
         burned = burned ? { i0: Math.min(burned.i0, i), j0: Math.min(burned.j0, j), k0: Math.min(burned.k0, k), i1: Math.max(burned.i1, i + 1), j1: Math.max(burned.j1, j + 1), k1: Math.max(burned.k1, k + 1) } : { i0: i, j0: j, k0: k, i1: i + 1, j1: j + 1, k1: k + 1 };
       } else if (t < AMBIENT_C + COOL_EPS) heat.delete(q);

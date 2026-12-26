@@ -6,7 +6,7 @@ import { FragmentSystem } from "../src/render/fragments";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { BlastJob, airRoute, blastTransmission } from "../src/world/blast";
 import { detachFloating, detachPoints } from "../src/world/detach";
-import { ISO } from "../src/world/field";
+import { ISO, ISO_D } from "../src/world/field";
 import { buildRangeLab } from "../src/world/scene";
 
 // Seria PG-7 w ścianę EU i w jej gruz (logs/ 2026-12-22, noc): po wprowadzeniu korekty wnikania na pseudo-prędkościach ciało zakleszczone między
@@ -36,7 +36,7 @@ describe("seria PG-7 w gruz ściany EU", () => {
       while (!job.done) job.step(1e5);
       for (const r of crumbs) if (r.kind === "fragment") sys.addFromBlast(r.fragment, at, E, shield);
       for (const h of job.hits) {
-        const alive = h.nodes()!.filter((q) => f.density[q]! >= ISO);
+        const alive = h.nodes()!.filter((q) => f.dens[q]! >= ISO_D);
         for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [alive]) {
           const res = detachPoints(f, Int32Array.from(p), mats);
           if (res.kind === "fragment") sys.addFromBlast(res.fragment, at, E, shield);

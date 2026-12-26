@@ -3,7 +3,7 @@ import { AMMO, createBullet, createRng, getWarhead, jetAmmo, materialMap, simula
 import { BlastJob } from "../src/world/blast";
 import { crumbleThin, detachFloating, detachOverloaded } from "../src/world/detach";
 import { applyImpact } from "../src/world/damage";
-import { DensityField, ISO } from "../src/world/field";
+import { DensityField, ISO, ISO_D } from "../src/world/field";
 import { FieldWorld } from "../src/world/raycast";
 const mats = materialMap(); const CELL = 0.025; const n = (m: number) => Math.round(m / CELL);
 const mat = process.argv[2] ?? "brick", th = Number(process.argv[3] ?? 0.25);
@@ -30,7 +30,7 @@ while (!job.done) job.step(Infinity);
 const win = { i0: n(X0), j0: n(0.4), k0: n(ZW) - 6, i1: n(X0 + 2), j1: n(2.9), k1: n(ZW) + n(th) + 6 };
 const stage = process.env.STAGE ?? "all";
 if (stage !== "blast") {
-  const solid = () => { let c = 0; for (const v of f.density) if (v >= ISO) c++; return c; };
+  const solid = () => { let c = 0; for (const v of f.dens) if (v >= ISO_D) c++; return c; };
   const a = solid();
   detachFloating(f, win, mats); const b2 = solid();
   for (let r = 0; r < 4; r++) detachOverloaded(f, win, mats);
@@ -40,10 +40,10 @@ if (stage !== "blast") {
 const k0 = n(ZW);
 const show = (k: number, label: string) => {
   console.log(`--- ${label} (k=${k}, z=${(k * CELL).toFixed(3)}), x slab, co 5 cm`);
-  for (let j = n(2.9); j >= n(0.4); j -= 2) { let r = ""; for (let i = n(X0); i < n(X0 + 2); i += 2) r += f.density[f.idx(i, j, k)]! >= ISO ? "#" : "."; console.log(r); }
+  for (let j = n(2.9); j >= n(0.4); j -= 2) { let r = ""; for (let i = n(X0); i < n(X0 + 2); i += 2) r += f.dens[f.idx(i, j, k)]! >= ISO_D ? "#" : "."; console.log(r); }
 };
 const ks = [0, Math.round(n(th) / 2), n(th) - 1];
 for (const d of ks) show(k0 + d, `głębokość ${(d * CELL * 100).toFixed(0)} cm`);
 
 console.log("--- uszkodzenie na powierzchni (cyfra = 0..9, . = brak, ' ' = usunięte)");
-for (let j = n(2.9); j >= n(0.4); j -= 2) { let r = ""; for (let i = n(X0); i < n(X0 + 2); i += 2) { const q = f.idx(i, j, k0); r += f.density[q]! < ISO ? " " : f.getDamage(q) < 0.02 ? "." : String(Math.min(9, Math.floor(f.getDamage(q) * 10))); } console.log(r); }
+for (let j = n(2.9); j >= n(0.4); j -= 2) { let r = ""; for (let i = n(X0); i < n(X0 + 2); i += 2) { const q = f.idx(i, j, k0); r += f.dens[q]! < ISO_D ? " " : f.getDamage(q) < 0.02 ? "." : String(Math.min(9, Math.floor(f.getDamage(q) * 10))); } console.log(r); }

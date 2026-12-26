@@ -463,7 +463,7 @@ export class ChunkManager {
     if (this.workers.length === 0) return null;
     const key = -(++this.remoteSeq);
     const snap = snapshotChunk(f, key, cx, cy, cz);
-    const transfer: ArrayBuffer[] = [snap.density.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
+    const transfer: ArrayBuffer[] = [snap.dens.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
     if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
     return new Promise((resolve) => {
       this.remote.set(key, resolve);
@@ -546,7 +546,7 @@ export class ChunkManager {
     const cx = key % this.ncx, cy = Math.floor(key / this.ncx) % this.ncy, cz = Math.floor(key / (this.ncx * this.ncy));
     if (chunkIsUniform(this.field, cx * CHUNK, cy * CHUNK, cz * CHUNK)) { this.applyMesh(key, null); return true; }
     const snap = snapshotChunk(this.field, key, cx, cy, cz);
-    const transfer: ArrayBuffer[] = [snap.density.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
+    const transfer: ArrayBuffer[] = [snap.dens.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
     if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
     this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
     this.inFlight.add(key);

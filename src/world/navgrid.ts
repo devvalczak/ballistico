@@ -1,3 +1,4 @@
+import { ISO_D } from "./field";
 import type { DensityField } from "./field";
 import type { Bounds } from "./field";
 
@@ -38,7 +39,7 @@ export class WalkColumns {
 
   /** Przelicza kolumny [i0, i1) × [k0, k1). */
   update(i0: number, k0: number, i1: number, k1: number): void {
-    const f = this.f, nx = f.nx, ny = f.ny, d = f.density, c = f.cell;
+    const f = this.f, nx = f.nx, ny = f.ny, d = f.dens, c = f.cell;
     const need = Math.round(this.clearM / c);
     i0 = Math.max(0, i0); k0 = Math.max(0, k0); i1 = Math.min(nx, i1); k1 = Math.min(f.nz, k1);
     const x = i1 > i0 && k1 > k0 ? this.extra?.(i0 * c, k0 * c, i1 * c, k1 * c) ?? null : null;
@@ -47,7 +48,7 @@ export class WalkColumns {
       for (let i = i0; i < i1; i++) {
         let floorJ = -1, run = 0, level = 0;
         for (let j = 0; j < ny; j++) {
-          if (d[i + nx * (j + ny * k)]! >= 0.5 || (j >= j0 && j <= j1 && x!.at(i * c, j * c, k * c))) { floorJ = j; run = 0; }
+          if (d[i + nx * (j + ny * k)]! >= ISO_D || (j >= j0 && j <= j1 && x!.at(i * c, j * c, k * c))) { floorJ = j; run = 0; }
           else if (floorJ >= 0 && ++run === need) { this.floors[level]![i + nx * k] = (floorJ + 0.5) * c; if (++level === this.levels) break; }
         }
         for (; level < this.levels; level++) this.floors[level]![i + nx * k] = NaN;

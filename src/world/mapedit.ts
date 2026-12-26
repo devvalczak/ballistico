@@ -1,6 +1,6 @@
 import { MATERIALS } from "../core/data";
 import { buildBrickWall } from "./builders";
-import { DensityField, GRAIN, materialIndex, type Bounds } from "./field";
+import { DensityField, GRAIN, materialIndex, type Bounds, ISO_D } from "./field";
 
 /**
  * Rdzeń edytora mapy (bez DOM i Three.js): operacje na polu gęstości, prefaby (kopiowanie, obrót, odbicie, kompresja), historia cofnij/ponów
@@ -90,7 +90,7 @@ export function opBox(f: DensityField, op: Op): Box | null {
 const grainOf = (g: number): 0 | 1 | 2 | 3 | 4 => (g >= 0 && g <= 4 ? (g as 0 | 1 | 2 | 3 | 4) : 0);
 
 function clearNode(f: DensityField, q: number): void {
-  f.density[q] = 0;
+  f.dens[q] = 0;
   f.material[q] = 0;
   f.grain.set(q, 0);
   if (f.damage) f.damage.set(q, 0);
@@ -120,9 +120,9 @@ export function applyOp(f: DensityField, op: Op): Bounds | null {
       for (let j = box.j0; j < box.j1; j++)
         for (let i = box.i0; i < box.i1; i++) {
           const a = tmp.idx(i - op.i + 1, j - op.j + 1, k - op.k + 1);
-          if (tmp.density[a]! <= 0) continue;
+          if (tmp.dens[a]! <= 0) continue;
           const q = f.idx(i, j, k);
-          f.density[q] = tmp.density[a]!;
+          f.setD(q, tmp.dAt(a));
           f.material[q] = tmp.material[a]!;
           f.grain.set(q, tmp.grain.get(a));
           if (f.damage) f.damage.set(q, 0);
@@ -140,17 +140,17 @@ export function applyOp(f: DensityField, op: Op): Bounds | null {
           if (v <= 0) continue;
           const q = f.idx(i, j, k);
           if (op.t === "erase") {
-            const nd = Math.min(f.density[q]!, 1 - v);
+            const nd = Math.min(f.dAt(q), 1 - v);
             if (nd <= 0.001) clearNode(f, q);
-            else { f.density[q] = nd; if (f.damage) f.damage.set(q, 0); }
+            else { f.setD(q, nd); if (f.damage) f.damage.set(q, 0); }
           } else if (op.t === "fill") {
-            const d0 = f.density[q]!;
+            const d0 = f.dAt(q);
             if (v >= d0) {
-              f.density[q] = v;
+              f.setD(q, v);
               if (v >= 0.5 || d0 < 0.5) { f.material[q] = m; f.grain.set(q, g); }
               if (f.damage) f.damage.set(q, 0);
             }
-          } else if (v >= 0.5 && f.density[q]! >= 0.5) {
+          } else if (v >= 0.5 && f.dens[q]! >= ISO_D) {
             f.material[q] = m; // malowanie: tylko zmiana materiału istniejącej bryły
             f.grain.set(q, g);
           }
@@ -188,7 +188,7 @@ export function capturePrefab(f: DensityField, b: Box): Prefab {
         const gi = b.i0 + i, gj = b.j0 + j, gk = b.k0 + k;
         if (!f.inRange(gi, gj, gk)) continue;
         const q = f.idx(gi, gj, gk);
-        const dv = f.density[q]!;
+        const dv = f.dAt(q);
         if (dv <= 0) continue;
         const mi = f.material[q]!;
         if (!mi) continue;
@@ -259,7 +259,7 @@ function pastePrefabBox(f: DensityField, p: Prefab, i0: number, j0: number, k0: 
         const a = i + p.w * (j + p.h * k);
         const q = f.idx(gi, gj, gk);
         if (!p.dens[a]) { if (overwrite) clearNode(f, q); continue; }
-        f.density[q] = p.dens[a]! / 255;
+        f.setD(q, p.dens[a]! / 255);
         f.material[q] = ids[p.mat[a]! - 1] ?? 0;
         f.grain.set(q, p.grain[a]!);
         if (f.damage) f.damage.set(q, 0);
@@ -331,7 +331,7 @@ export function placementBox(hit: { point: { x: number; y: number; z: number }; 
 
 export interface Snapshot {
   box: Box;
-  density: Float32Array;
+  dens: Uint16Array;
   material: Uint8Array;
   grain: Uint8Array;
   damage: Uint8Array | null;
@@ -339,11 +339,11 @@ export interface Snapshot {
 
 export function takeSnapshot(f: DensityField, b: Box): Snapshot {
   const n = volume(b);
-  const s: Snapshot = { box: b, density: new Float32Array(n), material: new Uint8Array(n), grain: new Uint8Array(n), damage: f.damage ? new Uint8Array(n) : null };
+  const s: Snapshot = { box: b, dens: new Uint16Array(n), material: new Uint8Array(n), grain: new Uint8Array(n), damage: f.damage ? new Uint8Array(n) : null };
   let a = 0;
   for (let k = b.k0; k < b.k1; k++) for (let j = b.j0; j < b.j1; j++) for (let i = b.i0; i < b.i1; i++, a++) {
     const q = f.idx(i, j, k);
-    s.density[a] = f.density[q]!; s.material[a] = f.material[q]!; s.grain[a] = f.grain.get(q);
+    s.dens[a] = f.dens[q]!; s.material[a] = f.material[q]!; s.grain[a] = f.grain.get(q);
     if (s.damage) s.damage[a] = f.damage!.get(q);
   }
   return s;
@@ -354,7 +354,7 @@ export function restoreSnapshot(f: DensityField, s: Snapshot): Bounds {
   let a = 0;
   for (let k = b.k0; k < b.k1; k++) for (let j = b.j0; j < b.j1; j++) for (let i = b.i0; i < b.i1; i++, a++) {
     const q = f.idx(i, j, k);
-    f.density[q] = s.density[a]!; f.material[q] = s.material[a]!; f.grain.set(q, s.grain[a]!);
+    f.dens[q] = s.dens[a]!; f.material[q] = s.material[a]!; f.grain.set(q, s.grain[a]!);
     if (f.damage) f.damage.set(q, s.damage ? s.damage[a]! : 0);
   }
   return { i0: b.i0 - 1, j0: b.j0 - 1, k0: b.k0 - 1, i1: b.i1, j1: b.j1, k1: b.k1 };

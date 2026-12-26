@@ -3,6 +3,7 @@
  * (`crash-*-replay.json`) i wczytywany przez `tools/replay.ts`, który powtarza tę klatkę bez gry. Pola są kodowane gzip + base64
  * (CompressionStream: przeglądarka i Node ≥ 18), więc odtworzenie jest dokładne co do bitu.
  */
+import { D_ONE, toD } from "../world/field";
 import { DamageStore, DensityField } from "../world/field";
 
 /** Pole (całe albo wycinek) w zrzucie. */
@@ -78,15 +79,15 @@ export async function packFloats(f: Float32Array): Promise<string> { return pack
 export async function unpackFloats(s: string): Promise<Float32Array> { const u8 = await unpackBytes(s); return new Float32Array(u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength)); }
 
 /** Surowe tablice wycinka pola [i0,i1) × [j0,j1) × [k0,k1) (kopiowane od razu: pakowanie jest asynchroniczne, a pole może się zmienić). */
-export interface RawField { nx: number; ny: number; nz: number; cell: number; density: Float32Array; material: Uint8Array; grain: Uint8Array; damage: Uint8Array | null }
+export interface RawField { nx: number; ny: number; nz: number; cell: number; dens: Uint16Array; material: Uint8Array; grain: Uint8Array; damage: Uint8Array | null }
 export function copyFieldRegion(f: DensityField, i0: number, j0: number, k0: number, i1: number, j1: number, k1: number): RawField {
   const nx = i1 - i0, ny = j1 - j0, nz = k1 - k0, n = nx * ny * nz;
-  const density = new Float32Array(n), material = new Uint8Array(n), grain = new Uint8Array(n);
+  const dens = new Uint16Array(n), material = new Uint8Array(n), grain = new Uint8Array(n);
   const damage = f.damage ? new Uint8Array(n) : null;
   let anyDamage = false;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) {
     const src = f.idx(i0, j0 + j, k0 + k), dst = nx * (j + ny * k);
-    density.set(f.density.subarray(src, src + nx), dst);
+    dens.set(f.dens.subarray(src, src + nx), dst);
     material.set(f.material.subarray(src, src + nx), dst);
     for (let i = 0; i < nx; i++) {
       const g = f.grain.get(src + i);
@@ -94,14 +95,15 @@ export function copyFieldRegion(f: DensityField, i0: number, j0: number, k0: num
       if (damage) { const d = f.damage!.get(src + i); if (d) { damage[dst + i] = d; anyDamage = true; } }
     }
   }
-  return { nx, ny, nz, cell: f.cell, density, material, grain, damage: anyDamage ? damage : null };
+  return { nx, ny, nz, cell: f.cell, dens, material, grain, damage: anyDamage ? damage : null };
 }
 export async function packField(r: RawField): Promise<FieldDump> {
-  return { nx: r.nx, ny: r.ny, nz: r.nz, cell: r.cell, density: await packFloats(r.density), material: await packBytes(r.material), grain: await packBytes(r.grain), damage: r.damage ? await packBytes(r.damage) : null };
+  return { nx: r.nx, ny: r.ny, nz: r.nz, cell: r.cell, density: await packFloats(Float32Array.from(r.dens, (v) => v / D_ONE)), material: await packBytes(r.material), grain: await packBytes(r.grain), damage: r.damage ? await packBytes(r.damage) : null };
 }
 export async function unpackField(d: FieldDump): Promise<DensityField> {
   const f = new DensityField(d.nx, d.ny, d.nz, d.cell);
-  f.density.set(await unpackFloats(d.density));
+  const dn = await unpackFloats(d.density); // zrzut trzyma ułamki (stare zrzuty z logs/ dalej się czytają)
+  for (let n = 0; n < dn.length; n++) f.dens[n] = toD(dn[n]!);
   f.material.set(await unpackBytes(d.material));
   const g = await unpackBytes(d.grain);
   for (let n = 0; n < g.length; n++) if (g[n]) f.grain.set(n, g[n]!);

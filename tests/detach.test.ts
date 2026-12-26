@@ -6,13 +6,13 @@ import { FragmentSystem } from "../src/render/fragments";
 import { detachReport } from "../src/render/replay";
 import { bakeFragment, detachFloating, detachOverloaded, detachOverloadedGen, findFloating, grainFactor, OVERLOAD_MAX_RESCANS, setDetachProbe, type StaleCheck } from "../src/world/detach";
 import { analyzeDetach } from "../src/world/detachreport";
-import { materialIdFromIndex } from "../src/world/field";
+import { materialIdFromIndex, D_ONE, ISO_D } from "../src/world/field";
 import { DensityField, ISO, type Bounds } from "../src/world/field";
 import { CELL, buildRangeLab } from "../src/world/scene";
 
 const mats = materialMap();
 const all = (f: DensityField): Bounds => ({ i0: 0, j0: 0, k0: 0, i1: f.nx - 1, j1: f.ny - 1, k1: f.nz - 1 });
-const mass = (f: DensityField) => f.density.reduce((s, v) => s + v, 0);
+const mass = (f: DensityField) => (f.dens.reduce((s, v) => s + v, 0) / D_ONE);
 
 /** Grunt + słup 6×6 komórek, 40 komórek wysokości (z belką na wierzchu). */
 const OX = 40; // przesunięcie gry względem początku świata (komórki), żeby przewrócony kawałek miał gdzie upaść
@@ -26,7 +26,7 @@ function gate() {
 }
 /** Przecina słup poziomą szczeliną na wysokości y (komórki), z marginesem na rampę. */
 function cut(f: DensityField, jFrom: number, jTo: number) {
-  for (let k = OZ + 12; k < OZ + 25; k++) for (let j = jFrom; j < jTo; j++) for (let i = OX + 12; i < OX + 25; i++) f.density[f.idx(i, j, k)] = 0;
+  for (let k = OZ + 12; k < OZ + 25; k++) for (let j = jFrom; j < jTo; j++) for (let i = OX + 12; i < OX + 25; i++) f.dens[f.idx(i, j, k)] = 0;
   return { i0: OX + 12, j0: jFrom, k0: OZ + 12, i1: OX + 24, j1: jTo, k1: OZ + 24 };
 }
 
@@ -76,7 +76,7 @@ describe("łączność i odrywanie", () => {
   it("drobny odprysk rozsypuje się w pył zamiast stawać się ciałem", () => {
     const f = gate();
     // narożnik betonu odcięty 2 komórkami wokół punktu (3 punkty)
-    f.density[f.idx(OX + 15, 49, OZ + 15)] = 1; // nic nie zmienia – kawałek połączony
+    f.dens[f.idx(OX + 15, 49, OZ + 15)] = D_ONE; // nic nie zmienia – kawałek połączony
     // izolowana wysepka 3 punktów w powietrzu
     f.fillBox(30, 60, 30, 33, 61, 31, "concrete"); // węzły z materiałem (puste węzły bez materiału są pomijane przy wycinaniu)
     const res = detachFloating(f, { i0: 28, j0: 58, k0: 28, i1: 34, j1: 62, k1: 32 }, mats);
@@ -143,7 +143,7 @@ describe("bryła sztywna oderwanego kawałka", () => {
   it("bakeFragment bez obrotu odtwarza kształt kawałka w tym samym miejscu", () => {
     const f = gate();
     const b = cut(f, 25, 28);
-    const original = f.density.slice();
+    const original = Float32Array.from(f.dens, (v) => v / D_ONE);
     const res = detachFloating(f, b, mats)[0]!;
     if (res.kind !== "fragment") throw new Error("oczekiwano kawałka");
     const fr = res.fragment;
@@ -151,7 +151,7 @@ describe("bryła sztywna oderwanego kawałka", () => {
     const id = new THREE.Matrix4().identity().elements;
     expect(bakeFragment(f, fr, com, id)).not.toBeNull();
     let diff = 0;
-    for (let n = 0; n < original.length; n++) diff += Math.abs(f.density[n]! - original[n]!);
+    for (let n = 0; n < original.length; n++) diff += Math.abs(f.dAt(n) - original[n]!);
     expect(diff / fr.points).toBeLessThan(0.05); // praktycznie ten sam kształt
   });
 
@@ -287,7 +287,7 @@ describe("bryła sztywna oderwanego kawałka", () => {
       settle(sys, 1);
       // Wycięcie przekroju (jak po trafieniu w szyjkę).
       const ci = Math.round(neck.center.x / CELL), cj = Math.round(neck.center.y / CELL), ck = Math.round(neck.center.z / CELL);
-      for (let k = -4; k <= 4; k++) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (ci + i < 63) f.density[f.idx(ci + i, cj + j, ck + k)] = 0;
+      for (let k = -4; k <= 4; k++) for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) if (ci + i < 63) f.dens[f.idx(ci + i, cj + j, ck + k)] = 0;
       const y0 = sys.poses()[0]!.pos.y;
       settle(sys, 0.8);
       expect(broke()).toBe(1);
@@ -302,7 +302,7 @@ describe("ciężka pusta ściana na wąskim pasku", () => {
     const n = (m: number) => Math.round(m / CELL);
     const x0 = n(0.6 + 5 * 2.5), zA = n(3.5), gy = n(0.25), strip = 8;
     const J = gy + n(1.3);
-    for (let k = zA - 2; k < zA + 16; k++) for (let j = gy + 1; j < J; j++) for (let i = x0 + strip; i < x0 + n(2.0); i++) f.density[f.idx(i, j, k)] = 0;
+    for (let k = zA - 2; k < zA + 16; k++) for (let j = gy + 1; j < J; j++) for (let i = x0 + strip; i < x0 + n(2.0); i++) f.dens[f.idx(i, j, k)] = 0;
     const b = { i0: x0 - 2, j0: J - 10, k0: zA - 4, i1: x0 + strip + 10, j1: J + 10, k1: zA + 16 };
     const res = detachOverloaded(f, b, materialMap());
     const big = res.filter((r) => r.kind === "fragment" && r.fragment.mass > 300);
@@ -335,7 +335,7 @@ describe("analiza przeciążeń na zmieniającym się polu (LOG-T2)", () => {
     let asked = 0;
     const stale: StaleCheck = { rescans: 0, gaveUp: false, restart: () => undefined, changed: () => {
       if (asked++ > 0) return false;
-      for (let k = 18; k <= 22; k++) for (let j = 50; j <= 54; j++) for (let i = 20; i <= 110; i++) f.density[f.idx(i, j, k)] = 0;
+      for (let k = 18; k <= 22; k++) for (let j = 50; j <= 54; j++) for (let i = 20; i <= 110; i++) f.dens[f.idx(i, j, k)] = 0;
       return true;
     } };
     expect(run(f, stale)).toEqual([]);
@@ -371,7 +371,7 @@ describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
     let seen: { piece: Uint8Array; why: string; field: DensityField } | null = null;
     setDetachProbe((pf, idxs, _bb, why) => {
       const copy = new DensityField(pf.nx, pf.ny, pf.nz, pf.cell);
-      copy.density.set(pf.density); copy.material.set(pf.material);
+      copy.dens.set(pf.dens); copy.material.set(pf.material);
       const piece = new Uint8Array(pf.nx * pf.ny * pf.nz);
       for (const n of idxs) piece[n] = 1;
       seen = { piece, why, field: copy };
@@ -391,7 +391,7 @@ describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
     const f = gate();
     // „Bryła” = górna część słupa z belką, ale słup nieprzecięty: styk przez przekrój słupa (6 × 6 = 36 par) z resztą stojącą na gruncie.
     const piece = new Uint8Array(f.nx * f.ny * f.nz);
-    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < f.nx; i++) { const n = f.idx(i, j, k); if (f.density[n]! >= ISO) piece[n] = 1; }
+    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < f.nx; i++) { const n = f.idx(i, j, k); if (f.dens[n]! >= ISO_D) piece[n] = 1; }
     const a = analyzeDetach(f, piece, mats);
     expect(a.contact.pairs).toBe(36);
     expect(a.contact.byMaterial.concrete).toBe(36);
@@ -402,7 +402,7 @@ describe("raport oderwania (sonda przed wycięciem i analiza)", () => {
   it("raport z kontekstem analizy (LOG-T2): wycinek obejmuje okno analizy, a kontekst (okno, zmiany pola) trafia do raportu", async () => {
     const f = gate();
     const idxs: number[] = [];
-    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < 10; i++) { const n = f.idx(i, j, k); if (f.density[n]! >= ISO) idxs.push(n); }
+    for (let k = 0; k < f.nz; k++) for (let j = 28; j < f.ny; j++) for (let i = 0; i < 10; i++) { const n = f.idx(i, j, k); if (f.dens[n]! >= ISO_D) idxs.push(n); }
     const piece = { i0: 0, j0: 28, k0: 0, i1: 9, j1: f.ny - 1, k1: f.nz - 1 };
     const window = { i0: f.nx - 6, j0: 2, k0: 0, i1: f.nx - 1, j1: 10, k1: 5 }; // daleko od bryły
     const plain = await detachReport(f, Int32Array.from(idxs), piece, "test", 1)! as { version: number; region: Bounds; analysis?: unknown };

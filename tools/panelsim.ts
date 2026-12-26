@@ -7,7 +7,7 @@ import { FragmentSystem } from "../src/render/fragments";
 import { AirPanelJob } from "../src/world/airload";
 import { blastTransmission } from "../src/world/blast";
 import { detachFloating, detachPoints, hangingComponents } from "../src/world/detach";
-import { ISO } from "../src/world/field";
+import { ISO, ISO_D } from "../src/world/field";
 import { CELL, HOUSE, HOUSE_ORIGIN, buildRangeLab } from "../src/world/scene";
 
 const mats = materialMap();
@@ -30,7 +30,7 @@ let nb = 0;
 for (const h of job.hits.sort((a, b) => a.distance - b.distance)) {
   const all = h.nodes();
   if (!all) continue;
-  const alive = all.filter((q) => f.density[q]! >= ISO);
+  const alive = all.filter((q) => f.dens[q]! >= ISO_D);
   if (alive.length < 0.4 * all.length) continue;
   const r = detachPoints(f, alive, mats);
   if (r.kind === "fragment") { sys.addFromBlast(r.fragment, c, E, shield); nb++; }

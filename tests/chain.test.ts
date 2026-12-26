@@ -225,7 +225,7 @@ describe("wahadło: tarcza na łańcuchu", () => {
     for (let i = 0; i < 30; i++) sys.update(1 / 60);
     const y0 = sys.poses()[0]!.pos.y;
     // wycięcie wysięgnika wokół zaczepu
-    for (let k = -8; k <= 8; k++) for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) field.density[field.idx(Math.round(a.x / CELL) + i, Math.round(a.y / CELL) + j, Math.round(a.z / CELL) + k)] = 0;
+    for (let k = -8; k <= 8; k++) for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) field.dens[field.idx(Math.round(a.x / CELL) + i, Math.round(a.y / CELL) + j, Math.round(a.z / CELL) + k)] = 0;
     for (let i = 0; i < 30; i++) sys.update(1 / 60);
     expect(sys.poses()[0]?.pos.y ?? 0).toBeLessThan(y0 - 0.3);
   });
@@ -254,7 +254,7 @@ describe("tarcza przestrzelona na pół", () => {
     const local = disc.field;
     // Pas przez środek tarczy: wycięcie poziomej szczeliny na całej szerokości (jak po przestrzale wzdłuż średnicy).
     const jc = Math.round(local.ny / 2);
-    for (let k = 0; k < local.nz; k++) for (let j = jc - 1; j <= jc + 1; j++) for (let i = 0; i < local.nx; i++) local.density[local.idx(i, j, k)] = 0;
+    for (let k = 0; k < local.nz; k++) for (let j = jc - 1; j <= jc + 1; j++) for (let i = 0; i < local.nx; i++) local.dens[local.idx(i, j, k)] = 0;
     expect(sys.split(1, mats)).toBe(true);
     expect(sys.count).toBe(2); // główna (na łańcuchu) i odcięta
     const poses = sys.poses();

@@ -1,3 +1,4 @@
+import { ISO_D } from "./field";
 import type { Bounds, DensityField } from "./field";
 
 /** Zawartość komórki mapy: poza zasięgiem / pusto, posadzka, mur, cienka przeszkoda (krata, drzwi z boku, deski). */
@@ -38,19 +39,19 @@ export class MapRaster {
   }
 
   private update(x0: number, z0: number, x1: number, z1: number): void {
-    const { f, res } = this, c = f.cell, d = f.density, st = f.nx * f.ny;
+    const { f, res } = this, c = f.cell, d = f.dens, st = f.nx * f.ny;
     const chest = Math.min(f.ny - 1, Math.round((this.level + 1.3) / c)), waist = Math.min(f.ny - 1, Math.round((this.level + 0.9) / c));
     const top = Math.min(f.ny - 1, Math.round((this.level + 0.5) / c)), low = Math.max(0, Math.round((this.level - 0.6) / c));
     for (let z = Math.max(0, z0); z < Math.min(this.h, z1); z++) for (let x = Math.max(0, x0); x < Math.min(this.w, x1); x++) {
       const i0 = Math.round((x * res) / c), i1 = Math.min(f.nx, Math.round(((x + 1) * res) / c)), k0 = Math.round((z * res) / c), k1 = Math.min(f.nz, Math.round(((z + 1) * res) / c));
       let hit = 0, n = 0;
-      for (let k = k0; k < k1; k++) for (let i = i0; i < i1; i++) { n++; if (d[i + f.nx * chest + st * k]! >= 0.5 || d[i + f.nx * waist + st * k]! >= 0.5) hit++; }
+      for (let k = k0; k < k1; k++) for (let i = i0; i < i1; i++) { n++; if (d[i + f.nx * chest + st * k]! >= ISO_D || d[i + f.nx * waist + st * k]! >= ISO_D) hit++; }
       let v: number = RASTER.none;
       if (hit * 2 >= n && n > 0) v = RASTER.wall;
       else if (hit > 0) v = RASTER.thin;
       else {
         const i = Math.min(f.nx - 1, (i0 + i1) >> 1), k = Math.min(f.nz - 1, (k0 + k1) >> 1);
-        for (let j = top; j >= low; j--) if (d[i + f.nx * j + st * k]! >= 0.5) { v = RASTER.floor; break; }
+        for (let j = top; j >= low; j--) if (d[i + f.nx * j + st * k]! >= ISO_D) { v = RASTER.floor; break; }
       }
       this.cells[x + this.w * z] = v;
     }

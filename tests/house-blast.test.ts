@@ -6,7 +6,7 @@ import { FragmentSystem } from "../src/render/fragments";
 import { AirPanelJob, yieldLinePieces } from "../src/world/airload";
 import { BlastJob, airRoute, blastTransmission } from "../src/world/blast";
 import { crumbleThin, detachFloating, detachPoints } from "../src/world/detach";
-import { ISO, materialIdFromIndex } from "../src/world/field";
+import { ISO, materialIdFromIndex, ISO_D } from "../src/world/field";
 import { CELL, buildRangeLab } from "../src/world/scene";
 
 // Pełny łańcuch jak w grze (bez grafiki): PG-7 przy domku na poligonie → krater → panele pod falą w częściach (linie załomów) → ciała z pędem
@@ -38,7 +38,7 @@ describe("PG-7 w domek: łańcuch następstw bez sztucznej energii", () => {
     const shield = (a: THREE.Vector3, b: THREE.Vector3) => blastTransmission(f, mats, a, b, E);
     for (const r of crumbs) if (r.kind === "fragment") sys.addFromBlast(r.fragment, at, E, shield);
     for (const h of job.hits) {
-      const alive = h.nodes()!.filter((q) => f.density[q]! >= ISO);
+      const alive = h.nodes()!.filter((q) => f.dens[q]! >= ISO_D);
       for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [alive]) {
         const res = detachPoints(f, Int32Array.from(p), mats);
         if (res.kind === "fragment") sys.addFromBlast(res.fragment, at, E, shield);
@@ -130,7 +130,7 @@ describe("PG-7 prosto w ścianę EU (pustak): wyłom, nie rozsypanie całej ści
     const E = wh.blastEnergyJ, Eair = E * (wh.airBlastFraction ?? 1);
     const c = { x: 14.1, y: 1.4, z: 3.45 };
     const x0 = Math.floor(13.0 / CELL), x1 = Math.ceil(15.3 / CELL), z0 = Math.floor(3.3 / CELL), z1 = Math.ceil(3.9 / CELL), y1 = Math.ceil(3 / CELL);
-    const count = () => { let n = 0; for (let k = z0; k <= z1; k++) for (let j = 0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const q = f.idx(i, j, k); if (f.density[q]! >= ISO && f.material[q] !== 0 && materialIdFromIndex(f.material[q]!) !== "soil") n++; } return n; };
+    const count = () => { let n = 0; for (let k = z0; k <= z1; k++) for (let j = 0; j <= y1; j++) for (let i = x0; i <= x1; i++) { const q = f.idx(i, j, k); if (f.dens[q]! >= ISO_D && f.material[q] !== 0 && materialIdFromIndex(f.material[q]!) !== "soil") n++; } return n; };
     const n0 = count();
     const bj = new BlastJob(f, mats, c.x, c.y, c.z, E, undefined, undefined, wh.sourceRadiusM ?? 0);
     while (!bj.done) bj.step(1e5);
@@ -142,7 +142,7 @@ describe("PG-7 prosto w ścianę EU (pustak): wyłom, nie rozsypanie całej ści
     while (!job.done) job.step(1e5);
     expect(job.hits.length).toBeGreaterThan(0); // ścianki przy wyłomie pękają
     for (const h of job.hits) {
-      const alive = h.nodes()!.filter((q) => f.density[q]! >= ISO);
+      const alive = h.nodes()!.filter((q) => f.dens[q]! >= ISO_D);
       for (const p of h.mode === "plyta" ? yieldLinePieces(f, alive, h.axis, mats) : [alive]) detachPoints(f, Int32Array.from(p), mats);
     }
     const floating = br.bounds ? detachFloating(f, br.bounds, mats).filter((r) => r.kind === "fragment").reduce((a, r) => a + (r.kind === "fragment" ? r.fragment.mass : 0), 0) : 0;

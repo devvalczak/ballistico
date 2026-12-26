@@ -5,7 +5,7 @@ import { FragmentSystem } from "../src/render/fragments";
 import { DebrisSystem, debrisSpec } from "../src/render/debris";
 import { DustSystem } from "../src/render/dust";
 import { fragmentFromField } from "../src/world/detach";
-import { DensityField, ISO } from "../src/world/field";
+import { DensityField, ISO, ISO_D } from "../src/world/field";
 import { CELL } from "../src/world/scene";
 
 const mats = materialMap();
@@ -43,7 +43,7 @@ describe("sprzątanie sceny po zniszczeniu", () => {
     fr.origin = { x: x - fr.comLocal.x, y: y - fr.comLocal.y, z: 3 - fr.comLocal.z };
     return fr;
   };
-  const solid = (f: DensityField) => { let n = 0; for (let i = 0; i < f.density.length; i++) if (f.density[i]! >= ISO) n++; return n; };
+  const solid = (f: DensityField) => { let n = 0; for (let i = 0; i < f.dens.length; i++) if (f.dens[i]! >= ISO_D) n++; return n; };
 
   it("kawałki w locie nie są wtapiane w powietrze, gdy jest ich więcej niż miękki limit", () => {
     const f = new DensityField(400, 300, 160, CELL);
@@ -85,7 +85,7 @@ describe("sprzątanie sceny po zniszczeniu", () => {
     for (let i = 0; i < 40; i++) deb.update(1 / 60); // odłamki lądują i leżą (życie 1,4–2,6 s)
     const lying = () => deb.positions().filter((p) => Math.abs(p.y - surface) < 0.04).length;
     expect(lying()).toBeGreaterThan(3);
-    for (let k = 0; k < 200; k++) for (let j = 0; j < 10; j++) for (let i = 0; i < 200; i++) f.density[f.idx(i, j, k)] = 0; // grunt znika
+    for (let k = 0; k < 200; k++) for (let j = 0; j < 10; j++) for (let i = 0; i < 200; i++) f.dens[f.idx(i, j, k)] = 0; // grunt znika
     for (let i = 0; i < 24; i++) deb.update(1 / 60); // kontrola co 8 klatek + chwila spadania
     expect(lying()).toBe(0);
   });
@@ -238,7 +238,7 @@ describe("inspectSolid", () => {
     // Lista, z której połowę usunięto w międzyczasie: wycinamy tylko to, co zostało.
     f.fillBox(30, 30, 30, 38, 36, 38, "brick");
     const half = nodes.slice(0, nodes.length >> 1);
-    for (const n of nodes.slice(nodes.length >> 1)) { f.density[n] = 0; f.material[n] = 0; }
+    for (const n of nodes.slice(nodes.length >> 1)) { f.dens[n] = 0; f.material[n] = 0; }
     const part = detachPoints(f, nodes, mats);
     if (part.kind === "fragment" && first.kind === "fragment") expect(part.fragment.mass).toBeLessThan(first.fragment.mass);
     expect(half.length).toBeGreaterThan(0);

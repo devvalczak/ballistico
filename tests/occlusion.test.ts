@@ -28,7 +28,7 @@ describe("zasłanianie chunków w lochach (OcclusionGrid)", () => {
     const f = room();
     const g = new OcclusionGrid(f);
     const n = (m: number) => Math.round(m / CELL);
-    for (let k = n(1.5); k < n(2.5); k++) for (let j = n(0.5); j < n(1.5); j++) for (let i = n(1.8); i < n(2.2); i++) f.density[f.idx(i, j, k)] = 0;
+    for (let k = n(1.5); k < n(2.5); k++) for (let j = n(0.5); j < n(1.5); j++) for (let i = n(1.8); i < n(2.2); i++) f.dens[f.idx(i, j, k)] = 0;
     expect(g.boxVisible(0.5, 1, 2, ...box(2.6, 3.4))).toBe(false); // siatka jeszcze stara
     g.update({ i0: n(1.8), j0: n(0.5), k0: n(1.5), i1: n(2.2), j1: n(1.5), k1: n(2.5) });
     expect(g.boxVisible(0.5, 1, 2, ...box(2.6, 3.4))).toBe(true);

@@ -2,7 +2,7 @@ import { plasticPlateResponse, friedlanderImpulse, rockingCollapseImpulse, plate
 import { FIELD_DAMAGE_TENSION_LOSS, compositeTensionPa, sectionStrengthPa } from "../core/section";
 import { connectionSpec, releaseUnderLoad } from "../core/connection";
 import type { Material } from "../core";
-import { ISO, materialIdFromIndex, materialIndex, type DensityField } from "./field";
+import { ISO, materialIdFromIndex, materialIndex, type DensityField, ISO_D } from "./field";
 
 /**
  * Fala w powietrzu a ściany, stropy i dachy: panele (płaskie, cienkie, ograniczone otworami, narożnikami, gruntem i stropem albo ścianami) liczone tym samym
@@ -283,7 +283,7 @@ export class AirPanelJob {
     const minPa = this.opts.minPa ?? 1500;
     while (R < (this.opts.maxRangeM ?? 40) && airOverpressurePa(energyJ, R) > minPa) R += 0.5;
     const soilIdx = materialIndex("soil");
-    const dens = f.density, mat = f.material, nx = f.nx, ny = f.ny;
+    const dens = f.dens, mat = f.material, nx = f.nx, ny = f.ny;
     const dims = [f.nx, f.ny, f.nz];
     const cen = [center.x, center.y, center.z];
     const maxH = this.opts.maxHeightM ?? 9;
@@ -320,7 +320,7 @@ export class AirPanelJob {
         const pa = a * SA + (SA >> 1), pu = u * s + half, pv = v * s + half;
         if (pa >= dA || pu >= dU || pv >= dV) return 0;
         const n = pa * sA + pu * sU + pv * sV;
-        if (dens[n]! < ISO) return 0;
+        if (dens[n]! < ISO_D) return 0;
         return mat[n] === soilIdx ? 2 : 1;
       };
       // 1) Przebiegi materiału wzdłuż normalnej (grubość płyty) dla każdej kolumny (u, v).
@@ -357,7 +357,7 @@ export class AirPanelJob {
           p[uAxis] = fu0 + du * k; p[vAxis] = fv0 + dv * k;
           if (p[0]! >= nx || p[1]! >= ny || p[2]! >= f.nz) return false;
           const q = p[0]! + nx * (p[1]! + ny * p[2]!);
-          if (dens[q]! < ISO || mat[q] === soilIdx) return false;
+          if (dens[q]! < ISO_D || mat[q] === soilIdx) return false;
         }
         return true;
       };
@@ -419,7 +419,7 @@ export class AirPanelJob {
       p[axis] = a; p[uAxis] = fu; p[vAxis] = fv;
       if (p[0]! < 0 || p[1]! < 0 || p[2]! < 0 || p[0]! >= dims[0]! || p[1]! >= dims[1]! || p[2]! >= dims[2]!) return false;
       const q = p[0]! + f.nx * (p[1]! + f.ny * p[2]!);
-      return f.density[q]! >= ISO && f.material[q] !== soilIdx;
+      return f.dens[q]! >= ISO_D && f.material[q] !== soilIdx;
     };
     let lo = fa, hi = fa;
     while (at(lo - 1) && fa - lo < 64) lo--;
@@ -495,7 +495,7 @@ export class AirPanelJob {
       const key = Math.floor(fu / s) * 65536 + Math.floor(fv / s), fa = layerAt.get(key);
       if (fa === undefined) return faRef; // kolumna spoza próbek panelu: wysokość odniesienia
       if (tilted.size === 0) return fa; // panel płaski: jak dotąd (otwór to otwór)
-      for (let d = 0; d <= tReach; d++) for (const a of d === 0 ? [fa] : [fa - d, fa + d]) { const q = node(a, fu, fv); if (q >= 0 && f.density[q]! >= ISO) return a; }
+      for (let d = 0; d <= tReach; d++) for (const a of d === 0 ? [fa] : [fa - d, fa + d]) { const q = node(a, fu, fv); if (q >= 0 && f.dens[q]! >= ISO_D) return a; }
       return fa;
     };
     // Największe przęsło bez otworu (między dwoma żebrami lub żebrem i krawędzią panelu): nośność przęseł z dala od wyłomu.
@@ -505,7 +505,7 @@ export class AirPanelJob {
       const faC = (rStart[rc]! + Math.floor(rLen[rc]! / 2)) * SA + (SA >> 1);
       const tCells = Math.max(1, Math.round(thick / c));
       const isRib = (fa: number, fu: number, fv: number): boolean => {
-        if (node(fa, fu, fv) < 0 || f.density[node(fa, fu, fv)]! < ISO) return false;
+        if (node(fa, fu, fv) < 0 || f.dens[node(fa, fu, fv)]! < ISO_D) return false;
         const [lo, hi] = this.fineRun(axis, fu, fv, fa);
         return hi - lo + 1 > tCells + 2;
       };
@@ -523,7 +523,7 @@ export class AirPanelJob {
             const fu = alongU ? x : other, fv = alongU ? other : x;
             const fa = faAt(fu, fv);
             const q = fa < 0 ? -1 : node(fa, fu, fv);
-            if (q < 0 || f.density[q]! < ISO) {
+            if (q < 0 || f.dens[q]! < ISO_D) {
               if (last < x - 1 && !free) gap = Math.max(gap, 2 * (x - last - 1));
               last = x; free = true;
               continue;
@@ -563,7 +563,7 @@ export class AirPanelJob {
         const fa = alongU ? faAt(x, inside) : faAt(inside, x);
         const q = alongU ? node(fa, x, fixed) : node(fa, fixed, x);
         all++;
-        if (q >= 0 && f.density[q]! >= ISO) solid++;
+        if (q >= 0 && f.dens[q]! >= ISO_D) solid++;
       }
       return all > 0 && solid >= 0.5 * all;
     };
@@ -680,7 +680,7 @@ export class AirPanelJob {
         const t = k / steps;
         const i = Math.floor((a.x + (b.x - a.x) * t) / c), j = Math.floor((a.y + (b.y - a.y) * t) / c), kk = Math.floor((a.z + (b.z - a.z) * t) / c);
         if (i < 0 || j < 0 || kk < 0 || i >= f.nx || j >= f.ny || kk >= f.nz) return true; // poza polem: otwarte
-        if (f.density[f.idx(i, j, kk)]! >= ISO) return false;
+        if (f.dens[f.idx(i, j, kk)]! >= ISO_D) return false;
       }
       return true;
     };
@@ -817,7 +817,7 @@ export class AirPanelJob {
       const kinds = new Set<string>();
       const matAt = (a: number, fu: number, fv: number): { idx: number; solid: boolean } => {
         const q = node(a, fu, fv);
-        if (q < 0 || f.density[q]! < ISO) return { idx: 0, solid: false };
+        if (q < 0 || f.dens[q]! < ISO_D) return { idx: 0, solid: false };
         return { idx: f.material[q]!, solid: true };
       };
       const soilIdx = materialIndex("soil");
@@ -1009,7 +1009,7 @@ export class AirPanelJob {
       return r;
     };
     const solidScan = (i: number, j: number, k: number): boolean => {
-      const nxf = f.nx, nyf = f.ny, d = f.density;
+      const nxf = f.nx, nyf = f.ny, d = f.dens;
       for (let dk = 0; dk < g; dk++) {
         const kk = k * g + dk;
         if (kk >= f.nz) break;
@@ -1017,7 +1017,7 @@ export class AirPanelJob {
           const jj = j * g + dj;
           if (jj >= nyf) break;
           const row = nxf * (jj + nyf * kk) + i * g;
-          for (let di = 0; di < g; di++) if (i * g + di < nxf && d[row + di]! >= ISO) return true;
+          for (let di = 0; di < g; di++) if (i * g + di < nxf && d[row + di]! >= ISO_D) return true;
         }
       }
       return false;

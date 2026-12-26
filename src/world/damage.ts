@@ -1,7 +1,7 @@
 import type { Material, TraceEvent, Vec3 } from "../core";
 import { createRng } from "../core/rng";
 import type { Bounds, CarveOptions, DensityField, Grain } from "./field";
-import { ISO, materialIdFromIndex, materialIndex } from "./field";
+import { ISO, materialIdFromIndex, materialIndex, ISO_D } from "./field";
 import { crackZoneDamage, crackZoneRadiusM, crackZoneStrengths } from "../core/crackzone";
 
 export interface DamageParams {
@@ -315,13 +315,13 @@ function skinSpall(ctx: Ctx, p: Vec3, outward: Vec3, energyJ: number, materials:
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
         const n = f.idx(i, j, k);
-        if (f.density[n]! <= 0 || f.getMaterial(i, j, k) !== probe) continue;
+        if (f.dens[n]! <= 0 || f.getMaterial(i, j, k) !== probe) continue;
         const dx = i * c - p.x, dy = j * c - p.y, dz = k * c - p.z;
         const h = dx * outward.x + dy * outward.y + dz * outward.z; // wysokość nad powierzchnią podłoża
         if (h < -0.5 * c || h > 1.6 * c) continue;
         const rad = Math.hypot(dx - h * outward.x, dy - h * outward.y, dz - h * outward.z);
         if (rad > R) continue;
-        f.density[n] = 0;
+        f.dens[n] = 0;
         changed = true;
       }
   return changed ? { i0: i0 - 1, j0: j0 - 1, k0: k0 - 1, i1: i1 + 1, j1: j1 + 1, k1: k1 + 1 } : null;
@@ -476,7 +476,7 @@ export function crackZone(f: DensityField, materialId: string, mat: Material, p:
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
         const n = f.idx(i, j, k);
-        if (f.material[n] !== mi || f.density[n]! < ISO) continue;
+        if (f.material[n] !== mi || f.dens[n]! < ISO_D) continue;
         const wx = i * c - p.x, wy = j * c - p.y, wz = k * c - p.z;
         const t = Math.min(L, Math.max(0, wx * dir.x + wy * dir.y + wz * dir.z));
         const r = Math.hypot(wx - dir.x * t, wy - dir.y * t, wz - dir.z * t);
