@@ -258,7 +258,7 @@ export class ZombieSystem {
 
   /** Wczytanie modeli, tekstur i klipów (raz; woła tryb lochów przy wejściu). */
   prepare(): Promise<void> {
-    return (this.loading ??= ZombieAssets.load("/models/zombies/").then((a) => {
+    return (this.loading ??= ZombieAssets.load("models/zombies/").then((a) => {
       const n = a.rig.bones.length;
       a.rig.bones.forEach((b, i) => { this.bone[b] = i; });
       this.driver = a.rig.bones.map((b) => DRIVER[b]!);

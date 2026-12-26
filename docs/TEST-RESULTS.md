@@ -575,3 +575,7 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 - Szybkość starego i nowego kodu na przemian w Node (3 pary): próbkowanie pola, siatkowanie i wycinanie kul bez różnicy ponad rozrzut, przekroje najlepiej 79 → 68 ms.
 - Chrome, jedna para na przemian, walka 3 na 3 w mieście, 25–43 s: najdłuższy postój przy wczytaniu 5,8 → 2,6 s; mediana klatki 18,3 → 16,7 ms, 95% 78 → 20 ms. Komputer był obciążony drugą kartą i innymi programami, więc to potwierdza tylko brak pogorszenia. Wcześniejsza próba nowej wersji przy load 12 dała medianę 26 ms.
 - Bez wyjątków. Nie sprawdzone: długa gra z wieloma wybuchami i przejściami między sektorami.
+
+## Produkcja bez przeciwników i dźwięków (2026-12-26)
+- Zgłoszenie z GitHub Pages: 404 dla `models/zombies/*` i `sounds/*`. Adresy zaczynały się od `/`, a gra stoi w `/ballistico/`.
+- Po poprawce: wersja zbudowana z `BASE_PATH=/ballistico/` i podana spod tego podkatalogu (Chrome, port 5197): modele 24/24, dźwięki 133/133, tekstury 52/52 z kodem 200, przeciwnicy w mieście walczą, zero wyjątków. Na samej stronie produkcyjnej do sprawdzenia po wdrożeniu.

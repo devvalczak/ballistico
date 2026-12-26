@@ -129,6 +129,8 @@ export function note(msg: string): void {
 const sentKind = new Map<string, number>();
 /** Znaczniki wersji modułów z serwera dev (`vite.config.ts`, `codeCheck`): serwer sprawdza nimi, czy karta wykonuje bieżący kod. */
 const codeStamp = (): unknown => (globalThis as { __codeStamp?: unknown }).__codeStamp;
+/** Zgłoszenia przyjmuje tylko serwer dev (on wstawia `__codeStamp`); wersja opublikowana (GitHub Pages) ma je w konsoli i `window.__crashes`. */
+const hasServer = (): boolean => codeStamp() !== undefined;
 function post(r: CrashReport): void {
   const k = (sentKind.get(r.kind) ?? 0) + 1;
   if (sent >= MAX_REPORTS || k > MAX_PER_KIND) return; // limit na rodzaj: lawina `slow` nie zagłodzi błędów
@@ -136,6 +138,7 @@ function post(r: CrashReport): void {
   sent++;
   reports.push(r);
   console.error(`[crashlog] ${r.kind} @ ${r.stage}: ${r.message}`);
+  if (!hasServer()) return;
   try {
     void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...r, code: codeStamp() }), keepalive: true }).catch(() => {});
   } catch { /* brak serwera: zostaje konsola i window.__crashes */ }
@@ -171,7 +174,7 @@ let replays = 0;
  * (ostatnie strzały i detonacje) i migawką stanu gry. Odtwarzanie: `npx tsx tools/replay.ts logs/<plik>`.
  */
 export function postReplay(dump: Promise<object>): void {
-  if (replays >= 30) return;
+  if (replays >= 30 || !hasServer()) return;
   replays++;
   const at = new Date().toISOString(), ns = [...notes];
   let snapshot: unknown;
@@ -184,6 +187,7 @@ export function postReplay(dump: Promise<object>): void {
 
 /** Wynik pomiaru (np. GPU z devtools) do `logs/crash-*-bench.json`, z migawką stanu. */
 export function postBench(stage: string, data: object): void {
+  if (!hasServer()) return;
   let snapshot: unknown;
   try { snapshot = snapshotFn(); } catch (se) { snapshot = { snapshotError: String(se) }; }
   void fetch(CRASH_ENDPOINT, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "bench", stage, at: new Date().toISOString(), notes: [...notes], snapshot, code: codeStamp(), ...data }) })
@@ -196,7 +200,7 @@ let detachReports = 0;
  * Do 6 na sesję; etap, okruszki i migawka z chwili zgłoszenia (pakowanie pola idzie w tle).
  */
 export function postDetach(summary: string, dump: Promise<object>): void {
-  if (detachReports >= 6) return;
+  if (detachReports >= 6 || !hasServer()) return;
   detachReports++;
   note(`raport oderwania: ${summary}`);
   const at = new Date().toISOString(), ns = [...notes], stage = currentStage;
@@ -351,7 +355,7 @@ const WORKER_SRC = `
 let last = performance.now(), stage = "start", frame = 0, snap = "", paused = false, armed = false, reported = false, hangStart = 0, reportedStage = "";
 const notes = [];
 const url = __ENDPOINT__;
-function send(body) { fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); }
+function send(body) { if (url) fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => {}); }
 onmessage = (e) => {
   const d = e.data;
   if (d.note) { notes.push(d.note); if (notes.length > ${MAX_NOTES}) notes.shift(); return; }
@@ -397,7 +401,7 @@ export function installCrashLog(): void {
   addEventListener("unhandledrejection", (e) => report("unhandled", currentStage, e.reason));
   (window as unknown as Record<string, unknown>).__crashes = reports;
   try {
-    const src = WORKER_SRC.replace("__ENDPOINT__", JSON.stringify(new URL(CRASH_ENDPOINT, location.href).href));
+    const src = WORKER_SRC.replace("__ENDPOINT__", JSON.stringify(hasServer() ? new URL(CRASH_ENDPOINT, location.href).href : ""));
     worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
     // Karta w tle nie rysuje klatek (rAF stoi), więc to nie jest zawieszenie.
     document.addEventListener("visibilitychange", () => worker?.postMessage({ pause: document.hidden }));

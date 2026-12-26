@@ -127,7 +127,7 @@ export class AudioEngine {
     walk(SAMPLES);
     await Promise.all([...names].map(async (n) => {
       try {
-        const r = await fetch(`/sounds/${n}.ogg`);
+        const r = await fetch(`sounds/${n}.ogg`);
         if (r.ok) this.buffers.set(n, await ctx.decodeAudioData(await r.arrayBuffer()));
       } catch { /* brak pliku albo kodeka: zostaje synteza */ }
     }));
