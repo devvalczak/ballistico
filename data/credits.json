@@ -288,6 +288,30 @@
       "url": "https://opengameart.org/content/35-wooden-crackshitsdestructions",
       "use": "trafienia w materiały, upadki brył, wybuchy i RPG",
       "file": "public/sounds/{hit,fall,boom,rpg}_*.ogg"
+    },
+    {
+      "title": "Car Concept",
+      "author": "Eric Chadwick / Darmstadt Graphics Group GmbH (na podstawie modelu Unity Fan, CC0)",
+      "license": "CC BY 4.0",
+      "url": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept",
+      "use": "samochód sportowy: kształt zamieniony na bryłę z materiałów gry (zmieniony, bez tekstur i logo)",
+      "file": "data/models/car.json"
+    },
+    {
+      "title": "Concrete Road Barrier 02",
+      "author": "Poly Haven",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/concrete_road_barrier_02",
+      "use": "bariera betonowa: kształt zamieniony na bryłę",
+      "file": "data/models/barrier.json"
+    },
+    {
+      "title": "Wooden Table 03",
+      "author": "Poly Haven",
+      "license": "CC0 1.0",
+      "url": "https://polyhaven.com/a/WoodenTable_03",
+      "use": "szafka drewniana: kształt zamieniony na bryłę",
+      "file": "data/models/cabinet.json"
     }
   ]
 }

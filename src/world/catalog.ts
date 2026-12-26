@@ -2,6 +2,7 @@ import { DensityField, GRAIN } from "./field";
 import { buildBrickWall } from "./builders";
 import { roundCylinder, roundTree, type RoundPut } from "./shapes";
 import { buildVehicle, type Paint } from "./vehicle";
+import { buildModel, modelSize } from "./models";
 import {
   PRESETS, buildFrameWall, buildSandbags, clear, emptier, filler,
   type Fill, type Preset,
@@ -297,6 +298,8 @@ export const CATALOG: Preset[] = [
   { id: "sheet_steel_10", category: "Blachy", family: "Blacha stalowa", variant: "10 mm", title: "BLACHA STALOWA 10 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 10 mm (cieńsza niż komórka siatki)", build: buildSheet(10, "steel"), box: [40, 48, 3] },
   { id: "sheet_steel_20", category: "Blachy", family: "Blacha stalowa", variant: "20 mm", title: "BLACHA STALOWA 20 mm", detail: "pionowa blacha 1 × 1,2 m ze stali, grubość 20 mm (cieńsza niż komórka siatki)", build: buildSheet(20, "steel"), box: [40, 48, 3] },
 
+  { id: "jersey_barrier", category: "Miasto", family: "Bariera drogowa", variant: "z modelu 3D", title: "BARIERA BETONOWA", detail: "1,6 × 1,1 m, ok. 1 t betonu", build: buildModel("barrier"), box: modelSize("barrier") },
+  { id: "cabinet", category: "Miasto", family: "Szafka", variant: "z modelu 3D", title: "SZAFKA DREWNIANA", detail: "z drzwiczkami i czterema szufladami, słoje wzdłuż desek", build: buildModel("cabinet"), box: modelSize("cabinet") },
   { id: "mailbox", category: "Miasto", family: "Skrzynka na listy", variant: "na słupku", title: "SKRZYNKA NA LISTY", detail: "blaszana skrzynka na drewnianym słupku", build: buildMailbox, box: [24, 60, 18] },
   { id: "bin", category: "Miasto", family: "Kosz uliczny", variant: "blaszany", title: "KOSZ ULICZNY", detail: "walec z blachy, średnica 45 cm", build: buildTrashBin, box: [24, 40, 24] },
   { id: "tree", category: "Miasto", family: "Drzewo", variant: "liściaste", title: "DRZEWO", detail: "pień z drewna i korona z liści, ~ 4,5 m", build: buildTree, box: [96, 175, 96] },
@@ -308,6 +311,7 @@ export const CATALOG: Preset[] = [
     ["niebieski", { id: "car_blue", detail: CAR_DETAIL, build: buildCar("sheet_steel_blue"), box: [156, 62, 66] }],
     ["szary", { id: "car_gray", detail: CAR_DETAIL, build: buildCar("sheet_steel"), box: [156, 62, 66] }],
   ]),
+  { id: "sports_car", category: "Pojazdy", family: "Samochód sportowy", variant: "z modelu 3D", title: "SAMOCHÓD SPORTOWY", detail: "2,3 × 4,3 m, ok. 1,2 t: karoseria z blachy, szyby, fotele, silnik, koła", build: buildModel("sports_car"), box: modelSize("sports_car") },
   { ...old("car"), category: "Pojazdy", family: "Karoseria (stoisko)", variant: "drzwi i silnik", title: "KAROSERIA: drzwi i silnik" },
 ]; 
 

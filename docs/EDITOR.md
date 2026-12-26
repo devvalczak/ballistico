@@ -25,3 +25,9 @@ Edycja nie uruchamia fizyki. Po wyjściu z edytora (albo przyciskiem „Sprawdź
 
 ## Blachy (kategoria „Blachy”)
 Pięć wariantów blachy stalowej 1 × 1,2 m o grubości 1, 2, 5, 10 i 20 mm (`buildSheet` w `world/catalog.ts`): jedna warstwa węzłów o ułamkowej gęstości (`DensityField.fillSheet`), więc grubość jest prawdziwa, mimo że komórka ma 2,5 cm. Prefaby RLE zapisują gęstość w bajcie, więc grubość przeżywa zapis i wklejenie (test `sheet.test.ts`); stare mapy ładują się bez zmian.
+
+## Obiekty z modeli 3D (2026-12-26)
+- `npx tsx tools/voxmodel.ts <plik.gltf> tools/models/<opis>.json data/models/<id>.json` zamienia model glTF na prefab z naszych materiałów i drukuje wymiary, masę, części bez połączenia z gruntem i najbardziej obciążone przekroje (`SLICE="x=46;y=20"`: przekroje w konsoli). Potem wpis w `world/models.ts`, `catalog.ts` i `data/credits.json`.
+- Opis: lista reguł, pierwsza pasująca (`node`, `material` = wyrażenia regularne na nazwy z modelu) daje `mat` (`null` = część pominięta) i tryb: `solid` (pełna bryła, `grain`: słoje wzdłuż najdłuższego boku każdej deski), `shell` (powłoka o grubości `t`), `sheet` (jedna warstwa węzłów o grubości blachy lub szyby). `add`: dodatkowe prostopadłościany, np. silnik.
+- Powłoka ukośna ma co najmniej |nx| + |ny| + |nz| komórek grubości: cieńsza styka się tylko narożnikami i ma dziurki. Dlatego karoserię robimy z `sheet_steel*` (blacha zastępcza 1 mm), a nie ze `steel`.
+- Granice: detale poniżej ok. 2,5 cm znikają, tekstury przepadają, grubości i materiały podajemy sami [P]. Plików źródłowych modeli nie trzymamy w repozytorium.

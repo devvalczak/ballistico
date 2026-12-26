@@ -1,0 +1,102 @@
+{
+ "source": "CarConcept",
+ "rules": [
+  {
+   "node": "Gasket|WindshieldWipers|Handle|Mirror$|Pedal|Floormats|License|Turnsignals|TaillightsPanels|HoodInterior|HoodUnder|InteriorFloor$|InteriorMid|InteriorDoor|InteriorRear|InteriorSteeringDash$|InteriorDashSides|BrakePad|SeatsFrame",
+   "mat": null
+  },
+  {
+   "node": "Windshield$",
+   "mat": "laminated_glass",
+   "mode": "sheet",
+   "t": 0.0076
+  },
+  {
+   "material": "Glass",
+   "mat": "tempered_glass",
+   "mode": "sheet",
+   "t": 0.004
+  },
+  {
+   "material": "Headlight|Brakelight",
+   "mat": "polycarbonate",
+   "mode": "shell",
+   "t": 0.025
+  },
+  {
+   "material": "Tire",
+   "mat": "rubber",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "material": "Rim|Disc",
+   "mat": "sheet_steel",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "node": "Axles",
+   "mat": "steel",
+   "mode": "shell",
+   "t": 0.04
+  },
+  {
+   "node": "Engine",
+   "mat": "sheet_steel",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "node": "SeatsColor",
+   "mat": "fabric",
+   "mode": "shell",
+   "t": 0.04
+  },
+  {
+   "node": "InteriorDashMid|SteeringWheel|SteeringCylinder|SteeringBase|SteeringDashColumn",
+   "mat": "rubber",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "node": "InteriorCage|InteriorPillar",
+   "mat": "sheet_steel",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "material": "Paint 2",
+   "mat": "sheet_steel",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "material": "Paint",
+   "mat": "sheet_steel_red",
+   "mode": "shell",
+   "t": 0.03
+  },
+  {
+   "node": "BodyUnderside$",
+   "mat": "sheet_steel",
+   "mode": "shell",
+   "t": 0.03
+  }
+ ],
+ "add": [
+  {
+   "min": [
+    -0.15,
+    0.12,
+    1.7
+   ],
+   "max": [
+    0.15,
+    0.37,
+    2.0
+   ],
+   "mat": "steel"
+  }
+ ]
+}

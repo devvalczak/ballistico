@@ -579,3 +579,8 @@ Kursor przejęty podstawiony skryptem, gracz i zombie ustawiani skryptem.
 ## Produkcja bez przeciwników i dźwięków (2026-12-26)
 - Zgłoszenie z GitHub Pages: 404 dla `models/zombies/*` i `sounds/*`. Adresy zaczynały się od `/`, a gra stoi w `/ballistico/`.
 - Po poprawce: wersja zbudowana z `BASE_PATH=/ballistico/` i podana spod tego podkatalogu (Chrome, port 5197): modele 24/24, dźwięki 133/133, tekstury 52/52 z kodem 200, przeciwnicy w mieście walczą, zero wyjątków. Na samej stronie produkcyjnej do sprawdzenia po wdrożeniu.
+
+## Modele 3D jako bryły (2026-12-26, Chrome, port 5199, płaszczyzna)
+- Samochód 2,6 × 4,4 × 1,2 m (szerokość ze skręconymi kołami), 1153 kg; bariera 1031 kg, bryła 429 l wobec 439 l w modelu; szafka 92 kg, bryła i model po 176 l. Bez odpadających części.
+- 14 strzałów 5,56: przestrzeliny w karoserii, wybite szyby. Dwa granaty: zerwany dach z drzwiami, w środku fotele i kierownica. Zero wyjątków. Bariery nie ostrzelano, uszkodzeń szafki nie oceniano.
+- Zacięcie 727 ms: analiza przeciążeń wycięła całe auto (Z25); poza grą to samo daje dotychczasowy samochód.

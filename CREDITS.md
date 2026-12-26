@@ -56,3 +56,11 @@ Postaci zombie, ruch i nagrania dźwięków (przerobione skryptami `tools/zombie
 CMU: „The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.” Konwersja do BVH: B. Hahne.
 
 Pozostałe dźwięki (rykoszety, łuski, kroki) są syntezowane w grze.
+
+Obiekty z modeli 3D zamienionych na bryły z materiałów gry (`tools/voxmodel.ts`; kształt uproszczony, bez tekstur i logo):
+
+| Model | Autor i licencja | Użycie w grze | Źródło |
+|---|---|---|---|
+| Car Concept | Eric Chadwick / Darmstadt Graphics Group GmbH (na podstawie modelu Unity Fan, CC0), CC BY 4.0 | samochód sportowy | https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept |
+| Concrete Road Barrier 02 | Poly Haven, CC0 1.0 | bariera betonowa | https://polyhaven.com/a/concrete_road_barrier_02 |
+| Wooden Table 03 | Poly Haven, CC0 1.0 | szafka drewniana | https://polyhaven.com/a/WoodenTable_03 |
