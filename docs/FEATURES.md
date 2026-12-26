@@ -78,7 +78,8 @@
 |---|---|---|---|---|
 | Głowica: krater, strumień kumulacyjny, wybuch przyrostowy | `core/blast.ts`, `world/blast.ts` | `blast`, `warheads` | RPG-7, `tools/blast.ts` | ✅ |
 | Fala w powietrzu: szyby, osłanianie | `world/airblast.ts` | `airblast` | stoisko OKNO | ✅ (pęknięta tafla nie pęka ponownie, D7) |
-| Fala na panele ścian, stropów, dachów | `world/airload.ts` | `airload` | `tools/airpanels.ts` | 🟡 |
+| Wspólny limit 8 ms na klatkę na skutki zniszczeń (krater i odrywanie przed siatkami, przeciążeniami, szybami i przejezdnością; pominięty etap dostaje porcję po kilku klatkach) | `core/workbudget.ts` (`FrameBudget`), `main.ts` (`budget`) | `workbudget` | każda scena | 🟡 (niesprawdzone w grze) |
+| Fala na panele ścian, stropów, dachów; w grze liczona w workerze fizyki na lustrze pola | `world/airload.ts`, `render/physhost.ts` (`panelSlice`), `render/physclient.ts` (`RemotePanels`) | `airload`, `panelworker` | `tools/airpanels.ts` | 🟡 |
 | Pęd od fali z impulsu i_s (Friedlander, odbicie do oczyszczenia, opór; AF15) | `core/blast.ts` (`blastBodyImpulse`, `blastBodyVelocity`) | `blast` (AF15) | WYBUCHY | ✅ |
 
 ## 5. Ogień
@@ -161,6 +162,7 @@ Rury cienkościenne (rozdzielczość 2,5 cm / analiza 5 cm), skrócenie zgniecio
 Kod w `src/ui/` (bez fizyki; `main.ts` podaje stan przez `GameUi.frame()` i haki menu). Style: `src/ui/ui.css`.
 | Funkcja | Kod | Testy | W grze | Status |
 |---|---|---|---|---|
+| Ekran wczytywania mapy: pocisk przebija warstwy materiałów w miarę postępu (budowa pola, siatki, modele postaci), porady; gra stoi do wczytania, a na mapach generowanych do pierwszego ruchu lub strzału gracza | `ui/loading.ts` (`LoadGate`, `LoadingScreen`), `main.ts` (`coverMap`, `deferLoad`, `updateLoading`) | `loadgate` | każda zmiana mapy lub sektora | 🟡 bez sprawdzenia w grze |
 | HUD broni: grupa, nazwa broni i amunicji, typ, v₀, masa, magazynek graficznie (naboje), pasek przeładowania, stan „pusty / mało” | `ui/hud.ts` | | prawy dolny róg | ✅ |
 | Licznik wydajności: FPS, czas klatki (średni i maks.), praca CPU klatki, `renderer.render`, zapas lub opóźnienie względem odświeżania ekranu (szacowane z 10. percentyla odstępów), spóźnione klatki | `ui/perf.ts` (`FrameMeter`), `ui/hud.ts` | `ui` | lewy górny róg; wyłączany w ustawieniach | ✅ |
 | Szybki wybór w grupach: 1 krótka, 2 długa, 3 strzelby, 4 wyrzutnie (`slot` w `weapons.json`); ponowne naciśnięcie = następna amunicja w grupie, powrót do ostatnio używanej; kółko myszy przewija całą listę; panel grup przez 1,6 s | `ui/loadout.ts`, `ui/hud.ts` | `ui` | klawisze 1–4, kółko | ✅ |
@@ -225,7 +227,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Minimapa z pola gęstości, odkrywana wzrokiem (M), na każdej scenie | `world/mapraster.ts`, `ui/minimap.ts` | `mapgen` (minimapa) | HUD, prawy górny róg | ✅ |
 | Ustawienia HUD: minimapa (rozmiar, krycie, zasięg, obrót), broń, celownik, stan, licznik | `ui/settings.ts`, `ui/menu.ts` | `ui` | menu → Ustawienia → HUD | ✅ |
 | Zombie włącz / wyłącz (Z) z informacją na HUD | `DungeonMode.zombiesOn`, `Settings.zombies` | – (w grze) | lochy | ✅ |
-| Siatka przejezdności z pola gęstości (prześwit, stopnie, erozja), pole przepływu Dijkstry, aktualizacja po zniszczeniach | `world/navgrid.ts` | `zombie` (krata, ściana, wybita dziura) | lochy | ✅ |
+| Siatka przejezdności z pola gęstości (prześwit, stopnie, erozja), pole przepływu Dijkstry, aktualizacja po zniszczeniach i po ułożeniu się brył (kafle 20 węzłów w budżecie klatki, `TileQueue`; bryły pionami przez pudełko materiału, `BodySolids.solidIn`) | `world/navgrid.ts` | `zombie` (krata, ściana, wybita dziura), `bodysolids` | lochy | ✅ |
 | Zombie: strefy ciała z energii oddanej tkance, pełzanie, utrata ręki, zachwianie, fala w powietrzu (FM 8-9), fale ataku; odstęp między postaciami i ruch tylko do przodu; reakcja kończyn bez odcięcia: ręka opada (od 380 J na stałe), noga utyka; odcięcie dopiero od 1900 J (2026-12-24) | `core/zombie.ts` (`separateZombies`, `clearDirection`, `armLimp`, `limpLeg`), `data/zombies.json` | `zombie` | lochy | ✅ |
 | Postaci zombie: 5 modeli MakeHuman ze skórowaniem i 3 poziomami szczegółu, rany w miejscu trafienia, raycast: tułów i głowa jako pudełka, kończyny jako kapsuły wokół kości (`rayCapsule`; `SurfaceHit.actor`), krew i ślady | `render/zombiemodel.ts`, `render/zombies.ts`, `tools/zombie/` | `skeletal` | lochy | ✅ (wygląd do oceny) |
 | Animacja zombie z nagrań ruchu: 6 chodów (też w odbiciu lustrzanym), bezruch, pełzanie, wstawanie; IK rąk, patrzenie, wzdrygnięcia | `core/skeletal.ts`, `render/zombies.ts` | `skeletal` | lochy | ✅ (wygląd do oceny) |
@@ -239,7 +241,7 @@ Tylko odbiór (bez wpływu na fizykę). Dźwięk w Web Audio: nagrania (strzały
 | Styk ciało–ciało: kubełki próbek w układzie ciała (pomija próbki daleko od drugiego ciała, wynik identyczny) | `render/fragments.ts` (`pairBuckets`, `gatherBodies`) | wszystkie testy ciał | wszystkie sceny | ✅ |
 | Ukrywanie leżących pocisków i odłamków mniejszych niż ok. 1,5 px | `render/projectile.ts` (`cullTiny`), `main.ts` (render) | – (w grze) | wszystkie sceny | ✅ |
 | Chunki w jednym `BatchedMesh` (jedno wywołanie rysowania na nieprzezroczysty teren; szyby osobno; przebudowa w miejscu z zapasem 25%, wolne miejsca używane ponownie, bufor rośnie ×1,5) | `render/chunks.ts` (`putSolid`, `parts`, `bufferStats`) | `chunks` | wszystkie sceny (`__game.chunks.bufferStats`) | ✅ |
-| Ukrywanie chunków zasłoniętych ścianami | `world/occlusion.ts`, `render/occlusioncull.ts` | `occlusion` | lochy (`__game.dungeon.culler`) | ✅ (tylko lochy) |
+| Ukrywanie chunków zasłoniętych ścianami; liczone tylko po ruchu kamery, zmianie pola lub liczby chunków | `world/occlusion.ts`, `render/occlusioncull.ts` | `occlusion`, `occlusioncull` | lochy (`__game.dungeon.culler`) | ✅ (tylko lochy) |
 | Światło lochów: pochodnie, lampy, pula 6 świateł punktowych, mgła, pył, latarka T z cieniem; zgaszenie po zniszczeniu mocowania | `render/ambience.ts` | `zombie` (mocowania) | lochy | ✅ |
 | Tryby gry na mapach generowanych: czyszczenie (stała liczba nieświadomych zombie na poziom, schody otwarte po wybiciu wszystkich, ostatnie dwa na minimapie) i fale (po każdej nowe zapasy); głębiej więcej zombie i mniej łupów | `core/gameloop.ts`, `render/dungeonmode.ts`, `data/gameloop.json` | `gameloop` | menu → Poziom i mapa | ✅ (balans do oceny) |
 | Zmysły zombie: wzrok (zasięg, kąt, światło w miejscu gracza, latarka, kucanie, mury i dziury), słuch po korytarzach i przez mur (strzały, wybuchy, kroki, przeładowanie, walący się gruz), stany śpi / stoi / nasłuchuje / szuka / goni, gubienie śladu | `core/senses.ts`, `data/senses.json`, `NavGrid.path`/`reach` | `stealth` | lochy, tryb czyszczenia | ✅ (balans do oceny) |

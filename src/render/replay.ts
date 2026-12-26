@@ -89,16 +89,20 @@ export function copyFieldRegion(f: DensityField, i0: number, j0: number, k0: num
     const src = f.idx(i0, j0 + j, k0 + k), dst = nx * (j + ny * k);
     dens.set(f.dens.subarray(src, src + nx), dst);
     material.set(f.material.subarray(src, src + nx), dst);
-    for (let i = 0; i < nx; i++) {
-      const g = f.grain.get(src + i);
-      if (g) grain[dst + i] = g;
-      if (damage) { const d = f.damage!.get(src + i); if (d) { damage[dst + i] = d; anyDamage = true; } }
-    }
+    f.grain.copyTo(src, nx, grain, dst);
+    if (damage && f.damage!.copyTo(src, nx, damage, dst)) anyDamage = true;
   }
   return { nx, ny, nz, cell: f.cell, dens, material, grain, damage: anyDamage ? damage : null };
 }
+const PACK_SLICE = 1 << 20;
 export async function packField(r: RawField): Promise<FieldDump> {
-  return { nx: r.nx, ny: r.ny, nz: r.nz, cell: r.cell, density: await packFloats(Float32Array.from(r.dens, (v) => v / D_ONE)), material: await packBytes(r.material), grain: await packBytes(r.grain), damage: r.damage ? await packBytes(r.damage) : null };
+  // Przeliczenie milionów węzłów w porcjach poza bieżącą klatką (kopia już jest; `Float32Array.from` z funkcją blokowało wycięcie panelu na 0,5 s).
+  const dens = new Float32Array(r.dens.length);
+  for (let a = 0; a < dens.length; a += PACK_SLICE) {
+    await new Promise((ok) => setTimeout(ok, 0));
+    for (let n = a, e = Math.min(dens.length, a + PACK_SLICE); n < e; n++) dens[n] = r.dens[n]! / D_ONE;
+  }
+  return { nx: r.nx, ny: r.ny, nz: r.nz, cell: r.cell, density: await packFloats(dens), material: await packBytes(r.material), grain: await packBytes(r.grain), damage: r.damage ? await packBytes(r.damage) : null };
 }
 export async function unpackField(d: FieldDump): Promise<DensityField> {
   const f = new DensityField(d.nx, d.ny, d.nz, d.cell);

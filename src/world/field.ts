@@ -96,6 +96,28 @@ export class ByteStore {
     }
     p[n & ByteStore.MASK] = v;
   }
+  /** Kopiuje `len` węzłów od `src` do zerowanej tablicy `out` od `at`; zwraca, czy była wśród nich wartość niezerowa. */
+  copyTo(src: number, len: number, out: Uint8Array, at: number): boolean {
+    let any = false;
+    for (let a = src, end = src + len; a < end;) {
+      const key = a >>> ByteStore.SHIFT, off = a & ByteStore.MASK, l = Math.min(end - a, (1 << ByteStore.SHIFT) - off), p = this.pages[key];
+      if (p) {
+        out.set(p.subarray(off, off + l), at + a - src);
+        for (let n = off; !any && n < off + l; n++) if (p[n]) any = true;
+      }
+      a += l;
+    }
+    return any;
+  }
+  /** Przepisuje niezerowe wartości `len` węzłów od `src` do `dst()` od węzła `at`; puste strony pomija w całości (`dst` wołane dopiero przy pierwszej wartości). */
+  copyInto(src: number, len: number, dst: () => ByteStore, at: number): void {
+    let to: ByteStore | null = null;
+    for (let a = src, end = src + len; a < end;) {
+      const off = a & ByteStore.MASK, l = Math.min(end - a, (1 << ByteStore.SHIFT) - off), p = this.pages[a >>> ByteStore.SHIFT];
+      if (p) for (let n = 0; n < l; n++) { const v = p[off + n]!; if (v) (to ??= dst()).set(at + a - src + n, v); }
+      a += l;
+    }
+  }
   /** Ta sama wartość w węzłach [a, b). */
   fill(a: number, b: number, v: number): void {
     while (a < b) {
@@ -625,14 +647,25 @@ export class DensityField {
     // wysokość świata, ponad 1 s w jednej klatce (poligon, 5,56 w szybę hartowaną, logs/ 2026-12-25 01:22).
     let ci0 = Infinity, cj0 = Infinity, ck0 = Infinity, ci1 = -Infinity, cj1 = -Infinity, ck1 = -Infinity;
     let changed = false;
-    for (let k = k0; k <= k1; k++)
-      for (let j = j0; j <= j1; j++) {
+    const e = r + 1e-6, flatY = Math.abs(dy) < 1e-9, flatZ = Math.abs(dz) < 1e-9;
+    for (let k = k0; k <= k1; k++) {
+      // Warstwa k: część osi najwyżej `r` od niej, a z niej zakres rzędów j. Pęknięcie szyby hartowanej ma długość z energii (kilkanaście metrów),
+      // więc przegląd wszystkich rzędów obwiedni (ok. 100 tys. na pęknięcie) trwał 7–14 ms na trafienie, a fala z 8 szybami 208 ms w jednej klatce.
+      let s0 = 0, s1 = 1;
+      if (flatZ) { if (Math.abs(k * c - az) > e) continue; }
+      else {
+        const u = (k * c - e - az) / dz, v = (k * c + e - az) / dz;
+        s0 = Math.max(0, Math.min(u, v)); s1 = Math.min(1, Math.max(u, v));
+        if (s0 > s1) continue;
+      }
+      const ya = ay + dy * s0, yb = ay + dy * s1, ja = Math.max(j0, Math.floor((Math.min(ya, yb) - e) / c)), jb = Math.min(j1, Math.ceil((Math.max(ya, yb) + e) / c));
+      for (let j = ja; j <= jb; j++) {
         // Tylko odcinek rzędu przy osi rury: t, dla których oś jest najwyżej `r` od rzędu w y i w z. Przegląd całej obwiedni ukośnego pęknięcia
         // o długości kilku metrów (pochyła szyba samochodu) to miliony węzłów, 250–490 ms na jeden pocisk (logs/ 2026-12-25 23:38).
-        let t0 = 0, t1 = 1;
-        for (const [q, a, d] of [[j * c, ay, dy], [k * c, az, dz]] as const) {
-          if (Math.abs(d) < 1e-9) { if (Math.abs(q - a) > r + 1e-6) t1 = -1; continue; }
-          const u = (q - r - 1e-6 - a) / d, v = (q + r + 1e-6 - a) / d;
+        let t0 = s0, t1 = s1;
+        if (flatY) { if (Math.abs(j * c - ay) > e) continue; }
+        else {
+          const u = (j * c - e - ay) / dy, v = (j * c + e - ay) / dy;
           t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
         }
         if (t0 > t1) continue;
@@ -653,6 +686,7 @@ export class DensityField {
           if (k < ck0) ck0 = k; if (k > ck1) ck1 = k;
         }
       }
+    }
     return changed ? { i0: ci0 - 1, j0: cj0 - 1, k0: ck0 - 1, i1: ci1 + 1, j1: cj1 + 1, k1: ck1 + 1 } : null;
   }
 

@@ -255,6 +255,9 @@ export class AirPanelJob {
   private openingsReady = true;
   /** Czas oceny paneli (ms, bez zbierania przebiegów): diagnostyka B9. */
   evalMs = 0;
+  /** Bez otworów (`setOpenings`) nie ma już nic do liczenia. */
+  private waiting = false;
+  get blocked(): boolean { return this.waiting && !this.openingsReady; }
   awaitOpenings(): this { this.openingsReady = false; return this; }
   setOpenings(list: NonNullable<AirPanelOpts["openings"]>): void { this.opts.openings = list; this.openingsReady = true; }
   private gen: Generator<void, void, void>;
@@ -274,6 +277,7 @@ export class AirPanelJob {
     const t0 = performance.now();
     while (!this.done && performance.now() - t0 < budgetMs) {
       if (this.gen.next().done) this.done = true;
+      if (this.waiting && !this.openingsReady) return; // reszta czeka na otwory: nie kręcimy się w miejscu do końca budżetu
     }
   }
 
@@ -406,7 +410,8 @@ export class AirPanelJob {
     }
     }
     // Otwory ze zbitych szyb przychodzą z osobnej analizy (gra: start analizy paneli w chwili detonacji, szyby równolegle, B9).
-    while (!this.openingsReady) yield;
+    while (!this.openingsReady) { this.waiting = true; yield; }
+    this.waiting = false;
     yield* this.interiorPass();
   }
 

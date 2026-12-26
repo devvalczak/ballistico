@@ -195,12 +195,14 @@ export function postBench(stage: string, data: object): void {
 }
 
 let detachReports = 0;
+/** Czy raport oderwania zostanie jeszcze zapisany (limit sesji, serwer dev); bez tego nie ma po co kopiować pola. */
+export function wantsDetachReport(): boolean { return detachReports < 6 && hasServer(); }
 /**
  * Raport oderwania dużej bryły (`logs/*-detach.json`, `tools/detach-report.ts`): wycinek pola sprzed wycięcia, węzły bryły i powód.
  * Do 6 na sesję; etap, okruszki i migawka z chwili zgłoszenia (pakowanie pola idzie w tle).
  */
 export function postDetach(summary: string, dump: Promise<object>): void {
-  if (detachReports >= 6 || !hasServer()) return;
+  if (!wantsDetachReport()) return;
   detachReports++;
   note(`raport oderwania: ${summary}`);
   const at = new Date().toISOString(), ns = [...notes], stage = currentStage;

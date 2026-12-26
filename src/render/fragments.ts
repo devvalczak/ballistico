@@ -803,7 +803,12 @@ export class FragmentSystem {
   applyStep(events: PhysEvt[], poses: Float64Array, clock?: number): void {
     const tm: Record<string, { n: number; ms: number; maxPoints?: number }> = {};
     this.lastApplyTiming = tm;
+    // Ciało trafione wiele razy w jednym kroku (seria, odłamki) wraca w wielu wersjach; każda niesie całe pole, więc liczy się tylko ostatnia
+    // (logi 2026-12-26: 34 wersje jednej bryły po ok. 40 ms = zacięcie 1,4 s).
+    const last = new Map<number, PhysEvt>();
+    for (const e of events) if (e.t === "reshaped") last.set(e.id, e);
     for (const e of events) {
+      if (e.t === "reshaped" && last.get(e.id) !== e) { (tm.reshapedSkipped ??= { n: 0, ms: 0 }).n++; continue; }
       const t0 = performance.now();
       try { this.applyEvent(e); } finally {
         const r = (tm[e.t] ??= { n: 0, ms: 0 });
@@ -985,7 +990,7 @@ export class FragmentSystem {
         b.invI.set(1 / f.inertia.x, 1 / f.inertia.y, 1 / f.inertia.z);
         b.mats = undefined;
         b.sm = undefined; // nowy środek masy: bez płynięcia ze starej pozy (siatka jest już względem nowego)
-        this.remesh(b.id);
+        this.remesh(b.id, f.samples); // próbki policzył już worker z tego samego pola
       } else if (e.t === "impact") {
         this.impactLog.push(e.report);
         if (this.impactLog.length > 20) this.impactLog.shift();
@@ -2295,8 +2300,8 @@ export class FragmentSystem {
     }
   }
 
-  /** Po zniszczeniu kawałka: nowa siatka i nowe punkty kolizji (usunięty materiał nie może już zderzać się ze światem). */
-  remesh(id: number): void {
+  /** Po zniszczeniu kawałka: nowa siatka i nowe punkty kolizji (usunięty materiał nie może już zderzać się ze światem); `samples`: gotowe punkty z workera. */
+  remesh(id: number, samples?: Fragment["samples"]): void {
     const b = this.bodies.find((x) => x.id === id);
     if (!b) return;
     b.fieldAt = this.clock;
@@ -2347,7 +2352,7 @@ export class FragmentSystem {
       for (const child of [...fresh.children]) b.group.add(child);
       if (b.meshPending || b.meshArriving) this.meshed(b);
     }
-    b.frag.samples = surfaceSamples(b.frag.field, b.frag.comLocal);
+    b.frag.samples = samples ?? surfaceSamples(b.frag.field, b.frag.comLocal);
     b.samples = [];
     for (let i = 0; i < b.frag.samples.length; i += 3) b.samples.push(new THREE.Vector3(b.frag.samples[i], b.frag.samples[i + 1], b.frag.samples[i + 2]));
     b.ray = new FieldWorld(b.frag.field);
@@ -2406,11 +2411,12 @@ export class FragmentSystem {
       while (stack.length > 0) {
         const n = stack.pop()!;
         members.push(n);
-        const k = Math.floor(n / nxy), rem = n - k * nxy, j = Math.floor(rem / nx), i = rem - j * nx;
+        const k = (n / nxy) | 0, rem = n - k * nxy, j = (rem / nx) | 0, i = rem - j * nx;
+        const inner = i > 0 && j > 0 && k > 0 && i < nx - 1 && j < ny - 1 && k < nz - 1;
         for (let d = 0; d < 6; d++) {
-          const ni = i + SPLIT_DI[d]!, nj = j + SPLIT_DJ[d]!, nk = k + SPLIT_DK[d]!;
-          if (ni < 0 || nj < 0 || nk < 0 || ni >= nx || nj >= ny || nk >= nz) continue;
-          const m = ni + nx * (nj + ny * nk);
+          const di = SPLIT_DI[d]!, dj = SPLIT_DJ[d]!, dk = SPLIT_DK[d]!;
+          if (!inner && (i + di < 0 || j + dj < 0 || k + dk < 0 || i + di >= nx || j + dj >= ny || k + dk >= nz)) continue;
+          const m = n + di + nx * dj + nxy * dk;
           if (label[m] || dens[m]! < ISO_D) continue;
           label[m] = 1;
           stack.push(m);

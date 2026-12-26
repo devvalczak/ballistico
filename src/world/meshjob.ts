@@ -30,23 +30,21 @@ export function snapshotChunk(f: DensityField, key: number, cx: number, cy: numb
   const material = new Uint8Array(N * N * N);
   let damage: Uint8Array | null = null;
   const wx = cx * CHUNK - SNAP_MARGIN, wy = cy * CHUNK - SNAP_MARGIN, wz = cz * CHUNK - SNAP_MARGIN;
-  const { nx, ny, nz } = f;
+  const { nx, ny, nz, dens: fd, material: fm, damage: fx } = f, lo = Math.max(0, -wx), hi = Math.min(N, nx - wx);
   for (let k = 0; k < N; k++) {
     const gz = wz + k;
     if (gz < 0 || gz >= nz) continue;
     for (let j = 0; j < N; j++) {
       const gy = wy + j;
       if (gy < 0 || gy >= ny) continue;
-      for (let i = 0; i < N; i++) {
-        const gx = wx + i;
-        if (gx < 0 || gx >= nx) continue;
-        const q = gx + nx * (gy + ny * gz), l = i + N * (j + N * k);
-        const d = f.dens[q]!;
+      const row = wx + nx * (gy + ny * gz), out = N * (j + N * k);
+      for (let i = lo; i < hi; i++) {
+        const q = row + i, l = out + i, d = fd[q]!;
         if (d === 0) continue;
         dens[l] = d;
-        material[l] = f.material[q]!;
-        if (f.damage) {
-          const dm = f.damage.get(q);
+        material[l] = fm[q]!;
+        if (fx) {
+          const dm = fx.get(q);
           if (dm) { if (!damage) damage = new Uint8Array(N * N * N); damage[l] = dm; }
         }
       }

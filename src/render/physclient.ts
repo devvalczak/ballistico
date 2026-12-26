@@ -6,11 +6,35 @@
 import type { FragmentSystem } from "./fragments";
 import type { DensityField } from "../world/field";
 import { snapshotBuffers, snapshotField } from "../world/scanjob";
-import type { PhysCmd, PhysStepResult } from "./physproto";
+import type { AirPanelOpts, PanelHit } from "../world/airload";
+import type { PanelMsg, PhysCmd, PhysStepResult } from "./physproto";
 
 const SLOW_APPLY_MS = 20;
 
+/** Analiza paneli pod falą liczona w workerze: te same pola co `AirPanelJob`, wypełniane wiadomościami. */
+export class RemotePanels {
+  readonly remote = true;
+  done = false;
+  hits: PanelHit[] = [];
+  bends: PanelMsg["bends"] = [];
+  panels = 0;
+  rooms: PanelMsg["rooms"] = [];
+  evalMs = 0;
+  /** Czas obliczeń w workerze (ms). */
+  ms = 0;
+  constructor(readonly bid: number, private client: PhysicsClient) {}
+  setOpenings(list: NonNullable<AirPanelOpts["openings"]>): void { this.client.send({ t: "panelOpenings", bid: this.bid, list }); }
+  take(m: PanelMsg): void {
+    for (const h of m.hits) this.hits.push({ ...h, nodes: () => h.nodes });
+    this.bends.push(...m.bends);
+    this.done = m.done; this.panels = m.panels; this.evalMs = m.evalMs; this.ms = m.ms;
+    if (m.done) this.rooms = m.rooms;
+  }
+}
+
 export class PhysicsClient {
+  private panelRuns = new Map<number, RemotePanels>();
+  private nextPanel = 1;
   private worker: Worker;
   private inFlight = false;
   private pendingDt = 0;
@@ -28,7 +52,14 @@ export class PhysicsClient {
 
   private constructor() {
     this.worker = new Worker(new URL("./physworker.ts", import.meta.url), { type: "module" });
-    this.worker.onmessage = (e: MessageEvent<{ result?: PhysStepResult; error?: string; stack?: string }>) => {
+    this.worker.onmessage = (e: MessageEvent<{ result?: PhysStepResult; panels?: PanelMsg; error?: string; stack?: string }>) => {
+      const p = e.data.panels;
+      if (p) {
+        this.panelRuns.get(p.bid)?.take(p);
+        if (p.done) this.panelRuns.delete(p.bid);
+        if (p.error) this.onError?.(`panele pod falą: ${p.error}`);
+        return;
+      }
       if (e.data.error) this.onError?.(e.data.error, e.data.stack);
       if (e.data.result) {
         if (this.drop) { this.drop = false; this.inFlight = false; return; }
@@ -49,9 +80,18 @@ export class PhysicsClient {
     this.worker.postMessage(cmd, transfer);
   }
 
+  /** Panele pod falą wybuchu w `c`: liczy worker na swoim lustrze pola. */
+  airPanels(c: { x: number; y: number; z: number }, energyJ: number): RemotePanels {
+    const r = new RemotePanels(this.nextPanel++, this);
+    this.panelRuns.set(r.bid, r);
+    this.send({ t: "panels", bid: r.bid, c: [c.x, c.y, c.z], energyJ });
+    return r;
+  }
+
   /** Nowe pole świata (start, zmiana sceny): worker zaczyna od zera, wynik kroku w drodze jest nieaktualny. */
   init(field: DensityField, sys: FragmentSystem, stepBudgetMs: number): void {
     const snap = snapshotField(field);
+    this.panelRuns.clear(); // analizy starego świata: worker je porzuca, spóźnione wyniki nie mają odbiorcy
     this.send({ t: "init", field: snap, stepHz: sys.stepHz, substeps: sys.substeps, stepBudgetMs }, snapshotBuffers(snap));
     sys.linkResend();
     this.ready = null;

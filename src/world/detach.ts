@@ -718,6 +718,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
       surface.push(dx + ex * off, dy + ey * off, dz + ez * off);
     }
   }
+  yield; // wybór próbek i usuwanie z pola w osobnych plastrach
   // Zwykły pojedynczy punkt nie ma momentu: zabezpieczenie przed dzieleniem przez zero.
   const floor = mass * c * c;
   const fragment: Fragment = {
@@ -731,6 +732,7 @@ function* extractGen(f: DensityField, idxsIn: Int32Array, materials: Map<string,
     materials: Array.from(matCount.keys()).filter((m) => m > 0 && matCount[m]! > 0),
     points: idxs.length,
   };
+  yield;
   removeFromWorld(f, idxs, ramp);
   return { kind: "fragment", fragment, bounds };
 }

@@ -101,3 +101,7 @@ Zasady:
 - Udar (`flushDeferredImpacts`) i analiza przekrojów (`scanRemote`) wycinają pola ciał w trakcie gry. Wycięcie musi iść w workerze, a wynik (nowe pola) wracać jako zdarzenie podziału.
 - Blokady chunków przy wycięciu (`ChunkManager.hold`, `whenMeshed`) zależą od tego, kiedy ciało ma siatkę. Kolejność „ciało w workerze → pole do głównego wątku → siatka → zwolnienie blokady” trzeba zachować.
 - Zrzuty do odtworzenia i `tools/replay.ts` muszą działać na stanie z workera (`captureFrameStart` po stronie workera).
+
+## Panele pod falą (2026-12-26)
+
+Ten sam worker liczy `AirPanelJob`, bo ma już aktualne lustro pola (druga kopia mapy kosztowałaby kilkaset MB). Polecenia `panels` i `panelOpenings`, wyniki osobną wiadomością `PanelMsg` (przyrost `hits` i `bends`), nie z krokiem. Analiza idzie w plastrach po 4 ms między poleceniami (`MessageChannel` w `physworker.ts`), wybuchy na zmianę. Pojedynczy plaster bywa dłuższy (p95 13 ms, najgorszy 24 ms) i o tyle może opóźnić krok fizyki. Węzły panelu mogą być starsze niż pole w głównym wątku: przed wycięciem zostają tylko te, które nadal są materiałem. Test zgodności z obliczeniem wprost: `tests/panelworker.test.ts`.

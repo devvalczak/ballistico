@@ -1,7 +1,7 @@
 import { extreme } from "./core/extremes";
-import { PhysicsClient } from "./render/physclient";
+import { PhysicsClient, type RemotePanels } from "./render/physclient";
 import { regionOf } from "./render/physproto";
-import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu, setPerfExtra } from "./render/crashlog";
+import { clearImpact, frameStart, guard, impactStarted, installCrashLog, note, postDetach, wantsDetachReport, postReplay, recentNotes, setSnapshot, visibleChange, setFrameExtra, postBench, perfGpu, setPerfExtra } from "./render/crashlog";
 import { GpuTimer } from "./render/gputimer";
 import { detachReport } from "./render/replay";
 import * as THREE from "three";
@@ -31,6 +31,7 @@ import { grenadeCollide } from "./world/grenadeworld";
 import type { Collide } from "./core/ragdoll";
 import type { TraceEvent, Warhead } from "./core/types";
 import { airBlastPlates } from "./world/airblast";
+import { FrameBudget } from "./core/workbudget";
 import { AirPanelJob, yieldLinePieces } from "./world/airload";
 import { meshChunk } from "./world/surfaceNets";
 import { CompositeWorld } from "./world/composite";
@@ -50,6 +51,7 @@ import { WALK_CFG } from "./core/walker";
 import { newMapFile, type BaseId, type MapFile } from "./world/mapedit";
 import { LevelPanel } from "./render/levelpanel";
 import { GameUi, BASE_SENSITIVITY_RAD_PER_PX } from "./ui";
+import { LoadGate } from "./ui/loading";
 import { scanSections } from "./world/structure";
 import { LEVELS, sceneParams } from "./world/levels";
 import { active as activeLevel, setActive as setActiveLevel } from "./world/levels/active";
@@ -60,7 +62,7 @@ import { ValleyMode } from "./render/valley/valleymode";
 import { DungeonMode } from "./render/dungeonmode";
 import type { Stat } from "./core/upgrades";
 import { better, parseRecords, recordKey } from "./core/gameloop";
-import type { Inventory } from "./core/inventory";
+import { LOOP_CFG, type Difficulty, type GameMode, type Inventory } from "./core/inventory";
 import { SENSES_CFG } from "./core/senses";
 import { Balance, bluntLethality, standingBody } from "./core/bodyimpact";
 import { Landings } from "./audio/landings";
@@ -307,7 +309,7 @@ fragments.onReplay = postReplay; // ekstremum ciała: zrzut klatki do logs/ (too
 // Kopia wycinka jest synchroniczna (pole zaraz się zmieni), pakowanie w tle. Do 6 raportów na sesję (`postDetach`).
 const DETACH_REPORT_KG = 1000;
 setDetachProbe((f, idxs, b, why) => {
-  if (f !== field || idxs.length < 2000) return;
+  if (f !== field || idxs.length < 2000 || !wantsDetachReport()) return;
   const vol = f.cell ** 3;
   let kg = 0;
   for (const n of idxs) kg += (matByIdx(f.material[n]!)?.densityKgM3 ?? 2000) * vol;
@@ -334,7 +336,7 @@ if (!physInMain) {
     physClient.onSlowApply = (ms, tm) => note(`fizyka w workerze: przyjęcie wyniku kroku ${ms.toFixed(0)} ms: ${Object.entries(tm).map(([k, r]) => `${k} ${r.n}× ${r.ms.toFixed(1)} ms${r.maxPoints ? ` (do ${r.maxPoints} węzłów)` : ""}`).join(", ")}`);
   }
 }
-setPerfExtra(() => ({ physics: fragments.takePhysStats() })); // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
+setPerfExtra(() => ({ physics: fragments.takePhysStats(), renderScale: ui.settings.resolutionScale })); // przy wielu ciałach w ruchu fizyka zwalnia zamiast zamrażać klatkę (HUD: „spowolnienie”)
 fragments.onSlowAdd = (m) => note(`addFromBlast: ${m}`);
 fragments.glassMaterial = glassMaterial;
 projectiles.bodyGroup = (id) => fragments.groupOf(id);
@@ -370,7 +372,7 @@ const writeStore = (k: string, v: string): void => { try { localStorage.setItem(
     chunkParts: () => chunks.parts,
     bodies: bodySolids,
     kick: kickBody,
-    newRun: (seed) => newGenerated(seed),
+    newRun: (seed) => deferLoad(mapFile.base, () => newGenerated(seed)),
     mapId: () => mapFile.base,
     botShot: (s) => botShot(s),
     botGrenade: (at, v, owner) => { grenades.spawn(at, v, { x: 4, y: 0, z: 3 }, grenades.fuze(), owner); audio.grenade("spoon", at); },
@@ -475,6 +477,10 @@ let locked = false;
 function lockPointer(): void {
   try { (renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => undefined); } catch { /* za wcześnie po wyjściu z blokady */ }
 }
+/** Wczytywanie mapy: zasłona do czasu, aż wszystkie siatki są gotowe, potem gra czeka na ruch gracza (`ui/loading.ts`). */
+const loadGate = new LoadGate();
+/** Etap budowy doliny w tle (napis na ekranie wczytywania); null = gotowa albo inna mapa. */
+let valleyLoading: string | null = null;
 // Interfejs gracza (src/ui): HUD, szybki wybór broni w grupach, menu pauzy (Esc) z wyborem poziomu i ustawieniami.
 const ui = new GameUi({
   weapons: WEAPONS,
@@ -483,9 +489,9 @@ const ui = new GameUi({
   levels: LEVELS.map((l) => ({ id: l.id, title: l.title, what: l.what, scenes: l.scenes.map((s) => ({ id: s.id, title: s.title })) })),
   current: () => ({ sceneId: mapFile.base, levelId: mapFile.base === "levels" ? activeLevel.levelId : undefined, levelSceneId: activeLevel.sceneId }),
   resume: () => lockPointer(),
-  selectScene: (id) => { switchScene(id as BaseId); lockPointer(); },
+  selectScene: (id) => { deferLoad(id as BaseId, () => switchScene(id as BaseId)); lockPointer(); },
   mapSeed: () => mapFile.gen ?? null,
-  newMap: (seed) => { newGenerated(seed); lockPointer(); },
+  newMap: (seed) => { deferLoad(mapFile.base, () => newGenerated(seed)); lockPointer(); },
   selectLevel: (levelId, sceneId) => {
     guard("menu: poziom", () => levelPanel?.select(levelId, sceneId));
     ui.hud.toast(`${LEVELS.find((l) => l.id === levelId)?.title ?? levelId}  ·  Enter: start  ·  Backspace: restart  ·  L: panel poziomu`, 5);
@@ -504,9 +510,10 @@ const ui = new GameUi({
     upscaler.aa = s.antialias;
     upscaler.postOn = s.effects;
     audio.setVolume(s.volume);
+    if (dungeon?.active && (dungeon.mode !== s.gameMode || dungeon.difficulty !== s.difficulty)) loadGate.hold(); // nowa gra na tej samej mapie
     if (dungeon) { dungeon.zombiesOn = s.zombies; dungeon.showStatus = s.showStatus; dungeon.difficulty = s.difficulty; dungeon.mode = s.gameMode; }
   },
-});
+}, loadGate);
 /** Menu pauzy widać, gdy kursor jest wolny, a nie używa go żaden panel narzędzi. */
 function syncUi(): void { ui.syncMenu(locked, uiFree()); }
 document.addEventListener("pointerlockchange", () => {
@@ -858,25 +865,32 @@ function blastShield(a: { x: number; y: number; z: number }, b: { x: number; y: 
 }
 
 // Fala w powietrzu: nadciśnienie dochodzi do szyb z prędkością dźwięku; pęknięcia stosujemy w chwili jej nadejścia.
+/** Wspólny limit czasu na skutki zniszczeń w klatce (ms); kolejność etapów w `frame` = ważność. */
+const budget = new FrameBudget(8);
 const airWaves: Array<{ at: number; run: () => void }> = [];
 const AIR_BLAST_RANGE_M = 40;
 // Panele ścienne pod falą (`world/airload.ts`): analiza przyrostowa po detonacji, upadek panelu w chwili nadejścia fali.
-interface PanelRun { job: AirPanelJob; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field; ms?: number; frames?: number; start?: number; taken?: number; scheduled?: number; bent?: number }
+interface PanelRun { job: AirPanelJob | RemotePanels; t0: number; c: THREE.Vector3; energyJ: number; field: typeof field; ms?: number; frames?: number; start?: number; taken?: number; scheduled?: number; bent?: number }
 const panelJobs: PanelRun[] = [];
 const PANEL_BUDGET_MS = 4;
 const MAX_PANELS_PER_BLAST = 40;
 function processAirPanels(): void {
-  const run = panelJobs[0];
-  if (!run) return;
-  if (run.field !== field) { panelJobs.shift(); return; }
+  let local = true; // bez workera fizyki: jedna analiza naraz, w plastrach w tym wątku
+  for (const run of [...panelJobs]) {
+    if ("remote" in run.job) takePanels(run);
+    else if (local) { local = false; budget.run("panele", PANEL_BUDGET_MS, (ms) => takePanels(run, ms)); }
+  }
+}
+function takePanels(run: PanelRun, budgetMs = 0): void {
+  if (run.field !== field) { panelJobs.splice(panelJobs.indexOf(run), 1); return; }
   const ts = performance.now();
   if (run.start === undefined) run.start = ts;
-  run.job.step(PANEL_BUDGET_MS);
-  run.ms = (run.ms ?? 0) + performance.now() - ts;
+  if ("remote" in run.job) run.ms = run.job.ms;
+  else { run.job.step(budgetMs); run.ms = (run.ms ?? 0) + performance.now() - ts; }
   run.frames = (run.frames ?? 0) + 1;
   if (run.job.done) {
-    panelJobs.shift();
-    note(`fala w powietrzu: analiza paneli ${run.ms.toFixed(0)} ms obliczeń (ocena ${run.job.evalMs.toFixed(0)} ms) w ${run.frames} klatkach (${((performance.now() - run.start) / 1000).toFixed(2)} s; od detonacji ${((performance.now() - run.t0) / 1000).toFixed(2)} s)`);
+    panelJobs.splice(panelJobs.indexOf(run), 1);
+    note(`fala w powietrzu: analiza paneli${"remote" in run.job ? " (worker)" : ""} ${run.ms.toFixed(0)} ms obliczeń (ocena ${run.job.evalMs.toFixed(0)} ms) w ${run.frames} klatkach (${((performance.now() - run.start) / 1000).toFixed(2)} s; od detonacji ${((performance.now() - run.t0) / 1000).toFixed(2)} s)`);
     if (run.job.rooms.length > 0) note(`fala w powietrzu: ${run.job.rooms.length} paneli w zamkniętych pomieszczeniach (ciśnienie wewnątrz do ${(Math.max(...run.job.rooms.map((r) => r.peakPa)) / 1000).toFixed(1)} kPa)`);
     note(`fala w powietrzu: ${run.job.panels} paneli ściennych, pęka ${run.job.hits.length}${run.job.hits.length > (run.scheduled ?? 0) ? ` (rozpatrzone ${run.scheduled ?? 0})` : ""}`);
   }
@@ -968,7 +982,7 @@ function queueAirBlast(c0: THREE.Vector3, energyJ: number): void {
   const fld = field;
   // Panele ruszają od razu (B9), równolegle z szybami; otwory ze zbitych szyb dochodzą przed przebiegiem pomieszczeń (`setOpenings`).
   const route = (to: { x: number; y: number; z: number }) => airRoute((a, b) => blastShield(a, b, energyJ), c, to, (len) => airOverpressurePa(energyJ, len));
-  const panel: PanelRun = { job: new AirPanelJob(field, materials, c, energyJ, route).awaitOpenings(), t0: tDet, c: c.clone(), energyJ, field };
+  const panel: PanelRun = { job: physClient ? physClient.airPanels(c, energyJ) : new AirPanelJob(field, materials, c, energyJ, route).awaitOpenings(), t0: tDet, c: c.clone(), energyJ, field };
   panelJobs.push(panel);
   work.unshift(() => { if (field === fld) queueAirBlastNow(c, energyJ, tDet, panel); else panel.job.setOpenings([]); });
 }
@@ -984,7 +998,7 @@ function queueAirBlastNow(c: THREE.Vector3, energyJ: number, tDet: number, panel
   const step = (): void => {
     if (field !== fld0) return;
     const t0 = performance.now();
-    while (at < seeds.length && performance.now() - t0 < GEN_SLICE_MS) {
+    while (at < seeds.length && performance.now() - t0 < sliceMs()) {
       for (const h of airBlastPlates(field, materials, c, energyJ, seeds.slice(at, at + 4), route)) {
         const key = `${h.center.x.toFixed(2)},${h.center.y.toFixed(2)},${h.center.z.toFixed(2)}`;
         if (!seenKeys.has(key)) { seenKeys.add(key); hits.push(h); }
@@ -1015,12 +1029,16 @@ function finishAirBlast(c: THREE.Vector3, energyJ: number, tDet: number, nSeeds:
     });
   }
 }
-function processAirWaves(): void {
+const AIR_WAVE_MS = 3;
+function processAirWaves(ms: number): void {
+  // Od najwcześniejszej, w budżecie: blisko wybuchu kilka szyb pęka w tej samej chwili (8 naraz: 208 ms w jednej klatce).
   const now = performance.now();
-  for (let i = airWaves.length - 1; i >= 0; i--) {
-    if (airWaves[i]!.at > now) continue;
-    const w = airWaves.splice(i, 1)[0]!;
-    w.run();
+  while (airWaves.length > 0) {
+    let n = 0;
+    for (let i = 1; i < airWaves.length; i++) if (airWaves[i]!.at < airWaves[n]!.at) n = i;
+    if (airWaves[n]!.at > now) return;
+    airWaves.splice(n, 1)[0]!.run();
+    if (performance.now() - now >= ms) return;
   }
 }
 
@@ -1038,9 +1056,9 @@ function queueFragRelease(b: FieldBounds, e: Parameters<typeof applyImpact>[1]):
   }
   fragReleases.push({ b, e, field });
 }
-function processFragReleases(): void {
+function processFragReleases(ms: number): void {
   const t0 = performance.now();
-  while (fragReleases.length > 0 && performance.now() - t0 < FRAG_RELEASE_MS) {
+  while (fragReleases.length > 0 && performance.now() - t0 < ms) {
     const q = fragReleases.shift()!;
     if (q.field === field) releaseFloating(q.b, q.e, true);
   }
@@ -1562,17 +1580,18 @@ function resetScene(state: SectorState | null = null, keepRun = false, entry: Ma
   editor.bind(field, mapFile);
   player.setGround(null);
   valley.clear();
+  valleyLoading = null;
   if (mapFile.base === "valley") {
-    covered = true;
-    ui.hud.loading("DOLINA");
-    valley.build((m) => ui.hud.loading(`DOLINA: ${m}`)).then(() => {
+    valleyLoading = "Budowa doliny…";
+    valley.build((m) => { valleyLoading = m; }).then(() => {
       const v = valley.valley;
       if (!v) return;
+      valleyLoading = null;
       const s = v.cfg.start;
       player.setGround(valley.walk);
       camera.position.set(s.x, v.terrain.height(s.x, s.z) + WALK_CFG.eyeM, s.z); yaw = (s.deg * Math.PI) / 180; pitch = s.pitch;
       followSun(true);
-    }).catch((e) => { note(`dolina: ${String(e)}`); console.error(e); covered = false; ui.hud.loading(null); ui.hud.toast("Nie udało się wczytać doliny", 6); });
+    }).catch((e) => { note(`dolina: ${String(e)}`); console.error(e); valleyLoading = null; ui.hud.toast("Nie udało się wczytać doliny", 6); });
   }
   guard("lochy: scena", () => dungeon?.setScene(BASES[mapFile.base].theme ? metaOf(field) : null, field, keepRun));
 }
@@ -1615,8 +1634,26 @@ function placeCamera(base: BaseId): void {
   player.mode = BASES[base].move;
   player.stand();
 }
+/** Zasłona na czas budowy mapy; po niej `loadGate` czeka na siatki, a w grze (mapy generowane) także na ruch gracza. */
+function coverMap(id: BaseId, title = BASES[id].name): void {
+  loadGate.begin(!!BASES[id].theme);
+  if (!loadGate.covered) return;
+  const mode = LOOP_CFG.modes[ui.settings.gameMode as GameMode], diff = LOOP_CFG.difficulty[ui.settings.difficulty as Difficulty];
+  ui.loading.show(title, BASES[id].theme ? `${mode.name}, poziom trudności: ${diff.name.toLowerCase()}` : "");
+}
+/** Budowa mapy blokuje wątek na ok. 2 s: najpierw klatka z zasłoną, potem budowa. */
+function deferLoad(id: BaseId, build: () => void): void {
+  if (loadGate.building) return; // już trwa
+  coverMap(id);
+  if (!loadGate.building) { build(); return; }
+  requestAnimationFrame(() => setTimeout(() => {
+    build();
+    if (loadGate.building) loadGate.cancel(); // nic nie zbudowano (ta sama scena)
+  }, 0));
+}
 function switchScene(id: BaseId): void {
   if (id === mapFile.base) return;
+  coverMap(id);
   const m = sceneMaps.get(id) ?? newMapFile(BASES[id].name, id);
   note(`scena: ${BASES[id].name}`);
   guard("zmiana sceny", () => {
@@ -1626,6 +1663,7 @@ function switchScene(id: BaseId): void {
     resetScene();
     placeCamera(id);
   });
+  loadGate.built(performance.now());
 }
 
 // --- mapy generowane: ziarno, sektory i przejścia (world/gen) ---
@@ -1638,7 +1676,9 @@ function newGenerated(seed: number | null): void {
   fillMagazines(); reloadLeft = 0;
   mapFile = { ...newMapFile(BASES[base].name, base), gen: { seed: seed ?? randomSeed(), sector: 0 } };
   sceneMaps.set(base, mapFile);
+  coverMap(base);
   guard("nowa mapa", () => { resetScene(); placeCamera(base); });
+  loadGate.built(performance.now());
   ui.hud.toast(`Ziarno ${mapFile.gen!.seed}`, 4);
 }
 let nearExit: MapExit | null = null;
@@ -1656,8 +1696,8 @@ function useExit(e: MapExit): void {
   if (travelling || !mapFile.gen) return;
   const sector = mapFile.gen.sector + (e.kind === "next" ? 1 : -1);
   travelling = true;
-  covered = true;
-  ui.hud.loading(`${metaOf(field)?.text.level ?? "poziom"} ${sector + 1}`.toUpperCase());
+  const level = metaOf(field)?.text.level ?? "poziom";
+  coverMap(mapFile.base, `${level.charAt(0).toUpperCase()}${level.slice(1)} ${sector + 1}`);
   // Budowa sektora blokuje wątek: najpierw klatka z zasłoną.
   requestAnimationFrame(() => setTimeout(() => {
     const t0 = performance.now();
@@ -1671,15 +1711,20 @@ function useExit(e: MapExit): void {
       note(`sektor ${sector + 1} (ziarno ${mapFile.gen!.seed}): ${(performance.now() - t0).toFixed(0)} ms, pamięć zmian ${(sectors.bytes / 1e6).toFixed(1)} MB`);
     });
     travelling = false;
+    loadGate.built(performance.now());
   }, 0));
 }
-/** Zasłona znika, gdy siatki w promieniu 8 m od gracza są gotowe (reszta sektora dochodzi w tle, od najbliższych). */
-const COVER_M = 8;
-let covered = false;
+/** Klawisze i spust, które zaczynają grę po wczytaniu mapy (samo rozglądanie się myszą nie). */
+const START_KEYS = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"];
 function updateLoading(): void {
-  if (!covered || travelling || (mapFile.base === "valley" && !valley.ready) || (bulkLoad && chunks.pendingNear(camera.position.x, camera.position.y, camera.position.z, COVER_M))) return;
-  covered = false;
-  ui.hud.loading(null);
+  if (loadGate.paused) {
+    const was = loadGate.phase, assets = mapFile.base === "valley" ? valleyLoading === null : !BASES[mapFile.base].theme || !dungeon || dungeon.zombies.ready;
+    if (mapFile.base === "valley" && valleyLoading !== null) loadGate.busy(performance.now(), valleyLoading); // dolina buduje się w tle 3–10 s
+    loadGate.step(performance.now(), chunks.pending, assets, editor.active || (locked && (firing || START_KEYS.some((k) => keys.has(k)))));
+    if (loadGate.phase === "warm") shadowDirty = true;
+    if (was !== loadGate.phase) note(`wczytywanie mapy: ${was} → ${loadGate.phase} (${loadGate.total} chunków)`);
+  }
+  ui.loading.update(loadGate, ui.menu.open);
 }
 
 // --- minimapa (M) ---
@@ -1763,6 +1808,8 @@ levelPanel = new LevelPanel({
   },
 });
 syncUi(); // ekran startowy
+coverMap(mapFile.base);
+loadGate.built(performance.now());
 
 // --- devtools: akcje i stoiska (dawne skróty klawiszowe) ---
 {
@@ -1771,13 +1818,13 @@ syncUi(); // ekran startowy
     guard(name, fn);
   };
   debug.fold("Scena", true, true);
-  sceneSelect = debug.select("Scena (mapa i baza)", BASE_LIST.map((b) => [b.id, b.name] as [string, string]), mapFile.base, (v) => switchScene(v as BaseId));
+  sceneSelect = debug.select("Scena (mapa i baza)", BASE_LIST.map((b) => [b.id, b.name] as [string, string]), mapFile.base, (v) => deferLoad(v as BaseId, () => switchScene(v as BaseId)));
   debug.button("Przeładuj scenę (baza + operacje edytora)", () => guard("reset sceny", resetScene), "dawniej klawisz R");
   debug.button("Bez przeładowania: włącz / wyłącz (B)", () => guard("bez przeładowania", toggleNoReload), "magazynek się nie opróżnia (debug); na HUD ikona ∞");
   debug.button("Edytor mapy (Tab)", () => guard("edytor: przycisk", toggleEditor));
   debug.button("POZIOMY TESTOWE (L)", () => guard("poziomy: panel", () => levelPanel?.toggle()), "jeden poziom = jeden test fizyczny; formularz, start (Enter), restart (Backspace), wykresy teoria vs pomiar");
   debug.fold("Dolina i broń ciężka", false, true);
-  debug.button("Odbuduj dolinę", () => { if (mapFile.base === "valley") guard("dolina: odbudowa", () => resetScene()); else switchScene("valley"); });
+  debug.button("Odbuduj dolinę", () => { if (mapFile.base === "valley") deferLoad("valley", () => { guard("dolina: odbudowa", () => resetScene()); loadGate.built(performance.now()); }); else switchScene("valley"); });
   debug.fold("Stoiska i akcje (poligon)", true, true);
   debug.button("STOS: 40 cegieł", onRange("STOS", () => { pileLeft = PILE_BRICKS; }));
   debug.button("GRUZ: wyrzut cegieł", onRange("GRUZ: wyrzut cegieł", throwBricks));
@@ -2093,6 +2140,8 @@ function releaseFloating(bounds: FieldBounds, e: ReleaseEvent, staged = false, c
 }
 /** Generator wykonywany w plastrach: każdy plaster to osobna porcja w kolejce `work` (na jej początku), więc mieści się w budżecie klatki; na końcu `done(wynik)`. */
 const GEN_SLICE_MS = 4;
+/** Plaster pracy w kolejce następstw: nie dłuższy, niż zostało wspólnego limitu klatki. */
+const sliceMs = (): number => Math.max(1.5, Math.min(GEN_SLICE_MS, budget.left));
 // Generatory modyfikujące lub skanujące pole idą po jednym naraz (kolejka FIFO): dwa wycinania w toku mogłyby objąć te same węzły
 // (podwojona masa), a skanowanie wiszących brył w trakcie wycinania widziałoby pole w połowie zmienione.
 const genQueue: Array<() => void> = [];
@@ -2108,7 +2157,7 @@ function stepGen<T>(gen: Generator<void, T, void>, done: (r: T) => void): void {
     let r: IteratorResult<void, T>;
     try {
       r = gen.next();
-      while (!r.done && performance.now() - t0 < GEN_SLICE_MS) r = gen.next();
+      while (!r.done && performance.now() - t0 < sliceMs()) r = gen.next();
       if (r.done) done(r.value);
     } catch (e) {
       finish(); // błąd w plastrze nie może zostawić `genBusy` na zawsze (kolejne wycięcia czekałyby bez końca); `guard` zapisze wyjątek
@@ -2245,7 +2294,7 @@ function overloadAnalysis(ov: NonNullable<typeof activeOverload>, piece: Bounds)
   };
 }
 const OVERLOAD_BUDGET_MS = 3;
-function processOverload(): void {
+function processOverload(ms: number): void {
   if (!activeOverload) {
     const job = overloadQueue[0];
     if (!job || performance.now() < job.due) return;
@@ -2264,7 +2313,7 @@ function processOverload(): void {
   let r: IteratorResult<void, DetachResult[]>;
   try {
     r = activeOverload.gen.next();
-    while (!r.done && performance.now() - t0 < OVERLOAD_BUDGET_MS) r = activeOverload.gen.next();
+    while (!r.done && performance.now() - t0 < ms) r = activeOverload.gen.next();
   } finally {
     overloadSlice = false;
   }
@@ -2448,6 +2497,7 @@ function frame(now: number): void {
     fpsFrames = 0;
   }
 
+  guard("wczytywanie mapy", updateLoading);
   guard("bryły dla postaci", () => bodySolids.set(fragments.solids()));
   guard("dźwięk: upadki brył", () => { for (const l of landings.update(bodySolids.list, dt)) { audio.land(l.at, matByIdx(l.materialIdx), l.massKg, l.energyJ); if (l.energyJ > SENSES_CFG.noiseM.rubbleMinJ) dungeon?.noise(l.at, Math.min(SENSES_CFG.noiseM.explosion, SENSES_CFG.noiseM.rubblePerSqrtJ * Math.sqrt(l.energyJ))); } });
   if (!ui.paused && !ui.menu.open) guard("ruch gracza", () => {
@@ -2467,19 +2517,24 @@ function frame(now: number): void {
   const sdt = ui.paused ? 0 : debug.simDt(dt); // menu pauzy (Esc); pauza / krok / skala czasu w trybie debugowania
   guard("odłamki głowicy", processFragments);
   guard("pociski", () => projectiles.update(sdt, (e, ammo, owner) => guard("trafienie pocisku", () => projectileImpact(e, ammo, owner)), flightHooks));
-  guard("odłamki: odrywanie", processFragReleases);
+  // Przejezdność liczy się przed skutkami wybuchu, więc bierze to, co zostało z limitu w poprzedniej klatce.
+  const navMs = budget.grant("przejezdność", 3, 1.5, 4);
+  budget.begin();
+  if (fragReleases.length > 0) guard("odłamki: odrywanie", () => { budget.run("odłamki", FRAG_RELEASE_MS, processFragReleases, 1.5, 1); });
   guard("granaty", () => { if (grenades.update(sdt, handPoint)) viewmodel.throwing.drop(); });
   guard("granaty: podgląd toru", updateGrenadeArc);
   if (!ui.menu.open && sdt > 0) guard("bryły: uderzenia w gracza", () => strikePlayer(sdt));
   guard("broń z ekwipunku", checkWeapon);
   guard("dolina", () => { if (!valley.ready) return; valley.update(dt, ui.menu.open ? 0 : sdt); followSun(); });
-  guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt)); // menu (także ekran startowy) zatrzymuje zombie
+  guard("lochy", () => dungeon?.update(dt, ui.menu.open ? 0 : sdt, navMs)); // menu (także ekran startowy) zatrzymuje zombie
   // Wybuchy: front fali w budżecie czasu, krater rośnie z klatki na klatkę (zmienione chunki znaczymy od razu).
+  // Kilka wybuchów naraz dzieli ten sam limit (dawniej każdy brał pełne 3 ms).
+  const frontMs = budget.grant("front", BLAST_STEP_MS, 1.5, 0) / Math.max(1, blasts.length), frontAt = performance.now();
   for (let n = blasts.length - 1; n >= 0; n--) {
     const run = blasts[n]!;
     if (run.field !== field) { blasts.splice(n, 1); continue; }
     const ok = guard("front wybuchu", () => {
-      const b = run.job.step(BLAST_STEP_MS);
+      const b = run.job.step(frontMs);
       if (b) {
         // Chunki z usuniętym materiałem (krater) mają pierwszeństwo; zmiana samego odcienia (uszkodzenia) czeka na ich przebudowę.
         if (run.job.lastRemoved) {
@@ -2505,6 +2560,7 @@ function frame(now: number): void {
     }
   }
   // Wybuchy w polach ciał: ten sam budżet co front w polu świata, przed kolejką następstw (LOG-T3).
+  budget.spend(performance.now() - frontAt);
   const tb = performance.now();
   while (bodyBlasts.length > 0 && performance.now() - tb < BLAST_STEP_MS) {
     const job = bodyBlasts[0]!;
@@ -2516,14 +2572,18 @@ function frame(now: number): void {
   // Etapy następstw w budżecie czasu (co najmniej jeden na klatkę): wycinanie wielu małych brył rozkłada się na klatki.
   extreme("kolejka następstw [etapy]", work.length, 0, 600, () => ({ work: work.length, spawnQueue: spawnQueue.length, overloadQueue: overloadQueue.length }));
   extreme("kolejka tworzenia kawałków", spawnQueue.length, 0, 300, () => ({ work: work.length, spawnQueue: spawnQueue.length }));
-  const tw = performance.now();
+  budget.spend(performance.now() - tb);
+  const tw = performance.now(), workMs = work.length > 0 ? budget.grant("następstwa", work.length > WORK_BACKLOG ? WORK_BUDGET_BACKLOG_MS : WORK_BUDGET_MS, 1.5, 0) : 0;
   do {
     const stage = work.shift();
     if (!stage) break;
     timedItem("etap następstw", stage);
-  } while (work.length > 0 && performance.now() - tw < (work.length > WORK_BACKLOG ? WORK_BUDGET_BACKLOG_MS : WORK_BUDGET_MS));
-  const ts = performance.now();
-  while (spawnQueue.length > 0 && performance.now() - ts < SPAWN_BUDGET_MS) timedItem("tworzenie kawałka", spawnQueue.shift()!);
+  } while (work.length > 0 && performance.now() - tw < workMs);
+  budget.spend(performance.now() - tw);
+  if (spawnQueue.length > 0) budget.run("kawałki", SPAWN_BUDGET_MS, (ms) => {
+    const ts = performance.now();
+    do timedItem("tworzenie kawałka", spawnQueue.shift()!); while (spawnQueue.length > 0 && performance.now() - ts < ms);
+  }, 1.5, 1);
   // Pociski wbite w materiał, który zniknął, spadają. Materiał znika też później (kruszenie, odrywanie, przeciążenia), poza
   // klatką trafienia, więc oprócz klatek ze zmianą sprawdzamy podparcie okresowo (tanie: pocisków w ścianach jest niewiele).
   if (dirtyFrame || performance.now() - lastSupportCheck > SUPPORT_CHECK_MS) {
@@ -2534,9 +2594,11 @@ function frame(now: number): void {
   if (chunks.pending > 0) {
     guard("przebudowa chunków", () => {
       // Wczytanie sceny (setki chunków naraz): duży budżet na klatkę, żeby świat pojawił się w sekundę, nie w minutę; strzały: mały.
-      const loading = bulkLoad && chunks.pending > 60;
+      const loading = loadGate.covered || (bulkLoad && chunks.pending > 60);
       if (chunks.pending <= 60) bulkLoad = false;
-      lastRebuild = chunks.rebuildDirty(loading ? REBUILD_BUDGET_LOAD_MS : blasts.length > 0 || work.length > 0 || spawnQueue.length > 0 ? REBUILD_BUDGET_BLAST_MS : REBUILD_BUDGET_MS);
+      const t0 = performance.now();
+      lastRebuild = chunks.rebuildDirty(loading ? REBUILD_BUDGET_LOAD_MS : budget.grant("siatki", blasts.length > 0 || work.length > 0 || spawnQueue.length > 0 ? REBUILD_BUDGET_BLAST_MS : REBUILD_BUDGET_MS, 2, 0));
+      if (!loading) budget.spend(performance.now() - t0);
       shadowDirty = true;
       if (lastRebuild.chunks > 0) visibleChange("siatka chunków", `${lastRebuild.chunks} chunków w ${lastRebuild.ms.toFixed(0)} ms, czeka ${chunks.pending}`);
     });
@@ -2546,10 +2608,10 @@ function frame(now: number): void {
   guard("eksplozje", () => explosions.update(sdt));
   guard("pył i dym", () => dust.update(sdt));
   guard("efekty trafień", () => fx.update(sdt, ui.paused ? 0 : dt, showTracers ? projectiles.heads() : []));
-  guard("analiza przeciążeń", processOverload);
+  if (activeOverload || overloadQueue.length > 0) guard("analiza przeciążeń", () => { budget.run("przeciążenia", OVERLOAD_BUDGET_MS, processOverload, 2); });
   guard("stos cegieł", spawnPileStep);
   guard("fala: panele ścienne", processAirPanels);
-  guard("fala w powietrzu", processAirWaves);
+  if (airWaves.length > 0) guard("fala w powietrzu", () => { budget.run("fala", AIR_WAVE_MS, processAirWaves, 1.5, 1); });
   guard("ciała sztywne", () => {
     const t0 = performance.now();
     fragments.update(sdt);
@@ -2583,12 +2645,12 @@ function frame(now: number): void {
   });
   cooldown -= dt;
   updateRecoil(dt);
-  if (valley.crew) { if (firing) valley.crewFire(); }
-  else if (firing && cooldown <= 0 && !ui.choice.open && valleyZoom() === 1) pullTrigger();
+  if (valley.crew) { if (firing && !loadGate.paused) valley.crewFire(); }
+  else if (firing && !loadGate.paused && cooldown <= 0 && !ui.choice.open && valleyZoom() === 1) pullTrigger();
 
 
   guard("debug", () => debug.update(dt));
-  if (!covered) guard("render", () => { // pod zasłoną zmiany sektora czas idzie na siatki
+  if (loadGate.rendering) guard("render", () => { // pod zasłoną wczytywania czas idzie na siatki
     // Mapa cieni jest statyczna, a jej przerysowanie to cała mapa (miliony trójkątów): odświeżamy ją najwyżej kilka razy na sekundę.
     const now = performance.now();
     if (shadowDirty && now - lastShadowAt >= SHADOW_MIN_INTERVAL_MS) {
@@ -2619,7 +2681,6 @@ function frame(now: number): void {
   guard("przejścia sektorów", updateExits);
   guard("minimapa", updateMinimap);
   guard("HUD", () => {
-    updateLoading();
     const w = currentWeapon(), b = bag();
     ui.hud.updateVitals(editor.active ? null : dungeon?.vitals(ui.settings.showDetect) ?? null, ui.settings.showStatus);
     ui.frame(intervalMs, performance.now() - workStart, renderMs, { ammoIdx, ammo: AMMO[ammoIdx]!, weapon: w, rounds: magazines.get(w.id) ?? 0, reloadLeft, reloadS: perk("reload", w.reloadS), noReload, reserve: b?.reserve(w.caliber), grenade: { name: GRENADE_CFG.name, count: b?.grenades, inHand: viewmodel.throwing.active, fuzeS: grenades.handFuzeS, arc: ui.settings.grenadeArc } });
@@ -2630,7 +2691,7 @@ const gpuTimer = new GpuTimer(renderer.getContext());
 // Raport `frame`: co rysowała poprzednia klatka (świat bez broni w kadrze), czas GPU i liczby obiektów (rozbicie „reszty” klatki).
 setFrameExtra(() => ({
   gpuMs: gpuTimer.ms === null ? (gpuTimer.available ? "w toku" : "brak rozszerzenia") : +gpuTimer.ms.toFixed(1), gpuAgeFrames: gpuTimer.age,
-  renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
+  renderCpuMs: +renderMs.toFixed(1), pixels: [renderer.domElement.width, renderer.domElement.height], pixelRatio: +renderer.getPixelRatio().toFixed(2), renderScale: ui.settings.resolutionScale, calls: lastRender.calls, triangles: lastRender.triangles, shadowRedrawn: lastRender.shadow,
   geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null,
   sceneObjects: sceneObjectCount(), bodies: fragments.count, debris: debris.count, dust: dust.count,
   ...triangleSplit(), test: Object.values(drawTest).some(Boolean) || TERRAIN_TEX_UNIFORMS.uGpuTest.value.lengthSq() > 0 ? { ...drawTest, shader: TERRAIN_TEX_UNIFORMS.uGpuTest.value.toArray() } : undefined, crackRangeM: TERRAIN_TEX_UNIFORMS.uCrackRange.value, normRangeM: TERRAIN_TEX_UNIFORMS.uNormRange.value,
@@ -2980,12 +3041,13 @@ function dropBox(mat: string, size: [number, number, number], at: [number, numbe
   /** Diagnostyka siatkowania: czekające chunki, zadania workerów i ich średni czas (ms). */
   meshStats: () => ({ pending: chunks.pending, workers: chunks.usesWorkers, jobs: chunks.workerJobs, avgMs: chunks.workerMs / Math.max(1, chunks.workerJobs), triangles: chunks.triangles }),
   run: async (filter?: string) => {
+    loadGate.disabled = true; loadGate.cancel(); // bez zasłony i czekania na ruch
     player.mode = "fly"; // testy stawiają kamerę w punkcie strzału: bez opadania na ziemię
     ui.menu.started = false; // menu nie zatrzymuje symulacji w trakcie testów (przeglądarka bez przejętego kursora)
-    const res = await runScenarios(e2eApi, filter).finally(() => { player.mode = BASES[mapFile.base].move; });
+    const res = await runScenarios(e2eApi, filter).finally(() => { player.mode = BASES[mapFile.base].move; loadGate.disabled = false; });
     (window as unknown as Record<string, unknown>).__e2eResults = res;
     note(`E2E: ${res.filter((r) => r.pass).length}/${res.length} zaliczonych`);
     return res;
   },
 };
-(window as unknown as Record<string, unknown>).__game = { shoot: () => shoot(), get gpuMs() { return gpuTimer.ms; }, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, valley, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };
+(window as unknown as Record<string, unknown>).__game = { /** Zaczyna grę po wczytaniu mapy bez ruchu gracza (próby w konsoli). */ begin: () => loadGate.cancel(), shoot: () => shoot(), get gpuMs() { return gpuTimer.ms; }, get field() { return field; }, camera, setView: (y: number, p: number) => { yaw = y; pitch = p; }, setAmmo: (i: number) => { ammoIdx = i; }, reset: () => resetScene(), spawnDelays, meshWorkers: (on: boolean) => { fragments.meshRemote = on ? remoteMesh : null; }, scanWorker: (on: boolean) => { fragments.scanRemote = on && scanWorker ? (req) => scanWorker.scan(req) : null; }, memory: () => ({ ...renderer.info.memory, bodies: fragments.count, chunksHeld: chunks.held }), scene: (id: string) => switchScene(id as BaseId), get dungeon() { return dungeon; }, get chunks() { return chunks; }, ui, upscaler, audio, player, valley, dropBox, useExit, newGenerated, get exits() { return metaOf(field)?.exits ?? []; }, get raster() { return raster; }, sectors, grenades, updateGrenadeArc, grenadeArc, get gpu() { return gpuTimer; }, throwGrenade: (hold = false) => { holdThrow = hold; startThrow(); }, releaseSpoon };

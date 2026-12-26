@@ -2,6 +2,7 @@ import "./ui.css";
 import type { Ammo, Weapon } from "../core/types";
 import { ChoicePanel } from "./choice";
 import { Hud, type WeaponState } from "./hud";
+import { LoadGate, LoadingScreen } from "./loading";
 import { Loadout } from "./loadout";
 import { PauseMenu, type MenuHooks } from "./menu";
 import { Minimap } from "./minimap";
@@ -28,15 +29,17 @@ export class GameUi {
   readonly menu: PauseMenu;
   readonly minimap: Minimap;
   readonly choice: ChoicePanel;
+  readonly loading: LoadingScreen;
   readonly meter = new FrameMeter();
   settings: Settings;
   private store = (() => { try { return window.localStorage; } catch { return null; } })();
 
-  constructor(private hooks: GameUiHooks) {
+  constructor(private hooks: GameUiHooks, readonly gate: LoadGate) {
     this.loadout = new Loadout(hooks.weapons, hooks.ammo);
     this.hud = new Hud(this.loadout);
     this.minimap = new Minimap(this.hud.root);
     this.choice = new ChoicePanel(this.hud.root);
+    this.loading = new LoadingScreen(this.hud.root);
     this.settings = loadSettings(this.store);
     this.menu = new PauseMenu({
       ...hooks,
@@ -61,8 +64,8 @@ export class GameUi {
     if (this.menu.open) this.menu.refresh();
   }
 
-  /** Symulacja stoi, gdy gracz wybiera ulepszenie albo otworzył menu pauzy (ekran startowy nie zatrzymuje świata: e2e i wczytywanie idą dalej). */
-  get paused(): boolean { return this.choice.open || (this.menu.open && this.menu.started); }
+  /** Symulacja stoi, gdy mapa się wczytuje albo czeka na ruch gracza (`gate`), gracz wybiera ulepszenie albo otworzył menu pauzy (sam ekran startowy nie zatrzymuje świata). */
+  get paused(): boolean { return this.gate.paused || this.choice.open || (this.menu.open && this.menu.started); }
 
   /** Pokaż menu, gdy kursor nie jest przejęty, a żaden panel narzędzi (devtools, edytor, poziom) go nie używa. */
   syncMenu(locked: boolean, toolOpen: boolean): void {

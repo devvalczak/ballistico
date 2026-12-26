@@ -4,10 +4,11 @@
  * Wszystko tu przechodzi przez `postMessage` (klon strukturalny; duże tablice przenoszone).
  */
 import { fieldFromSnapshot, snapshotBuffers, snapshotField, type FieldSnapshot } from "../world/scanjob";
-import { DensityField, type Bounds } from "../world/field";
+import { DamageStore, DensityField, type Bounds } from "../world/field";
 import type { Fragment } from "../world/detach";
 import type { BlastResult } from "../world/blast";
 import type { BodyBlastDone, HeldProbe, HingeSpec, ImpactReport } from "./fragments";
+import type { AirPanelJob, AirPanelOpts, PanelHit } from "../world/airload";
 import * as THREE from "three";
 
 /** Kawałek do przesłania: pole w migawce (dokładna kopia, także słoje, uszkodzenia, temperatura). */
@@ -58,12 +59,10 @@ export function regionOf(f: DensityField, b: Bounds): RegionMsg {
     const src = f.idx(i0, j0 + j, k0 + k), dst = r.idx(0, j, k);
     r.dens.set(f.dens.subarray(src, src + nx), dst);
     r.material.set(f.material.subarray(src, src + nx), dst);
-    for (let i = 0; i < nx; i++) {
-      const g = f.grain.get(src + i);
-      if (g) r.grain.set(dst + i, g);
-      const d = f.damage ? f.damage.get(src + i) : 0;
-      if (d) r.raiseDamage(dst + i, d / 255);
-      const h = f.heat?.get(src + i);
+    f.grain.copyInto(src, nx, () => r.grain, dst);
+    f.damage?.copyInto(src, nx, () => (r.damage ??= new DamageStore()), dst);
+    if (f.heat?.size) for (let i = 0; i < nx; i++) {
+      const h = f.heat.get(src + i);
       if (h !== undefined) (r.heat ??= new Map()).set(dst + i, h);
     }
   }
@@ -117,7 +116,26 @@ export type PhysCmd =
   /** Obszary belek (po 6 liczb: x0, x1, y0, y1, z0, z1): impulsy styków w nich wracają sumą na krok (`contactSink`). */
   | { t: "sink"; boxes: number[] }
   /** Podsumowanie fizyki (`takePhysStats`) w następnym wyniku kroku. */
-  | { t: "stats" };
+  | { t: "stats" }
+  /** Panele pod falą w powietrzu (`world/airload.ts`) na lustrze pola: wyniki wracają osobno, nie z krokiem (`PanelMsg`). */
+  | { t: "panels"; bid: number; c: [number, number, number]; energyJ: number }
+  /** Zbite szyby (otwory pomieszczeń): bez nich analiza czeka przed przebiegiem pomieszczeń. */
+  | { t: "panelOpenings"; bid: number; list: NonNullable<AirPanelOpts["openings"]> };
+
+/** Nowe wyniki analizy paneli jednego wybuchu (`hits`, `bends`: przyrost od poprzedniej wiadomości); `done` = koniec. */
+export interface PanelMsg {
+  bid: number;
+  hits: PanelHitMsg[];
+  bends: AirPanelJob["bends"];
+  done: boolean;
+  panels: number;
+  rooms: AirPanelJob["rooms"];
+  ms: number;
+  evalMs: number;
+  error?: string;
+}
+/** `PanelHit` z policzonymi węzłami (indeksy pola świata). */
+export type PanelHitMsg = Omit<PanelHit, "nodes"> & { nodes: Int32Array | null };
 
 /** Zdarzenia worker → główny wątek, w kolejności, w jakiej zaszły; po każdym kroku pozy wszystkich ciał. */
 export type PhysEvt =

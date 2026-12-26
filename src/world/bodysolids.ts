@@ -19,6 +19,9 @@ export interface SolidBody {
   invMassAt(p: Vec3, n: Vec3): number;
 }
 
+/** Bryły nad kolumnami siatki przejezdności (`BodySolids.solidIn`): po `column(x, z)` zakres wysokości i test materiału w tym pionie. */
+export interface ColumnSolids { y0: number; y1: number; column: (x: number, z: number) => boolean; at: (y: number) => boolean }
+
 const STEP = 0.05;
 
 /**
@@ -50,11 +53,41 @@ export class BodySolids {
     return lx < q[0]! || ly < q[1]! || lz < q[2]! || lx > q[3]! || ly > q[4]! || lz > q[5]! ? 0 : b.field.sample(lx, ly, lz);
   }
 
-  /** Test „materiał bryły w punkcie” dla brył w zasięgu prostopadłościanu (kolumny siatki przejezdności); null = żadna nie sięga. */
-  solidIn(x0: number, z0: number, x1: number, z1: number, only: (b: SolidBody) => boolean): { y0: number; y1: number; at: (x: number, y: number, z: number) => boolean } | null {
+  /**
+   * Bryły w zasięgu prostopadłościanu (kolumny siatki przejezdności); null = żadna nie sięga. `column(x, z)` ustawia pion i zwraca, czy przecina
+   * pudełko materiału którejś bryły; wtedy `y0`–`y1` to zakres przecięć, a `at(y)` pyta o materiał tylko te bryły, których pudełko pion mija na tej
+   * wysokości (pytanie wszystkich brył o każdy węzeł kosztowało sekundy przy dużych panelach).
+   */
+  solidIn(x0: number, z0: number, x1: number, z1: number, only: (b: SolidBody) => boolean): ColumnSolids | null {
     const l = this.list.filter((b) => { const c = b.pose.com, r = b.pose.radius ?? 0; return c.x + r > x0 && c.x - r < x1 && c.z + r > z0 && c.z - r < z1 && only(b); });
     if (l.length === 0) return null;
-    return { y0: Math.min(...l.map((b) => b.pose.com.y - (b.pose.radius ?? 0))), y1: Math.max(...l.map((b) => b.pose.com.y + (b.pose.radius ?? 0))), at: (x, y, z) => l.some((b) => this.at(b, x, y, z) >= 0.5) };
+    const lo = new Float64Array(l.length), hi = new Float64Array(l.length), EPS = 1e-6;
+    let px = 0, pz = 0;
+    const out: ColumnSolids = {
+      y0: 0, y1: -1,
+      column: (x, z) => {
+        px = x; pz = z;
+        out.y0 = Infinity; out.y1 = -Infinity;
+        for (let n = 0; n < l.length; n++) {
+          const { com: c, comLocal: o, e } = l[n]!.pose, q = l[n]!.box, dx = x - c.x, dz = z - c.z;
+          // Pion w układzie bryły: p(t) = a + e_y·t, t = y − c.y; przecięcie z pudełkiem metodą płyt.
+          let t0 = -Infinity, t1 = Infinity;
+          for (let m = 0; m < 3 && t0 <= t1; m++) {
+            const a = e[m * 4]! * dx + e[m * 4 + 2]! * dz + (m === 0 ? o.x : m === 1 ? o.y : o.z), d = e[m * 4 + 1]!, b0 = q[m]! - EPS, b1 = q[m + 3]! + EPS;
+            if (Math.abs(d) < 1e-9) { if (a < b0 || a > b1) t1 = -Infinity; continue; }
+            const u = (b0 - a) / d, v = (b1 - a) / d;
+            t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+          }
+          lo[n] = t0 + c.y; hi[n] = t1 + c.y;
+          if (t0 > t1) { lo[n] = Infinity; hi[n] = -Infinity; continue; }
+          if (lo[n]! < out.y0) out.y0 = lo[n]!;
+          if (hi[n]! > out.y1) out.y1 = hi[n]!;
+        }
+        return out.y1 >= out.y0;
+      },
+      at: (y) => { for (let n = 0; n < l.length; n++) if (y >= lo[n]! && y <= hi[n]! && this.at(l[n]!, px, y, pz) >= 0.5) return true; return false; },
+    };
+    return out;
   }
 
   /** Świat chodzącego gracza: teren `base` i bryły. */

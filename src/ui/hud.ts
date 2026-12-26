@@ -43,7 +43,6 @@ export class Hud {
   private selector: HTMLDivElement;
   private toastEl: HTMLDivElement;
   private promptEl: HTMLDivElement;
-  private loadingEl: HTMLDivElement;
   private vitalsEl: HTMLDivElement;
   private vitalsKey = "";
   private ring: DetectRing;
@@ -81,7 +80,6 @@ export class Hud {
     this.selector = el("div", "ui-selector", this.root);
     this.toastEl = el("div", "ui-toast", this.root);
     this.promptEl = el("div", "ui-prompt", this.root);
-    this.loadingEl = el("div", "ui-loading", this.root);
   }
 
   setVisible(v: boolean): void { this.root.style.display = v ? "" : "none"; }
@@ -92,7 +90,6 @@ export class Hud {
     this.promptEl.style.display = text ? "block" : "none";
   }
   /** Zasłona na czas budowy mapy; null = zdejmij. */
-  loading(text: string | null): void { this.loadingEl.textContent = text ?? ""; this.loadingEl.style.display = text ? "flex" : "none"; }
   /** Życie, pancerz i apteczki (null = ukryj) oraz łuki wykrycia. */
   updateVitals(s: VitalsState | null, show: boolean): void {
     this.ring.draw(s?.detect ?? []);

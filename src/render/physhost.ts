@@ -8,8 +8,10 @@ import type { Material } from "../core";
 import { FragmentSystem } from "./fragments";
 import { fieldFromSnapshot } from "../world/scanjob";
 import type { DensityField } from "../world/field";
-import { applyRegion, blastDoneToMsg, fragFromMsg, fragToMsg, fragTransfer, regionOf, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
-import { blastTransmission, bodiesTransmission } from "../world/blast";
+import { applyRegion, blastDoneToMsg, fragFromMsg, fragToMsg, fragTransfer, regionOf, type PanelMsg, type PhysCmd, type PhysEvt, type PhysStepResult } from "./physproto";
+import { airRoute, blastTransmission, bodiesTransmission } from "../world/blast";
+import { AirPanelJob } from "../world/airload";
+import { airOverpressurePa } from "../core";
 import { CompositeWorld } from "../world/composite";
 import { setExtremeSink } from "../core/extremes";
 
@@ -26,6 +28,8 @@ export class PhysicsHost {
   /** Zadania wybuchu w ciałach (`FragmentSystem.blast` z `defer`), w plastrach przed każdym krokiem. */
   private blastJobs: Array<() => void | false> = [];
   private bodiesOnly: CompositeWorld | null = null;
+  /** Analizy paneli pod falą, po plastrze na zmianę: bliskie panele każdego wybuchu są gotowe, zanim skończy się dalekie przeglądanie poprzednich. */
+  private panelJobs: Array<{ bid: number; job: AirPanelJob; hits: number; bends: number; ms: number }> = [];
   private wantStats = false;
   /** Raporty udaru już wysłane (dziennik `impactLog` w workerze trzyma ostatnie 20). */
   private sentImpacts = new WeakSet<object>();
@@ -49,6 +53,28 @@ export class PhysicsHost {
   /** Wykonuje polecenie; dla `step` zwraca wynik kroku, dla reszty null. `transfer` zbiera bufory do przeniesienia z wynikiem. */
   handle(cmd: PhysCmd, transfer?: ArrayBuffer[]): PhysStepResult | null {
     return this.run(cmd, transfer) ?? null;
+  }
+
+  /** Jest analiza paneli do policzenia (nie czeka na otwory). */
+  get panelsPending(): boolean { return this.panelJobs.some((j) => !j.job.blocked); }
+  /** Plaster analizy paneli: następny wybuch w kolejce przez `budgetMs`; zwraca nowe wyniki albo null, gdy ich jeszcze nie ma. */
+  panelSlice(budgetMs: number, transfer?: ArrayBuffer[]): PanelMsg | null {
+    const i = this.panelJobs.findIndex((j) => !j.job.blocked);
+    if (i < 0) return null;
+    const run = this.panelJobs.splice(i, 1)[0]!, job = run.job, t0 = performance.now();
+    const out = (hits: PanelMsg["hits"], done: boolean, error?: string): PanelMsg => ({ bid: run.bid, hits, bends: job.bends.slice(run.bends), done, panels: job.panels, rooms: done ? job.rooms : [], ms: run.ms, evalMs: job.evalMs, error });
+    try {
+      job.step(budgetMs);
+      const hits = job.hits.slice(run.hits).map((h) => { const nodes = h.nodes(); if (nodes) transfer?.push(nodes.buffer as ArrayBuffer); return { ...h, nodes }; });
+      run.ms += performance.now() - t0;
+      if (hits.length === 0 && job.bends.length === run.bends && !job.done) { this.panelJobs.push(run); return null; }
+      const msg = out(hits, job.done);
+      run.hits = job.hits.length; run.bends = job.bends.length;
+      if (!job.done) this.panelJobs.push(run);
+      return msg;
+    } catch (e) {
+      return out([], true, String((e as Error)?.stack ?? e)); // analizę z błędem porzucamy
+    }
   }
 
   private run(cmd: PhysCmd, transfer?: ArrayBuffer[]): PhysStepResult | null | undefined {
@@ -84,6 +110,7 @@ export class PhysicsHost {
         this.bodiesOnly = new CompositeWorld({ raycast: () => null }, () => sys.bodyPoses());
         this.events = [];
         this.blastJobs = [];
+        this.panelJobs = [];
         return null;
       }
       case "set": {
@@ -156,6 +183,15 @@ export class PhysicsHost {
         };
         return null;
       }
+      case "panels": {
+        const c = { x: cmd.c[0], y: cmd.c[1], z: cmd.c[2] }, E = cmd.energyJ, sh = this.shield(E) as (a: typeof c, b: typeof c) => number;
+        const job = new AirPanelJob(this.field!, this.materials, c, E, (to) => airRoute(sh, c, to, (len) => airOverpressurePa(E, len))).awaitOpenings();
+        this.panelJobs.push({ bid: cmd.bid, job, hits: 0, bends: 0, ms: 0 });
+        return null;
+      }
+      case "panelOpenings":
+        this.panelJobs.find((j) => j.bid === cmd.bid)?.job.setOpenings(cmd.list);
+        return null;
       case "stats":
         this.wantStats = true;
         return null;

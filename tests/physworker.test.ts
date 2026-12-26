@@ -322,4 +322,26 @@ describe("fizyka brył w workerze: wygładzanie ruchu lalki", () => {
     expect(sm.endY).toBe(sm.hostY);
     expect(raw.endY).toBe(raw.hostY);
   });
+  it("wiele wersji jednego ciała w wyniku kroku: lalka stosuje tylko ostatnią i ma tę samą bryłę co worker", () => {
+    const fP = ground(), host = new PhysicsHost(mats);
+    host.handle(structuredClone({ t: "init", field: snapshotField(fP), stepHz: 120, substeps: 1, stepBudgetMs: Infinity } as PhysCmd));
+    const P = new FragmentSystem(new THREE.Scene(), new THREE.MeshBasicMaterial(), () => fP, () => {});
+    P.materials = mats;
+    P.link = { send: (cmd) => { host.handle(structuredClone(cmd)); } };
+    const step = () => { const r = structuredClone(host.handle({ t: "step", dt: 1 / 60, viewer: null })!); P.applyStep(r.events, r.poses); P.applyExtra(r); return r; };
+    P.add(brick("wood", 0.8, 0.2, 0.2, 2, 0.6, 2));
+    step();
+    type B = { id: number; frag: { field: DensityField; mass: number; samples: Float32Array; comLocal: object } };
+    const b = (P as unknown as { bodies: B[] }).bodies[0]!, f = b.frag.field, m0 = b.frag.mass;
+    for (let n = 0; n < 6; n++) { f.carveSphere((0.2 + n * 0.1) * 1, 0.25, 0.15, 0.04); P.split(b.id, mats); } // seria trafień między krokami
+    const r = step();
+    expect(r.events.filter((e) => e.t === "reshaped").length).toBeGreaterThan(3);
+    expect(P.lastApplyTiming.reshaped!.n).toBe(1);
+    const h = (host as unknown as { sys: { bodies: B[] } }).sys.bodies.find((x) => x.id === b.id)!;
+    expect(b.frag.mass).toBeLessThan(m0);
+    expect(b.frag.mass).toBe(h.frag.mass);
+    expect(b.frag.comLocal).toEqual(h.frag.comLocal);
+    expect(b.frag.field.dens).toEqual(h.frag.field.dens);
+    expect(b.frag.samples).toEqual(h.frag.samples);
+  });
 });

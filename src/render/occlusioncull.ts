@@ -15,6 +15,8 @@ import type { ChunkPart } from "./chunks";
 const HOLD_S = 1.0;
 const NEAR_M = 4;
 const BUDGET_MS = 1.2;
+/** Przesunięcie kamery (m), od którego widoczność liczymy od nowa. */
+const MOVE_M = 0.05;
 
 type Entry = ChunkPart;
 /** Siatki dalej niż tyle od kamery nie rzucają cienia (latarka: mapa cieni przerysowana co klatkę, zasięg światła 28 m). */
@@ -37,9 +39,15 @@ export class OcclusionCuller {
   enter(field: DensityField): void {
     this.grid = new OcclusionGrid(field);
     this.cursor = 0;
+    this.ref = null;
+    this.frozenAt = -1;
+    const n = (v: number) => Math.ceil(v / CHUNK) + 2;
+    this.gx = n(field.nx); this.gy = n(field.ny); this.gz = n(field.nz);
+    this.lit = new Uint16Array(this.gx * this.gy * this.gz);
+    this.stamp = 0;
   }
 
-  fieldChanged(b: Bounds): void { this.grid?.update(b); }
+  fieldChanged(b: Bounds): void { this.grid?.update(b); this.ref = null; }
 
   release(): void {
     for (const p of this.parts()) p.apply(true, p.cast);
@@ -52,16 +60,45 @@ export class OcclusionCuller {
   private frustum = new THREE.Frustum();
   private pv = new THREE.Matrix4();
 
-  /** Klucz chunka z pudełka siatki (kilka siatek na chunk: teren, szkło). */
-  private key(e: Entry): number {
-    const s = CHUNK * CELL;
-    const kx = Math.floor((e.lo[0] + e.hi[0]) / 2 / s), ky = Math.floor((e.lo[1] + e.hi[1]) / 2 / s), kz = Math.floor((e.lo[2] + e.hi[2]) / 2 / s);
-    return (kx + 512) + 1024 * ((ky + 512) + 1024 * (kz + 512));
+  /** Gęsta siatka chunków z ramką jednej komórki: stempel klatki, w której komórka sąsiaduje z widzianym chunkiem. */
+  private lit = new Uint16Array(0);
+  private stamp = 0;
+  private gx = 0;
+  private gy = 0;
+  private gz = 0;
+  /** Komórka chunka części (kilka części na chunk: teren, szkło); część zostaje w swoim chunku, więc liczymy ją raz. */
+  private cell(e: Entry): number {
+    if (e.cullCell !== undefined) return e.cullCell;
+    const s = CHUNK * CELL, at = (m: 0 | 1 | 2, n: number) => Math.min(n - 2, Math.max(1, Math.floor((e.lo[m] + e.hi[m]) / 2 / s) + 1));
+    return (e.cullCell = at(0, this.gx) + this.gx * (at(1, this.gy) + this.gy * at(2, this.gz)));
+  }
+
+  /** Miejsce kamery i chwila ostatniej zmiany (ruch kamery, pole, nowe siatki); null = zmiana zgłoszona. */
+  private ref: { x: number; y: number; z: number; at: number; parts: number } | null = null;
+  private frozenAt = -1;
+  /**
+   * Kamera stoi (obrót nie zmienia tego, co zasłaniają mury) i nic się nie zmieniło dłużej, niż trwa pełny obieg z zapasem: widoczność jest
+   * ustalona, więc nie liczymy nic. Po wznowieniu chwile `seen` przesuwamy o czas postoju, żeby widoczne siatki nie wygasły naraz.
+   */
+  private still(meshes: readonly Entry[], eye: { x: number; y: number; z: number }, now: number): boolean {
+    const r = this.ref;
+    let same = this.grid !== null && this.enabled && r !== null && r.parts === meshes.length && Math.hypot(eye.x - r.x, eye.y - r.y, eye.z - r.z) < MOVE_M;
+    if (same && this.frozenAt >= 0) for (const e of meshes) if (e.seen > this.frozenAt) { same = false; break; } // siatka dodana w czasie postoju
+    if (same && this.frozenAt < 0) {
+      if (now - r!.at > 2 * Math.max(HOLD_S, this.cycleS * 1.5 + 0.2)) this.frozenAt = now;
+      return this.frozenAt >= 0;
+    }
+    if (same) return true;
+    if (this.frozenAt >= 0) for (const e of meshes) if (e.seen <= this.frozenAt) e.seen += now - this.frozenAt;
+    this.frozenAt = -1;
+    this.ref = { x: eye.x, y: eye.y, z: eye.z, at: now, parts: meshes.length };
+    return false;
   }
 
   update(camera: THREE.Camera, now: number): void {
     const meshes = this.parts();
     const grid = this.grid;
+    if (this.still(meshes, camera.position, now)) return;
     if (!grid || !this.enabled) {
       for (const p of meshes) p.apply(true, p.cast);
       return;
@@ -93,22 +130,25 @@ export class OcclusionCuller {
       if (grid.boxVisible(eye.x, eye.y, eye.z, e.lo, e.hi)) e.seen = now;
     }
     // 3) Widoczne: blisko, widziane niedawno albo sąsiad (26 chunków wokół) widzianego: zapas na ruch, zanim obieg dojdzie do nowej siatki.
-    this.lit.clear();
-    for (const e of meshes) if (now - e.seen < hold) this.lit.add(this.key(e));
-    const S = 1024 * 1024;
+    // Sąsiedzi przez stemple w gęstej siatce chunków (dawniej 27 zapytań do zbioru na każdą ukrytą siatkę: ok. 1 ms na klatkę).
+    const lit = this.lit, X = this.gx, Y = X * this.gy;
+    if (this.dilate) {
+      if (++this.stamp > 65535) { lit.fill(0); this.stamp = 1; }
+      for (const e of meshes) {
+        if (now - e.seen >= hold) continue;
+        const k = this.cell(e);
+        for (let dz = -Y; dz <= Y; dz += Y) for (let dy = -X; dy <= X; dy += X) for (let dx = -1; dx <= 1; dx++) lit[k + dx + dy + dz] = this.stamp;
+      }
+    }
     let drawn = 0;
     for (const e of meshes) {
       let vis = dist2(e, eye) < NEAR_M * NEAR_M || now - e.seen < hold;
-      if (!vis && this.dilate) {
-        const k = this.key(e);
-        for (let dz = -1; dz <= 1 && !vis; dz++) for (let dy = -1; dy <= 1 && !vis; dy++) for (let dx = -1; dx <= 1 && !vis; dx++) if (this.lit.has(k + dx + 1024 * dy + S * dz)) vis = true;
-      }
+      if (!vis && this.dilate) vis = lit[this.cell(e)] === this.stamp;
       e.apply(vis, vis && e.cast && dist2(e, eye) < this.shadowM * this.shadowM);
       if (vis) drawn++;
     }
     this.stats = { drawn, total: n, ms: performance.now() - t0 };
   }
-  private lit = new Set<number>();
 }
 
 function dist2(e: Entry, p: THREE.Vector3): number {

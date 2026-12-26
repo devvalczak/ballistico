@@ -5,16 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Ballistic FPS</title>
     <style>
-      html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc3e8; font-family: ui-monospace, Menlo, monospace; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1218; font-family: ui-monospace, Menlo, monospace; }
       canvas { display: block; }
       #cross { position: fixed; top: 50%; left: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; pointer-events: none; }
       #cross::before, #cross::after { content: ""; position: absolute; background: #fff; mix-blend-mode: difference; }
       #cross::before { left: 6px; top: 0; width: 2px; height: 14px; }
       #cross::after { top: 6px; left: 0; height: 2px; width: 14px; }
+      #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: #e6edf3; background: radial-gradient(ellipse 90% 70% at 50% 46%, #1b2632 0%, #0c1218 55%, #05070a 100%); font-family: Inter, "Segoe UI", system-ui, sans-serif; }
+      #boot b { font-size: 34px; letter-spacing: 0.3em; margin-right: -0.3em; color: #ffb347; }
     </style>
   </head>
   <body>
     <div id="cross"></div>
+    <div id="boot"><b>BALLISTIC</b><span>Wczytywanie gry…</span></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

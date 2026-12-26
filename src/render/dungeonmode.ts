@@ -1,3 +1,4 @@
+import { guard } from "./crashlog";
 import * as THREE from "three";
 import type { Ammo, SurfaceHit, TraceEvent, Vec3 } from "../core";
 import { createRng, materialMap } from "../core";
@@ -12,7 +13,7 @@ import type { DetectMark } from "../ui/detect";
 import type { Bounds, DensityField } from "../world/field";
 import { sectorSeed, type Chest, type MapMeta } from "../world/gen/sector";
 import type { BodySolids } from "../world/bodysolids";
-import { NavGrid, WalkColumns, fieldCollide } from "../world/navgrid";
+import { NavGrid, WalkColumns, fieldCollide, TileQueue } from "../world/navgrid";
 import { DungeonAmbience } from "./ambience";
 import type { ChunkPart } from "./chunks";
 import { Deathmatch, type BotShot, type PlayerState } from "./deathmatch";
@@ -165,7 +166,7 @@ export class DungeonMode {
   private hudKey = "";
   readonly health = new PlayerHealth();
   /** Obszary pola zmienione od ostatniej przebudowy przejezdności (osobno: jeden wspólny prostokąt rósł po kilku wybuchach do całego lochu). */
-  private dirty: Bounds[] = [];
+  private dirty = new TileQueue(0, 0);
   private dirtyT = 0;
   private flowT = 0;
   /** Cel ostatniego pola przepływu i znacznik „mapa się zmieniła”. */
@@ -256,7 +257,7 @@ export class DungeonMode {
     this.d.post.lights = this.ambience.pool;
     this.zombies.group.visible = true;
     this.active = true;
-    this.dirty = [];
+    this.dirty = new TileQueue(field.nx, field.nz);
     this.flowStale = true;
     this.flowAt = { x: Infinity, y: 0, z: Infinity };
     const warm = this.pickups.samples();
@@ -274,7 +275,7 @@ export class DungeonMode {
     this.d.post.look = OUTDOOR_LOOK;
     this.d.post.lights = [];
     this.culler.release();
-    this.dirty = [];
+    this.dirty.clear();
     this.zombies.clear();
     this.pickups.clear();
     this.saved.clear();
@@ -407,17 +408,7 @@ export class DungeonMode {
     this.markDirty(b);
   }
 
-  private markDirty(b: Bounds): void {
-    // Łączymy tylko z obszarem, który nachodzi (z zapasem 20 cm), żeby odległe zmiany nie dawały jednego prostokąta na cały loch.
-    const pad = 8;
-    for (const d of this.dirty) {
-      if (b.i0 <= d.i1 + pad && b.i1 >= d.i0 - pad && b.k0 <= d.k1 + pad && b.k1 >= d.k0 - pad) {
-        d.i0 = Math.min(d.i0, b.i0); d.k0 = Math.min(d.k0, b.k0); d.i1 = Math.max(d.i1, b.i1); d.k1 = Math.max(d.k1, b.k1);
-        return;
-      }
-    }
-    this.dirty.push({ i0: b.i0, j0: 0, k0: b.k0, i1: b.i1, j1: 0, k1: b.k1 });
-  }
+  private markDirty(b: Bounds): void { this.dirty.add(b); }
 
   /** Leżące bryły uwzględnione w przejezdności: gdzie i jakim prostokątem (komórki pola). */
   private resting = new Map<number, { x: number; y: number; z: number; b: Bounds }>();
@@ -453,7 +444,8 @@ export class DungeonMode {
     if (!this.health.alive) this.d.note(`lochy: gracz ${cause} (fala ${this.waves.wave})`);
   }
 
-  update(realDt: number, sdt: number): void {
+  /** `navMs` = czas na przeliczanie przejezdności w tej klatce (0 = nic). */
+  update(realDt: number, sdt: number, navMs = 3): void {
     if (!this.active) return;
     this.ambience.update(realDt);
     const cam = this.d.camera;
@@ -461,16 +453,13 @@ export class DungeonMode {
     this.trackResting(sdt);
     // Przejezdność po zniszczeniach.
     this.dirtyT -= realDt;
-    if (this.dirty.length > 0 && this.dirtyT <= 0 && this.cols && this.nav) {
+    if (navMs > 0 && this.dirty.size > 0 && this.dirtyT <= 0 && this.cols && this.nav) {
       // Po kolei w budżecie ok. 3 ms na klatkę (przebudowa obszaru po wybuchu to 4–7 ms, całego lochu ok. 120 ms).
       const t0 = performance.now();
-      while (this.dirty.length > 0 && performance.now() - t0 < 3) {
-        const b = this.dirty.shift()!;
-        this.cols.updateBounds(b);
-        this.nav.rebuildBounds(b);
-      }
-      if (this.dirty.length === 0) this.dirtyT = 0.4;
-      this.flowT = 0;
+      while (performance.now() - t0 < navMs && this.dirty.step(this.cols, this.nav)) { /* po kaflu */ }
+      const took = performance.now() - t0;
+      if (took > 20) this.d.note(`lochy: przejezdność ${took.toFixed(0)} ms (leżące bryły ${this.resting.size}, w kolejce ${this.dirty.size} kafli)`);
+      if (this.dirty.size === 0) { this.dirtyT = 0.4; this.flowT = 0; } // w trakcie kafli pole przepływu najwyżej co 0,25 s
       this.flowStale = true;
     }
     if (sdt > 0 && this.nav) {
@@ -478,7 +467,7 @@ export class DungeonMode {
       // Pole przepływu (Dijkstra po całym lochu, 8–11 ms) tylko po zmianie mapy albo gdy gracz odszedł > 0,5 m od celu ostatniego pola:
       // dawniej co 0,25 s, 2–4 ms na klatkę. Ostatnie metry zombie idą prosto do gracza, gdy linia jest przejezdna (`moveOnNav`).
       const moved = Math.hypot(cam.position.x - this.flowAt.x, cam.position.z - this.flowAt.z, this.d.playerFeet() - this.flowAt.y);
-      if (this.flowT <= 0 && (moved > 0.5 || this.flowStale)) {
+      if (!this.dm && this.flowT <= 0 && (moved > 0.5 || this.flowStale)) { // w meczu nikt z niego nie korzysta (żołnierze: `NavGrid.path`)
         this.flowT = 0.25;
         this.flowStale = false;
         this.flowAt.x = cam.position.x; this.flowAt.y = this.d.playerFeet(); this.flowAt.z = cam.position.z;
@@ -486,7 +475,7 @@ export class DungeonMode {
       }
       // Fale.
       if (this.zombies.ready && this.zombiesOn) {
-        if (this.dm) this.stepMatch(sdt);
+        if (this.dm) guard("lochy: mecz", () => this.stepMatch(sdt));
         else if (this.gameMode === "waves") {
           const was = this.waves.resting;
           if (this.waves.step(sdt, this.zombies.aliveCount) > 0) this.spawnOne();
@@ -502,7 +491,9 @@ export class DungeonMode {
       const alerts = this.dm ? [] : this.think(sdt);
       for (const z of alerts) if (this.gameMode !== "waves") startScream(z);
       const player = { x: cam.position.x, y: this.d.playerFeet(), z: cam.position.z };
-      for (const e of this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive }, alerts)) {
+      let events: ReturnType<ZombieSystem["update"]> = [];
+      guard("lochy: postaci", () => { events = this.zombies.update(sdt, { nav: this.navApi, player, rng: this.rng, playerAlive: this.health.alive }, alerts); });
+      for (const e of events) {
         if (e.kind === "died") this.died(e.zombie);
         if (e.kind === "alarm") { this.noise(e.zombie, KIND_CFG.scream.radiusM); this.tell("scream", "Krzykacz zaalarmował resztę! Zabij go, zanim krzyknie"); }
         const at = { x: e.zombie.x, y: e.zombie.y + 1.5, z: e.zombie.z };

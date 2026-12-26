@@ -14,6 +14,35 @@ import type { Bounds } from "./field";
  * Czyste (bez DOM i Three.js); testy `navgrid`.
  */
 const STOREYS_FROM_M = 5, STOREYS = 3;
+
+/**
+ * Kolejka przeliczania przejezdności: obszary zmian zamienione na kafle stałej siatki (`TILE` węzłów), każdy najwyżej raz w kolejce. Po serii
+ * wybuchów te same miejsca były liczone wielokrotnie, a jeden duży kafel z leżącymi bryłami trwał 20–30 ms przy budżecie 3 ms na klatkę.
+ * Kolejność kafli nie zmienia wyniku: `rebuildBounds` obejmuje też brzegowe komórki sąsiedniego kafla.
+ */
+const TILE = 20;
+export class TileQueue {
+  private keys = new Set<number>();
+  constructor(private readonly nx: number, private readonly nz: number) {}
+  get size(): number { return this.keys.size; }
+  clear(): void { this.keys.clear(); }
+  /** Zmieniony obszar pola (węzły) z zapasem `pad`. */
+  add(b: Bounds, pad = 2): void {
+    const i0 = Math.max(0, Math.floor((b.i0 - pad) / TILE)), k0 = Math.max(0, Math.floor((b.k0 - pad) / TILE));
+    const i1 = Math.min(Math.ceil(this.nx / TILE) - 1, Math.floor((b.i1 + pad) / TILE)), k1 = Math.min(Math.ceil(this.nz / TILE) - 1, Math.floor((b.k1 + pad) / TILE));
+    for (let k = k0; k <= k1; k++) for (let i = i0; i <= i1; i++) this.keys.add(i + 65536 * k);
+  }
+  /** Przelicza najdłużej czekający kafel; false = kolejka pusta. */
+  step(cols: WalkColumns, nav: NavGrid): boolean {
+    const key = this.keys.values().next().value;
+    if (key === undefined) return false;
+    this.keys.delete(key);
+    const i0 = (key % 65536) * TILE, k0 = Math.floor(key / 65536) * TILE;
+    cols.update(i0, k0, i0 + TILE, k0 + TILE);
+    nav.rebuildBounds({ i0, j0: 0, k0, i1: i0 + TILE - 1, j1: 0, k1: k0 + TILE - 1 });
+    return true;
+  }
+}
 export class WalkColumns {
   /** Najniższa podłoga; `floors[l]` = podłoga poziomu `l` (NaN = nie ma). */
   readonly floor: Float32Array;
@@ -26,7 +55,7 @@ export class WalkColumns {
    * Leżące bryły (gruz, belki: `BodySolids.solidIn`) nad prostokątem w metrach: materiał jak w polu, więc sterta jest stopniem albo przeszkodą.
    * Zmianę położenia brył zgłasza się jak zmianę pola (`updateBounds`).
    */
-  extra: ((x0: number, z0: number, x1: number, z1: number) => { y0: number; y1: number; at: (x: number, y: number, z: number) => boolean } | null) | null = null;
+  extra: ((x0: number, z0: number, x1: number, z1: number) => { y0: number; y1: number; column: (x: number, z: number) => boolean; at: (y: number) => boolean } | null) | null = null;
   constructor(readonly f: DensityField, readonly clearM = 1.6) {
     this.nx = f.nx;
     this.nz = f.nz;
@@ -43,12 +72,12 @@ export class WalkColumns {
     const need = Math.round(this.clearM / c);
     i0 = Math.max(0, i0); k0 = Math.max(0, k0); i1 = Math.min(nx, i1); k1 = Math.min(f.nz, k1);
     const x = i1 > i0 && k1 > k0 ? this.extra?.(i0 * c, k0 * c, i1 * c, k1 * c) ?? null : null;
-    const j0 = x ? x.y0 / c : 0, j1 = x ? x.y1 / c : -1;
     for (let k = k0; k < k1; k++)
       for (let i = i0; i < i1; i++) {
         let floorJ = -1, run = 0, level = 0;
+        const over = x !== null && x.column(i * c, k * c), j0 = over ? x!.y0 / c : 0, j1 = over ? x!.y1 / c : -1;
         for (let j = 0; j < ny; j++) {
-          if (d[i + nx * (j + ny * k)]! >= ISO_D || (j >= j0 && j <= j1 && x!.at(i * c, j * c, k * c))) { floorJ = j; run = 0; }
+          if (d[i + nx * (j + ny * k)]! >= ISO_D || (j >= j0 && j <= j1 && x!.at(j * c))) { floorJ = j; run = 0; }
           else if (floorJ >= 0 && ++run === need) { this.floors[level]![i + nx * k] = (floorJ + 0.5) * c; if (++level === this.levels) break; }
         }
         for (; level < this.levels; level++) this.floors[level]![i + nx * k] = NaN;

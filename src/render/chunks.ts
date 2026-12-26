@@ -229,6 +229,8 @@ export interface ChunkPart {
   hi: [number, number, number];
   /** Ostatnia chwila (s, zegar cullera), w której część była widoczna z kamery. */
   seen: number;
+  /** Komórka siatki chunków w cullerze (stała dla części; liczy ją culler). */
+  cullCell?: number;
   /** Rzuca cień, gdy widoczna (szyba: nie). */
   cast: boolean;
   /** Indeks na liście `ChunkManager.parts` (usuwanie przez zamianę z ostatnim). */
@@ -239,6 +241,8 @@ export interface ChunkPart {
 interface SolidSlot { geo: number; inst: number; resV: number; resI: number; part: ChunkPart; tris: number }
 
 /** Początkowy rozmiar wspólnego bufora chunków (wierzchołki, indeksy, instancje); rośnie ×1,5 w miarę potrzeby. */
+/** Workery siatek używane w trakcie gry (przy wczytywaniu mapy pracują wszystkie). */
+const PLAY_WORKERS = 3;
 const BATCH_VERTS = 1 << 20;
 const BATCH_INDICES = 1 << 21;
 const BATCH_INSTANCES = 2048;
@@ -450,7 +454,7 @@ export class ChunkManager {
   workerJobs = 0;
 
   /** Włącza workery (zwraca false, gdy środowisko ich nie ma: wtedy przebudowa zostaje synchroniczna). */
-  enableWorkers(count = Math.max(1, Math.min(3, (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4) - 1))): boolean {
+  enableWorkers(count = Math.max(1, Math.min(6, (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 4 : 4) - 2))): boolean {
     if (typeof Worker === "undefined" || this.workers.length > 0) return this.workers.length > 0;
     for (let i = 0; i < count; i++) {
       const w = new Worker(new URL("./meshworker.ts", import.meta.url), { type: "module" });
@@ -468,11 +472,13 @@ export class ChunkManager {
       };
       this.workers.push(w);
     }
+    this.active = Math.min(PLAY_WORKERS, count);
     return true;
   }
 
   private remote = new Map<number, (d: MeshData | null) => void>();
   private remoteSeq = 0;
+  private active = 1;
   /**
    * Siatka chunku dowolnego pola (ciała: B7) w workerach chunków świata; null, gdy workerów nie ma (wtedy siatkowanie synchroniczne).
    * Klucze ujemne odróżniają te zadania od chunków świata.
@@ -485,7 +491,7 @@ export class ChunkManager {
     if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
     return new Promise((resolve) => {
       this.remote.set(key, resolve);
-      this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
+      this.workers[this.nextWorker++ % this.active]!.postMessage(snap, transfer);
     });
   }
 
@@ -523,7 +529,10 @@ export class ChunkManager {
       if (performance.now() - t0 >= budgetMs) break;
     }
     // 2. Wysłanie kolejnych chunków (najbliższych ostatniej zmianie), do limitu zadań w locie.
-    const maxInFlight = this.workers.length * (this.dirty.size > 200 ? 16 : 4); // wczytywanie sceny: długa klatka nie może zostawić workerów bez pracy // kilka zadań na worker: odpowiedź wraca dopiero w kolejnej klatce, więc kolejka nie może być płytka
+    // Wszystkie workery tylko przy wczytywaniu; w grze najwyżej `PLAY_WORKERS`, żeby nie zabierać rdzeni fizyce i rysowaniu.
+    const loading = this.dirty.size > 200;
+    this.active = loading ? this.workers.length : Math.min(PLAY_WORKERS, this.workers.length);
+    const maxInFlight = this.active * (loading ? 16 : 4); // wczytywanie sceny: długa klatka nie może zostawić workerów bez pracy // kilka zadań na worker: odpowiedź wraca dopiero w kolejnej klatce, więc kolejka nie może być płytka
     while (this.inFlight.size < maxInFlight && (this.dirty.size > 0 || this.dirtyLow.size > 0)) {
       const pool = this.dirty.size > 0 ? this.dirty : this.dirtyLow;
       let best = -1, bestD = Infinity;
@@ -566,7 +575,7 @@ export class ChunkManager {
     const snap = snapshotChunk(this.field, key, cx, cy, cz);
     const transfer: ArrayBuffer[] = [snap.dens.buffer as ArrayBuffer, snap.material.buffer as ArrayBuffer];
     if (snap.damage) transfer.push(snap.damage.buffer as ArrayBuffer);
-    this.workers[this.nextWorker++ % this.workers.length]!.postMessage(snap, transfer);
+    this.workers[this.nextWorker++ % this.active]!.postMessage(snap, transfer);
     this.inFlight.add(key);
     return false;
   }

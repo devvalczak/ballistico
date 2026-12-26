@@ -8,7 +8,7 @@ import { FragmentSystem } from "../src/render/fragments";
 import { BodySolids, Recoil, strikeActor, type HitSphere } from "../src/world/bodysolids";
 import { fragmentFromField } from "../src/world/detach";
 import { DensityField } from "../src/world/field";
-import { NavGrid, WalkColumns } from "../src/world/navgrid";
+import { NavGrid, TileQueue, WalkColumns } from "../src/world/navgrid";
 import { CELL } from "../src/world/scene";
 import { fieldWalk } from "../src/world/walkworld";
 
@@ -150,5 +150,41 @@ describe("bryły jako otoczenie postaci", () => {
     expect(reach()).toBe(false);
     solids.set([]);
     expect(reach()).toBe(true);
+  });
+  it("pion przez pochylone bryły daje te same węzły co pytanie każdej bryły w każdym węźle, a kafle tę samą siatkę co cały obszar", () => {
+    const { f, solids, body } = scene([1.2, 0.1, 1.6], [2, FLOOR + 0.5, 2]);
+    const q = (body as unknown as { q: THREE.Quaternion }).q;
+    for (const [ax, ay, az, t] of [[0, 0, 1, 0], [0.3, 0.5, 1, 0.7], [1, 0, 0, Math.PI / 2]] as const) {
+      q.setFromAxisAngle(new THREE.Vector3(ax, ay, az).normalize(), t);
+      const m = new THREE.Matrix4().makeRotationFromQuaternion(q).elements;
+      const b = { ...solids.list[0]!, pose: { ...solids.list[0]!.pose, e: m } }, one = new BodySolids();
+      one.set([b]);
+      const s = one.solidIn(0, 0, 4, 4, () => true)!;
+      const slow = (x: number, y: number, z: number): boolean => {
+        const l = new THREE.Vector3(x, y, z).sub(b.pose.com as THREE.Vector3).applyMatrix4(new THREE.Matrix4().fromArray(m).transpose()).add(new THREE.Vector3(b.pose.comLocal.x, b.pose.comLocal.y, b.pose.comLocal.z)), k = b.box;
+        return !(l.x < k[0]! || l.y < k[1]! || l.z < k[2]! || l.x > k[3]! || l.y > k[4]! || l.z > k[5]!) && b.field.sample(l.x, l.y, l.z) >= 0.5;
+      };
+      let n = 0, bad = 0;
+      for (let i = 30; i < 130; i += 3) for (let k = 30; k < 130; k += 3) {
+        const x = i * CELL, z = k * CELL, any = s.column(x, z);
+        for (let j = 0; j < 90; j++) { const y = j * CELL, w = slow(x, y, z), g = any && y >= s.y0 && y <= s.y1 && s.at(y); if (w) n++; if (w !== g) bad++; }
+      }
+      expect(n).toBeGreaterThan(200);
+      expect(bad).toBe(0);
+    }
+    const make = () => { const c = new WalkColumns(f, 1.6), nav = new NavGrid(c, 0.25, 0.42); c.extra = (a, b, d, e) => solids.solidIn(a, b, d, e, () => true); return { c, nav }; };
+    const all = { i0: 20, j0: 0, k0: 25, i1: 140, j1: 0, k1: 133 }, A = make(), B = make();
+    A.c.updateBounds(all); A.nav.rebuildBounds(all);
+    // Kolejka: obszar podany kawałkami w odwrotnej kolejności i dwa razy; każdy kafel liczony raz.
+    const queue = new TileQueue(f.nx, f.nz);
+    for (let i = 120; i >= 20; i -= 20) queue.add({ ...all, i0: i, i1: Math.min(140, i + 25) });
+    const n = queue.size;
+    queue.add(all);
+    expect(queue.size).toBe(n);
+    let steps = 0;
+    while (queue.step(B.c, B.nav)) steps++;
+    expect(steps).toBe(n);
+    expect(B.nav.floor).toEqual(A.nav.floor);
+    expect(A.nav.floor).not.toEqual(new NavGrid(new WalkColumns(f, 1.6), 0.25, 0.42).floor);
   });
 });
